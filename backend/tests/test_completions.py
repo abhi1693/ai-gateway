@@ -346,7 +346,7 @@ def test_database_settings_reject_token_files():
     ],
 )
 async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
-    tmp_path, stream, include_usage, count
+    ledger, stream, include_usage, count
 ):
     import time
 
@@ -446,7 +446,7 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
             limits=Limits(False),
             checked=time.monotonic(),
         )
-        pool = Pool([account], tmp_path / "ledger", True)
+        pool = Pool([account], ledger, True)
         pool.before_turn = AsyncMock(wraps=pool.before_turn)
         cfg = Settings(
             accounts={"a": {}},

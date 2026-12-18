@@ -146,6 +146,10 @@ Do not commit `.env` or share rendered Compose output. Docker administrators can
 
 ## Routing and account policy
 
+The router uses PostgreSQL via SQLAlchemy, SQLModel and the psycopg driver for all application data, including reset attempts. There is no runtime SQLite fallback. Codex manages its own worker files and diagnostic logs separately.
+
+When upgrading from a version before migration 008, stop old router processes before running migrations. Compose and Kubernetes mount the account volume read-only in the migration container so it can import existing reset attempts once. Keep the original volume mounted at `/var/lib/codex` for this upgrade. The migration leaves legacy files untouched.
+
 Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple connections can use the same provider with different base URLs.
 
 ### Connect ChatGPT on a local installation
@@ -173,7 +177,7 @@ docker compose up --build --watch
 * Repeat `set-account` and `device-login` for each subscription. All eligible accounts are shared across the workspace by default. Create a named pool to distribute requests. A pin never falls back.
 * For API billing, use `set-account NAME --key-stdin` with `docker compose run --rm -T` and pipe the key from a secret manager. The key is encrypted in PostgreSQL and bound to the workspace and account. Re-enter any previously environment-supplied account keys this way before starting workers. API mode can incur charges immediately.
 * Use `remove-account NAME` to remove the database configuration after clearing affected project grants. The persistent subscription home remains on the account volume. Use `auto-reset on` or `auto-reset off` to change the workspace reset policy. New workspaces start with automatic resets off.
-* Earned reset attempts require fresh exhaustion across every eligible subscription, all natural resets more than one hour away and at least two credits on the selected account. Unknown quota or an eligible API account blocks spending. A SQLite ledger reserves at most one attempt per subscription per rolling 24 hours, including failures and timeouts. Use one replica.
+* Earned reset attempts require fresh exhaustion across every eligible subscription, all natural resets more than one hour away and at least two credits on the selected account. Unknown quota or an eligible API account blocks spending. The PostgreSQL ledger reserves at most one attempt per subscription per rolling 24 hours, including failures and timeouts. Use one replica.
 * `docker compose exec router router-models --workspace "$WORKSPACE" --check` inspects local catalogs without starting inference. Visible models are enabled by default. Disabled IDs are scoped to owner and provider. HTTP discovery uses `GET /models`, and Codex uses `model/list`. Successful lookups cache for 60 seconds. Failures retry after five seconds. Unavailable catalogs return HTTP 503.
 * HTTP providers support text chat, JSON Schema and sampling controls. Client function calls and tool messages are rejected with HTTP 400. Migration 006 removes obsolete tool permissions from connection, model and pool settings. Hosted web search remains independently configurable. Codex chat uses ephemeral environment-free threads and rejects explicit output token limits.
 * Project limits default to 60 requests per minute, four concurrent requests and 4096 output tokens for HTTP providers. Requests are capped at 1 MiB and upstream responses at 8 MiB. Native RPC bypasses HTTP limits. Restrict this grant to trusted clients. Provider credentials entered in the panel are encrypted in PostgreSQL. A saved API key cannot be transferred to a different destination.

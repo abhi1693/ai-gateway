@@ -24,7 +24,7 @@ async def main():
         for name, status in (await codex_models(account)).items()
         if status != "hidden"
     )
-    pool = Pool([account], "/tmp/resets.sqlite", True)
+    pool = Pool([account], ledger=None, auto_reset=False)
     auth = token("x" * 32)
     api = gateway(cfg, {auth: "dev"}, pool)
     async with httpx.AsyncClient(

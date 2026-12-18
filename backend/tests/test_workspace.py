@@ -1,5 +1,4 @@
 import json
-import os
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,41 +20,6 @@ ORIGIN = "https://router.test"
 ISSUER = "https://login.test"
 URL = "https://provider.test/v1"
 PROVIDER = {"provider_id": definition(URL).id, "method": "api_key"}
-
-
-@pytest.fixture
-def storage(tmp_path, monkeypatch):
-    monkeypatch.setenv("CREDENTIAL_ENCRYPTION_KEY", db.Fernet.generate_key().decode())
-    if os.getenv("TEST_POSTGRES") == "1":
-        engine = db.engine()
-        schema = "test_" + os.urandom(8).hex()
-        with engine.begin() as conn:
-            conn.execute(text(f"CREATE SCHEMA {schema}"))
-        test = create_engine(
-            engine.url, connect_args={"options": f"-c search_path={schema}"}
-        )
-    else:
-        test = create_engine(f"sqlite:///{tmp_path}/test.db")
-    try:
-        db.bootstrap(test)
-        with Session(test) as session, session.begin():
-            assert session.exec(select(db.Workspace)).all() == []
-            session.add(
-                db.Workspace(
-                    id="local",
-                    config=Settings(
-                        accounts={"one": {}}, projects={"app": {"providers": ["codex"]}}
-                    ).model_dump(),
-                )
-            )
-        db.bootstrap(test)
-        yield test
-    finally:
-        test.dispose()
-        if os.getenv("TEST_POSTGRES") == "1":
-            with engine.begin() as conn:
-                conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
-            engine.dispose()
 
 
 class IdP:
@@ -830,7 +794,7 @@ def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
     import subscriptions
     from pool import Account
 
-    workers = gateway.Workers(tmp_path)
+    workers = gateway.Workers(tmp_path, storage)
     monkeypatch.setattr(gateway, "WORKERS", tmp_path / "workers.json")
     manager = subscriptions.Subscriptions(storage, workers)
     created = []
@@ -1752,7 +1716,7 @@ def test_oauth_basic_form_encodes_both_credentials(storage):
         assert idp.login(c, "owner", register=True).status_code == 303
 
 
-async def test_worker_restart_never_reuses_sqlite(tmp_path, monkeypatch):
+async def test_worker_restart_never_reuses_sqlite(tmp_path, monkeypatch, storage):
     from pathlib import Path
     from unittest.mock import AsyncMock
 
@@ -1767,7 +1731,7 @@ async def test_worker_restart_never_reuses_sqlite(tmp_path, monkeypatch):
     monkeypatch.setattr(gateway.asyncio, "create_subprocess_exec", launch)
     directories = []
     for owner in ("alice", "bob"):
-        workers = gateway.Workers(tmp_path)
+        workers = gateway.Workers(tmp_path, storage)
         workers.sqlite = root
         await workers.launch("same", tmp_path / owner)
         directory = Path(launch.call_args.kwargs["env"]["CODEX_SQLITE_HOME"])

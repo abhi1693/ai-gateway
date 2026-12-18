@@ -3,6 +3,7 @@
 import time
 
 import database
+from settings import RuntimeSettings
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
@@ -20,7 +21,7 @@ def main():
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(2)
-        database.bootstrap(engine)
+        database.bootstrap(engine, legacy_accounts=RuntimeSettings().codex_home)
         database.require_current(engine)
         print("Database schema ready", flush=True)
     finally:

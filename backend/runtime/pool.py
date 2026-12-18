@@ -4,10 +4,8 @@ import asyncio
 import hashlib
 import json
 import logging
-import sqlite3
 import time
 import uuid
-from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -149,12 +147,8 @@ class Pool:
         self.lock = asyncio.Lock()
         self.ledger = ledger
         self.auto_reset = auto_reset
-        with closing(sqlite3.connect(ledger)) as db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS attempts(account TEXT, at INTEGER, key TEXT PRIMARY KEY, outcome TEXT)"
-            )
 
-    def candidates(self, eligible):
+    async def candidates(self, eligible):
         now = time.time()
         if not self.auto_reset or not all(
             not a.api
@@ -164,13 +158,7 @@ class Pool:
             for a in eligible
         ):
             return []
-        with closing(sqlite3.connect(self.ledger)) as db:
-            recent = {
-                row[0]
-                for row in db.execute(
-                    "SELECT account FROM attempts WHERE at > ?", (now - 86400,)
-                )
-            }
+        recent = await asyncio.to_thread(self.ledger.recent)
         return [
             a
             for a in eligible
@@ -200,7 +188,7 @@ class Pool:
             available = [a for a in eligible if a.limits and not a.limits.exhausted]
             choices = (
                 available
-                or self.candidates(eligible)
+                or await self.candidates(eligible)
                 or [a for a in eligible if a.limits]
             )
             if not choices:
@@ -219,25 +207,15 @@ class Pool:
                 return
             eligible = [a for a in self.accounts if matches(a.name, pin)]
             await asyncio.gather(*(a.refresh(True) for a in eligible))
-            if account not in self.candidates(eligible):
+            if account not in await self.candidates(eligible):
                 return
             # Commit before the RPC. An ambiguous timeout consumes the day's budget.
             identity = account.budget_id()
             if not identity:
                 return
             key = str(uuid.uuid4())
-            with closing(sqlite3.connect(self.ledger)) as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                now = int(time.time())
-                if db.execute(
-                    "SELECT 1 FROM attempts WHERE account=? AND at>?",
-                    (identity, now - 86400),
-                ).fetchone():
-                    return
-                db.execute(
-                    "INSERT INTO attempts VALUES (?,?,?,?)",
-                    (identity, now, key, "pending"),
-                )
+            if not await asyncio.to_thread(self.ledger.reserve, identity, key):
+                return
             outcome = "unknown"
             try:
                 reply = await account.rpc(CONSUME, {"idempotencyKey": key})
@@ -250,8 +228,7 @@ class Pool:
                     outcome = reply["outcome"]
             except (OSError, WebSocketException, ValueError, KeyError, AttributeError):
                 pass
-            with closing(sqlite3.connect(self.ledger)) as db, db:
-                db.execute("UPDATE attempts SET outcome=? WHERE key=?", (outcome, key))
+            await asyncio.to_thread(self.ledger.finish, key, outcome)
             logging.getLogger(__name__).info(
                 "Account %s earned reset outcome %s", account.name, outcome
             )

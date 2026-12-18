@@ -75,12 +75,12 @@ async def test_codex_cursor_and_invalid_loop():
         await catalog.codex_models(a)
 
 
-async def test_account_selection_and_pinning(tmp_path):
+async def test_account_selection_and_pinning(ledger):
     a, b = [
         Account(n, "ws://test", limits=Limits(False), checked=time.monotonic())
         for n in ("a", "b")
     ]
-    pool = Pool([a, b], tmp_path / "ledger", True)
+    pool = Pool([a, b], ledger, True)
     a.rpc = AsyncMock(return_value={"data": [{"model": "one"}]})
     b.rpc = AsyncMock(return_value={"data": [{"model": "two"}]})
     assert await pool.acquire(None, "two") is b
@@ -119,9 +119,9 @@ async def test_inventory_lists_every_provider_and_account(monkeypatch):
     assert results[0]["defaults"] == []
 
 
-async def test_visible_pool_refreshes_and_excludes_hidden(tmp_path):
+async def test_visible_pool_refreshes_and_excludes_hidden(ledger):
     a, b = [Account(n, "ws://test") for n in ("a", "b")]
-    pool = Pool([a, b], tmp_path / "ledger", True)
+    pool = Pool([a, b], ledger, True)
     a.rpc = AsyncMock(
         side_effect=[
             {"data": [{"model": "one"}, {"model": "secret", "hidden": True}]},

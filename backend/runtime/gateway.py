@@ -373,7 +373,8 @@ async def terminate(proc):
 class Workers:
     """Keep pending logins outside the serving pools until approval."""
 
-    def __init__(self, root):
+    def __init__(self, root, engine):
+        self.engine = engine
         self.root = root
         self.accounts = []
         self.pools = {}
@@ -479,16 +480,16 @@ class Workers:
                 account = await self.launch(name, home, api)
                 self.accounts.append(account)
                 members.append(account)
-            self.pools[owner] = Pool(members, base / "resets.sqlite", cfg.auto_reset)
+            self.pools[owner] = Pool(
+                members, database.ResetLedger(self.engine, owner), cfg.auto_reset
+            )
         if self.accounts:
             self.publish()
 
     async def replace(self, owner, name, new, auto_reset):
         pool = self.pools.get(owner)
         if pool is None:
-            pool = Pool(
-                [], workspace_root(self.root, owner) / "resets.sqlite", auto_reset
-            )
+            pool = Pool([], database.ResetLedger(self.engine, owner), auto_reset)
         old = next((a for a in pool.accounts if a.name == name), None)
         if old:
             pool.accounts.remove(old)
@@ -543,7 +544,7 @@ async def run(stack):
         configure(home)
         os.execve(CLI, [CLI, "login", "--device-auth"], child_env(home))
 
-    workers = Workers(root)
+    workers = Workers(root, engine)
     subscriptions = Subscriptions(engine, workers)
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):

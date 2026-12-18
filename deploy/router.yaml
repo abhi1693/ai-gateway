@@ -60,6 +60,7 @@ spec:
             limits: {memory: 512Mi}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            - {name: accounts, mountPath: /var/lib/codex, readOnly: true}
       containers:
         - name: router
           image: ghcr.io/abhi1693/ai-router:0.1.0

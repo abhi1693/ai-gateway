@@ -53,6 +53,66 @@ class Workspace(SQLModel, table=True):
     credentials: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
 
+class ResetAttempt(SQLModel, table=True):
+    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    key: str = Field(primary_key=True)
+    account: str
+    at: int
+    outcome: str
+
+
+class ResetLedger:
+    def __init__(self, engine, owner):
+        self.engine = engine
+        self.owner = owner
+
+    def recent(self):
+        with Session(self.engine) as session:
+            return set(
+                session.exec(
+                    select(ResetAttempt.account).where(
+                        ResetAttempt.owner == self.owner,
+                        ResetAttempt.at > time.time() - 86400,
+                    )
+                )
+            )
+
+    def reserve(self, account, key):
+        with Session(self.engine) as session, session.begin():
+            # Lock a stable row even for an account's first attempt. Recheck
+            # under the lock so competing workers cannot both spend a credit.
+            session.exec(
+                select(Workspace.id).where(Workspace.id == self.owner).with_for_update()
+            ).one()
+            now = int(time.time())
+            if (
+                session.exec(
+                    select(ResetAttempt.key).where(
+                        ResetAttempt.owner == self.owner,
+                        ResetAttempt.account == account,
+                        ResetAttempt.at > now - 86400,
+                    )
+                ).first()
+                is not None
+            ):
+                return False
+            session.add(
+                ResetAttempt(
+                    owner=self.owner,
+                    key=key,
+                    account=account,
+                    at=now,
+                    outcome="pending",
+                )
+            )
+        return True
+
+    def finish(self, key, outcome):
+        with Session(self.engine) as session, session.begin():
+            attempt = session.get(ResetAttempt, (self.owner, key))
+            attempt.outcome = outcome
+
+
 class ConnectionUsage(SQLModel, table=True):
     owner: str = Field(foreign_key="workspace.id", primary_key=True)
     name: str = Field(primary_key=True)
@@ -121,8 +181,9 @@ def require_current(db):
             )
 
 
-def bootstrap(db):
+def bootstrap(db, *, legacy_accounts=None):
     migration = migration_config()
+    migration.attributes["legacy_accounts"] = legacy_accounts
     with db.begin() as conn:
         if conn.dialect.name == "postgresql":
             conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
