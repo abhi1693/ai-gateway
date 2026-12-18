@@ -1,0 +1,1932 @@
+import json
+import os
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import database as db
+import httpx
+import jwt
+import pytest
+from auth import COOKIE, Login, challenge
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from providers import definition
+from service import Router
+from settings import Settings
+from sqlalchemy import create_engine, text
+from sqlmodel import Session, select
+from workspace import workspace_app
+
+ORIGIN = "https://router.test"
+ISSUER = "https://login.test"
+URL = "https://provider.test/v1"
+PROVIDER = {"provider_id": definition(URL).id, "method": "api_key"}
+
+
+@pytest.fixture
+def storage(tmp_path, monkeypatch):
+    monkeypatch.setenv("CREDENTIAL_ENCRYPTION_KEY", db.Fernet.generate_key().decode())
+    if os.getenv("TEST_POSTGRES") == "1":
+        engine = db.engine()
+        schema = "test_" + os.urandom(8).hex()
+        with engine.begin() as conn:
+            conn.execute(text(f"CREATE SCHEMA {schema}"))
+        test = create_engine(
+            engine.url, connect_args={"options": f"-c search_path={schema}"}
+        )
+    else:
+        test = create_engine(f"sqlite:///{tmp_path}/test.db")
+    try:
+        db.bootstrap(test)
+        with Session(test) as session, session.begin():
+            assert session.exec(select(db.Workspace)).all() == []
+            session.add(
+                db.Workspace(
+                    id="local",
+                    config=Settings(
+                        accounts={"one": {}}, projects={"app": {"providers": ["codex"]}}
+                    ).model_dump(),
+                )
+            )
+        db.bootstrap(test)
+        yield test
+    finally:
+        test.dispose()
+        if os.getenv("TEST_POSTGRES") == "1":
+            with engine.begin() as conn:
+                conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+            engine.dispose()
+
+
+class IdP:
+    def __init__(self):
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.bad = False
+        self.age = 0
+        self.methods = ["S256"]
+
+    def __call__(self, request):
+        if request.url.path.endswith("openid-configuration"):
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": ISSUER,
+                    "token_endpoint": ISSUER + "/token",
+                    "authorization_endpoint": ISSUER + "/authorize",
+                    "jwks_uri": ISSUER + "/keys",
+                    "code_challenge_methods_supported": self.methods,
+                },
+            )
+        if request.url.path == "/keys":
+            return httpx.Response(
+                200,
+                json={
+                    "keys": [
+                        json.loads(
+                            jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key())
+                        )
+                    ]
+                },
+            )
+        assert request.url.path == "/token"
+        form = parse_qs(request.content.decode())
+        assert challenge(form["code_verifier"][0]) == self.params["code_challenge"][0]
+        now = int(time.time())
+        token = jwt.encode(
+            {
+                "iss": ISSUER,
+                "sub": form["code"][0],
+                "iat": now,
+                **({"auth_time": now - self.age} if self.age is not None else {}),
+                "exp": now + 120,
+                "aud": self.params["client_id"][0],
+                "nonce": "invalid" if self.bad else self.params["nonce"][0],
+            },
+            self.key,
+            algorithm="RS256",
+        )
+        return httpx.Response(200, json={"id_token": token})
+
+    def login(self, client, user, *, register=False, tamper=False):
+        if register:
+            start = client.post(
+                "/auth/register", headers={"origin": str(client.base_url).rstrip("/")}
+            )
+            destination = start.json()["redirect"]
+        else:
+            start = client.get("/auth/login?register=1" if tamper else "/auth/login")
+            destination = start.headers["location"]
+        self.params = parse_qs(urlsplit(destination).query)
+        assert self.params["max_age"] == ["0"]
+        assert self.params["prompt"] == ["login"]
+        assert self.params["code_challenge_method"] == ["S256"]
+        callback = {"code": user, "state": self.params["state"][0]}
+        if tamper:
+            callback["register"] = "1"
+        response = client.get("/auth/callback", params=callback)
+        assert client.get("/auth/callback", params=callback).status_code == 400
+        return response
+
+
+def app(storage, idp):
+    cfg = Login(
+        issuer=ISSUER,
+        origin=ORIGIN,
+        client_id="client",
+        allowed_endpoints=[URL],
+    )
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+
+    def provider(request):
+        assert request.headers["authorization"] == "Bearer user-secret"
+        assert request.url.path == "/v1/models"
+        return httpx.Response(200, json={"data": [{"id": "m"}]})
+
+    api.mount("/", Router(storage, None, httpx.MockTransport(provider)))
+    return TestClient(api, base_url=ORIGIN, follow_redirects=False)
+
+
+def test_workspace_accounts_are_database_bound(storage):
+    from gateway import workspace_root
+
+    with Session(storage) as session, session.begin():
+        owner = db.workspace_for_login(
+            session, db.identity(ISSUER, "subscriber"), register=True
+        )
+        other = db.workspace_for_login(
+            session, db.identity(ISSUER, "second"), register=True
+        )
+        assert not owner.config["accounts"] and not owner.config["providers"]
+        assert not owner.config["auto_reset"]
+        db.set_account(owner, "primary", "synthetic-key")
+        assert "synthetic-key" not in json.dumps(owner.config)
+        first_id, second_id = owner.id, other.id
+
+    workers = db.worker_configs(storage)
+    assert set(workers) == {first_id}
+    profile = workers[first_id].accounts["primary"]
+    assert (
+        db.account_key(first_id, "primary", profile).get_secret_value()
+        == "synthetic-key"
+    )
+    with pytest.raises(ValueError):
+        db.account_key(second_id, "primary", profile)
+    with pytest.raises(ValueError):
+        db.account_key(first_id, "different", profile)
+    with pytest.raises(ValueError):
+        workspace_root(None, "local")
+
+
+def test_public_home_and_private_workspace(storage):
+    idp = IdP()
+    with app(storage, idp) as client:
+        home = client.get("/")
+        assert home.status_code == 200
+        assert 'href="/auth/login"' in home.text
+        assert "Create account" in home.text
+        assert 'href="/register"' not in home.text
+        assert client.get("/register").headers["location"] == "/"
+        paths = [
+            f"/{section}{suffix}"
+            for section in ("providers", "pools", "models", "tokens")
+            for suffix in ("", "/add", "/sample", "/sample/edit")
+        ]
+        for path in paths:
+            assert client.get(path).headers["location"] == "/"
+        assert client.get("/api/workspace").status_code == 401
+        login = idp.login(client, "user", register=True)
+        assert login.status_code == 303 and login.headers["location"] == "/"
+        for path in paths:
+            page = client.get(path)
+            assert page.status_code == 200
+            assert "/_next/static/" in page.text
+            assert "sha256-" in page.headers["content-security-policy"]
+        workspace = client.get("/api/workspace").json()
+        logout = client.post(
+            "/auth/logout",
+            headers={"origin": ORIGIN, "X-CSRF-Token": workspace["csrf_token"]},
+        )
+        assert logout.status_code == 303 and logout.headers["location"] == "/"
+        assert client.get("/api/workspace").status_code == 401
+
+
+def test_browser_session_survives_recreation_and_respects_identity_boundary(storage):
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER,
+        client_id="client",
+        origin=ORIGIN,
+        extra_scopes=["org:one", "profile"],
+    )
+
+    def start(config):
+        api = workspace_app(storage, config, httpx.MockTransport(idp))
+        return TestClient(api, base_url=ORIGIN, follow_redirects=False)
+
+    with start(cfg) as client:
+        idp.login(client, "member", register=True)
+        sid = client.cookies.get(COOKIE)
+        expected = client.get("/api/workspace").json()
+    with Session(storage) as session, session.begin():
+        row = session.get(db.Browser, db.digest(sid))
+        expires = row.expires
+        row.data = {**row.data, "policy": db.digest(cfg.model_dump_json())}
+    with start(cfg) as upgraded:
+        upgraded.cookies.set(COOKIE, sid)
+        assert upgraded.get("/api/workspace").json() == expected
+    db.bootstrap(storage)
+    with Session(storage) as session:
+        assert session.get(db.Browser, db.digest(sid)).expires == expires
+    for change in (
+        {"issuer": "https://other.test"},
+        {"client_id": "different"},
+        {"extra_scopes": ["org:two"]},
+    ):
+        with start(cfg.model_copy(update=change)) as other:
+            other.cookies.set(COOKIE, sid)
+            assert other.get("/api/workspace").status_code == 401
+    revised = cfg.model_copy(
+        update={"extra_scopes": ["profile", "org:one"], "allowed_endpoints": [URL]}
+    )
+    with start(revised) as restarted:
+        restarted.cookies.set(COOKIE, sid)
+        refreshed = restarted.get("/api/workspace").json()
+        assert refreshed["owner"] == expected["owner"]
+        assert refreshed["provider_catalog"] != expected["provider_catalog"]
+        headers = {"origin": ORIGIN, "X-CSRF-Token": expected["csrf_token"]}
+        assert restarted.post("/auth/logout", headers=headers).status_code == 303
+    with start(cfg) as again:
+        again.cookies.set(COOKIE, sid)
+        assert again.get("/api/workspace").status_code == 401
+
+
+def test_signup_and_returning_user_keep_one_private_workspace(storage):
+    idp = IdP()
+    with app(storage, idp) as client:
+        assert idp.login(client, "first", register=True).status_code == 303
+        first = client.get("/api/workspace").json()
+        assert first["owner"] != "local"
+        assert not first["codex"] and not first["providers"]
+        headers = {"origin": ORIGIN, "X-CSRF-Token": first["csrf_token"]}
+        for name in ("hosted", "second"):
+            assert (
+                client.post(
+                    "/api/workspace/providers/" + name,
+                    headers=headers,
+                    json={**PROVIDER, "api_key": "user-secret"},
+                ).status_code
+                == 200
+            )
+        assert idp.login(client, "second", register=True).status_code == 303
+        other = client.get("/api/workspace").json()
+        assert other["owner"] != first["owner"] and not other["providers"]
+        assert idp.login(client, "first").status_code == 303
+        again = client.get("/api/workspace").json()
+        assert again["owner"] == first["owner"]
+        assert set(again["providers"]) == {"hosted", "second"}
+        assert db.worker_configs(storage) == {}
+
+
+def test_sign_in_cannot_register_or_grant_access(storage):
+    idp = IdP()
+    with app(storage, idp) as client:
+        for headers in ({}, {"origin": "https://other.test"}):
+            assert client.post("/auth/register", headers=headers).status_code == 403
+        response = idp.login(client, "unknown", tamper=True)
+        assert response.headers["location"] == "/?registration=required"
+        assert COOKIE not in client.cookies
+        assert client.get("/api/workspace").status_code == 401
+        assert (
+            client.post("/api/workspace/tokens", json={"name": "invalid"}).status_code
+            == 401
+        )
+        with Session(storage) as session:
+            assert (
+                session.exec(
+                    select(db.Workspace).where(db.Workspace.identity.is_not(None))
+                ).first()
+                is None
+            )
+            assert session.exec(select(db.Browser)).first() is None
+
+
+@pytest.mark.parametrize("age", [None, 3600, -60])
+def test_fresh_authentication_required(storage, age):
+    idp = IdP()
+    with app(storage, idp) as client:
+        idp.age = age
+        assert idp.login(client, "user", register=True).status_code == 400
+        idp.age = 0
+        assert idp.login(client, "user", register=True).headers["location"] == "/"
+        client.cookies.clear()
+        idp.age = age
+        assert idp.login(client, "user").status_code == 400
+        assert client.get("/api/workspace").status_code == 401
+
+
+def test_organization_routing_for_both_flows(storage, monkeypatch):
+    monkeypatch.setenv("OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("OIDC_CLIENT_ID", "client")
+    monkeypatch.setenv("OIDC_ORIGIN", ORIGIN)
+    monkeypatch.setenv("OIDC_EXTRA_SCOPES", '["openid","urn:example:org:123"]')
+    api = workspace_app(storage, Login.load(), httpx.MockTransport(IdP()))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
+        login = client.get("/auth/login?scope=other").headers["location"]
+        registration = client.post("/auth/register", headers={"origin": ORIGIN}).json()[
+            "redirect"
+        ]
+        for url in (login, registration):
+            params = parse_qs(urlsplit(url).query)
+            assert params["scope"] == ["openid urn:example:org:123"]
+            assert params["code_challenge_method"] == ["S256"]
+
+
+def test_registration_prompt_override_is_separate_from_login(storage):
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER, origin=ORIGIN, client_id="client", registration_prompt="create"
+    )
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
+        url = client.post("/auth/register", headers={"origin": ORIGIN}).json()[
+            "redirect"
+        ]
+        assert parse_qs(urlsplit(url).query)["prompt"] == ["create"]
+        url = client.get("/auth/login").headers["location"]
+        assert parse_qs(urlsplit(url).query)["prompt"] == ["login"]
+
+
+def test_catalog_constrains_auth_and_credential_destination(storage, monkeypatch):
+    monkeypatch.setenv("GEMINI_OAUTH_CLIENT_ID", "")
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER,
+        origin=ORIGIN,
+        client_id="client",
+        allowed_endpoints=["openai", "gemini", "xai"],
+    )
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
+        idp.login(client, "owner", register=True)
+        config = client.get("/api/workspace").json()
+        assert {item["id"]: item["methods"] for item in config["provider_catalog"]} == {
+            "openai": ["oauth", "api_key"],
+            "gemini": ["api_key"],
+            "xai": ["oauth", "api_key"],
+        }
+        headers = {"origin": ORIGIN, "X-CSRF-Token": config["csrf_token"]}
+        path = "/api/workspace/providers/myaccount"
+        data = {"provider_id": "gemini", "method": "api_key"}
+        assert client.post(path, headers=headers, json=data).status_code == 400
+        assert (
+            client.post(
+                path, headers=headers, json={**data, "method": "keyless"}
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                path, headers=headers, json={**data, "method": "oauth"}
+            ).status_code
+            == 422
+        )
+        data["api_key"] = "secret-test"
+        assert (
+            client.post(
+                path, headers=headers, json={**data, "base_url": "https://localhost"}
+            ).status_code
+            == 422
+        )
+        assert client.post(path, headers=headers, json=data).is_success
+        assert (
+            client.put(
+                path, headers=headers, json={**data, "provider_id": "xai"}
+            ).status_code
+            == 400
+        )
+        info = client.get("/api/workspace").json()["providers"]["myaccount"]
+        assert info["provider_id"] == "gemini" and info["has_key"]
+        assert (
+            info["base_url"]
+            == "https://generativelanguage.googleapis.com/v1beta/openai"
+        )
+        with Session(storage) as session:
+            row = session.get(db.Workspace, config["owner"])
+            assert (
+                row.config["providers"]["myaccount"]["base_url"]
+                == "https://generativelanguage.googleapis.com/v1beta/openai"
+            )
+
+
+def test_rule_and_token_crud(storage):
+    idp = IdP()
+    with app(storage, idp) as client:
+
+        def enroll(user):
+            idp.login(client, user, register=True)
+            return {
+                "origin": ORIGIN,
+                "X-CSRF-Token": client.get("/api/workspace").json()["csrf_token"],
+            }
+
+        alice = enroll("a")
+        path = "/api/workspace/providers/primary"
+        assert client.post(
+            path, headers=alice, json={**PROVIDER, "api_key": "user-secret"}
+        ).is_success
+        rules = path + "/models"
+        for enabled in (False, True):
+            assert client.put(
+                rules, headers=alice, json={"model": "family/id", "enabled": enabled}
+            ).is_success
+            assert (
+                client.get("/api/workspace").json()["rules"]["primary"]["family/id"]
+                is enabled
+            )
+        token = client.post(
+            "/api/workspace/tokens", headers=alice, json={"name": "initial"}
+        ).json()
+        url = "/api/workspace/tokens/" + token["id"]
+        assert client.patch(url, headers=alice, json={"name": "renamed"}).is_success
+        assert client.get("/api/workspace").json()["tokens"][0]["name"] == "renamed"
+        bob = enroll("b")
+        assert client.patch(url, headers=bob, json={"name": "other"}).status_code == 400
+        assert (
+            client.delete(rules, params={"model": "family/id"}, headers=bob).status_code
+            == 400
+        )
+        idp.login(client, "a")
+        alice["X-CSRF-Token"] = client.get("/api/workspace").json()["csrf_token"]
+        assert client.delete(
+            rules, params={"model": "family/id"}, headers=alice
+        ).is_success
+        assert not client.get("/api/workspace").json()["rules"]["primary"]
+        assert client.delete(url, headers=alice).is_success
+
+
+def test_login_denials(storage):
+    idp = IdP()
+    with app(storage, idp) as c:
+        idp.bad = True
+        assert idp.login(c, "owner").status_code == 400
+        assert c.get("/api/workspace").status_code == 401
+        idp.methods = ["plain"]
+        assert c.get("/auth/login").status_code == 503
+
+
+def test_per_user_crud_and_revocation(storage):
+    idp = IdP()
+    with app(storage, idp) as client:
+
+        def login(subject):
+            assert idp.login(client, subject, register=True).status_code == 303
+            config = client.get("/api/workspace").json()
+            assert not config["codex"] and not config["providers"]
+            return {"origin": ORIGIN, "X-CSRF-Token": config["csrf_token"]}
+
+        alice = login("alice")
+        assert (
+            client.post("/api/workspace/tokens", json={"name": "a"}).status_code == 403
+        )
+        path = "/api/workspace/providers/local"
+        payload = {**PROVIDER, "api_key": "user-secret"}
+        assert (
+            client.post(
+                path,
+                headers=alice,
+                json={**payload, "provider_id": "unapproved"},
+            ).status_code
+            == 403
+        )
+        assert client.post(path, headers=alice, json=payload).status_code == 200
+        assert (
+            client.put(
+                path, headers=alice, json={**PROVIDER, "concurrency": 2}
+            ).status_code
+            == 200
+        )
+        assert "user-secret" not in client.get("/api/workspace").text
+        token = client.post(
+            "/api/workspace/tokens", headers=alice, json={"name": "service"}
+        ).json()
+        assert token["token"] not in client.get("/api/workspace").text
+        auth = {"Authorization": "Bearer " + token["token"]}
+
+        def models():
+            return client.get("/v1/models", headers=auth).json()["data"]
+
+        assert models()[0]["id"] == "provider/local/m"
+        for enabled in (False, True):
+            assert (
+                client.put(
+                    path + "/models",
+                    headers=alice,
+                    json={"model": "m", "enabled": enabled},
+                ).status_code
+                == 200
+            )
+            assert bool(models()) == enabled
+            if not enabled:
+                assert (
+                    client.post(
+                        "/v1/chat/completions",
+                        headers=auth,
+                        json={
+                            "model": "provider/local/m",
+                            "messages": [{"role": "user", "content": "test"}],
+                        },
+                    ).status_code
+                    == 404
+                )
+        sid = client.cookies.get(COOKIE)
+        assert client.post("/auth/logout", headers=alice).status_code == 303
+        assert (
+            client.get(
+                "/api/workspace", headers={**auth, "Cookie": COOKIE + "=" + sid}
+            ).status_code
+            == 401
+        )
+        bob = login("bob")
+        revoke = "/api/workspace/tokens/" + token["id"]
+        assert client.delete(revoke, headers=bob).status_code == 400
+        assert client.delete(path, headers=bob).status_code == 400
+        assert client.post(path, headers=bob, json=payload).status_code == 200
+        assert (
+            client.put(
+                path + "/models", headers=bob, json={"model": "m", "enabled": False}
+            ).status_code
+            == 200
+        )
+        assert models()[0]["id"] == "provider/local/m"
+        assert idp.login(client, "alice").status_code == 303
+        alice["X-CSRF-Token"] = client.get("/api/workspace").json()["csrf_token"]
+        assert client.delete(path, headers=alice).status_code == 200
+        assert not models()
+        assert client.delete(revoke, headers=alice).status_code == 200
+        assert client.get("/v1/models", headers=auth).status_code == 401
+        with Session(storage) as s:
+            for row in s.exec(select(db.Workspace)):
+                assert "user-secret" not in repr(row)
+
+
+def test_local_workspace_tokens_and_restart(storage):
+    from unittest.mock import AsyncMock
+
+    pool = AsyncMock()
+    pool.visible_models.return_value = {"m", "other"}
+
+    def models(token):
+        with TestClient(router_app(), base_url=ORIGIN) as client:
+            rows = client.get(
+                "/v1/models", headers={"Authorization": "Bearer " + token}
+            ).json()["data"]
+            return {row["id"] for row in rows}
+
+    def router_app():
+        api = workspace_app(storage)
+        api.mount("/", Router(storage, {"local": pool}))
+        return api
+
+    with Session(storage) as session, session.begin():
+        row = session.get(db.Workspace, "local")
+        assert not row.identity
+        assert session.exec(select(db.ApiToken)).first() is None
+        row.identity = db.identity(ISSUER, "alice")
+    idp = IdP()
+    with app(storage, idp) as client:
+        assert (
+            idp.login(client, "alice").headers["location"] == "/?registration=required"
+        )
+        assert client.get("/api/workspace").status_code == 401
+        assert idp.login(client, "alice", register=True).status_code == 303
+        headers = {
+            "origin": ORIGIN,
+            "X-CSRF-Token": client.get("/api/workspace").json()["csrf_token"],
+        }
+        assert (
+            client.post(
+                "/api/workspace/tokens",
+                headers=headers,
+                json={"name": "bad", "project": "other"},
+            ).status_code
+            == 400
+        )
+        project = client.post(
+            "/api/workspace/tokens",
+            headers=headers,
+            json={"name": "test", "project": "app"},
+        ).json()["token"]
+        person = client.post(
+            "/api/workspace/tokens", headers=headers, json={"name": "test"}
+        ).json()["token"]
+    assert models(project) == models(person) == {"provider/one/m", "provider/one/other"}
+    db.mutate(storage, "local", "disable", name="codex", model="m")
+    db.bootstrap(storage)
+    assert models(project) == models(person) == {"provider/one/other"}
+    db.mutate(storage, "local", "enable", name="codex", model="m")
+    assert "provider/one/m" in models(person)
+    with Session(storage) as s:
+        assert s.get(db.ApiToken, person) is None
+        assert s.get(db.ApiToken, db.digest(person)).owner == "local"
+
+
+def test_provider_update_never_moves_credentials(storage):
+    from settings import Provider
+
+    db.mutate(
+        storage,
+        "local",
+        "add",
+        name="private",
+        provider=Provider(base_url=URL),
+        key="sensitive",
+        projects=["app"],
+    )
+    with Session(storage) as s:
+        row = s.get(db.Workspace, "local")
+        assert db.read_key(row, "private") == "sensitive"
+        assert "sensitive" not in repr(row)
+    db.mutate(
+        storage,
+        "local",
+        "update",
+        name="private",
+        provider=Provider(base_url="https://other.test/v1"),
+    )
+    with Session(storage) as s:
+        assert db.read_key(s.get(db.Workspace, "local"), "private") is None
+    db.mutate(storage, "local", "remove", name="private")
+    with Session(storage) as session:
+        assert db.configuration(session.get(db.Workspace, "local")).projects[
+            "app"
+        ].providers == ["codex"]
+
+
+def test_only_configured_hosts_can_select_callback(storage):
+    idp = IdP()
+    lan = "https://192.168.1.101:4501"
+    cfg = Login(
+        issuer=ISSUER, origin=ORIGIN, additional_origins=[lan], client_id="client"
+    )
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=lan, follow_redirects=False) as client:
+        assert (
+            client.get("/auth/login", headers={"host": "unknown.test"}).status_code
+            == 400
+        )
+        assert idp.login(client, "lan-user", register=True).status_code == 303
+        assert idp.params["redirect_uri"] == [lan + "/auth/callback"]
+        csrf = client.get("/api/workspace").json()["csrf_token"]
+        assert (
+            client.post(
+                "/api/workspace/tokens",
+                headers={"origin": ORIGIN, "X-CSRF-Token": csrf},
+                json={"name": "test"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/workspace/tokens",
+                headers={"origin": lan, "X-CSRF-Token": csrf},
+                json={"name": "test"},
+            ).status_code
+            == 200
+        )
+
+
+def test_http_without_server_certificate(storage):
+    idp = IdP()
+    url = "http://192.168.1.101:4501"
+    cfg = Login(issuer=ISSUER, origin=url, client_id="client")
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=url, follow_redirects=False) as client:
+        response = idp.login(client, "http-user", register=True)
+        assert response.status_code == 303
+        assert idp.params["redirect_uri"] == [url + "/auth/callback"]
+        assert "Secure" not in response.headers["set-cookie"]
+        assert "HttpOnly" in response.headers["set-cookie"]
+        csrf = client.get("/api/workspace").json()["csrf_token"]
+        assert (
+            client.post(
+                "/auth/logout", headers={"origin": url, "X-CSRF-Token": csrf}
+            ).status_code
+            == 303
+        )
+        assert client.get("/api/workspace").status_code == 401
+
+
+def test_matching_legacy_identity_still_requires_registration(storage):
+    from starlette.websockets import WebSocketDisconnect
+
+    identity = db.identity(ISSUER, "legacy")
+    with Session(storage) as session, session.begin():
+        row = session.get(db.Workspace, "local")
+        row.identity = identity
+        session.add(
+            db.ApiToken(
+                owner=row.id,
+                issued_to=identity,
+                label="legacy",
+                digest=db.digest("air_legacy"),
+                project="app",
+            )
+        )
+    assert db.worker_configs(storage) == {}
+    with pytest.raises(ValueError):
+        db.issue(storage, {"owner": "local", "identity": identity}, "new", "app")
+    with app(storage, IdP()) as client:
+        headers = {"Authorization": "Bearer air_legacy"}
+        assert client.get("/v1/models", headers=headers).status_code == 401
+        with (
+            pytest.raises(WebSocketDisconnect),
+            client.websocket_connect("/", headers=headers),
+        ):
+            pytest.fail("An unregistered workspace must not open a socket")
+
+
+def test_no_credential_before_verified_ownership(storage):
+    from starlette.websockets import WebSocketDisconnect
+
+    with Session(storage) as session, session.begin():
+        assert not session.exec(select(db.ApiToken)).first()
+        session.add(
+            db.ApiToken(
+                owner="local",
+                issued_to="wrong",
+                label="old",
+                digest=db.digest("air_test"),
+                project="app",
+            )
+        )
+    with pytest.raises(ValueError):
+        db.issue(storage, {"owner": "local", "identity": "wrong"}, "token", "app")
+    with app(storage, IdP()) as client:
+        for value in ("a" * 32, "air_test"):
+            headers = {"Authorization": "Bearer " + value}
+            assert client.get("/v1/models", headers=headers).status_code == 401
+            assert (
+                client.post(
+                    "/v1/chat/completions", headers=headers, json={}
+                ).status_code
+                == 401
+            )
+            assert (
+                client.post(
+                    "/api/workspace/tokens", headers=headers, json={"name": "test"}
+                ).status_code
+                == 401
+            )
+            with (
+                pytest.raises(WebSocketDisconnect),
+                client.websocket_connect("/", headers=headers),
+            ):
+                pytest.fail()
+        with Session(storage) as session, session.begin():
+            session.get(db.Workspace, "local").identity = db.identity(ISSUER, "alice")
+        assert client.get("/v1/models", headers=headers).status_code == 401
+
+
+def test_api_schema_gate_and_legacy_token_upgrade(tmp_path, monkeypatch):
+    from alembic import command
+
+    engine = create_engine(f"sqlite:///{tmp_path}/legacy.db")
+    with pytest.raises(RuntimeError):
+        db.require_current(engine)
+    migration = db.migration_config()
+    with engine.begin() as conn:
+        migration.attributes["connection"] = conn
+        command.upgrade(migration, "001")
+        conn.execute(
+            text(
+                "INSERT INTO workspace (id,revision,config,disabled,credentials) VALUES ('local',1,'{}','{}','{}')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO apitoken (digest,id,owner,project,label,created) VALUES ('old','id','local','app','legacy',0)"
+            )
+        )
+        command.upgrade(migration, "002")
+        conn.execute(
+            text(
+                "INSERT INTO browser (digest,expires,data) VALUES ('old',2147483647,'{}')"
+            )
+        )
+    with pytest.raises(RuntimeError):
+        db.require_current(engine)
+    db.bootstrap(engine)
+    db.require_current(engine)
+    with Session(engine) as session:
+        assert session.exec(select(db.ApiToken)).first() is None
+        assert session.get(db.Workspace, "local").registered_at is None
+        assert session.exec(select(db.Browser)).first() is None
+
+
+def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
+    import asyncio
+
+    import gateway
+    import subscriptions
+    from pool import Account
+
+    workers = gateway.Workers(tmp_path)
+    monkeypatch.setattr(gateway, "WORKERS", tmp_path / "workers.json")
+    manager = subscriptions.Subscriptions(storage, workers)
+    created = []
+
+    async def start(owner, name, home_id):
+        home = gateway.workspace_root(tmp_path, owner) / ".subscriptions" / home_id
+        home.mkdir(parents=True)
+        created.append(home)
+        return Account(name, "ws://unused", home=home)
+
+    async def login(account, challenge):
+        challenge.set_result(("https://auth.openai.com/codex/device", "FAKE-1234"))
+        if account.name == "waiting":
+            await asyncio.Event().wait()
+        (account.home / "auth.json").write_text("synthetic")
+
+    monkeypatch.setattr(workers, "start_device", start)
+    monkeypatch.setattr(workers, "alive", lambda account: True)
+    monkeypatch.setattr(subscriptions, "authorize", login)
+    idp = IdP()
+    cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
+    api = workspace_app(
+        storage,
+        cfg,
+        httpx.MockTransport(idp),
+        pools=workers.pools,
+        subscriptions=manager,
+    )
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
+
+        def config():
+            return client.get("/api/workspace").json()
+
+        def headers():
+            return {"origin": ORIGIN, "X-CSRF-Token": config()["csrf_token"]}
+
+        def begin(name):
+            response = client.post(
+                "/api/workspace/subscriptions/" + name + "/login", headers=headers()
+            )
+            assert response.headers["cache-control"] == "no-store"
+            return "/api/workspace/device-logins/" + response.json()["attempt"]
+
+        endpoint = "/api/workspace/subscriptions/personal"
+        assert client.post(endpoint + "/login").status_code == 401
+        idp.login(client, "alice", register=True)
+        owner = config()["owner"]
+        assert client.post(endpoint + "/login").status_code == 403
+        pending = begin("waiting")
+        assert client.post(pending, headers=headers()).json()["status"] == "waiting"
+        assert not config()["codex"] and not workers.pools
+        assert client.delete(pending, headers=headers()).status_code == 204
+        assert not created[0].exists()
+        first = begin("personal")
+        assert client.post(first, headers=headers()).json()["status"] == "connected"
+        assert client.post(first, headers=headers()).status_code == 404
+        assert config()["subscriptions"] == ["personal"]
+        assert "FAKE-1234" not in str(config())
+        assert workers.pools[owner].accounts[0].home == created[1]
+        profile = db.worker_configs(storage)[owner].accounts["personal"]
+        assert gateway.account_home(tmp_path, owner, "personal", profile) == created[1]
+        account = workers.pools[owner].accounts[0]
+        with Session(storage) as session, session.begin():
+            row = session.get(db.Workspace, owner)
+            row.config = {
+                **row.config,
+                "projects": {
+                    "demo": {"providers": ["codex"], "pin": "personal", "codex": False}
+                },
+            }
+
+        def rename(old, new):
+            return client.patch(
+                "/api/workspace/connections/" + old,
+                headers=headers(),
+                json={
+                    "name": new,
+                    "revision": config()["revision"],
+                    "subscription": True,
+                },
+            )
+
+        assert rename("personal", "codex").status_code == 409
+        assert rename("personal", "primary").is_success
+        assert config()["subscriptions"] == ["primary"]
+        assert account.name == "primary" and account.home == created[1]
+        assert db.worker_configs(storage)[owner].projects["demo"].pin == "primary"
+        assert json.loads(gateway.WORKERS.read_text())[owner] == {
+            "primary": account.url
+        }
+        assert rename("primary", "personal").is_success
+        with Session(storage) as session, session.begin():
+            row = session.get(db.Workspace, owner)
+            row.config = {**row.config, "projects": {}}
+        again = begin("personal")
+        assert created[1].exists()
+        assert client.post(again, headers=headers()).is_success
+        assert not created[1].exists()
+        second = begin("work")
+        assert client.post(second, headers=headers()).is_success
+        assert len(workers.pools[owner].accounts) == 2
+        assert client.delete(endpoint + "/work", headers=headers()).status_code == 404
+        assert client.delete(
+            "/api/workspace/subscriptions/work", headers=headers()
+        ).is_success
+        pending = begin("waiting")
+        idp.login(client, "bob", register=True)
+        assert client.post(pending, headers=headers()).status_code == 404
+        assert client.delete(endpoint, headers=headers()).status_code == 404
+        assert not config()["subscriptions"]
+        idp.login(client, "alice")
+        assert client.post(pending, headers=headers()).status_code == 404
+        assert client.delete(endpoint, headers=headers()).status_code == 204
+        assert not config()["codex"] and not workers.pools
+        client.portal.call(manager.close)
+        assert not any(home.exists() for home in created)
+
+
+@pytest.mark.parametrize("kind", ["gemini", "xai"])
+def test_delegated_provider(storage, monkeypatch, kind):
+    from types import SimpleNamespace
+
+    import provider_oauth as oauth
+    from providers import GROK_PROXY
+
+    monkeypatch.setenv("GEMINI_OAUTH_CLIENT_ID", "app")
+    monkeypatch.setenv("GEMINI_OAUTH_CLIENT_SECRET", "private")
+    now = [100]
+    monkeypatch.setattr(
+        oauth, "time", SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0])
+    )
+    idp = IdP()
+    polls = []
+
+    def handle(request):
+        if request.url.host == "login.test":
+            return idp(request)
+        if str(request.url) == oauth.XAI_DEVICE:
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "device-secret",
+                    "user_code": "USER",
+                    "verification_uri": "https://auth.x.ai/device",
+                    "interval": 5,
+                    "expires_in": 300,
+                },
+            )
+        assert str(request.url) == oauth.TOKEN[kind]
+        form = parse_qs(request.content.decode())
+        if form["grant_type"] == ["refresh_token"]:
+            assert form["refresh_token"] == ["refresh-secret"]
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "replacement",
+                    "refresh_token": "rotated",
+                    "expires_in": 3600,
+                },
+            )
+        if kind == "gemini":
+            assert form["client_secret"] == ["private"]
+            assert challenge(form["code_verifier"][0]) == params["code_challenge"][0]
+        else:
+            assert form["device_code"] == ["device-secret"]
+            polls.append(now[0])
+            if len(polls) == 1:
+                return httpx.Response(400, json={"error": "slow_down"})
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "access-secret",
+                "refresh_token": "refresh-secret",
+                "expires_in": 100,
+            },
+        )
+
+    transport = httpx.MockTransport(handle)
+    cfg = Login(
+        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[kind]
+    )
+    api = workspace_app(storage, cfg, transport)
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
+        idp.login(client, "user", register=True)
+        config = client.get("/api/workspace").json()
+        assert next(
+            p["methods"] for p in config["provider_catalog"] if p["id"] == kind
+        ) == ["oauth", "api_key"]
+        headers = {"origin": ORIGIN, "X-CSRF-Token": config["csrf_token"]}
+        path = f"/api/workspace/{kind}/my/login"
+        body = {"project": "cloud-project"} if kind == "gemini" else None
+        assert client.post(path, json=body).status_code == 403
+        result = client.post(path, headers=headers, json=body)
+        assert "secret" not in result.text
+        if kind == "gemini":
+            params = parse_qs(urlsplit(result.json()["url"]).query)
+            assert params["redirect_uri"] == [ORIGIN + oauth.CALLBACK]
+            assert params["code_challenge_method"] == ["S256"]
+            args = {"state": params["state"][0], "code": "code"}
+            assert (
+                client.get(oauth.CALLBACK, params={"state": "wrong"}).status_code == 404
+            )
+            assert (
+                client.get(oauth.CALLBACK, params=args).headers["location"] == "/models"
+            )
+            assert client.get(oauth.CALLBACK, params=args).status_code == 404
+        else:
+            check = "/api/workspace/xai/device/" + result.json()["attempt"]
+            for moment in [100, 105, 110, 115]:
+                now[0] = moment
+                status = client.post(check, headers=headers).json()["status"]
+                assert status == ("connected" if moment == 115 else "waiting")
+            assert polls == [105, 115]
+            assert client.post(check, headers=headers).status_code == 404
+        info = client.get("/api/workspace")
+        assert "secret" not in info.text
+        assert info.json()["providers"]["my"]["oauth"] == kind
+        with Session(storage) as session:
+            row = session.get(db.Workspace, config["owner"])
+            if kind == "xai":
+                assert row.config["providers"]["my"]["base_url"] == GROK_PROXY
+            assert "secret" not in json.dumps([row.config, row.credentials])
+            resolve = oauth.credential(storage, row, "my")
+        assert resolve()["Authorization"] == "Bearer access-secret"
+        now[0] += 70
+        fresh = resolve(transport=transport)
+        assert fresh["Authorization"] == "Bearer replacement"
+        if kind == "gemini":
+            assert fresh["X-Goog-User-Project"] == "cloud-project"
+        with Session(storage) as session:
+            assert (
+                db.read_key(session.get(db.Workspace, config["owner"]), "my")["refresh"]
+                == "rotated"
+            )
+        target = "/api/workspace/providers/my"
+        assert (
+            client.put(
+                target,
+                headers=headers,
+                json={"provider_id": kind, "method": "api_key", "api_key": "swap"},
+            ).status_code
+            == 400
+        )
+        path = "/api/workspace/connections/my"
+        body = {
+            "name": "renamed",
+            "revision": info.json()["revision"],
+            "subscription": False,
+        }
+        assert client.patch(path, json=body).status_code == 403
+        assert client.patch(path, headers=headers, json=body).is_success
+        assert client.patch(path, headers=headers, json=body).status_code == 409
+        with Session(storage) as session:
+            row = session.get(db.Workspace, config["owner"])
+            assert "my" not in row.credentials
+            assert (
+                oauth.credential(storage, row, "renamed")()["Authorization"]
+                == "Bearer replacement"
+            )
+        assert client.delete(
+            "/api/workspace/providers/renamed", headers=headers
+        ).is_success
+        with pytest.raises(ValueError):
+            resolve()
+
+
+def test_rename_provider_grants_and_rules(storage):
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
+    )
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
+        idp.login(client, "alice", register=True)
+        data = client.get("/api/workspace").json()
+        headers = {"origin": ORIGIN, "X-CSRF-Token": data["csrf_token"]}
+        for name in ("old", "existing"):
+            assert client.post(
+                "/api/workspace/providers/" + name,
+                headers=headers,
+                json={**PROVIDER, "api_key": "test-key"},
+            ).is_success
+        with Session(storage) as session, session.begin():
+            row = session.get(db.Workspace, data["owner"])
+            row.config = {
+                **row.config,
+                "projects": {"app": {"providers": ["old"], "codex": False}},
+            }
+            row.rules = {"old": {"hidden": False}}
+            body = {"name": "new", "subscription": False, "revision": row.revision}
+        path = "/api/workspace/connections/old"
+        assert (
+            client.patch(
+                path, headers=headers, json={**body, "name": "existing"}
+            ).status_code
+            == 409
+        )
+        assert client.patch(path, headers=headers, json=body).is_success
+        with Session(storage) as session:
+            row = session.get(db.Workspace, data["owner"])
+            assert db.read_key(row, "new") == "test-key"
+            assert db.read_key(row, "old") is None
+            assert row.disabled == {"new": ["hidden"]}
+            assert db.configuration(row).projects["app"].providers == ["new"]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_token_scope_rotation_and_metering(storage, stream):
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
+    )
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+
+    def provider(request):
+        assert request.headers["authorization"] == "Bearer first"
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "m"}, {"id": "hidden"}]})
+        assert request.url.path == "/v1/chat/completions"
+        limits = {
+            "x-ratelimit-limit-requests": "30",
+            "x-ratelimit-remaining-requests": "0",
+            "x-ratelimit-reset-requests": "6m0s",
+            "x-ratelimit-limit-tokens": "bad",
+            "x-private": "sensitive",
+        }
+        if stream:
+            assert json.loads(request.content)["stream_options"] == {
+                "include_usage": True
+            }
+            return httpx.Response(
+                200,
+                headers={**limits, "content-type": "text/event-stream"},
+                content=b'data: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n',
+            )
+        return httpx.Response(
+            200, headers=limits, json={"choices": [], "usage": {"total_tokens": 10}}
+        )
+
+    api.mount("/", Router(storage, None, httpx.MockTransport(provider)))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        idp.login(c, "owner", register=True)
+
+        def workspace():
+            return c.get("/api/workspace").json()
+
+        h = {"origin": ORIGIN, "X-CSRF-Token": workspace()["csrf_token"]}
+        for name in ["first", "second"]:
+            assert c.post(
+                "/api/workspace/providers/" + name,
+                headers=h,
+                json={**PROVIDER, "api_key": name},
+            ).is_success
+        base = "/api/workspace/tokens"
+        body = {
+            "name": "limited",
+            "project": "_personal",
+            "policy": {
+                "connections": ["provider/first"],
+                "models": ["m"],
+                "budget": 10,
+            },
+        }
+        assert (
+            c.post(
+                base,
+                headers=h,
+                json={**body, "policy": {"connections": ["provider/fake"]}},
+            ).status_code
+            == 400
+        )
+        assert (
+            c.post(base, headers=h, json={**body, "policy": {"expires": 1}}).status_code
+            == 400
+        )
+        created = c.post(base, headers=h, json=body).json()
+        url = base + "/" + created["id"]
+        auth = {"Authorization": "Bearer " + created["token"]}
+
+        def models():
+            return c.get("/v1/models", headers=auth)
+
+        assert [r["id"] for r in models().json()["data"]] == ["provider/first/m"]
+        assert (
+            c.get("/v1/models", headers={**auth, "X-AI-Provider": "second"}).status_code
+            == 404
+        )
+
+        def chat(model):
+            return c.post(
+                "/v1/chat/completions",
+                headers=auth,
+                json={
+                    "messages": [{"role": "user", "content": "test"}],
+                    "model": model,
+                    "provider": "first",
+                    "stream": stream,
+                },
+            )
+
+        assert chat("hidden").status_code == 404
+        assert chat("m").is_success
+
+        def report(name):
+            response = c.get(f"/api/workspace/providers/{name}/usage")
+            assert response.is_success and "sensitive" not in response.text
+            return response.json()
+
+        data = report("first")
+        assert (
+            data["day"]
+            == data["month"]
+            == {"requests": 1, "tokens": 10, "unreported": 0}
+        )
+        assert report("second")["day"]["requests"] == 0
+        quota = data["quota"]
+        (win,) = quota["windows"]
+        assert win["remaining"] == 0 and win["limit"] == 30
+        assert win["resets_at"] == quota["checked_at"] + 360
+        info = workspace()["tokens"][0]
+        assert info["used"] == 10 and info["requests"] == 1 and info["last_used"]
+        assert chat("m").status_code == 429
+        assert c.put(url + "/status", headers=h, json={"paused": True}).is_success
+        assert models().status_code == 401
+        assert c.put(url + "/status", headers=h, json={"paused": False}).is_success
+        assert c.post(url + "/rotate").status_code == 403
+        rotated = c.post(url + "/rotate", headers=h).json()
+        assert models().status_code == 401
+        auth["Authorization"] = "Bearer " + rotated["token"]
+        assert chat("m").status_code == 429
+        assert c.put(
+            url,
+            headers=h,
+            json={**body, "policy": {**body["policy"], "budget": None, "rpm": 1}},
+        ).is_success
+        if not stream:
+            assert chat("m").is_success
+            assert chat("m").status_code == 429
+        assert c.patch(
+            "/api/workspace/connections/first",
+            headers=h,
+            json={
+                "name": "renamed",
+                "revision": workspace()["revision"],
+                "subscription": False,
+            },
+        ).is_success
+        assert models().json()["data"][0]["owned_by"] == "renamed"
+        assert report("renamed")["day"]["tokens"] >= 10
+        assert c.delete("/api/workspace/providers/renamed", headers=h).is_success
+        assert c.post(
+            "/api/workspace/providers/renamed",
+            headers=h,
+            json={**PROVIDER, "api_key": "second"},
+        ).is_success
+        assert models().json()["data"] == []
+        assert report("renamed")["day"]["requests"] == 0
+        assert report("renamed")["quota"] is None
+        idp.login(c, "outsider", register=True)
+        other = {"origin": ORIGIN, "X-CSRF-Token": workspace()["csrf_token"]}
+        assert c.post(url + "/rotate", headers=other).status_code == 404
+        assert c.put(url, headers=other, json=body).status_code == 400
+
+
+def test_token_account_selection_respects_project_pin():
+    from pool import matches
+    from settings import Project
+    from token_policy import Policy
+
+    accounts = ["first", "second", "later"]
+    p = Policy(connections=["codex/first", "codex/second"])
+    project = Project(providers=["codex", "external"])
+    scope = p.narrow(project, accounts)
+    assert scope.providers == ["codex"]
+    assert [n for n in accounts if matches(n, scope.pin)] == accounts[:2]
+    project.pin = "second"
+    assert p.narrow(project, accounts).pin == {"second"}
+    project.pin = "later"
+    assert p.narrow(project, accounts).providers == []
+
+
+def test_provider_choices_and_url_defaults(storage, monkeypatch):
+    monkeypatch.setenv(
+        "LOCAL_PROVIDER_URLS", '{"vllm":"https://inference.internal/v1"}'
+    )
+    monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", '["192.168.30.0/24"]')
+    hosted = ["deepseek", "groq", "mistral", "openrouter", "fireworks", "together"]
+    local = ["ollama", "lmstudio", "vllm"]
+    cfg = Login(
+        issuer=ISSUER,
+        origin=ORIGIN,
+        client_id="client",
+        allowed_endpoints=hosted + local,
+    )
+    idp = IdP()
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        idp.login(c, "owner", register=True)
+        info = c.get("/api/workspace").json()
+        headers = {"origin": ORIGIN, "X-CSRF-Token": info["csrf_token"]}
+        choices = {p["id"]: p for p in info["provider_catalog"]}
+        for name in hosted + local:
+            p = choices[name]
+            assert p["local"] == (name in local)
+            assert "base_url" in p
+            body = {"provider_id": name, "method": "api_key", "api_key": "synthetic"}
+            path = "/api/workspace/providers/" + name
+            assert (
+                c.post(
+                    path,
+                    headers=headers,
+                    json={**body, "base_url": "https://example.invalid"},
+                ).status_code
+                == 422
+            )
+            if name in ("ollama", "lmstudio"):
+                assert p["base_url"] is None
+                assert p["methods"] == ["api_key", "keyless"]
+                assert c.post(path, headers=headers, json=body).status_code == 422
+                body = {
+                    "provider_id": name,
+                    "method": "keyless",
+                    "base_url": "http://192.168.30.40:8000/v1",
+                }
+            assert c.post(path, headers=headers, json=body).is_success
+        assert choices["openrouter"]["methods"] == ["oauth", "api_key"]
+        assert choices["vllm"]["methods"] == ["api_key", "keyless"]
+        saved = c.get("/api/workspace").json()["providers"]
+        assert all(saved[n]["provider_id"] == n for n in hosted + local)
+        with Session(storage) as session:
+            row = session.get(db.Workspace, info["owner"])
+            assert (
+                row.config["providers"]["vllm"]["base_url"]
+                == "https://inference.internal/v1"
+            )
+            assert "synthetic" not in json.dumps(row.credentials)
+
+
+def test_openrouter_authorization(storage):
+    import provider_oauth
+
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER,
+        origin=ORIGIN,
+        client_id="client",
+        allowed_endpoints=["openrouter"],
+    )
+    callback = "/auth/providers/openrouter/callback"
+
+    def handler(request):
+        if request.url.host == "login.test":
+            return idp(request)
+        assert str(request.url) == "https://openrouter.ai/api/v1/auth/keys"
+        body = json.loads(request.content)
+        assert body["code"] == "approval" and body["code_challenge_method"] == "S256"
+        assert challenge(body["code_verifier"]) == params["code_challenge"][0]
+        return httpx.Response(200, json={"key": "synthetic-secret"})
+
+    api = workspace_app(storage, cfg, httpx.MockTransport(handler))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        idp.login(c, "owner", register=True)
+        info = c.get("/api/workspace").json()
+        headers = {"origin": ORIGIN, "X-CSRF-Token": info["csrf_token"]}
+        path = "/api/workspace/openrouter/work/login"
+        assert c.post(path).status_code == 403
+        url = urlsplit(c.post(path, headers=headers).json()["url"])
+        assert url.netloc == "openrouter.ai" and url.path == "/auth"
+        params = parse_qs(url.query)
+        assert params["callback_url"] == [ORIGIN + callback]
+        assert (
+            params["code_challenge_method"] == ["S256"]
+            and "code_verifier" not in params
+        )
+        args = {"state": params["state"][0], "code": "approval"}
+        assert (
+            c.get(callback, params={"state": "bad", "code": "approval"}).status_code
+            == 404
+        )
+        assert c.get(callback, params=args).headers["location"] == "/models"
+        assert c.get(callback, params=args).status_code == 404
+        response = c.get("/api/workspace")
+        assert "synthetic-secret" not in response.text
+        assert response.json()["providers"]["work"]["oauth"] == "openrouter"
+        with Session(storage) as session:
+            row = session.get(db.Workspace, info["owner"])
+            assert "synthetic-secret" not in row.credentials["work"]
+            headers = provider_oauth.credential(storage, row, "work")()
+            assert headers == {
+                "Authorization": "Bearer synthetic-secret",
+                "Accept-Encoding": "identity",
+            }
+
+
+def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
+    idp = IdP()
+    with app(storage, idp) as client:
+        idp.login(client, "person", register=True)
+
+        def config():
+            return client.get("/api/workspace").json()
+
+        headers = {"origin": ORIGIN, "X-CSRF-Token": config()["csrf_token"]}
+        for name in ("first", "second"):
+            assert (
+                client.post(
+                    "/api/workspace/providers/" + name,
+                    headers=headers,
+                    json={**PROVIDER, "api_key": "secret"},
+                ).status_code
+                == 200
+            )
+        path = "/api/workspace/pools/work"
+        body = {
+            "revision": config()["revision"],
+            "members": ["first", "second"],
+            "features": {"web_search": True},
+        }
+        assert client.post(path, json=body).status_code in (401, 403)
+        assert client.post(path, headers=headers, json=body).status_code == 200
+        assert client.put(path, headers=headers, json=body).status_code == 409
+        assert (
+            client.delete("/api/workspace/providers/first", headers=headers).status_code
+            == 409
+        )
+        assert config()["pool_features"]["work"]["web_search"] is True
+
+        def update(**params):
+            return client.put(
+                path,
+                headers=headers,
+                json={
+                    "revision": config()["revision"],
+                    "members": body["members"],
+                    **params,
+                },
+            )
+
+        assert update().status_code == 200
+        assert config()["pool_features"]["work"]["web_search"] is True
+        assert update(features={}).status_code == 200
+        assert not config()["pool_features"]
+        assert update(features={"streaming": False}).status_code == 200
+        for flags in (
+            {"flags": {"streaming": False}},
+            {"model": "team/model", "flags": {"web_search": True}},
+        ):
+            assert (
+                client.put(
+                    "/api/workspace/features/first",
+                    headers=headers,
+                    json={"revision": config()["revision"], **flags},
+                ).status_code
+                == 200
+            )
+        assert (
+            client.patch(
+                "/api/workspace/connections/first",
+                headers=headers,
+                json={
+                    "revision": config()["revision"],
+                    "name": "new",
+                    "subscription": False,
+                },
+            ).status_code
+            == 200
+        )
+        current = config()
+        assert current["pool_features"]["work"]["streaming"] is False
+        assert current["pools"] == {"work": ["new", "second"]}
+        assert current["features"]["new"]["defaults"]["streaming"] is False
+        assert current["features"]["new"]["models"]["team/model"]["web_search"] is True
+        assert (
+            client.put(
+                "/api/workspace/features/new",
+                headers=headers,
+                json={
+                    "revision": current["revision"],
+                    "model": "team/model",
+                    "flags": {},
+                },
+            ).status_code
+            == 200
+        )
+        assert not config()["features"]["new"]["models"]
+        assert (
+            client.delete(
+                path, headers=headers, params={"revision": config()["revision"]}
+            ).status_code
+            == 200
+        )
+        assert not config()["pools"] and not config()["pool_features"]
+        idp.login(client, "other", register=True)
+        assert not config()["features"]
+        assert (
+            client.post(
+                path,
+                headers={"origin": ORIGIN, "X-CSRF-Token": config()["csrf_token"]},
+                json={**body, "revision": config()["revision"]},
+            ).status_code
+            == 400
+        )
+
+
+def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
+    monkeypatch.setenv(
+        "PROVIDER_PRIVATE_HOSTS", '["192.168.23.0/24","inference.lan:8080"]'
+    )
+    cfg = Login(
+        issuer=ISSUER,
+        origin=ORIGIN,
+        client_id="client",
+        allowed_endpoints=["groq", "ollama"],
+    )
+    idp = IdP()
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        idp.login(c, "owner", register=True)
+        info = c.get("/api/workspace").json()
+        headers = {"origin": ORIGIN, "X-CSRF-Token": info["csrf_token"]}
+        path = "/api/workspace/providers/"
+        local = {"provider_id": "ollama", "method": "keyless"}
+        for name, url in [
+            ("first", "http://192.168.23.50:11434/v1"),
+            ("second", "http://inference.lan:8080/v1"),
+        ]:
+            assert (
+                c.post(
+                    path + name, headers=headers, json={**local, "base_url": url + "/"}
+                ).status_code
+                == 200
+            )
+            saved = c.get("/api/workspace").json()["providers"][name]
+            assert saved["provider_id"] == "ollama" and saved["base_url"] == url
+        revision = c.get("/api/workspace").json()["revision"]
+        assert (
+            c.post(
+                "/api/workspace/pools/lan",
+                headers=headers,
+                json={"revision": revision, "members": ["first", "second"]},
+            ).status_code
+            == 200
+        )
+        assert (
+            c.put(
+                path + "first",
+                headers=headers,
+                json={**local, "base_url": "http://192.168.23.51:11434/v1"},
+            ).status_code
+            == 200
+        )
+        assert (
+            c.post(
+                path + "bad",
+                headers=headers,
+                json={**local, "base_url": "http://192.168.24.2:11434/v1"},
+            ).status_code
+            == 422
+        )
+        cloud = {
+            "provider_id": "groq",
+            "method": "api_key",
+            "base_url": "https://192.168.23.10/v1",
+        }
+        assert (
+            c.post(
+                path + "cloud", headers=headers, json={**cloud, "api_key": "first-key"}
+            ).status_code
+            == 200
+        )
+        cloud["base_url"] = "https://192.168.23.11/v1"
+        assert c.put(path + "cloud", headers=headers, json=cloud).status_code == 409
+        with Session(storage) as session:
+            row = session.get(db.Workspace, info["owner"])
+            assert db.read_key(row, "cloud") == "first-key"
+            assert (
+                row.config["providers"]["cloud"]["base_url"]
+                == "https://192.168.23.10/v1"
+            )
+        assert (
+            c.put(
+                path + "cloud", headers=headers, json={**cloud, "api_key": "second-key"}
+            ).status_code
+            == 200
+        )
+        saved = c.get("/api/workspace").json()["providers"]["cloud"]
+        assert saved["provider_id"] == "groq" and saved["base_url"] == cloud["base_url"]
+        assert "second-key" not in str(saved)
+
+
+def test_remove_tool_permissions_only(tmp_path):
+    from alembic import command
+
+    engine = create_engine(f"sqlite:///{tmp_path}/legacy.db")
+    migration = db.migration_config()
+    with engine.begin() as conn:
+        migration.attributes["connection"] = conn
+        command.upgrade(migration, "005")
+    config = {
+        "providers": {},
+        "accounts": {},
+        "projects": {},
+        "pool_features": {
+            "chat": {"tools": True, "web_search": False},
+            "second": {"tools": False},
+        },
+        "features": {
+            "first": {
+                "defaults": {"tools": True, "streaming": False},
+                "models": {
+                    "tools": {"tools": False, "web_search": True},
+                    "old": {"tools": True},
+                },
+            }
+        },
+    }
+    with Session(engine) as s, s.begin():
+        s.add(db.Workspace(id="local", config=config))
+        s.add(db.Workspace(id="empty", config={}))
+    db.bootstrap(engine)
+    with Session(engine) as s:
+        row = s.get(db.Workspace, "local")
+        assert row.revision == 2
+        assert row.config["pool_features"] == {"chat": {"web_search": False}}
+        assert row.config["features"]["first"] == {
+            "defaults": {"streaming": False},
+            "models": {"tools": {"web_search": True}},
+        }
+        assert s.get(db.Workspace, "empty").revision == 1
+
+
+def test_provider_usage_scope_and_read_only_limits(storage):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from pool import READ, Account
+
+    idp = IdP()
+    pools = {}
+    cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp), pools=pools)
+    path = "/api/workspace/providers/personal/usage"
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        assert c.get(path).status_code == 401
+        idp.login(c, "owner", register=True)
+        owner = c.get("/api/workspace").json()["owner"]
+        with Session(storage) as s, s.begin():
+            db.set_account(s.get(db.Workspace, owner), "personal")
+        assert c.get(path).json()["quota"] is None
+        account = Account("personal", "ws://unused")
+        pools[owner] = SimpleNamespace(accounts=[account])
+        main = {
+            "planType": "plus",
+            "primary": {
+                "windowDurationMins": 300,
+                "usedPercent": 0,
+                "resetsAt": 1800000000,
+            },
+            "secondary": {"windowDurationMins": 10080, "usedPercent": 100},
+        }
+        account.rpc = AsyncMock(
+            return_value={
+                "accountId": "sensitive",
+                "rateLimits": main,
+                "rateLimitsByLimitId": {
+                    "codex": main,
+                    "other": {"primary": {"usedPercent": 75}},
+                },
+                "ordinaryUsageAllowed": False,
+                "rateLimitResetCredits": {"availableCount": 2},
+            }
+        )
+        response = c.get(path)
+        assert (
+            response.headers["cache-control"] == "no-store"
+            and "sensitive" not in response.text
+        )
+        report = response.json()["quota"]
+        assert report["plan"] == "plus" and report["reset_credits"] == 2
+        assert report["ordinary_usage_allowed"] is False
+        assert [w["used_percent"] for w in report["windows"]] == [0, 100, 75]
+        assert report["windows"][0]["resets_at"] == 1800000000
+        assert report["windows"][1]["resets_at"] is None
+        assert c.get(path).json()["quota"] == report
+        account.rpc.assert_awaited_once_with(READ)
+        account.usage_until = 0
+        account.rpc.side_effect = TimeoutError
+        assert c.get(path).json()["quota"] is None
+        idp.login(c, "outsider", register=True)
+        assert c.get(path).status_code == 404
+
+
+def test_oauth_basic_form_encodes_both_credentials(storage):
+    import base64
+
+    from pydantic import SecretStr
+
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER,
+        origin=ORIGIN,
+        client_id="client:+ /%",
+        method="client_secret_basic",
+        secret=SecretStr("s+ :%/é"),
+    )
+
+    def exchange(request):
+        if request.url.path == "/token":
+            assert (
+                request.headers["authorization"]
+                == "Basic "
+                + base64.b64encode(b"client%3A%2B+%2F%25:s%2B+%3A%25%2F%C3%A9").decode()
+            )
+            assert b"client_secret" not in request.content
+        return idp(request)
+
+    api = workspace_app(storage, cfg, httpx.MockTransport(exchange))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        assert idp.login(c, "owner", register=True).status_code == 303
+
+
+async def test_worker_restart_never_reuses_sqlite(tmp_path, monkeypatch):
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    import gateway
+
+    root = tmp_path / "workers"
+    stale = root / "1"
+    stale.mkdir(parents=True)
+    (stale / "logs_2.sqlite").write_text("private")
+    launch = AsyncMock()
+    launch.return_value.returncode = 0
+    monkeypatch.setattr(gateway.asyncio, "create_subprocess_exec", launch)
+    directories = []
+    for owner in ("alice", "bob"):
+        workers = gateway.Workers(tmp_path)
+        workers.sqlite = root
+        await workers.launch("same", tmp_path / owner)
+        directory = Path(launch.call_args.kwargs["env"]["CODEX_SQLITE_HOME"])
+        assert directory.name.isdecimal() and directory.parent == root
+        assert not list(directory.iterdir())
+        assert directory.stat().st_mode & 0o777 == 0o700
+        (directory / "logs_2.sqlite").write_text(owner)
+        directories.append(directory)
+        await workers.watchers.copy().pop()
+    assert directories[0] != directories[1]
+    assert (stale / "logs_2.sqlite").read_text() == "private"
+
+
+CHAT_PATH = "/v1/chat/completions"
+CHAT_BODY = {
+    "model": "provider/test/m",
+    "messages": [{"role": "user", "content": "test"}],
+}
+
+
+def admission_client(storage, handler, *, project_limit=4, provider_limit=1, rpm=60):
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        row.identity = "owner"
+        row.registered_at = int(time.time())
+        row.config = Settings(
+            providers={"test": {"base_url": URL, "concurrency": provider_limit}},
+            projects={
+                "app": {
+                    "providers": ["test"],
+                    "concurrency": project_limit,
+                    "requests_per_minute": rpm,
+                }
+            },
+        ).model_dump()
+        s.add(
+            db.ApiToken(
+                owner=row.id,
+                issued_to=row.identity,
+                label="example",
+                digest=db.digest("air_test"),
+                project="app",
+            )
+        )
+    router = Router(storage, transport=httpx.MockTransport(handler))
+    return router, httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router),
+        base_url=ORIGIN,
+        headers={"Authorization": "Bearer air_test"},
+    )
+
+
+def revise(storage):
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        row.revision += 1
+        row.rules = {"test": {"unrelated": False}}
+
+
+async def test_changed_permission_during_discovery_rejects_before_metering(storage):
+    def upstream(request):
+        assert request.method == "GET"
+        with Session(storage) as s, s.begin():
+            row = s.get(db.Workspace, "local")
+            row.rules = {"test": {"m": False}}
+            row.revision += 1
+        return httpx.Response(200, json={"data": [{"id": "m"}]})
+
+    _, client = admission_client(storage, upstream)
+    async with client:
+        result = await client.post(CHAT_PATH, json=CHAT_BODY)
+        assert (
+            result.status_code == 409
+            and result.json()["error"]["code"] == "workspace_changed"
+        )
+        assert (await client.post(CHAT_PATH, json=CHAT_BODY)).status_code == 404
+    with Session(storage) as s:
+        assert s.get(db.ApiToken, db.digest("air_test")).activity == {}
+
+
+@pytest.mark.parametrize("evict", [False, True])
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({"project_limit": 1}, "project_limit"),
+        ({"rpm": 1}, "project_limit"),
+        ({}, "provider_busy"),
+    ],
+)
+async def test_capacity_survives_rebuild(storage, evict, options, expected):
+    import asyncio
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def upstream(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={"choices": []})
+
+    router, client = admission_client(storage, upstream, **options)
+    async with client:
+        task = asyncio.create_task(client.post(CHAT_PATH, json=CHAT_BODY))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            if evict:
+                router.apps.clear()
+            else:
+                revise(storage)
+            result = await asyncio.wait_for(client.post(CHAT_PATH, json=CHAT_BODY), 3)
+            assert (
+                result.status_code == 429 and result.json()["error"]["code"] == expected
+            )
+        finally:
+            release.set()
+            assert (await task).is_success
+        if "rpm" not in options:
+            assert (await client.post(CHAT_PATH, json=CHAT_BODY)).is_success
+
+
+async def test_provider_reserved_before_meter_and_released_on_rejection(
+    storage, monkeypatch
+):
+    import asyncio
+    import threading
+
+    from token_policy import Meter
+
+    entered, release = threading.Event(), threading.Event()
+    begin = Meter.begin
+
+    def paused(meter):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+            return "token_rate_limit"
+        return begin(meter)
+
+    monkeypatch.setattr(Meter, "begin", paused)
+
+    def upstream(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        return httpx.Response(200, json={"choices": []})
+
+    _, client = admission_client(storage, upstream)
+    async with client:
+        task = asyncio.create_task(client.post(CHAT_PATH, json=CHAT_BODY))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            result = await asyncio.wait_for(client.post(CHAT_PATH, json=CHAT_BODY), 2)
+            assert (
+                result.status_code == 429
+                and result.json()["error"]["code"] == "provider_busy"
+            )
+            with Session(storage) as s:
+                assert s.get(db.ApiToken, db.digest("air_test")).activity == {}
+        finally:
+            release.set()
+            assert (await task).status_code == 429
+        assert (await client.post(CHAT_PATH, json=CHAT_BODY)).is_success

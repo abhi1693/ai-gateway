@@ -1,10 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /
+    directories: [/backend, /frontend]
     schedule: {interval: weekly}
   - package-ecosystem: uv
-    directory: /
+    directory: /backend
     schedule: {interval: weekly}
   - package-ecosystem: docker
     directory: /

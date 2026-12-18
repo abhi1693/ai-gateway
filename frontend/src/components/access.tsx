@@ -1,0 +1,106 @@
+"use client";
+import { useEffect, useState } from "react";
+import { ArrowRight } from "lucide-react";
+import { useGetWorkspace, useRegisterAccount } from "@/lib/api/generated";
+import { ApiError } from "@/lib/api/request";
+import { Brand } from "./brand";
+
+export function Access() {
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const workspace = useGetWorkspace();
+  const register = useRegisterAccount();
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("registration") === "required")
+      setMessage("No account found. Choose Create account to get started.");
+    if (workspace.data) location.replace("/providers");
+    const e = workspace.error;
+    if (e && !(e instanceof ApiError && e.status === 401))
+      setMessage("Sign-in is temporarily unavailable.");
+  }, [workspace.data, workspace.error]);
+  async function begin() {
+    setBusy(true);
+    try {
+      const { redirect } = await register.mutateAsync();
+      location.assign(redirect);
+    } catch {
+      setBusy(false);
+      setMessage("Registration could not start. Please try again.");
+    }
+  }
+  return (
+    <main className="access">
+      <section className="poster">
+        <Brand />
+        <div className="art" aria-hidden>
+          <svg viewBox="0 0 480 260" fill="none">
+            <defs>
+              <pattern
+                id="dots"
+                width="15"
+                height="15"
+                patternUnits="userSpaceOnUse"
+              >
+                <circle cx="1" cy="1" r="1" fill="#68817c" />
+              </pattern>
+            </defs>
+            <rect width="480" height="260" fill="url(#dots)" />
+            {[45, 130, 215].map((y) => (
+              <g key={y}>
+                <path
+                  d={`M45 ${y} C160 ${y} 130 130 240 130 S320 ${y} 435 ${y}`}
+                  stroke="#bbef91"
+                  strokeWidth="2"
+                />
+                <circle
+                  cx="45"
+                  cy={y}
+                  r="9"
+                  fill="#163936"
+                  stroke="#bbef91"
+                  strokeWidth="3"
+                />
+                <circle cx="435" cy={y} r="9" fill="#bbef91" />
+              </g>
+            ))}
+            <rect
+              x="205"
+              y="95"
+              width="70"
+              height="70"
+              rx="19"
+              fill="#bdf492"
+              transform="rotate(45 240 130)"
+            />
+            <path
+              d="M220 130h40m-14-14 14 14-14 14"
+              stroke="#153936"
+              strokeWidth="5"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+        <div>
+          <h2>One workspace for your AI providers.</h2>
+          <p>
+            Connect endpoints, choose the models your apps can use and issue a
+            token for each app.
+          </p>
+        </div>
+      </section>
+      <section className="auth">
+        <div>
+          <h1>Welcome to AI Router</h1>
+          <p>Sign in to your workspace or create an account.</p>
+          <p role="alert">{message}</p>
+          <a className="button primary" href="/auth/login">
+            Sign in <ArrowRight />
+          </a>
+          <button type="button" disabled={busy} onClick={begin}>
+            {busy ? "Opening registration…" : "Create account"}
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}

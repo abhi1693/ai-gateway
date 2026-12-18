@@ -1,0 +1,323 @@
+#!/opt/codex/.venv/bin/python
+"""List provider models without starting turns or following provider links."""
+
+import argparse
+import asyncio
+import json
+import ssl
+from pathlib import Path
+
+import database
+import httpx
+from endpoints import provider_transport
+from provider_oauth import credential
+from providers import Capabilities, definition
+from websockets.exceptions import WebSocketException
+
+ERRORS = (
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    RecursionError,
+    OSError,
+    httpx.HTTPError,
+    WebSocketException,
+)
+
+
+WORKERS = Path("/run/codex/workers.json")
+
+
+def worker_url(index):
+    return f"ws://127.0.0.1:{4600 + index}"
+
+
+def connection(provider, key=None):
+    headers = {"Accept-Encoding": "identity"}
+    if key is not None and not provider.base_url.startswith("https://"):
+        raise ValueError("Provider credentials require HTTPS")
+    if callable(key):
+        return key, ssl.create_default_context()
+    if key is not None:
+        if not key or not key.isascii() or not key.isprintable() or " " in key:
+            raise ValueError("Invalid provider secret")
+        headers["Authorization"] = "Bearer " + key
+    return headers, ssl.create_default_context()
+
+
+async def bounded(response):
+    size = 0
+    async for chunk in response.aiter_bytes():
+        size += len(chunk)
+        if size > 8 * 1024**2:
+            raise ValueError
+        yield chunk
+
+
+def model_id(value):
+    if (
+        not isinstance(value, str)
+        or not value.isprintable()
+        or not 1 <= len(value) <= 256
+    ):
+        raise ValueError
+    return value
+
+
+async def pages(fetch, codex):
+    models = {}
+    cursor = None
+    seen = set()
+    for _ in range(100):
+        page = await fetch(cursor)
+        rows = page["data"]
+        if not isinstance(rows, list):
+            raise TypeError
+        for row in rows:
+            name = model_id(row.get("model", row.get("id")) if codex else row["id"])
+            status = "listed"
+            if codex and row.get("hidden"):
+                status = "hidden"
+            elif codex and row.get("isDefault") is True:
+                status = "default"
+            models[name] = status
+        if codex:
+            cursor = page.get("nextCursor")
+        elif page.get("has_more"):
+            cursor = page.get("last_id") or rows[-1]["id"] if rows else None
+            if not cursor:
+                raise ValueError
+        else:
+            cursor = None
+        if not cursor:
+            return models
+        if not isinstance(cursor, str) or cursor in seen:
+            raise ValueError
+        seen.add(cursor)
+    raise ValueError
+
+
+async def codex_models(account):
+    async def fetch(cursor):
+        return await account.rpc(
+            "model/list", {"includeHidden": True, "cursor": cursor}
+        )
+
+    async with asyncio.timeout(12):
+        return await pages(fetch, True)
+
+
+async def resolve_headers(headers):
+    if callable(headers):
+        return await asyncio.to_thread(headers)
+    return headers
+
+
+class CatalogError(ValueError):
+    """Only locally defined messages may reach the workspace."""
+
+
+async def check_access(response, provider):
+    if (
+        response.status_code not in (400, 401, 403)
+        or definition(provider.base_url, provider.provider_id).id != "gemini"
+    ):
+        response.raise_for_status()
+        return
+    # Never forward upstream messages or metadata, which may contain identifiers.
+    body = json.loads(b"".join([part async for part in bounded(response)]))
+    reasons = {
+        item.get("reason")
+        for item in body.get("error", {}).get("details", [])
+        if isinstance(item, dict)
+    }
+    if "API_KEY_SERVICE_BLOCKED" in reasons:
+        raise CatalogError(
+            "Google blocked model listing for this key (API_KEY_SERVICE_BLOCKED). Check that the key allows the Generative Language API, or replace it in Providers with a Gemini API key from Google AI Studio."
+        )
+    if "SERVICE_DISABLED" in reasons:
+        raise CatalogError(
+            "Enable the Generative Language API in the Google Cloud project for this connection, then refresh."
+        )
+    if "API_KEY_INVALID" in reasons:
+        raise CatalogError(
+            "Google rejected this API key. Update the Gemini connection in Providers."
+        )
+    response.raise_for_status()
+
+
+async def http_models(provider, transport=None, credentials=None, capabilities=None):
+    discovered = {}
+    item = definition(provider.base_url, provider.provider_id)
+    headers, tls = credentials or connection(provider)
+    async with (
+        asyncio.timeout(15),
+        httpx.AsyncClient(
+            verify=tls,
+            trust_env=False,
+            headers=await resolve_headers(headers),
+            transport=provider_transport(provider, tls, transport),
+            follow_redirects=False,
+        ) as client,
+    ):
+
+        async def fetch(cursor):
+            async with client.stream(
+                "GET",
+                provider.base_url.rstrip("/") + item.models_path,
+                params={"after": cursor} if cursor else {},
+            ) as response:
+                await check_access(response, provider)
+                data = json.loads(b"".join([part async for part in bounded(response)]))
+                if item.id in ("together", "fireworks") and isinstance(data, list):
+                    data = {"data": data}
+                if provider.oauth == "xai":
+                    rows = (
+                        data
+                        if isinstance(data, list)
+                        else data.get("models", data.get("data"))
+                    )
+                    supported = []
+                    for row in rows:
+                        backend = (
+                            row.get("api_backend")
+                            or row.get("apiBackend")
+                            or row.get("backend")
+                            or "chat"
+                        ).lower()
+                        if backend not in {"chat", "language", "responses"}:
+                            continue
+                        name = model_id(row.get("id") or row.get("model"))
+                        if backend == "responses":
+                            discovered[name] = Capabilities(protocol="responses")
+                        supported.append({"id": name})
+                    data = {
+                        **(data if isinstance(data, dict) else {}),
+                        "data": supported,
+                    }
+                else:
+                    rows = data["data"]
+                    if not isinstance(rows, list):
+                        raise TypeError
+                    if rows and data.get("has_more") and not data.get("last_id"):
+                        data["last_id"] = rows[-1]["id"]
+                    data["data"] = []
+                    for row in rows:
+                        if item.supports_chat(row):
+                            name = model_id(row["id"])
+                            data["data"].append({"id": name})
+                            if capabilities is not None:
+                                discovered[name] = item.capabilities(row)
+                return data
+
+        models = await pages(fetch, False)
+        if capabilities is not None:
+            capabilities.clear()
+            capabilities.update(discovered)
+        return models
+
+
+class Cache:
+    """Coalesce concurrent catalog reads and retry failed lookups quickly."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.until = 0
+        self.models = None
+
+    async def get(self, lookup, *args):
+        async with self.lock:
+            loop = asyncio.get_running_loop()
+            if loop.time() >= self.until:
+                try:
+                    models = await lookup(*args)
+                    self.models = {
+                        name for name, status in models.items() if status != "hidden"
+                    }
+                except ERRORS:
+                    self.models = None
+                self.until = loop.time() + (60 if self.models is not None else 5)
+            return self.models
+
+
+async def inventory(cfg, row=None, accounts=(), engine=None):
+
+    async def check(name, lookup):
+        try:
+            models = await lookup
+            defaults = [
+                model for model, status in models.items() if status == "default"
+            ]
+            if row:
+                provider = (
+                    "codex" if name.startswith("codex/") else name.split("/", 1)[1]
+                )
+                blocked = set(row.disabled.get(provider, []))
+                if provider == "codex":
+                    blocked.update(row.disabled.get(name.split("/", 1)[1], []))
+                for model in blocked:
+                    if model in models:
+                        models[model] = "disabled"
+            return {"source": name, "models": models, "defaults": defaults}
+        except CatalogError as exc:
+            return {"source": name, "error": str(exc)}
+        except ERRORS:
+            return {"source": name, "error": "catalog unavailable"}
+
+    jobs = [
+        check(
+            "provider/" + name,
+            http_models(p, credentials=connection(p, credential(engine, row, name)))
+            if row
+            else http_models(p),
+        )
+        for name, p in cfg.providers.items()
+    ]
+    for account in accounts:
+        if account.name in cfg.accounts:
+            jobs.append(check("codex/" + account.name, codex_models(account)))
+    results = list(await asyncio.gather(*jobs))
+    for name in cfg.accounts.keys() - {account.name for account in accounts}:
+        results.append({"source": "codex/" + name, "error": "worker unavailable"})
+    return results
+
+
+def main():
+    from pool import Account
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Fail if a catalog is unavailable or has no visible models",
+    )
+    parser.add_argument("--workspace", required=True)
+    args = parser.parse_args()
+    engine = database.engine()
+    with database.Session(engine) as session:
+        row = session.get(database.Workspace, args.workspace)
+        if not row or not row.identity or row.registered_at is None:
+            parser.error("Unknown workspace")
+        registry = json.loads(WORKERS.read_text()) if WORKERS.exists() else {}
+        accounts = [
+            Account(name, url) for name, url in registry.get(row.id, {}).items()
+        ]
+        results = asyncio.run(
+            inventory(database.configuration(row), row, accounts, engine)
+        )
+    print(json.dumps(results, indent=2))
+    return int(
+        args.check
+        and any(
+            not any(
+                status not in ("hidden", "disabled")
+                for status in r.get("models", {}).values()
+            )
+            for r in results
+        )
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

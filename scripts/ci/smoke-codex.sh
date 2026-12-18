@@ -19,7 +19,7 @@ trap 'echo "Codex native smoke failed at line $LINENO" >&2; if [[ -n "$container
 # Verify the default runtime and CLI pin.
 [[ $(docker image inspect "$image" --format '{{json .Config.Entrypoint}}') = '["sh","/opt/codex/entrypoint.sh"]' ]]
 [[ $(docker image inspect "$image" --format '{{.Config.User}}') = '10001:10001' ]]
-expected_version=$(python3 -c 'import json; print(json.load(open("package.json"))["dependencies"]["@openai/codex"])')
+expected_version=$(python3 -c 'import json; print(json.load(open("backend/package.json"))["dependencies"]["@openai/codex"])')
 actual_version=$(docker run --rm --network none "$image" --version)
 [[ "$actual_version" = "codex-cli $expected_version" ]]
 # Synthetic, short-lived TLS material only. No operator credentials or home mount.
@@ -71,6 +71,7 @@ docker logs "$container"
 [[ $(cat "$fixture_directory/status") = 0 ]]
 echo "Codex $actual_version on $architecture passed native lifecycle and Fleet command contracts"
 docker run --rm --network none --read-only --cap-drop ALL \
+  --tmpfs /run/codex:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001 \
   --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
   --mount "type=bind,src=$PWD/scripts/ci,dst=/smoke,readonly" \
   --mount "type=volume,src=$tls_volume,dst=/run/smoke-tls,readonly" \

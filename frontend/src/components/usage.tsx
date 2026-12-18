@@ -1,0 +1,172 @@
+"use client";
+
+import { RefreshCw } from "lucide-react";
+import {
+  useGetProviderUsage,
+  type UsageWindow,
+  type Totals,
+} from "../lib/api/generated";
+
+function date(seconds: number) {
+  return new Date(seconds * 1000).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function duration(minutes: number) {
+  if (minutes === 10080) return "Weekly";
+  if (minutes === 1440) return "Daily";
+  return minutes % 60 === 0 ? minutes / 60 + "-hour" : minutes + "-minute";
+}
+
+function reset(seconds: number, now: number) {
+  const minutes = Math.ceil((seconds - now) / 60);
+  if (minutes <= 0) return "Reset time passed";
+  if (minutes < 60) return "Resets in " + minutes + "m";
+  const hours = Math.floor(minutes / 60);
+  return (
+    "Resets in " +
+    (hours >= 24
+      ? Math.floor(hours / 24) + "d " + (hours % 24) + "h"
+      : hours + "h " + (minutes % 60) + "m")
+  );
+}
+
+function Limit({ item, now }: { item: UsageWindow; now: number }) {
+  const { used_percent, remaining, limit, resets_at, minutes, label } = item;
+  const used =
+    used_percent ??
+    (remaining != null && limit
+      ? Math.max(0, 100 - (100 * remaining) / limit)
+      : null);
+  const expired = resets_at != null && resets_at <= now;
+  const title = [
+    label === "codex" ? "Codex" : label,
+    minutes ? duration(minutes) + " limit" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="usage-card">
+      <div className="usage-line">
+        <b>{title}</b>
+        <span>
+          {used_percent != null
+            ? used_percent + "% used"
+            : limit != null
+              ? "Limit " + limit.toLocaleString()
+              : null}
+        </span>
+      </div>
+      <strong>
+        {used_percent != null
+          ? Math.max(0, 100 - used_percent) + "%"
+          : (remaining?.toLocaleString() ?? "Unknown")}{" "}
+        {expired ? "at last report" : "remaining"}
+      </strong>
+      {used != null && (
+        <progress
+          aria-label={title + " used"}
+          max={100}
+          value={Math.min(100, used)}
+          className={used >= 90 ? "near-limit" : ""}
+        />
+      )}
+      <span>
+        {resets_at
+          ? reset(resets_at, now) + " · " + date(resets_at)
+          : "Reset time not reported"}
+      </span>
+    </div>
+  );
+}
+
+function Activity({ title, totals }: { title: string; totals: Totals }) {
+  return (
+    <div>
+      <b>{title}</b>
+      <div>
+        {totals.requests?.toLocaleString()} requests ·{" "}
+        {totals.tokens?.toLocaleString()} reported tokens
+      </div>
+      {!!totals.unreported && (
+        <span>
+          Missing token counts for {totals.unreported.toLocaleString()} requests
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function ConnectionUsage({ name }: { name: string }) {
+  const { data, isFetching, isError, refetch, dataUpdatedAt } =
+    useGetProviderUsage(name, { query: { refetchInterval: 60_000, retry: 1 } });
+  const q = data?.quota;
+  return (
+    <section className="connection-usage" aria-label="Usage and limits">
+      <div className="usage-line">
+        <h3>Usage and limits</h3>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          disabled={isFetching}
+        >
+          <RefreshCw size={16} />
+          {isFetching ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {isError ? (
+        <span role="alert">Couldn’t refresh usage. Try again.</span>
+      ) : (
+        data && (
+          <>
+            {q && (
+              <div className="usage-line">
+                <span>
+                  {q.source === "headers"
+                    ? "Last reported for " + q.model
+                    : [q.plan?.toUpperCase(), "Account limits"]
+                        .filter(Boolean)
+                        .join(" · ")}{" "}
+                  · {date(q.checked_at)}
+                </span>
+                {q.reset_credits != null && (
+                  <b>Reset credits available · {q.reset_credits}</b>
+                )}
+              </div>
+            )}
+            {q?.ordinary_usage_allowed === false && (
+              <b>Provider reports ordinary usage is unavailable.</b>
+            )}
+            {q?.windows.length ? (
+              <div className="usage-grid">
+                {q.windows.map((w, i) => (
+                  <Limit key={i} item={w} now={dataUpdatedAt / 1000} />
+                ))}
+              </div>
+            ) : (
+              <span>
+                {data.subscription
+                  ? "Account limits are unavailable. Check the connection or try again."
+                  : "No rate limits reported. Limits appear when the provider returns them with a chat request."}
+              </span>
+            )}
+            <div className="usage-line">
+              <b>Chat traffic through this router · UTC</b>
+              <span>
+                {data.last_used
+                  ? "Last used " + date(data.last_used)
+                  : "No recorded requests"}
+              </span>
+            </div>
+            <div className="usage-grid">
+              <Activity title="Today" totals={data.day} />
+              <Activity title="This month" totals={data.month} />
+            </div>
+          </>
+        )
+      )}
+    </section>
+  );
+}

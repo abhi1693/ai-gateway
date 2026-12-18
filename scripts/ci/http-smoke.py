@@ -1,9 +1,7 @@
 """Run the shipped HTTP-only router and a local recording endpoint without egress."""
 
 import json
-import os
 import secrets
-import ssl
 import subprocess
 import threading
 import time
@@ -16,6 +14,12 @@ calls = []
 
 
 class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path == "/v1/models"
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"id":"fixture"}]}')
+
     def do_POST(self):
         assert self.path == "/v1/chat/completions"
         assert not self.headers.get("Authorization")
@@ -40,26 +44,18 @@ class Fixture(BaseHTTPRequestHandler):
 
 fixture = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
 threading.Thread(target=fixture.serve_forever, daemon=True).start()
-token = secrets.token_hex(32)
+token = "air_" + secrets.token_hex(32)
 Path("/tmp/token").write_text(token)
-config = Path("/tmp/http.toml")
-config.write_text(f"""
-cert="/run/smoke-tls/cert.pem"
-key="/run/smoke-tls/key.pem"
-[providers.local]
-base_url="http://127.0.0.1:{fixture.server_port}/v1"
-allow_private_http=true
-models={{chat="fixture"}}
-[projects.client]
-models=["chat"]
-token_file="/tmp/token"
-""")
-os.environ["ROUTER_CONFIG"] = str(config)
-proc = subprocess.Popen(["sh", "/opt/codex/entrypoint.sh", "router"])
+proc = subprocess.Popen(
+    [
+        "/opt/codex/.venv/bin/python",
+        "/smoke/fixture-router.py",
+        str(fixture.server_port),
+    ]
+)
 try:
     with httpx.Client(
-        base_url="https://localhost:4501/v1/",
-        verify=ssl.create_default_context(cafile="/run/smoke-tls/cert.pem"),
+        base_url="http://localhost:4501/v1/",
         trust_env=False,
     ) as client:
         for _ in range(60):
@@ -70,8 +66,11 @@ try:
             except httpx.ConnectError:
                 time.sleep(0.2)
         client.headers["Authorization"] = "Bearer " + token
-        assert client.get("models").json()["data"][0]["id"] == "chat"
-        request = {"model": "chat", "messages": [{"role": "user", "content": "Hello"}]}
+        assert client.get("models").json()["data"][0]["id"] == "provider/local/fixture"
+        request = {
+            "model": "provider/local/fixture",
+            "messages": [{"role": "user", "content": "Hello"}],
+        }
         assert (
             client.post("chat/completions", json=request).json()["choices"][0][
                 "message"
@@ -81,7 +80,7 @@ try:
         response = client.post("chat/completions", json={**request, "stream": True})
         assert "Hello" in response.text and response.text.endswith("data: [DONE]\n\n")
         assert len(calls) == 2
-        print("HTTP-only router TLS, authentication, alias routing and SSE passed")
+        print("HTTP router, authentication, model discovery and SSE passed")
 finally:
     proc.terminate()
     proc.wait(timeout=10)

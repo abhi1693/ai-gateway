@@ -2,9 +2,7 @@
 
 import asyncio
 import json
-import os
 import secrets
-import ssl
 import subprocess
 from pathlib import Path
 
@@ -12,31 +10,22 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
 root = Path("/tmp")
-cert = "/run/smoke-tls/cert.pem"
-config = root / "router.toml"
-config.write_text(f'cert="{cert}"\nkey="/run/smoke-tls/key.pem"\n')
-for name in ("one", "two"):
-    (root / name).write_text("sk-test-" + secrets.token_hex(24))
-    with config.open("a") as f:
-        f.write(f'[accounts.{name}]\nauth="api"\napi_key_file="/tmp/{name}"\n')
-token = secrets.token_hex(32)
+token = "air_" + secrets.token_hex(32)
 (root / "token").write_text(token)
-with config.open("a") as f:
-    f.write('[projects.test]\ncodex=true\ntoken_file="/tmp/token"\n')
-os.environ["ROUTER_CONFIG"] = str(config)
-server = subprocess.Popen(["sh", "/opt/codex/entrypoint.sh", "router"])
+server = subprocess.Popen(["/opt/codex/.venv/bin/python", "/smoke/fixture-router.py"])
 
 
 async def check():
-    tls = ssl.create_default_context(cafile=cert)
     for i in range(60):
         assert server.poll() is None
         try:
             async with connect(
-                "wss://localhost:4501",
-                ssl=tls,
+                "ws://localhost:4501",
                 proxy=None,
-                additional_headers={"Authorization": "Bearer " + token},
+                additional_headers={
+                    "Authorization": "Bearer " + token,
+                    "X-AI-Provider": "one",
+                },
             ) as ws:
 
                 async def rpc(i, method, params):
@@ -75,7 +64,7 @@ async def check():
                 assert "result" in await rpc(
                     7, "thread/unsubscribe", {"threadId": thread}
                 )
-                print("Router TLS, API credentials and protected methods passed")
+                print("Router WebSocket, API credentials and protected methods passed")
                 return
         except (OSError, InvalidStatus):
             await asyncio.sleep(0.25)

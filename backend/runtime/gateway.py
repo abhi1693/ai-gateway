@@ -1,0 +1,603 @@
+"""One supervisor, one Codex process per account and one upstream per client."""
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
+import completions
+import database
+import httpx
+import uvicorn
+from catalog import WORKERS, worker_url
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import PlainTextResponse
+from pool import CONSUME, Account, Pool
+from service import Router
+from settings import EncryptionSettings, RuntimeSettings
+from sqlalchemy.exc import SQLAlchemyError
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+CLI = "/usr/local/bin/codex"
+CONFIG = Path(__file__).with_name("config.toml")
+MAX_SIZE = 32 * 1024**2
+METHODS = {
+    "initialize",
+    "initialized",
+    "account/read",
+    "account/rateLimits/read",
+    "config/read",
+    "model/list",
+    "thread/start",
+    "thread/unsubscribe",
+    "turn/start",
+    "turn/interrupt",
+    "currentTime/read",
+}
+
+
+def app():
+    return FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+
+
+def health(accounts, http_enabled=False, engine=None):
+    api = app()
+    pending = None
+
+    async def check():
+        if engine is not None:
+            try:
+                await asyncio.to_thread(database.check_database, engine)
+            except (SQLAlchemyError, ValueError, AttributeError):
+                return False
+        if http_enabled or not accounts:
+            # Local readiness never makes a billable call or depends on an external model.
+            return True
+        async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+
+            async def probe(a):
+                try:
+                    return (
+                        await client.get(a.url.replace("ws:", "http:") + "/readyz")
+                    ).is_success
+                except httpx.HTTPError:
+                    return False
+
+            async with asyncio.timeout(2.5):
+                return any(await asyncio.gather(*(probe(a) for a in accounts)))
+
+    @api.get("/readyz")
+    async def ready():
+        nonlocal pending
+        if not pending or pending.done():
+            pending = asyncio.create_task(check())
+        try:
+            ok = await asyncio.shield(pending)
+        except OSError:
+            ok = False
+        return PlainTextResponse(
+            "ready\n" if ok else "unavailable\n",
+            200 if ok else 503,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    return api
+
+
+async def relay(client, upstream, pool, account, pin, blocked=()):
+    listings = set()
+    valid = getattr(client, "scope", {}).get("router_valid")
+    threads = set()
+    starts = set()
+
+    async def inbound():
+        async for raw in client.iter_text():
+            if valid and not await valid():
+                return
+            msg = json.loads(raw)
+            if not isinstance(msg, dict):
+                raise TypeError
+            method = msg.get("method")
+            params = msg.get("params")
+            client_tools = isinstance(params, dict) and any(
+                k in params for k in ("dynamicTools", "toolOutput")
+            )
+            if (
+                client_tools
+                or method == CONSUME
+                or (pool and "method" in msg and method not in METHODS)
+            ):
+                await client.send_json(
+                    {
+                        "id": msg.get("id"),
+                        "error": {"code": -32601, "message": "Method disabled"},
+                    }
+                )
+                continue
+            if blocked:
+                params = msg.get("params") or {}
+                if method == "model/list":
+                    listings.add(msg.get("id"))
+                if method in ("thread/start", "turn/start") and (
+                    params.get("model") in blocked
+                    or (method == "thread/start" and not params.get("model"))
+                    or params.get("config", {}).get("model") in blocked
+                ):
+                    await client.send_json(
+                        {
+                            "id": msg.get("id"),
+                            "error": {
+                                "code": -32602,
+                                "message": "Explicit enabled model required",
+                            },
+                        }
+                    )
+                    continue
+                if method == "thread/start":
+                    params["allowProviderModelFallback"] = False
+                    raw = json.dumps(msg)
+            if pool and method == "thread/start":
+                if msg.get("id") is None:
+                    raise ValueError("Missing request ID")
+                starts.add(msg["id"])
+            if pool and method in (
+                "turn/start",
+                "turn/interrupt",
+                "thread/unsubscribe",
+            ):
+                params = msg.get("params") or {}
+                if (
+                    not isinstance(params, dict)
+                    or params.get("threadId") not in threads
+                ):
+                    await client.send_json(
+                        {
+                            "id": msg.get("id"),
+                            "error": {"code": -32602, "message": "Unknown thread"},
+                        }
+                    )
+                    continue
+                if (
+                    method == "turn/start"
+                    and msg.get("id") is not None
+                    and isinstance(params.get("input"), list)
+                    and params["input"]
+                ):
+                    await pool.before_turn(account, pin)
+            await upstream.send(raw)
+
+    async def outbound():
+        async for raw in upstream:
+            if pool:
+                reply = json.loads(raw)
+                if reply.get("method") == "item/tool/call":
+                    raise ValueError("Unsupported client request")
+                if "method" not in reply and reply.get("id") in listings:
+                    listings.discard(reply["id"])
+                    result = reply.get("result") or {}
+                    if "data" in result:
+                        result["data"] = [
+                            m
+                            for m in result["data"]
+                            if m.get("model", m.get("id")) not in blocked
+                        ]
+                        raw = json.dumps(reply)
+                if reply.get("method") == "account/rateLimits/updated":
+                    account.checked = 0
+                if "method" not in reply and reply.get("id") in starts:
+                    starts.remove(reply["id"])
+                    thread = (reply.get("result") or {}).get("thread", {})
+                    if thread.get("id"):
+                        threads.add(thread["id"])
+            await client.send_text(raw)
+
+    tasks = [asyncio.create_task(fn()) for fn in (inbound, outbound)]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, Exception):
+                raise result
+
+
+def gateway(cfg, tokens, pool=None, transport=None, *, disabled=None, keys=None):
+    api = app()
+    completions.install(api, cfg, tokens, pool, transport, disabled=disabled, keys=keys)
+    if not pool:
+        return api
+    slots = asyncio.Semaphore(64)
+
+    @api.websocket("/")
+    async def websocket(ws: WebSocket):
+        project = ws.scope.get("router_project") or completions.authenticate(
+            ws.headers, tokens
+        )
+        if project is None or not cfg.projects[project].codex:
+            await ws.send_denial_response(PlainTextResponse("", 401))
+            return
+        pin = cfg.projects[project].pin
+        try:
+            routes = cfg.routing_targets(
+                [pin] if pin else list(cfg.accounts),
+                ws.headers.getlist("x-ai-provider"),
+            )
+        except ValueError:
+            await ws.send_denial_response(PlainTextResponse("", 404))
+            return
+        if len(set(routes.values())) != 1:
+            await ws.send_denial_response(
+                PlainTextResponse("Select a connection or pool with X-AI-Provider", 409)
+            )
+            return
+        pin = next(iter(routes)) if len(routes) == 1 else frozenset(routes)
+        capacity = ws.scope.get("admission", None)
+        ws_slots = capacity.websockets if capacity else slots
+        if ws_slots.locked():
+            await ws.send_denial_response(PlainTextResponse("", 503))
+            return
+        async with ws_slots:
+            account = await pool.acquire(pin)
+            if account is None:
+                await ws.send_denial_response(PlainTextResponse("", 503))
+                return
+            accepted = False
+            try:
+                async with connect(
+                    account.url,
+                    proxy=None,
+                    max_size=MAX_SIZE,
+                    open_timeout=4,
+                    close_timeout=1,
+                ) as upstream:
+                    await ws.accept()
+                    accepted = True
+                    await relay(
+                        ws,
+                        upstream,
+                        pool,
+                        account,
+                        pin,
+                        (disabled or {}).get("codex", [])
+                        + (disabled or {}).get(account.name, []),
+                    )
+            except (
+                OSError,
+                WebSocketException,
+                WebSocketDisconnect,
+                ValueError,
+                TypeError,
+            ):
+                if not accepted:
+                    await ws.send_denial_response(PlainTextResponse("", 503))
+            finally:
+                account.active -= 1
+                if accepted:
+                    with contextlib.suppress(
+                        RuntimeError, OSError, WebSocketDisconnect
+                    ):
+                        await ws.close()
+
+    return api
+
+
+class Server(uvicorn.Server):
+    # The supervisor coordinates shutdown across all three listeners.
+    def capture_signals(self):
+        return contextlib.nullcontext()
+
+
+def listener(api, port, **kw):
+    return Server(
+        uvicorn.Config(
+            api,
+            host="0.0.0.0",
+            port=port,
+            ws="websockets-sansio",
+            ws_max_size=MAX_SIZE,
+            proxy_headers=False,
+            access_log=False,
+            timeout_graceful_shutdown=2,
+            **kw,
+        )
+    )
+
+
+def token(value):
+    if not value or len(value.strip()) < 32:
+        raise ValueError("Expected at least 32 characters in service token")
+    return b"Bearer " + value.strip().encode()
+
+
+def configure(home):
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=home, delete=False) as f:
+        f.write(CONFIG.read_bytes())
+    os.replace(f.name, home / "config.toml")
+
+
+def child_env(home):
+    return {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(home),
+        "CODEX_HOME": str(home),
+        "RUST_LOG": RuntimeSettings().rust_log,
+        "NO_UPDATE_NOTIFIER": "1",
+    }
+
+
+def api_login(secret, env):
+    subprocess.run(
+        [CLI, "login", "--with-api-key"],
+        env=env,
+        input=secret.get_secret_value().encode(),
+        check=True,
+        timeout=15,
+    )
+
+
+def workspace_root(root, owner):
+    if len(owner) != 32 or any(c not in "0123456789abcdef" for c in owner):
+        raise ValueError("Invalid workspace ID")
+    return root / ".workspaces" / owner
+
+
+def account_home(root, owner, name, profile):
+    base = workspace_root(root, owner)
+    return base / ".subscriptions" / profile.home_id if profile.home_id else base / name
+
+
+async def terminate(proc):
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(proc.wait(), 3)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            await proc.wait()
+
+
+class Workers:
+    """Keep pending logins outside the serving pools until approval."""
+
+    def __init__(self, root):
+        self.root = root
+        self.accounts = []
+        self.pools = {}
+        self.processes = {}
+        self.watchers = set()
+        self.failed = asyncio.Event()
+        self.index = 0
+        self.sqlite = Path("/run/codex/workers")
+
+    def alive(self, account):
+        return (
+            account in self.processes and self.processes[account][0].returncode is None
+        )
+
+    async def watch(self, account, proc):
+        await proc.wait()
+        if account in self.accounts:
+            self.failed.set()
+
+    async def launch(self, name, home, api=False):
+        configure(home)
+        env = child_env(home)
+        url = worker_url(self.index)
+        self.index += 1
+        account = Account(name, url, api, home)
+        # The runtime volume can outlive the supervisor. Retention scans numeric names.
+        directory = self.sqlite / str(uuid4().int)
+        directory.mkdir(mode=0o700, parents=True)
+        env["CODEX_SQLITE_HOME"] = str(directory)
+        proc = await asyncio.create_subprocess_exec(
+            CLI,
+            "app-server",
+            "--listen",
+            url,
+            env=env,
+            start_new_session=True,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        self.processes[account] = (proc, directory)
+        task = asyncio.create_task(self.watch(account, proc))
+        self.watchers.add(task)
+        task.add_done_callback(self.watchers.discard)
+        return account
+
+    async def start_device(self, owner, name, home_id):
+        home = workspace_root(self.root, owner) / ".subscriptions" / home_id
+        account = None
+        try:
+            account = await self.launch(name, home)
+            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+                while self.alive(account):
+                    try:
+                        if (
+                            await client.get(
+                                account.url.replace("ws:", "http:") + "/readyz"
+                            )
+                        ).is_success:
+                            return account
+                    except httpx.HTTPError:
+                        pass
+                    await asyncio.sleep(0.15)
+                raise OSError("Worker exited")
+        except BaseException:
+            if account:
+                await self.stop(account)
+            await asyncio.to_thread(shutil.rmtree, home, True)
+            raise
+
+    def publish(self):
+        path = WORKERS.with_suffix(".tmp")
+        path.write_text(
+            json.dumps(
+                {
+                    owner: {a.name: a.url for a in pool.accounts}
+                    for owner, pool in self.pools.items()
+                }
+            )
+        )
+        path.replace(WORKERS)
+
+    async def restore(self, configs, stack):
+        for owner, cfg in configs.items():
+            base = workspace_root(self.root, owner)
+            base.mkdir(mode=0o700, parents=True, exist_ok=True)
+            members = []
+            for name, profile in cfg.accounts.items():
+                api = profile.auth == "api"
+                if api:
+                    home = Path(
+                        stack.enter_context(
+                            tempfile.TemporaryDirectory(dir="/run/codex")
+                        )
+                    )
+                    configure(home)
+                    await asyncio.to_thread(
+                        api_login,
+                        database.account_key(owner, name, profile),
+                        child_env(home),
+                    )
+                else:
+                    home = account_home(self.root, owner, name, profile)
+                account = await self.launch(name, home, api)
+                self.accounts.append(account)
+                members.append(account)
+            self.pools[owner] = Pool(members, base / "resets.sqlite", cfg.auto_reset)
+        if self.accounts:
+            self.publish()
+
+    async def replace(self, owner, name, new, auto_reset):
+        pool = self.pools.get(owner)
+        if pool is None:
+            pool = Pool(
+                [], workspace_root(self.root, owner) / "resets.sqlite", auto_reset
+            )
+        old = next((a for a in pool.accounts if a.name == name), None)
+        if old:
+            pool.accounts.remove(old)
+            self.accounts.remove(old)
+        if new:
+            pool.accounts.append(new)
+            self.accounts.append(new)
+        if pool.accounts:
+            self.pools[owner] = pool
+        else:
+            self.pools.pop(owner, None)
+        self.publish()
+        if old:
+            await self.stop(old)
+            if old.home.parent == workspace_root(self.root, owner) / ".subscriptions":
+                await asyncio.to_thread(shutil.rmtree, old.home, True)
+
+    async def stop(self, account):
+        if account in self.processes:
+            proc, directory = self.processes.pop(account)
+            await terminate(proc)
+            await asyncio.to_thread(shutil.rmtree, directory, True)
+
+    async def close(self):
+        self.accounts.clear()
+        await asyncio.gather(*(self.stop(a) for a in list(self.processes)))
+        await asyncio.gather(*self.watchers, return_exceptions=True)
+
+
+async def run(stack):
+    from subscriptions import Subscriptions
+    from workspace import workspace_app
+
+    runtime = RuntimeSettings()
+    EncryptionSettings()
+    root = Path(runtime.codex_home)
+    engine = database.engine()
+    stack.callback(engine.dispose)
+    database.require_current(engine)
+    configs = database.worker_configs(engine)
+    if sys.argv[1] == "device-login":
+        owner, name = sys.argv[2:]
+        cfg = configs.get(owner)
+        if (
+            not cfg
+            or name not in cfg.accounts
+            or cfg.accounts[name].auth != "chatgpt"
+            or cfg.accounts[name].home_id
+        ):
+            raise ValueError("Unknown workspace subscription account")
+        home = account_home(root, owner, name, cfg.accounts[name])
+        configure(home)
+        os.execve(CLI, [CLI, "login", "--device-auth"], child_env(home))
+
+    workers = Workers(root)
+    subscriptions = Subscriptions(engine, workers)
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    tasks = []
+    servers = []
+    retention = None
+    try:
+        await workers.restore(configs, stack)
+        api = workspace_app(engine, pools=workers.pools, subscriptions=subscriptions)
+        api.mount("/", Router(engine, workers.pools))
+        servers = [
+            listener(api, 4501),
+            listener(health(workers.accounts, engine=engine), 4502),
+        ]
+        if workers.sqlite.parent.is_dir():
+            workers.sqlite.mkdir(mode=0o700, exist_ok=True)
+            retention = await asyncio.create_subprocess_exec(
+                "/usr/local/bin/node",
+                "/opt/codex/codex-log-retention.cjs",
+                "--workers",
+                str(workers.sqlite),
+                env=child_env(root),
+                start_new_session=True,
+            )
+            tasks.append(asyncio.create_task(retention.wait()))
+        tasks.extend(asyncio.create_task(s.serve()) for s in servers)
+        tasks.extend(
+            [
+                asyncio.create_task(stop.wait()),
+                asyncio.create_task(workers.failed.wait()),
+            ]
+        )
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if not stop.is_set():
+            raise RuntimeError("Listener or Codex worker stopped")
+    finally:
+        stop.set()
+        for server in servers:
+            server.should_exit = True
+        if retention:
+            await terminate(retention)
+        workers.failed.set()
+        if tasks:
+            _, pending = await asyncio.wait(tasks, timeout=4)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await subscriptions.close()
+        await workers.close()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    with contextlib.ExitStack() as stack:
+        asyncio.run(run(stack))

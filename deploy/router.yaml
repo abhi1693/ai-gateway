@@ -16,9 +16,9 @@ spec:
   selector:
     app: ai-router
   ports:
-    - name: https
+    - name: http
       port: 4501
-      targetPort: https
+      targetPort: http
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -44,12 +44,30 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: migrate
+          image: ghcr.io/abhi1693/ai-router:0.1.0
+          args: [migrate]
+          envFrom:
+            - secretRef: {name: ai-router-env}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
       containers:
         - name: router
           image: ghcr.io/abhi1693/ai-router:0.1.0
           args: [router]
+          envFrom:
+            - secretRef: {name: ai-router-env}
           ports:
-            - name: https
+            - name: http
               containerPort: 4501
             - name: health
               containerPort: 4502
@@ -73,7 +91,6 @@ spec:
             - {name: accounts, mountPath: /var/lib/codex}
             - {name: runtime, mountPath: /run/codex}
             - {name: tmp, mountPath: /tmp}
-            - {name: config, mountPath: /etc/codex, readOnly: true}
       volumes:
         - name: accounts
           persistentVolumeClaim:
@@ -82,7 +99,3 @@ spec:
           emptyDir: {sizeLimit: 2Gi}
         - name: tmp
           emptyDir: {sizeLimit: 512Mi}
-        - name: config
-          secret:
-            secretName: codex-router
-            defaultMode: 0440

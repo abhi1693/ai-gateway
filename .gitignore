@@ -1,7 +1,44 @@
-node_modules/
+# Local environment and Compose configuration
+.env
+.env.*
+.env-*
+.env_*
+.env~
+*.env
+*.env.local
+!.env.example
+!.env.*.example
+.envrc
+.direnv/
+compose.override.yaml
+compose.override.yml
+docker-compose.override.yaml
+docker-compose.override.yml
+
+# Local credentials and provider state
+private/
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+client_secret*.json
+application_default_credentials.json
+.codex/auth.json
+.grok/auth.json
+
+# Python
 .venv/
 __pycache__/
+*.pyc
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-private/
+
+# Next.js and Node
+node_modules/
+.next/
+frontend/out/
+*.tsbuildinfo
+frontend/next-env.d.ts

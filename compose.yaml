@@ -1,7 +1,77 @@
 services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    networks: [database]
+    # Local administration uses docker compose exec postgres psql -U postgres.
+    entrypoint: ["/bin/sh", "/init-postgres.sh"]
+    environment:
+      PGUSER: ${PGUSER:-ai_router}
+      PGDATABASE: ${PGDATABASE:-ai_router}
+    secrets: [router-db]
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/init-postgres.sh:/init-postgres.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'PGPASSWORD="$$(cat /run/secrets/router-db)" psql -h 127.0.0.1 -U "$$PGUSER" -d "$$PGDATABASE" -Atqc "SELECT 1" | grep -qx 1']
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  migrate:
+    image: ${AI_ROUTER_IMAGE:-ai-router:local}
+    pull_policy: never
+    command: [migrate]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [database]
+    tmpfs:
+      - /tmp:mode=1777,size=32m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &postgres_environment
+      PGHOST: ${PGHOST:-postgres}
+      PGPORT: ${PGPORT:-5432}
+      PGUSER: ${PGUSER:-ai_router}
+      PGDATABASE: ${PGDATABASE:-ai_router}
+      DB_PASSWORD: ${DB_PASSWORD:-}
   router:
+    networks: [default, database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *postgres_environment
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      OIDC_EXTRA_SCOPES: ${OIDC_EXTRA_SCOPES:-[]}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_ORIGIN: ${OIDC_ORIGIN:-http://localhost:4501}
+      OIDC_ADDITIONAL_ORIGINS: ${OIDC_ADDITIONAL_ORIGINS:-[]}
+      OIDC_REGISTRATION_PROMPT: ${OIDC_REGISTRATION_PROMPT:-auto}
+      OIDC_AUTH_METHOD: ${OIDC_AUTH_METHOD:-none}
+      GEMINI_OAUTH_CLIENT_ID: ${GEMINI_OAUTH_CLIENT_ID:-}
+      GEMINI_OAUTH_CLIENT_SECRET: ${GEMINI_OAUTH_CLIENT_SECRET:-}
+      PROVIDER_PRIVATE_HOSTS: ${PROVIDER_PRIVATE_HOSTS:-[]}
+      LOCAL_PROVIDER_URLS: ${LOCAL_PROVIDER_URLS:-}
+      PROVIDER_ENDPOINT_ALLOWLIST: ${PROVIDER_ENDPOINT_ALLOWLIST:-[]}
     image: ${AI_ROUTER_IMAGE:-ai-router:local}
     build: .
+    develop:
+      watch:
+        - action: rebuild
+          path: ./backend
+          ignore: [".venv/", "tests/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
+        - action: rebuild
+          path: ./frontend
+          ignore: ["node_modules/", ".next/", "out/", "*.tsbuildinfo", "next-env.d.ts"]
+        - action: rebuild
+          path: ./Dockerfile
     command: [router]
     restart: unless-stopped
     read_only: true
@@ -16,7 +86,6 @@ services:
       - /run/codex:uid=10001,gid=10001,mode=0700,size=256m
     volumes:
       - accounts:/var/lib/codex
-      - ./private:/etc/codex:ro
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:4502/readyz]
       interval: 15s
@@ -24,3 +93,10 @@ services:
       retries: 4
 volumes:
   accounts:
+  postgres-data:
+networks:
+  database:
+    internal: true
+secrets:
+  router-db:
+    environment: DB_PASSWORD

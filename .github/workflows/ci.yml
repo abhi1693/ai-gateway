@@ -13,6 +13,14 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 15
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -23,14 +31,29 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
         with:
           version: "0.13.5"
-      - run: uv sync --locked --python 3.14
-      - run: uv run --locked ruff check runtime scripts tests
-      - run: uv run --locked ruff format --check runtime scripts tests
-      - run: uv run --locked pytest
-      - run: npm audit --omit=dev --audit-level=high
-      - run: npm test
-      - run: shellcheck runtime/*.sh scripts/ci/*.sh
-      - run: docker compose config --quiet
+      - run: uv sync --project backend --locked --python 3.14
+      - run: uv run --project backend --locked ruff check backend/runtime scripts backend/tests
+      - run: uv run --project backend --locked ruff format --check backend/runtime scripts backend/tests
+      - run: npm ci --prefix frontend
+      - name: Regenerate the browser client and check for contract drift
+        run: |
+          uv run --project backend --locked python backend/runtime/export_openapi.py
+          npm --prefix frontend run generate
+          git diff --exit-code -- frontend/openapi.json frontend/src/lib/api/generated.ts
+      - run: npm --prefix frontend run build
+      - name: Test PostgreSQL migrations, authentication and routing
+        env:
+          TEST_POSTGRES: "1"
+          PGHOST: 127.0.0.1
+          PGDATABASE: postgres
+          PGUSER: postgres
+          DB_PASSWORD: fixture
+        run: uv run --project backend --locked pytest backend/tests
+      - run: npm --prefix frontend audit --omit=dev --audit-level=high
+      - run: npm --prefix backend audit --omit=dev --audit-level=high
+      - run: npm --prefix backend test
+      - run: shellcheck backend/runtime/*.sh scripts/ci/*.sh
+      - run: docker compose --env-file .env.example config --quiet
       - run: kubectl kustomize deploy > /dev/null
   images:
     needs: test
@@ -42,7 +65,7 @@ jobs:
       attestations: write
     with:
       manifest: .github/images.json
-      version-file: package.json
+      version-file: backend/package.json
       release-tag-policy: v-semver
       publish: ${{ github.event_name == 'release' }}
       changed-only: false

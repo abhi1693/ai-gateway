@@ -1,0 +1,140 @@
+"use client";
+import { useSaveFeatures, type FeatureFlags } from "@/lib/api/generated";
+import { Panel, type Context } from "./workspace";
+import { Facts } from "./resources";
+
+const labels = {
+  structured_output: "Structured output (JSON)",
+  web_search: "Web search",
+  streaming: "Streaming",
+  reasoning_effort: "Reasoning effort",
+} satisfies Record<keyof FeatureFlags, string>;
+const keys = Object.keys(labels) as (keyof FeatureFlags)[];
+const status = (v: boolean) => (v ? "Allowed" : "Blocked");
+
+export function Features({
+  ctx,
+  name,
+  model,
+  edit = false,
+}: {
+  ctx: Context;
+  name: string;
+  model?: string;
+  edit?: boolean;
+}) {
+  const { data, options, busy, run } = ctx;
+  const save = useSaveFeatures({ request: options });
+  const policy = Object.hasOwn(data.features, name)
+    ? data.features[name]
+    : undefined;
+  const flags = model ? policy?.models?.[model] : policy?.defaults;
+  const base = (key: keyof FeatureFlags) =>
+    (model ? policy?.defaults?.[key] : null) ??
+    data.feature_defaults[key] ??
+    false;
+  if (!edit)
+    return (
+      <Facts
+        items={keys.map((k) => [
+          labels[k],
+          status(flags?.[k] ?? base(k)) +
+            (flags?.[k] == null ? " · inherited" : ""),
+        ])}
+      />
+    );
+  return (
+    <Panel title={model ? "Model features" : "Default features"}>
+      <p>
+        {model
+          ? "Inherit each setting from this connection or override it for this model."
+          : "These permissions apply to all models on this connection unless a model overrides them."}{" "}
+        The upstream model must support each requested feature.
+      </p>
+      <form
+        key={JSON.stringify(flags)}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = new FormData(e.currentTarget);
+          const next = readFeatures(form);
+          void run(
+            () =>
+              save.mutateAsync({
+                name,
+                data: { revision: data.revision, model, flags: next },
+              }),
+            "Feature settings saved.",
+          );
+        }}
+      >
+        <FeatureFields flags={flags} base={base} busy={busy} />
+        <div className="actions wide">
+          <button className="primary" disabled={busy}>
+            Save features
+          </button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+export function readFeatures(form: FormData) {
+  const next: FeatureFlags = {};
+  for (const k of keys) {
+    const v = form.get(k);
+    if (v === "allow" || v === "block") next[k] = v === "allow";
+  }
+
+  return next;
+}
+
+export function FeatureFields({
+  flags,
+  base,
+  busy,
+}: {
+  flags?: FeatureFlags;
+  base?: (key: keyof FeatureFlags) => boolean;
+  busy: boolean;
+}) {
+  return (
+    <>
+      {keys.map((k) => (
+        <label key={k}>
+          {labels[k]}
+          <select
+            disabled={busy}
+            name={k}
+            defaultValue={
+              flags?.[k] == null ? "" : flags[k] ? "allow" : "block"
+            }
+          >
+            <option value="">
+              {base
+                ? "Inherit · " + status(base(k))
+                : "Inherit from connection"}
+            </option>
+            <option value="allow">Allow</option>
+            <option value="block">Block</option>
+          </select>
+        </label>
+      ))}
+      <small className="wide">
+        Web search lets clients request hosted search with{" "}
+        <code>web_search_options</code>. Searches may share queries externally
+        and incur charges.
+      </small>
+    </>
+  );
+}
+
+export function PoolFeatureSummary({ flags }: { flags?: FeatureFlags }) {
+  return (
+    <Facts
+      items={keys.map((k) => [
+        labels[k],
+        flags?.[k] == null ? "Inherit from connection" : status(flags[k]),
+      ])}
+    />
+  );
+}

@@ -1,0 +1,1149 @@
+import asyncio
+import json
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from gateway import gateway, token
+from pydantic import ValidationError
+from settings import Provider, Settings
+from starlette.testclient import WebSocketDenialResponse
+
+CHAT = "/v1/chat/completions"
+AUTH = {"Authorization": "Bearer " + "a" * 32}
+OTHER = {"Authorization": "Bearer " + "b" * 32}
+DATA = {
+    "model": "private-model",
+    "messages": [{"role": "user", "content": "private prompt"}],
+}
+
+
+SERVER = {**DATA, "model": "provider/server/private-model"}
+
+
+def build(tmp_path, handler, catalog_handler=None, **options):
+    async def dispatch(request):
+        if request.method == "GET":
+            assert request.url.path == "/v1/models"
+            if catalog_handler:
+                return catalog_handler(request)
+            name = "private-model" if request.url.host == "localhost" else "cloud-model"
+            return httpx.Response(200, json={"data": [{"id": name}]})
+        response = handler(request)
+        return await response if asyncio.iscoroutine(response) else response
+
+    cfg = Settings(
+        providers={
+            "server": {
+                "base_url": "http://localhost:1234/v1",
+                "allow_private_http": True,
+            },
+            "hosted": {
+                "base_url": "https://provider.example/v1/",
+            },
+        },
+        projects={
+            "one": {"providers": ["server"], **options},
+            "two": {"providers": ["hosted"]},
+        },
+    )
+    return gateway(
+        cfg,
+        {token("a" * 32): "one", token("b" * 32): "two"},
+        transport=httpx.MockTransport(dispatch),
+        keys={"hosted": "only-for-provider"},
+    )
+
+
+def test_access_is_per_project(tmp_path):
+    def reject(_):
+        pytest.fail("Private request escaped")
+
+    with TestClient(build(tmp_path, reject)) as client:
+        assert client.get("/v1/models").status_code == 401
+        assert (
+            client.get("/v1/models", headers=AUTH).json()["data"][0]["id"]
+            == "provider/server/private-model"
+        )
+        assert (
+            client.get("/v1/models", headers=OTHER).json()["data"][0]["id"]
+            == "provider/hosted/cloud-model"
+        )
+        assert client.post(CHAT, headers=OTHER, json=SERVER).status_code == 404
+        assert (
+            client.post(
+                CHAT,
+                headers=[("Authorization", AUTH["Authorization"])] * 2,
+                json=SERVER,
+            ).status_code
+            == 401
+        )
+        assert client.post(CHAT, content=b"malformed").status_code == 401
+        assert (
+            client.post(
+                CHAT, headers=AUTH, json={**SERVER, "base_url": "http://evil"}
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(CHAT, headers=AUTH, json={"x": "x" * 1048576}).status_code
+            == 413
+        )
+        assert (
+            client.post(
+                CHAT, headers=AUTH, json={**SERVER, "max_tokens": 4097}
+            ).status_code
+            == 400
+        )
+
+
+def test_two_destinations_and_structured_output(tmp_path):
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        body = json.loads(request.content)
+        assert "cookie" not in request.headers and "x-private" not in request.headers
+        if request.url.host == "localhost":
+            assert "authorization" not in request.headers
+            assert body["model"] == "private-model"
+            assert body["response_format"]["type"] == "json_schema"
+        else:
+            assert str(request.url) == "https://provider.example/v1/chat/completions"
+            assert request.headers["authorization"] == "Bearer only-for-provider"
+            assert body["model"] == "cloud-model"
+        return httpx.Response(
+            200,
+            json={
+                "model": "internal",
+                "choices": [{"message": {"role": "assistant", "content": "sunny"}}],
+                "usage": {"total_tokens": 42},
+            },
+            headers={"Set-Cookie": "test=secret"},
+        )
+
+    with TestClient(build(tmp_path, handle)) as client:
+        fmt = {
+            "type": "json_schema",
+            "json_schema": {"name": "r", "schema": {"type": "object"}},
+        }
+        response = client.post(
+            CHAT,
+            json={**SERVER, "response_format": fmt},
+            headers={**AUTH, "x-private": "internal", "cookie": "project=1"},
+        )
+        assert (
+            response.json()["model"] == "internal"
+            and "set-cookie" not in response.headers
+        )
+        response = client.post(
+            CHAT,
+            json={
+                **SERVER,
+                "model": "provider/hosted/cloud-model",
+            },
+            headers=OTHER,
+        )
+        assert response.json()["choices"][0]["message"]["content"] == "sunny"
+        assert response.json()["usage"]["total_tokens"] == 42
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "status,expected", [(301, 502), (401, 502), (429, 429), (500, 502)]
+)
+def test_errors_and_redirects_are_private(tmp_path, status, expected):
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(
+            status,
+            text="credential leak",
+            headers={"Location": "https://other.example/"},
+        )
+
+    with TestClient(build(tmp_path, handle)) as client:
+        result = client.post(CHAT, json=SERVER, headers=AUTH)
+        assert result.status_code == expected
+        assert "credential" not in result.text and "location" not in result.headers
+        assert len(calls) == 1
+
+
+def test_stream_keeps_usage_and_releases_capacity(tmp_path):
+    def handle(_):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=(
+                b': ping\n\ndata: {"model":"private-model","choices":[{"delta":{"content":"Hi"}}]}\r\n\r\n'
+                b'data: {"choices":[],"usage":{"total_tokens":3}}\n\ndata: [DONE]\n\n'
+            ),
+        )
+
+    with TestClient(
+        build(tmp_path, handle, concurrency=1, requests_per_minute=2)
+    ) as client:
+        for _ in range(2):
+            response = client.post(CHAT, headers=AUTH, json={**SERVER, "stream": True})
+            assert response.text.endswith("data: [DONE]\n\n")
+            assert "private-model" in response.text and "total_tokens" in response.text
+        assert client.post(CHAT, headers=AUTH, json=SERVER).status_code == 429
+
+
+async def test_concurrency(tmp_path):
+    busy = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handle(_):
+        busy.set()
+        await release.wait()
+        return httpx.Response(200, json={"choices": []})
+
+    api = build(tmp_path, handle, concurrency=1)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api), base_url="https://test"
+    ) as client:
+        first = asyncio.create_task(client.post(CHAT, headers=AUTH, json=SERVER))
+        await asyncio.wait_for(busy.wait(), 2)
+        assert (await client.post(CHAT, headers=AUTH, json=SERVER)).status_code == 429
+        release.set()
+        assert (await first).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///root",
+        "http://host",
+        "https://a:b@host",
+        "https://host/path?key=1",
+        "https://host/#key",
+    ],
+)
+def test_reject_unsafe_provider(url):
+    with pytest.raises(ValidationError):
+        Provider(base_url=url)
+
+
+def test_codex_access_does_not_grant_raw_websocket(tmp_path):
+    cfg = Settings(
+        accounts={"a": {}},
+        projects={"one": {"pin": "a", "providers": ["codex"]}},
+    )
+    pool = AsyncMock()
+    pool.visible_models.return_value = {"private-model"}
+    pool.acquire.return_value = None
+    with TestClient(gateway(cfg, {token("a" * 32): "one"}, pool)) as client:
+        with (
+            pytest.raises(WebSocketDenialResponse),
+            client.websocket_connect("/", headers=AUTH),
+        ):
+            pytest.fail()
+        for bad in ({"tools": []}, {"max_tokens": 10}, {"response_format": []}):
+            assert (
+                client.post(
+                    CHAT, headers={**AUTH, "X-AI-Provider": "a"}, json={**DATA, **bad}
+                ).status_code
+                == 400
+            )
+        pool.acquire.assert_not_awaited()
+        assert (
+            client.post(
+                CHAT, headers={**AUTH, "X-AI-Provider": "a"}, json=DATA
+            ).status_code
+            == 503
+        )
+        pool.acquire.assert_awaited_once_with("a", "private-model")
+
+
+async def test_openai_sdk_chat_models_and_stream(tmp_path):
+    import httpx2
+    from openai import AsyncOpenAI
+
+    def respond(request):
+        body = json.loads(request.content)
+        base = {"id": "chatcmpl-1", "created": 1, "model": "private-model"}
+        if body.get("stream"):
+            part = {
+                **base,
+                "object": "chat.completion.chunk",
+                "choices": [
+                    {"index": 0, "delta": {"content": "hello"}, "finish_reason": "stop"}
+                ],
+            }
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=f"data: {json.dumps(part)}\n\ndata: [DONE]\n\n",
+            )
+        return httpx.Response(
+            200,
+            json={
+                **base,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hello"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    transport = httpx2.ASGITransport(app=build(tmp_path, respond))
+    async with AsyncOpenAI(
+        api_key="a" * 32,
+        base_url="https://test/v1",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=transport),
+    ) as client:
+        assert [m.id for m in (await client.models.list()).data] == [
+            "provider/server/private-model"
+        ]
+        result = await client.chat.completions.create(**SERVER)
+        assert (
+            result.model == "private-model"
+            and result.choices[0].message.content == "hello"
+        )
+        stream = await client.chat.completions.create(**SERVER, stream=True)
+        assert [chunk.choices[0].delta.content async for chunk in stream] == ["hello"]
+
+
+@pytest.mark.parametrize(
+    "url,key",
+    [
+        ("http://host.example/v1", None),
+        ("http://8.8.8.8", None),
+        ("http://localhost", "secret"),
+    ],
+)
+def test_private_http_is_local_and_keyless(url, key):
+    from catalog import connection
+
+    with pytest.raises(ValueError):
+        connection(Provider(base_url=url, allow_private_http=True), key)
+
+
+def test_database_settings_reject_token_files():
+    cfg = Settings(accounts={"primary": {}}, projects={"app": {"providers": ["codex"]}})
+    assert cfg.projects["app"].providers == ["codex"]
+    assert not cfg.projects["app"].codex
+    with pytest.raises(ValidationError):
+        Settings(projects={"app": {"token_file": "ignored"}})
+
+
+@pytest.mark.parametrize(
+    "stream,include_usage,count",
+    [
+        (False, False, 0),
+        (False, False, 2),
+        (True, False, 2),
+        (True, True, 0),
+        (True, True, 2),
+    ],
+)
+async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
+    tmp_path, stream, include_usage, count
+):
+    import time
+
+    from pool import Account, Limits, Pool
+    from websockets.asyncio.server import serve
+
+    async def fake(ws):
+        init = json.loads(await ws.recv())
+        await ws.send(json.dumps({"id": init["id"], "result": {}}))
+        await ws.recv()
+        thread = json.loads(await ws.recv())
+        if thread["method"] == "model/list":
+            await ws.send(
+                json.dumps(
+                    {
+                        "id": thread["id"],
+                        "result": {"data": [{"model": "private-model"}]},
+                    }
+                )
+            )
+            return
+        params = thread["params"]
+        assert params["ephemeral"] and params["model"] == "private-model"
+        assert params["environments"] == []
+        assert params["allowProviderModelFallback"] is False
+        assert params["config"]["permissions"][params["permissions"]]["filesystem"] == {
+            "/": "deny"
+        }
+        await ws.send(
+            json.dumps(
+                {
+                    "id": 2,
+                    "result": {
+                        "activePermissionProfile": {"id": params["permissions"]},
+                        "thread": {"id": "t"},
+                    },
+                }
+            )
+        )
+        turn = json.loads(await ws.recv())
+        assert turn["params"]["outputSchema"] == {"type": "object"}
+
+        async def event(method, **fields):
+            await ws.send(
+                json.dumps(
+                    {
+                        "method": method,
+                        "params": {"threadId": "t", "turnId": "u", **fields},
+                    }
+                )
+            )
+
+        await event(
+            "item/completed",
+            item={
+                "id": "thought",
+                "type": "agentMessage",
+                "phase": "commentary",
+                "text": "Hidden",
+            },
+        )
+        search = {
+            "type": "webSearch",
+            "id": "search1",
+            "action": {"type": "search", "query": "private search"},
+        }
+        await event("item/started", item=search)
+        await event("item/completed", turnId="foreign", item=search)
+        await event("item/completed", threadId="foreign", item=search)
+        await event(
+            "item/completed",
+            item={**search, "id": "page", "action": {"type": "openPage"}},
+        )
+        if count:
+            await event("item/completed", item=search)
+        await ws.send(json.dumps({"id": 3, "result": {"turn": {"id": "u"}}}))
+        item = {"id": "answer", "type": "agentMessage", "phase": "final_answer"}
+        await event("item/started", item=item)
+        await event("item/agentMessage/delta", itemId="answer", delta="Hello")
+        if count:
+            await event("item/completed", item=search)
+            await event("item/completed", item={**search, "id": "search2"})
+        await event("item/completed", item={**item, "text": "Hello world"})
+        await event(
+            "thread/tokenUsage/updated",
+            tokenUsage={
+                "total": {"inputTokens": 20, "outputTokens": 5, "totalTokens": 25}
+            },
+        )
+        await event("turn/completed", turn={"id": "u", "status": "completed"})
+
+    async with serve(fake, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        account = Account(
+            "a",
+            f"ws://127.0.0.1:{port}",
+            limits=Limits(False),
+            checked=time.monotonic(),
+        )
+        pool = Pool([account], tmp_path / "ledger", True)
+        pool.before_turn = AsyncMock(wraps=pool.before_turn)
+        cfg = Settings(
+            accounts={"a": {}},
+            features={"a": {"defaults": {"web_search": True}}},
+            projects={"one": {"pin": "a", "providers": ["codex"]}},
+        )
+        api = gateway(cfg, {token("a" * 32): "one"}, pool)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api), base_url="https://test"
+        ) as client:
+            response = await client.post(
+                CHAT,
+                headers={**AUTH, "X-AI-Provider": "a"},
+                json={
+                    **DATA,
+                    "stream": stream,
+                    "web_search_options": {},
+                    "stream_options": {"include_usage": include_usage},
+                    "response_format": {
+                        "type": "json_schema",
+                        "json_schema": {"schema": {"type": "object"}},
+                    },
+                },
+            )
+            assert "Hidden" not in response.text
+            assert response.text.count("Hello") == 1 and " world" in response.text
+            assert "private search" not in response.text
+            assert response.text.count('"web_search_calls"') == 1
+            if stream:
+                assert response.text.endswith("data: [DONE]\n\n")
+                chunks = [
+                    json.loads(line[6:])
+                    for line in response.text.splitlines()
+                    if line.startswith("data: {")
+                ]
+                final = next(
+                    chunk
+                    for chunk in chunks
+                    if chunk.get("choices")
+                    and chunk["choices"][0]["finish_reason"] == "stop"
+                )
+                assert final["web_search_calls"] == count
+                assert ('"total_tokens": 25' in response.text) == include_usage
+            else:
+                assert response.json()["web_search_calls"] == count
+                assert response.json()["usage"]["total_tokens"] == 25
+            denied = await client.post(
+                CHAT,
+                headers={**AUTH, "X-AI-Provider": "a"},
+                json={**DATA, "model": "analysis"},
+            )
+            assert denied.status_code == 404
+            assert denied.json()["error"]["code"] == "model_not_found"
+            assert account.active == 0
+            pool.before_turn.assert_awaited_once_with(account, "a")
+
+
+def test_overlapping_models_require_explicit_authorized_provider(tmp_path):
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.host)
+        assert "x-ai-provider" not in request.headers
+        return httpx.Response(200, json={"choices": []})
+
+    def catalog(request):
+        return httpx.Response(200, json={"data": [{"id": "private-model"}]})
+
+    with TestClient(
+        build(tmp_path, handle, catalog, providers=["server", "hosted"])
+    ) as client:
+        rows = client.get("/v1/models", headers=AUTH).json()["data"]
+        assert [row["owned_by"] for row in rows] == ["server", "hosted"]
+        assert client.post(CHAT, headers=AUTH, json=DATA).status_code == 400
+        assert (
+            client.post(
+                CHAT, headers={**OTHER, "X-AI-Provider": "server"}, json=DATA
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                CHAT, headers={**AUTH, "X-AI-Provider": "server"}, json=DATA
+            ).status_code
+            == 200
+        )
+        assert calls == ["localhost"]
+
+
+def test_catalog_failure_never_sends_prompt_to_another_provider(tmp_path):
+    def catalog(request):
+        if request.url.host == "localhost":
+            return httpx.Response(500, text="secret")
+        return httpx.Response(200, json={"data": [{"id": "private-model"}]})
+
+    with TestClient(
+        build(
+            tmp_path, lambda _: pytest.fail(), catalog, providers=["server", "hosted"]
+        )
+    ) as client:
+        response = client.post(CHAT, headers=AUTH, json=SERVER)
+        assert response.status_code == 503 and "secret" not in response.text
+        assert (
+            client.get(
+                "/v1/models", headers={**AUTH, "X-AI-Provider": "hosted"}
+            ).status_code
+            == 200
+        )
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_grok_oauth_routes_by_model_backend(stream):
+    from providers import GROK_PROXY
+
+    def dispatch(request):
+        assert request.headers["authorization"] == "Bearer synthetic"
+        assert request.url.host == "cli-chat-proxy.grok.com"
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "grok-4.7", "api_backend": "responses"},
+                        {"model": "legacy", "apiBackend": "chat"},
+                        {"id": "image", "backend": "image"},
+                    ]
+                },
+            )
+        body = json.loads(request.content)
+        if body["model"] == "legacy":
+            assert request.url.path == CHAT
+            return httpx.Response(200, json={"choices": []})
+        assert request.url.path == "/v1/responses"
+        assert body["input"] == DATA["messages"]
+        assert body["store"] is False and body["max_output_tokens"] == 32
+        assert "messages" not in body and "stream_options" not in body
+        response = {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "hello"}],
+                }
+            ],
+            "usage": {"input_tokens": 4, "output_tokens": 2, "total_tokens": 6},
+        }
+        if stream:
+            events = [
+                {"type": "response.output_text.delta", "delta": "hello"},
+                {"type": "response.completed", "response": response},
+            ]
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content="".join(
+                    "event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n"
+                    for e in events
+                ),
+            )
+        return httpx.Response(200, json=response)
+
+    cfg = Settings(
+        providers={"grok": {"oauth": "xai", "base_url": GROK_PROXY}},
+        projects={"app": {"providers": ["grok"]}},
+    )
+    api = gateway(
+        cfg,
+        {token("a" * 32): "app"},
+        transport=httpx.MockTransport(dispatch),
+        keys={"grok": "synthetic"},
+    )
+    with TestClient(api) as client:
+        assert [
+            r["id"] for r in client.get("/v1/models", headers=AUTH).json()["data"]
+        ] == ["provider/grok/grok-4.7", "provider/grok/legacy"]
+        assert client.post(
+            CHAT, headers=AUTH, json={**DATA, "provider": "grok", "model": "legacy"}
+        ).is_success
+        r = client.post(
+            CHAT,
+            headers=AUTH,
+            json={
+                **DATA,
+                "provider": "grok",
+                "model": "grok-4.7",
+                "max_tokens": 32,
+                "stream": stream,
+                "stream_options": {"include_usage": True},
+            },
+        )
+        assert r.is_success
+        if stream:
+            assert r.text.count("hello") == 1 and r.text.endswith("data: [DONE]\n\n")
+            assert '"total_tokens": 6' in r.text
+        else:
+            assert r.json()["choices"][0]["message"]["content"] == "hello"
+            assert r.json()["usage"]["total_tokens"] == 6
+
+
+@pytest.mark.parametrize(
+    ("name", "base"),
+    [
+        ("deepseek", "https://api.deepseek.com"),
+        ("groq", "https://api.groq.com/openai/v1"),
+        ("mistral", "https://api.mistral.ai/v1"),
+        ("openrouter", "https://openrouter.ai/api/v1"),
+        ("together", "https://api.together.ai/v1"),
+        ("fireworks", "https://api.fireworks.ai/inference/v1"),
+        ("ollama", "http://ollama:11434/v1"),
+        ("lmstudio", "http://host.docker.internal:1234/v1"),
+        ("vllm", "http://vllm:8000/v1"),
+    ],
+)
+def test_provider_catalog_and_chat_contract(name, base):
+    from providers import definition
+
+    item = definition(base)
+    assert item.id == name
+
+    def dispatch(req):
+        assert req.headers.get("Authorization") == (
+            "Bearer secret" if not item.local else None
+        )
+        if req.method == "GET":
+            assert str(req.url) == base + (
+                "/models/user" if name == "openrouter" else "/models"
+            )
+            models = [
+                {
+                    "id": "private-model",
+                    "type": "chat",
+                    "supported_parameters": ["temperature"],
+                }
+            ]
+            if name in ("openrouter", "mistral", "groq", "together", "fireworks"):
+                models.append(
+                    {
+                        "id": "blocked",
+                        "architecture": {"output_modalities": ["image"]},
+                        "type": "embedding",
+                        "capabilities": {"completion_chat": False},
+                        "active": False,
+                        "supports_chat": False,
+                    }
+                )
+            return httpx.Response(
+                200, json=models if name == "together" else {"data": models}
+            )
+        assert str(req.url) == base + "/chat/completions"
+        payload = json.loads(req.content)
+        assert (
+            payload["max_completion_tokens" if name == "groq" else "max_tokens"] == 15
+        )
+        return httpx.Response(200, json={"choices": [], "model": payload["model"]})
+
+    cfg = Settings(
+        providers={
+            name: Provider(
+                base_url=base,
+                allow_private_http=item.local,
+                token_field=item.token_field,
+            )
+        },
+        projects={"app": {"providers": [name]}},
+    )
+    api = gateway(
+        cfg,
+        {token("a" * 32): "app"},
+        transport=httpx.MockTransport(dispatch),
+        keys={} if item.local else {name: "secret"},
+    )
+    with TestClient(api) as c:
+        assert [r["id"] for r in c.get("/v1/models", headers=AUTH).json()["data"]] == [
+            f"provider/{name}/private-model"
+        ]
+        assert c.post(
+            CHAT, headers=AUTH, json={**DATA, "provider": name, "max_tokens": 15}
+        ).is_success
+        if name == "openrouter":
+            assert (
+                c.post(
+                    CHAT,
+                    headers=AUTH,
+                    json={**DATA, "provider": name, "tools": [{"type": "function"}]},
+                ).status_code
+                == 400
+            )
+
+
+def test_explicit_pool_and_feature_routing():
+    sent = []
+
+    def dispatch(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "private-model"}]})
+        sent.append((request.headers["authorization"], json.loads(request.content)))
+        return httpx.Response(200, json={"choices": []})
+
+    cfg = Settings(
+        providers={
+            name: {"base_url": "https://provider.example/v1"} for name in ("a", "b")
+        },
+        pools={"team": ["a", "b"]},
+        features={
+            "a": {
+                "defaults": {
+                    "structured_output": False,
+                    "streaming": False,
+                    "reasoning_effort": False,
+                },
+                "models": {"private-model": {"web_search": True}},
+            }
+        },
+        projects={"one": {"providers": ["a", "b"]}, "two": {"providers": ["b"]}},
+    )
+    with TestClient(
+        gateway(
+            cfg,
+            {token("a" * 32): "one", token("b" * 32): "two"},
+            transport=httpx.MockTransport(dispatch),
+            keys={"a": "first", "b": "second"},
+        )
+    ) as c:
+
+        def post(headers=None, **extra):
+            return c.post(
+                CHAT,
+                headers=headers or {**AUTH, "X-AI-Provider": "pool/team"},
+                json={**DATA, **extra},
+            )
+
+        assert [
+            m["owned_by"] for m in c.get("/v1/models", headers=AUTH).json()["data"]
+        ] == ["pool/team"]
+        assert post().status_code == post().status_code == 200
+        assert [r[0] for r in sent] == ["Bearer first", "Bearer second"]
+        assert post(web_search_options={}).status_code == 200
+        assert sent[-1][0] == "Bearer first" and sent[-1][1]["web_search_options"] == {}
+        assert (
+            post(
+                {**OTHER, "X-AI-Provider": "pool/team"}, web_search_options={}
+            ).status_code
+            == 403
+        )
+        assert post({**OTHER, "X-AI-Provider": "a"}).status_code == 404
+        for extra in (
+            {"stream": True},
+            {"reasoning_effort": "high"},
+            {"response_format": {"type": "json_object"}},
+        ):
+            assert post({**AUTH, "X-AI-Provider": "a"}, **extra).status_code == 403
+        assert len(sent) == 3
+        assert post(response_format={"type": "json_object"}).status_code == 200
+        assert sent[-1][0] == "Bearer second"
+
+
+def test_chatgpt_grouping_is_explicit():
+    pool = AsyncMock()
+    pool.visible_models.return_value = {"private-model"}
+    pool.acquire.return_value = None
+    for groups in ({}, {"chat": ["one", "two"]}):
+        cfg = Settings(
+            accounts={"one": {}, "two": {}},
+            projects={"p": {"providers": ["codex"]}},
+            pools=groups,
+        )
+        with TestClient(gateway(cfg, {token("a" * 32): "p"}, pool)) as client:
+            response = client.post(CHAT, headers=AUTH, json={**DATA, "pool": "chat"})
+            if not groups:
+                assert response.status_code == 404
+                pool.acquire.assert_not_awaited()
+            else:
+                assert response.status_code == 503
+                pool.acquire.assert_awaited_once_with(
+                    frozenset({"one", "two"}), "private-model"
+                )
+    with pytest.raises(ValidationError):
+        Settings(
+            accounts={"one": {}},
+            providers={"two": {"base_url": "https://example.com"}},
+            projects={"p": {"providers": ["codex"]}},
+            pools={"mixed": ["one", "two"]},
+        )
+
+
+def test_search_translation_does_not_enable_shell_or_network():
+    import codex_chat
+    import grok_responses
+
+    normal, _ = codex_chat.translate(DATA, DATA["model"])
+    assert normal["config"]["web_search"] == "disabled"
+    search = {**DATA, "web_search_options": {}}
+    thread, _ = codex_chat.translate(search, DATA["model"])
+    config = thread["config"]
+    assert config["web_search"] == "live"
+    assert not config["features"]["shell_tool"]
+    assert not config["permissions"][thread["permissions"]]["network"]["enabled"]
+    assert grok_responses.translate({**search, "max_tokens": 100}, "max_tokens")[
+        "tools"
+    ] == [{"type": "web_search"}]
+
+
+def test_native_multi_account_requires_explicit_route_and_honors_pin():
+    cfg = Settings(
+        accounts={"one": {}, "two": {}},
+        projects={"both": {"codex": True}, "pinned": {"codex": True, "pin": "one"}},
+    )
+    pool = AsyncMock()
+    pool.acquire.return_value = None
+    with TestClient(
+        gateway(cfg, {token("a" * 32): "both", token("b" * 32): "pinned"}, pool)
+    ) as client:
+        for headers, status in (
+            (AUTH, 409),
+            ({**OTHER, "X-AI-Provider": "two"}, 404),
+            ({**AUTH, "X-AI-Provider": "two"}, 503),
+        ):
+            with (
+                pytest.raises(WebSocketDenialResponse) as exc,
+                client.websocket_connect("/", headers=headers),
+            ):
+                pytest.fail()
+            assert exc.value.status_code == status
+        pool.acquire.assert_awaited_once_with("two")
+
+
+def test_pool_features_all_models_and_direct_requests():
+    sent = []
+
+    def dispatch(request):
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"data": [{"id": "first"}, {"id": "second"}]}
+            )
+        sent.append(request.headers["authorization"])
+        return httpx.Response(200, json={"choices": []})
+
+    cfg = Settings(
+        providers={
+            name: {"base_url": "https://provider.example/v1"} for name in ("a", "b")
+        },
+        pools={"team": ["a", "b"]},
+        pool_features={"team": {"web_search": True, "structured_output": False}},
+        features={
+            "a": {
+                "defaults": {"web_search": False},
+                "models": {"first": {"structured_output": True}},
+            },
+            "b": {"models": {"second": {"web_search": False}}},
+        },
+        projects={"one": {"providers": ["a", "b"]}},
+    )
+    with TestClient(
+        gateway(
+            cfg,
+            {token("a" * 32): "one"},
+            transport=httpx.MockTransport(dispatch),
+            keys={"a": "first", "b": "second"},
+        )
+    ) as client:
+
+        def post(model, route=None, **options):
+            headers = AUTH if not route else {**AUTH, "X-AI-Provider": route}
+            return client.post(
+                CHAT,
+                headers=headers,
+                json={
+                    **DATA,
+                    "model": model if route else "pool/team/" + model,
+                    **options,
+                },
+            )
+
+        fmt = {"type": "json_object"}
+        for model in ("first", "second"):
+            for route in (None, "pool/team"):
+                assert post(model, route, response_format=fmt).status_code == 403
+        assert post("second", "pool/team", web_search_options={}).status_code == 403
+        assert post("first", "b", web_search_options={}).status_code == 403
+        assert not sent
+        assert post("first", web_search_options={}).status_code == 200
+        assert post("first", "a", response_format=fmt).status_code == 200
+        assert sent == ["Bearer second", "Bearer first"]
+
+
+def test_chatgpt_pool_features():
+    import codex_chat
+
+    pool = AsyncMock()
+    pool.visible_models.return_value = {"private-model"}
+    pool.acquire.return_value = None
+    params = {
+        "accounts": {"a": {}, "b": {}},
+        "projects": {"p": {"providers": ["codex"]}},
+        "pools": {"team": ["a", "b"]},
+    }
+    with pytest.raises(ValidationError):
+        Settings(**params, pool_features={"team": {"tools": True}})
+    cfg = Settings(
+        **params, pool_features={"team": {"web_search": True, "streaming": False}}
+    )
+    with TestClient(gateway(cfg, {token("a" * 32): "p"}, pool)) as client:
+        assert (
+            client.post(
+                CHAT, headers=AUTH, json={**DATA, "pool": "team", "stream": True}
+            ).status_code
+            == 403
+        )
+        pool.acquire.assert_not_awaited()
+        with patch.object(
+            codex_chat, "translate", wraps=codex_chat.translate
+        ) as translate:
+            assert (
+                client.post(
+                    CHAT,
+                    headers=AUTH,
+                    json={**DATA, "pool": "team", "web_search_options": {}},
+                ).status_code
+                == 503
+            )
+            translate.assert_called_once()
+        pool.acquire.assert_awaited_once_with(frozenset({"a", "b"}), "private-model")
+
+
+def test_routing_is_required_before_discovery_and_never_forwarded(tmp_path):
+    requests = []
+    model = "vendor/family/model"
+
+    def catalog(request):
+        requests.append(request.url.host)
+        return httpx.Response(200, json={"data": [{"id": model}]})
+
+    def handle(request):
+        assert "x-ai-provider" not in request.headers
+        body = json.loads(request.content)
+        assert body["model"] == model
+        assert not {"provider", "pool"} & body.keys()
+        requests.append(request.url.host)
+        return httpx.Response(200, json={"choices": []})
+
+    with TestClient(
+        build(tmp_path, handle, catalog, providers=["server", "hosted"])
+    ) as client:
+        for fields in [
+            {},
+            {"model": model},
+            {"pool": None},
+            {"provider": ""},
+            {"pool": "not valid"},
+            {"provider": "server", "pool": "work"},
+            {"pool": "work", "model": "provider/server/test"},
+            {"model": "pool/work/"},
+            {"model": "provider/server"},
+        ]:
+            result = client.post(CHAT, headers=AUTH, json={**DATA, **fields})
+            assert result.status_code == 400
+        assert (
+            client.post(
+                CHAT, headers={**AUTH, "X-AI-Provider": "hosted"}, json=SERVER
+            ).status_code
+            == 400
+        )
+        assert client.post(CHAT, headers=OTHER, json=SERVER).status_code == 404
+        assert requests == []
+        result = client.post(
+            CHAT, headers=AUTH, json={**DATA, "provider": "server", "model": model}
+        )
+        assert result.status_code == 200
+        assert requests == ["localhost", "localhost"]
+        headers = {**AUTH, "X-AI-Provider": "server"}
+        discovered = client.get("/v1/models", headers=headers).json()["data"][0]["id"]
+        assert discovered == "provider/server/" + model
+        for h in (AUTH, headers):
+            assert client.post(
+                CHAT, headers=h, json={**DATA, "model": discovered}
+            ).is_success
+        assert set(requests) == {"localhost"}
+
+
+def test_single_provider_and_single_pool_never_infer_a_route(tmp_path):
+    with TestClient(
+        build(tmp_path, lambda _: pytest.fail(), lambda _: pytest.fail())
+    ) as client:
+        result = client.post(CHAT, headers=AUTH, json=DATA)
+        assert result.status_code == 400
+        assert result.json()["error"]["code"] == "provider_or_pool_required"
+
+    pool = AsyncMock()
+    cfg = Settings(
+        accounts={"one": {}, "two": {}},
+        pools={"work": ["one", "two"]},
+        projects={"p": {"providers": ["codex"]}},
+    )
+    with TestClient(gateway(cfg, {token("a" * 32): "p"}, pool)) as client:
+        assert client.post(CHAT, headers=AUTH, json=DATA).status_code == 400
+        pool.visible_models.assert_not_awaited()
+        pool.visible_models.return_value = {"private-model"}
+        assert (
+            client.get("/v1/models", headers=AUTH).json()["data"][0]["id"]
+            == "pool/work/private-model"
+        )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tools": []},
+        {"tools": [{"type": "function", "function": {"name": "lookup"}}]},
+        {"tool_choice": "auto"},
+        {"parallel_tool_calls": False},
+        {"functions": []},
+        {"function_call": "auto"},
+        {"messages": [{"role": "tool", "content": "result"}]},
+        {"messages": [{"role": "assistant", "content": "answer", "tool_calls": []}]},
+        {
+            "messages": [
+                {"role": "assistant", "content": "answer", "tool_call_id": "abc"}
+            ]
+        },
+    ],
+)
+def test_tool_calls_rejected_before_discovery(tmp_path, extra):
+    with TestClient(
+        build(tmp_path, lambda _: pytest.fail(), lambda _: pytest.fail())
+    ) as client:
+        assert (
+            client.post(CHAT, headers=AUTH, json={**SERVER, **extra}).status_code == 400
+        )
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_unrequested_tools_are_not_returned(tmp_path, stream):
+    def respond(request):
+        obj = {
+            "choices": [
+                {
+                    "delta" if stream else "message": {
+                        "tool_calls": [{"id": "unexpected"}]
+                    }
+                }
+            ]
+        }
+        if stream:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content="data: " + json.dumps(obj) + "\n\ndata: [DONE]\n\n",
+            )
+        return httpx.Response(200, json=obj)
+
+    with TestClient(build(tmp_path, respond)) as client:
+        response = client.post(CHAT, headers=AUTH, json={**SERVER, "stream": stream})
+        assert "unexpected" not in response.text
+        if stream:
+            assert "upstream_error" in response.text
+        else:
+            assert response.status_code == 502
+
+
+def test_codex_uri_annotation_is_removed_only_from_schema_nodes():
+    import codex_chat
+
+    uri = {"type": "string", "format": "uri", "description": "Full source URL"}
+    literal = {"format": "uri"}
+    schema = {
+        "type": "object",
+        "properties": {
+            "sources": {"type": "array", "items": {"anyOf": [uri, {"type": "null"}]}},
+            "format": {"type": "string", "format": "date"},
+            "data": {"const": literal, "examples": [literal]},
+        },
+        "$defs": {"link": uri},
+        "required": ["sources", "format", "data"],
+        "additionalProperties": False,
+    }
+    data = {
+        **DATA,
+        "web_search_options": {},
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "brief", "strict": True, "schema": schema},
+        },
+    }
+    thread, turn = codex_chat.translate(data, DATA["model"])
+    assert thread["config"]["web_search"] == "live"
+    output = turn["outputSchema"]
+    assert (
+        output["$defs"]["link"]
+        == output["properties"]["sources"]["items"]["anyOf"][0]
+        == {"type": "string", "description": "Full source URL"}
+    )
+    assert output["properties"]["format"] == schema["properties"]["format"]
+    assert output["properties"]["data"] == {
+        "const": {"format": "uri"},
+        "examples": [{"format": "uri"}],
+    }
+    assert (
+        output["required"] == schema["required"] and not output["additionalProperties"]
+    )
+    assert uri["format"] == "uri"

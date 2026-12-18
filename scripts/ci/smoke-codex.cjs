@@ -412,6 +412,7 @@ async function main() {
         "Successfully completed analysis thread stayed loaded",
       );
       assert.equal(modelRequests, 2);
+      server.output = ""; // Isolate chat diagnostics from the native workspace tests.
       const chat = track(spawn("/opt/codex/.venv/bin/python", ["/opt/router-smoke/codex-chat-smoke.py"], {
         env: { ...process.env, PYTHONPATH: "/opt/codex" },
         stdio: ["ignore", "pipe", "pipe"],
@@ -420,9 +421,18 @@ async function main() {
       for (const expected of [3, 4]) {
         await eventually(() => chat.exitCode !== null || modelRequests === expected, "Chat request missing", 12000);
         assert.equal(chat.exitCode, null, chat.output);
+        const item = {
+          id: "search-" + expected,
+          type: "web_search_call",
+          status: "completed",
+          action: { type: "search", query: "synthetic query" },
+        };
+        sendEvent({ type: "response.output_item.added", item: { ...item, status: "in_progress" } });
+        sendEvent({ type: "response.output_item.done", item });
         completeModelResponse();
       }
       assert.equal((await finished)[0], 0, chat.output);
+      assert.doesNotMatch(server.output, /failed to stat repo skills root/);
       console.log("Codex through Chat Completions and SSE passed");
       console.log(
         "Shipped CLI/config, idle/disconnect cleanup, successful output and active-turn safety passed",

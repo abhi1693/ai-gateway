@@ -1,0 +1,192 @@
+import time
+from unittest.mock import AsyncMock
+
+import catalog
+import httpx
+import pytest
+from pool import Account, Limits, ModelMissing, Pool
+from settings import Provider, Settings
+
+
+async def test_http_pages_use_only_configured_origin_and_key(tmp_path):
+    provider = Provider(base_url="https://example.org/v1/")
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        assert request.headers["authorization"] == "Bearer provider-key"
+        if len(calls) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "data": [{"id": "one"}],
+                    "has_more": True,
+                    "next": "https://evil.invalid/",
+                },
+            )
+        return httpx.Response(200, json={"data": [{"id": "two"}]})
+
+    assert await catalog.http_models(
+        provider,
+        httpx.MockTransport(handler),
+        catalog.connection(provider, "provider-key"),
+    ) == {
+        "one": "listed",
+        "two": "listed",
+    }
+    assert calls == [
+        "https://example.org/v1/models",
+        "https://example.org/v1/models?after=one",
+    ]
+
+
+async def test_no_redirects_or_error_body(monkeypatch):
+    cfg = Settings(
+        providers={"local": {"base_url": "https://example.org/v1"}},
+        projects={"app": {"providers": ["local"]}},
+    )
+    handler = AsyncMock(
+        return_value=httpx.Response(
+            307, headers={"Location": "https://evil.invalid"}, text="sensitive"
+        )
+    )
+    real = catalog.http_models
+    monkeypatch.setattr(
+        catalog, "http_models", lambda p: real(p, httpx.MockTransport(handler))
+    )
+    assert await catalog.inventory(cfg) == [
+        {"source": "provider/local", "error": "catalog unavailable"}
+    ]
+    handler.assert_awaited_once()
+
+
+async def test_codex_cursor_and_invalid_loop():
+    a = Account("a", "ws://test")
+    a.rpc = AsyncMock(
+        side_effect=[
+            {"data": [{"model": "one", "isDefault": True}], "nextCursor": "c"},
+            {"data": [{"model": "two", "hidden": True}]},
+        ]
+    )
+    assert await catalog.codex_models(a) == {"one": "default", "two": "hidden"}
+    a.rpc.assert_awaited_with("model/list", {"includeHidden": True, "cursor": "c"})
+    a.rpc = AsyncMock(return_value={"data": [], "nextCursor": "loop"})
+    with pytest.raises(ValueError):
+        await catalog.codex_models(a)
+
+
+async def test_account_selection_and_pinning(tmp_path):
+    a, b = [
+        Account(n, "ws://test", limits=Limits(False), checked=time.monotonic())
+        for n in ("a", "b")
+    ]
+    pool = Pool([a, b], tmp_path / "ledger", True)
+    a.rpc = AsyncMock(return_value={"data": [{"model": "one"}]})
+    b.rpc = AsyncMock(return_value={"data": [{"model": "two"}]})
+    assert await pool.acquire(None, "two") is b
+    with pytest.raises(ModelMissing):
+        await pool.acquire("a", "two")
+    a.rpc.assert_awaited_once()
+    a.cache.until = 0
+    a.rpc = AsyncMock(side_effect=TimeoutError)
+    assert await pool.acquire("a", "one") is None
+    assert a.active == 0
+
+
+async def test_inventory_lists_every_provider_and_account(monkeypatch):
+    cfg = Settings(
+        accounts={"primary": {}, "secondary": {}},
+        providers={"local": {"base_url": "https://example.org/v1"}},
+        projects={"app": {"providers": ["local", "codex"]}},
+    )
+    cfg.projects["app"].pin = "primary"
+    monkeypatch.setattr(
+        catalog, "http_models", AsyncMock(return_value={"llama3.2": "listed"})
+    )
+    monkeypatch.setattr(
+        catalog, "codex_models", AsyncMock(return_value={"other": "default"})
+    )
+    results = await catalog.inventory(
+        cfg, accounts=[Account("primary", "ws://one"), Account("secondary", "ws://two")]
+    )
+    assert [r["source"] for r in results] == [
+        "provider/local",
+        "codex/primary",
+        "codex/secondary",
+    ]
+    assert results[1]["models"] == {"other": "default"}
+    assert results[1]["defaults"] == ["other"]
+    assert results[0]["defaults"] == []
+
+
+async def test_visible_pool_refreshes_and_excludes_hidden(tmp_path):
+    a, b = [Account(n, "ws://test") for n in ("a", "b")]
+    pool = Pool([a, b], tmp_path / "ledger", True)
+    a.rpc = AsyncMock(
+        side_effect=[
+            {"data": [{"model": "one"}, {"model": "secret", "hidden": True}]},
+            {"data": [{"model": "new"}]},
+        ]
+    )
+    b.rpc = AsyncMock(return_value={"data": [{"model": "two"}, {"model": "one"}]})
+    assert await pool.visible_models("a") == {"one"}
+    b.rpc.assert_not_awaited()
+    assert await pool.visible_models(None) == {"one", "two"}
+    assert not await a.supports("secret")
+    a.cache.until = 0
+    assert await pool.visible_models("a") == {"new"}
+
+
+async def test_default_is_independent_of_access():
+    from types import SimpleNamespace
+
+    account = Account("personal", "ws://test")
+    account.rpc = AsyncMock(
+        return_value={
+            "data": [{"id": "preferred", "isDefault": True}, {"id": "standard"}]
+        }
+    )
+    cfg = Settings(
+        accounts={"personal": {}}, projects={"app": {"providers": ["codex"]}}
+    )
+    row = SimpleNamespace(disabled={"codex": ["preferred"]})
+    (result,) = await catalog.inventory(cfg, row, [account])
+    assert result["defaults"] == ["preferred"]
+    assert result["models"] == {"preferred": "disabled", "standard": "listed"}
+
+
+async def test_gemini_catalog_denial_is_actionable_and_redacted(monkeypatch):
+    cfg = Settings(
+        providers={
+            "google": {
+                "base_url": "https://generativelanguage.googleapis.com/v1beta/openai"
+            }
+        },
+        projects={"app": {"providers": ["google"]}},
+    )
+
+    def denied(request):
+        return httpx.Response(
+            403,
+            json={
+                "error": {
+                    "message": "sensitive",
+                    "details": [
+                        {
+                            "reason": "API_KEY_SERVICE_BLOCKED",
+                            "metadata": {"consumer": "private-project"},
+                        }
+                    ],
+                }
+            },
+        )
+
+    real = catalog.http_models
+    monkeypatch.setattr(
+        catalog, "http_models", lambda p: real(p, httpx.MockTransport(denied))
+    )
+    (result,) = await catalog.inventory(cfg)
+    assert "API_KEY_SERVICE_BLOCKED" in result["error"]
+    assert (
+        "sensitive" not in result["error"] and "private-project" not in result["error"]
+    )

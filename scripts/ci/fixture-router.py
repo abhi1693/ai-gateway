@@ -1,0 +1,53 @@
+"""Run offline image fixtures with a disposable SQLAlchemy database."""
+
+import os
+import runpy
+import secrets
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/opt/codex")
+import database
+from settings import Settings
+from sqlalchemy import create_engine
+
+os.umask(0o077)
+os.environ["CREDENTIAL_ENCRYPTION_KEY"] = database.Fernet.generate_key().decode()
+database.engine = lambda: create_engine("sqlite:////tmp/fixture.db")
+# Seed the disposable fixture with a synthetic owner and project credential.
+engine = database.engine()
+database.bootstrap(engine)
+with database.Session(engine) as s, s.begin():
+    if len(sys.argv) > 1:
+        config = Settings(
+            providers={
+                "local": {
+                    "base_url": f"http://127.0.0.1:{int(sys.argv[1])}/v1",
+                    "allow_private_http": True,
+                }
+            },
+            projects={"test": {"providers": ["local"]}},
+        )
+    else:
+        config = Settings(
+            accounts={"one": {}, "two": {}}, projects={"test": {"codex": True}}
+        )
+    row = database.Workspace(id=secrets.token_hex(16), config=config.model_dump())
+    for name in config.accounts:
+        database.set_account(row, name, "sk-test-" + secrets.token_hex(24))
+    s.add(row)
+    row.registered_at = 1
+    row.identity = database.identity("https://fixture.invalid", "test")
+    s.flush()
+    project = next(iter(row.config["projects"]))
+    s.add(
+        database.ApiToken(
+            owner=row.id,
+            issued_to=row.identity,
+            label="fixture",
+            project=project,
+            digest=database.digest(Path("/tmp/token").read_text()),
+        )
+    )
+sys.argv = ["gateway.py", "router"]
+runpy.run_module("gateway", run_name="__main__")
