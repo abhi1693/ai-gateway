@@ -4,11 +4,13 @@ from typing import Literal
 
 import database as db
 import httpx
+import insights as model_insights
 import provider_oauth
+import routing
 from auth import Login, auth_routes
-from connection_usage import ProviderUsage, get_usage
+from connection_usage import ProviderUsage, Quota, get_usage
 from endpoints import validate_destination
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from providers import ProviderChoice, catalog, definition
@@ -19,6 +21,7 @@ from settings import (
     FeaturePolicy,
     Name,
     Provider,
+    Route,
     Strict,
 )
 from subscriptions import routes
@@ -89,7 +92,13 @@ class FeatureChange(Strict):
     flags: FeatureFlags
 
 
+class RouteChange(Strict):
+    revision: int
+    route: Route
+
+
 class WorkspaceInfo(Strict):
+    routes: dict[str, Route]
     pool_features: dict[str, FeatureFlags]
     pools: dict[str, list[str]]
     feature_defaults: FeatureFlags
@@ -111,6 +120,9 @@ class WorkspaceInfo(Strict):
 
 
 class Catalog(Strict):
+    insights: dict[str, model_insights.Insight] | None = None
+    quota: Quota | None = None
+    checked: int | None = None
     source: str
     defaults: list[str] = Field(default_factory=list)
     models: dict[str, str] | None = None
@@ -137,7 +149,7 @@ class Revision(Strict):
 
 
 def workspace_app(
-    engine, login=None, transport=None, *, pools=None, subscriptions=None
+    engine, login=None, transport=None, *, pools=None, subscriptions=None, router=None
 ):
     api = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     login = login or Login.load()
@@ -175,12 +187,12 @@ def workspace_app(
         return JSONResponse(report.model_dump(), headers={"Cache-Control": "no-store"})
 
     @api.get(
-        "/api/workspace/models", operation_id="listModels", response_model=list[Catalog]
+        "/api/workspace/models",
+        operation_id="listModels",
+        response_model=list[Catalog],
     )
-    async def models(user=session):
+    async def models(response: Response, user=session):
         import asyncio
-
-        from catalog import inventory
 
         def load():
             with db.Session(engine) as s:
@@ -188,12 +200,18 @@ def workspace_app(
 
         row = await asyncio.to_thread(load)
         pool = (pools or {}).get(row.id)
-        return JSONResponse(
-            await inventory(
-                db.configuration(row), row, pool.accounts if pool else [], engine
-            ),
-            headers={"Cache-Control": "no-store"},
+        response.headers["Cache-Control"] = "no-store"
+        return await model_insights.refresh(
+            engine, row, list(pool.accounts) if pool else []
         )
+
+    @api.put(
+        "/api/workspace/providers/{name}/metadata",
+        operation_id="saveModelMetadata",
+        response_model=Revision,
+    )
+    def override(name: Name, body: model_insights.OverrideInput, user=session):
+        return Revision(revision=model_insights.save_override(engine, user, name, body))
 
     @api.get(
         "/api/workspace", operation_id="getWorkspace", response_model=WorkspaceInfo
@@ -215,6 +233,46 @@ def workspace_app(
             provider_catalog=choices,
         )
         return JSONResponse(info.model_dump(), headers={"Cache-Control": "no-store"})
+
+    @api.post(
+        "/api/workspace/routes/{name}",
+        operation_id="createRoute",
+        response_model=Revision,
+    )
+    @api.put(
+        "/api/workspace/routes/{name}",
+        operation_id="updateRoute",
+        response_model=Revision,
+    )
+    def save_route(request: Request, name: Name, body: RouteChange, user=session):
+        return run(
+            user,
+            "create_route" if request.method == "POST" else "update_route",
+            name=name,
+            route=body.route,
+            revision=body.revision,
+        )
+
+    @api.delete(
+        "/api/workspace/routes/{name}",
+        operation_id="deleteRoute",
+        response_model=Revision,
+    )
+    def delete_route(name: Name, revision: int, user=session):
+        return run(user, "delete_route", name=name, revision=revision)
+
+    @api.post(
+        "/api/workspace/routes/{name}/simulate",
+        operation_id="simulateRoute",
+        response_model=list[routing.Candidate],
+    )
+    async def simulate(
+        name: Name, body: routing.Simulation, response: Response, user=session
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return await routing.simulate(
+            engine, user["owner"], name, body, (pools or {}).get(user["owner"]), router
+        )
 
     @api.post(
         "/api/workspace/pools/{name}",

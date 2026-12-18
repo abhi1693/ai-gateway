@@ -1,6 +1,47 @@
 {
   "components": {
     "schemas": {
+      "Assessment": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Probabilities",
+            "type": "object"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/Weights"
+          }
+        },
+        "required": [
+          "model",
+          "task",
+          "confidence",
+          "explanation",
+          "probabilities",
+          "weights"
+        ],
+        "title": "Assessment",
+        "type": "object"
+      },
       "Authorization": {
         "additionalProperties": false,
         "properties": {
@@ -15,9 +56,92 @@
         "title": "Authorization",
         "type": "object"
       },
+      "Candidate": {
+        "additionalProperties": false,
+        "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Assessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connection": {
+            "title": "Connection",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "status": {
+            "default": "eligible",
+            "enum": [
+              "eligible",
+              "excluded",
+              "selected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subscription": {
+            "default": false,
+            "title": "Subscription",
+            "type": "boolean"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "target",
+          "model"
+        ],
+        "title": "Candidate",
+        "type": "object"
+      },
       "Catalog": {
         "additionalProperties": false,
         "properties": {
+          "checked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
           "defaults": {
             "items": {
               "type": "string"
@@ -36,6 +160,20 @@
             ],
             "title": "Error"
           },
+          "insights": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Insight"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insights"
+          },
           "models": {
             "anyOf": [
               {
@@ -49,6 +187,16 @@
               }
             ],
             "title": "Models"
+          },
+          "quota": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quota"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source": {
             "title": "Source",
@@ -108,6 +256,28 @@
           "subscription"
         ],
         "title": "ConnectionRename",
+        "type": "object"
+      },
+      "DecisionModel": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+            "title": "Connection",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "model"
+        ],
+        "title": "DecisionModel",
         "type": "object"
       },
       "FeatureChange": {
@@ -234,6 +404,176 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Insight": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoints": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "title": "Endpoints",
+            "type": "object"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/Overrides"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "object"
+          },
+          "stale": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale",
+            "type": "array"
+          },
+          "subscription": {
+            "title": "Subscription",
+            "type": "boolean"
+          },
+          "times": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Times",
+            "type": "object"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "object"
+          },
+          "windows": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "title": "Windows",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values",
+          "sources",
+          "times",
+          "stale",
+          "overrides",
+          "windows",
+          "endpoints",
+          "subscription"
+        ],
+        "title": "Insight",
+        "type": "object"
+      },
+      "OverrideInput": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "values": {
+            "$ref": "#/components/schemas/Overrides"
+          }
+        },
+        "required": [
+          "revision",
+          "model",
+          "values"
+        ],
+        "title": "OverrideInput",
+        "type": "object"
+      },
+      "Overrides": {
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "input_usd": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Usd"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          },
+          "output_usd": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Usd"
+          }
+        },
+        "title": "Overrides",
         "type": "object"
       },
       "Policy": {
@@ -695,6 +1035,259 @@
         "title": "Revision",
         "type": "object"
       },
+      "Route": {
+        "additionalProperties": false,
+        "properties": {
+          "connections": {
+            "items": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "type": "string"
+            },
+            "maxItems": 128,
+            "title": "Connections",
+            "type": "array"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fallback_model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Model"
+          },
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
+          "max_latency_ms": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3600000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Latency Ms"
+          },
+          "min_context": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Context"
+          },
+          "min_success_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Success Pct"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 512,
+            "title": "Models",
+            "type": "array"
+          },
+          "pools": {
+            "items": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Pools",
+            "type": "array"
+          },
+          "prefer_subscriptions": {
+            "default": false,
+            "title": "Prefer Subscriptions",
+            "type": "boolean"
+          },
+          "routine_tiebreak": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routine Tiebreak"
+          },
+          "strategy": {
+            "default": "balanced",
+            "enum": [
+              "intent",
+              "balanced",
+              "lowest_cost",
+              "fastest",
+              "highest_quality",
+              "highest_throughput",
+              "custom"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Weights"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "Route",
+        "type": "object"
+      },
+      "RouteChange": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "route": {
+            "$ref": "#/components/schemas/Route"
+          }
+        },
+        "required": [
+          "revision",
+          "route"
+        ],
+        "title": "RouteChange",
+        "type": "object"
+      },
+      "Simulation": {
+        "additionalProperties": false,
+        "properties": {
+          "input_tokens": {
+            "default": 256,
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000000.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 131072.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "maxLength": 16000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          },
+          "reasoning": {
+            "default": false,
+            "title": "Reasoning",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "streaming": {
+            "default": false,
+            "title": "Streaming",
+            "type": "boolean"
+          },
+          "structured": {
+            "default": false,
+            "title": "Structured",
+            "type": "boolean"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "unavailable_models": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 512,
+            "title": "Unavailable Models",
+            "type": "array"
+          },
+          "web_search": {
+            "default": false,
+            "title": "Web Search",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "Simulation",
+        "type": "object"
+      },
       "Switch": {
         "additionalProperties": false,
         "properties": {
@@ -1010,6 +1603,50 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "Weights": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Cost",
+            "type": "integer"
+          },
+          "latency": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Latency",
+            "type": "integer"
+          },
+          "quality": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Quality",
+            "type": "integer"
+          },
+          "reliability": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Reliability",
+            "type": "integer"
+          },
+          "throughput": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Throughput",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quality",
+          "cost",
+          "latency",
+          "reliability",
+          "throughput"
+        ],
+        "title": "Weights",
+        "type": "object"
+      },
       "WorkspaceInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1111,6 +1748,13 @@
             "title": "Revision",
             "type": "integer"
           },
+          "routes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Route"
+            },
+            "title": "Routes",
+            "type": "object"
+          },
           "rules": {
             "additionalProperties": {
               "additionalProperties": {
@@ -1137,6 +1781,7 @@
           }
         },
         "required": [
+          "routes",
           "pool_features",
           "pools",
           "feature_defaults",
@@ -1749,6 +2394,56 @@
         "summary": "Save"
       }
     },
+    "/api/workspace/providers/{name}/metadata": {
+      "put": {
+        "operationId": "saveModelMetadata",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverrideInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Override"
+      }
+    },
     "/api/workspace/providers/{name}/models": {
       "delete": {
         "operationId": "deleteModelRule",
@@ -1884,6 +2579,205 @@
           }
         },
         "summary": "Provider Usage"
+      }
+    },
+    "/api/workspace/routes/{name}": {
+      "delete": {
+        "operationId": "deleteRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Route"
+      },
+      "post": {
+        "operationId": "createRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Route"
+      },
+      "put": {
+        "operationId": "updateRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Route"
+      }
+    },
+    "/api/workspace/routes/{name}/simulate": {
+      "post": {
+        "operationId": "simulateRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Simulation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Candidate"
+                  },
+                  "title": "Response Simulateroute",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Simulate"
       }
     },
     "/api/workspace/subscriptions/{name}": {

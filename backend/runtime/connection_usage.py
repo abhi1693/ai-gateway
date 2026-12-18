@@ -139,6 +139,9 @@ def record(session, meter, total):
     ).first()
     if revision != meter.revision:
         return
+    from measurements import record as measure
+
+    measure(session, meter)
     row = session.get(db.ConnectionUsage, (meter.owner, meter.connection))
     if not row:
         row = db.ConnectionUsage(owner=meter.owner, name=meter.connection)

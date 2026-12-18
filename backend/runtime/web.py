@@ -56,7 +56,10 @@ def mount_pages(api, require):
         return RedirectResponse("/", 303)
 
     api.add_api_route("/", page("index"), methods=["GET"], include_in_schema=False)
-    for section in ("providers", "pools", "models", "tokens"):
+    api.add_api_route(
+        "/providers", page("providers"), methods=["GET"], include_in_schema=False
+    )
+    for section in ("providers/connections", "pools", "routes", "models", "tokens"):
         for route, template in (
             ("", ""),
             ("/add", "/add"),

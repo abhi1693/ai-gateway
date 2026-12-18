@@ -140,6 +140,7 @@ BUILTINS = (
     ),
     Definition("fireworks", "Fireworks AI", "https://api.fireworks.ai/inference/v1"),
     Definition("together", "Together AI", "https://api.together.ai/v1"),
+    Definition("typesafe", "TypeSafe", "https://api.typesafe.ai/v1"),
     Definition("ollama", "Ollama", "http://ollama:11434/v1", local=True),
     Definition("vllm", "vLLM", "http://vllm:8000/v1", local=True),
     Definition(

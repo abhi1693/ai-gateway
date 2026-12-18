@@ -20,7 +20,7 @@ from settings import (
     Provider,
     Settings,
 )
-from sqlalchemy import JSON, URL, Column, create_engine, text
+from sqlalchemy import JSON, URL, Column, create_engine, delete, text, update
 from sqlmodel import Field, Session, SQLModel, select
 
 
@@ -306,6 +306,7 @@ def describe(s, row):
             if not profile.get("home_id")
         ],
         "disabled": row.disabled,
+        "routes": row.config.get("routes", {}),
         "pool_features": row.config.get("pool_features", {}),
         "pools": row.config.get("pools", {}),
         "features": row.config.get("features", {}),
@@ -367,6 +368,7 @@ def mutate(
     method=None,
     projects=None,
     feature_change=None,
+    route=None,
     members=None,
     pool_features=None,
     revision=None,
@@ -395,7 +397,17 @@ def mutate(
             s.delete(t)
             return {"revoked": True}
         TypeAdapter(Name).validate_python(name)
-        if action in ("create_pool", "update_pool", "delete_pool"):
+        if action in ("create_route", "update_route", "delete_route"):
+            if revision != row.revision:
+                raise ConnectionConflict("Workspace changed. Reload before saving.")
+            routes = raw.setdefault("routes", {})
+            if (name in routes) == (action == "create_route"):
+                raise ConnectionConflict("Route already exists or no longer available.")
+            if action == "delete_route":
+                del routes[name]
+            else:
+                routes[name] = route.model_dump()
+        elif action in ("create_pool", "update_pool", "delete_pool"):
             if revision != row.revision:
                 raise ConnectionConflict("Workspace changed. Reload before saving.")
             pools = raw.setdefault("pools", {})
@@ -403,6 +415,8 @@ def mutate(
                 raise ConnectionConflict("Pool already exists or no longer available.")
             policies = raw.setdefault("pool_features", {})
             if action == "delete_pool":
+                if any(name in r["pools"] for r in raw.get("routes", {}).values()):
+                    raise ConnectionConflict("Remove this pool from its routes first.")
                 del pools[name]
                 policies.pop(name, None)
             else:
@@ -515,6 +529,11 @@ class ConnectionConflict(ValueError):
 
 
 def check_unpooled(raw, name):
+    if any(
+        name in r["connections"] or (r.get("decision") or {}).get("connection") == name
+        for r in raw.get("routes", {}).values()
+    ):
+        raise ConnectionConflict("Remove this connection from its routes first.")
     if any(name in group for group in raw.get("pools", {}).values()):
         raise ConnectionConflict("Remove this connection from its pool first.")
 
@@ -567,6 +586,12 @@ def rename_connection(engine, user, name, replacement, revision, subscription):
             rules = dict(row.rules)
             rules[replacement] = rules.pop(name)
             row.rules = rules
+        for route in raw.get("routes", {}).values():
+            if (route.get("decision") or {}).get("connection") == name:
+                route["decision"]["connection"] = replacement
+            route["connections"] = [
+                replacement if n == name else n for n in route["connections"]
+            ]
         for group in raw.get("pools", {}).values():
             if name in group:
                 group[group.index(name)] = replacement
@@ -579,12 +604,22 @@ def rename_connection(engine, user, name, replacement, revision, subscription):
 
 
 def clear_quota(session, owner, name):
+    snapshot = session.get(InventorySnapshot, (owner, name))
+    if snapshot:
+        session.delete(snapshot)
     record = session.get(ConnectionUsage, (owner, name))
     if record and "quota" in record.activity:
         record.activity = {k: v for k, v in record.activity.items() if k != "quota"}
 
 
 def adjust_grants(session, owner, old, new=None):
+    for table in (InventorySnapshot, ModelOverride, ModelMinute):
+        action = (
+            update(table).values(name=new.split("/", 1)[1]) if new else delete(table)
+        )
+        session.execute(
+            action.where(table.owner == owner, table.name == old.split("/", 1)[1])
+        )
     record = session.get(ConnectionUsage, (owner, old.split("/", 1)[1]))
     if record:
         if new:
@@ -637,3 +672,44 @@ def manage_token(engine, user, identifier, body=None, *, paused=None):
             "paused": token.policy.get("paused", False),
         }
         return {"id": identifier}
+
+
+class PublicFeed(SQLModel, table=True):
+    key: str = Field(primary_key=True)
+    checked: int
+    data: dict = Field(sa_column=Column(JSON))
+
+
+class ScopedMetadata(SQLModel):
+    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    name: str = Field(primary_key=True)
+
+
+class InventorySnapshot(ScopedMetadata, table=True):
+    checked: int
+    data: dict = Field(sa_column=Column(JSON))
+
+
+class ModelOverride(ScopedMetadata, table=True):
+    model: str = Field(primary_key=True)
+    checked: int
+    data: dict = Field(sa_column=Column(JSON))
+
+
+class ModelMinute(ScopedMetadata, table=True):
+    model: str = Field(primary_key=True)
+    minute: int = Field(primary_key=True)
+    requests: int
+    success: int
+    timeouts: int
+    limited: int
+    duration: int
+    first_ms: int
+    first_count: int
+    input_tokens: int
+    output_tokens: int
+    samples: int
+    queue_ms: int
+    structured: int
+    valid: int
+    checked_schema: int

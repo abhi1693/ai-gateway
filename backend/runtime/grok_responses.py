@@ -83,11 +83,14 @@ async def events(upstream, model, meter):
                 if kind == "response.output_text.delta":
                     if not isinstance(event.get("delta"), str):
                         raise ValueError
+                    if meter and event["delta"]:
+                        meter.observation.token()
                     yield event["delta"]
                 elif kind in ("response.completed", "response.incomplete"):
                     final = result(event.get("response"), model)
                     if meter:
                         meter.stats.update(final.get("usage", {}))
+                        meter.observation.completed()
                     yield final
                     return
                 elif kind in ("error", "response.failed"):

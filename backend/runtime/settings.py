@@ -108,7 +108,92 @@ class FeaturePolicy(Strict):
         return flags
 
 
+class Weights(Strict):
+    quality: int = Field(ge=0, le=100)
+    cost: int = Field(ge=0, le=100)
+    latency: int = Field(ge=0, le=100)
+    reliability: int = Field(ge=0, le=100)
+    throughput: int = Field(ge=0, le=100)
+
+    @model_validator(mode="after")
+    def total(self):
+        if sum(self.model_dump().values()) != 100:
+            raise ValueError("Weights must add up to 100")
+        return self
+
+
+class DecisionModel(Strict):
+    connection: Name
+    model: str = Field(min_length=1, max_length=256)
+
+
+class Route(Strict):
+    decision: DecisionModel | None = None
+    connections: list[Name] = Field(default_factory=list, max_length=128)
+    pools: list[Name] = Field(default_factory=list, max_length=64)
+    models: list[str] = Field(default_factory=list, max_length=512)
+    strategy: Literal[
+        "intent",
+        "balanced",
+        "lowest_cost",
+        "fastest",
+        "highest_quality",
+        "highest_throughput",
+        "custom",
+    ] = "balanced"
+    weights: Weights | None = None
+    max_cost_usd: float | None = Field(
+        default=None, ge=0, le=100000, allow_inf_nan=False
+    )
+    max_latency_ms: int | None = Field(default=None, gt=0, le=3600000)
+    min_success_pct: float | None = Field(
+        default=None, ge=0, le=100, allow_inf_nan=False
+    )
+    min_context: int | None = Field(default=None, gt=0, le=10**10)
+    prefer_subscriptions: bool = False
+    routine_tiebreak: str | None = Field(default=None, min_length=1, max_length=256)
+    fallback_model: str | None = Field(default=None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def valid(self):
+        if (self.strategy == "intent") != (self.decision is not None):
+            raise ValueError("Intent routes require an explicit decision model")
+        if self.decision and not self.decision.model.isprintable():
+            raise ValueError("Invalid decision model")
+        if self.routine_tiebreak is not None and (
+            not self.decision
+            or not self.routine_tiebreak.isprintable()
+            or (self.models and self.routine_tiebreak not in self.models)
+        ):
+            raise ValueError("Choose an eligible model for routine ties")
+        if self.fallback_model is not None and (
+            self.strategy not in {"fastest", "highest_throughput"}
+            or not self.fallback_model.isprintable()
+            or (self.models and self.fallback_model not in self.models)
+        ):
+            raise ValueError(
+                "Choose a permitted fallback model for a performance route"
+            )
+        if not self.connections and not self.pools:
+            raise ValueError("Choose connections or pools")
+        if (self.strategy == "custom") != (self.weights is not None):
+            raise ValueError("Only custom routes require weights")
+        if any(
+            len(set(v)) != len(v) for v in (self.connections, self.pools, self.models)
+        ):
+            raise ValueError("Duplicate route entry")
+        if any(not m.isprintable() or not 1 <= len(m) <= 256 for m in self.models):
+            raise ValueError("Invalid model")
+        return self
+
+    def targets(self, groups):
+        return [(n, n) for n in self.connections] + [
+            (n, "pool/" + group) for group in self.pools for n in groups[group]
+        ]
+
+
 class Settings(Strict):
+    routes: dict[Name, Route] = Field(default_factory=dict, max_length=128)
     pool_features: dict[Name, FeatureFlags] = Field(default_factory=dict)
     pools: dict[Name, list[Name]] = Field(default_factory=dict, max_length=64)
     features: dict[Name, FeaturePolicy] = Field(default_factory=dict)
@@ -168,6 +253,20 @@ class Settings(Strict):
                     raise ValueError("Unknown pool member")
             if len(kinds) != 1:
                 raise ValueError("Pool members must use the same provider")
+        for route_name, route in self.routes.items():
+            if route.decision and route.decision.connection not in {
+                *self.providers,
+                *self.accounts,
+            }:
+                raise ValueError("Unknown decision connection")
+            if route_name == "add" or set(route.pools) - self.pools.keys():
+                raise ValueError("Reserved route name or unknown pool")
+            for name, _ in route.targets(self.pools):
+                if name in self.accounts:
+                    continue
+                p = self.providers.get(name)
+                if not p or definition(p.base_url, p.provider_id).id == "typesafe":
+                    raise ValueError("Routes require chat connections")
         for project in self.projects.values():
             uses_codex = project.codex or "codex" in project.providers
             if project.pin and (not uses_codex or project.pin not in self.accounts):

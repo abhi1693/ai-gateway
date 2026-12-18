@@ -1,6 +1,10 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { Copy, KeyRound, Pause, Play, RefreshCw } from "lucide-react";
+import { Badge, Button, Link, Input, Select, Label } from "@/ui/atoms";
+
+import { tokenState } from "./token-state";
+import { useEffect, useState } from "react";
+import { CopyField } from "@/ui/molecules/fields";
+import { KeyRound, Pause, Play, RefreshCw } from "lucide-react";
 import {
   Table,
   Confirm,
@@ -138,9 +142,9 @@ function Editor({
           );
         }}
       >
-        <label>
+        <Label>
           Token name
-          <input
+          <Input
             name="name"
             autoFocus
             required
@@ -149,21 +153,21 @@ function Editor({
             defaultValue={token?.name}
             placeholder="e.g. Research service"
           />
-        </label>
-        <label>
+        </Label>
+        <Label>
           Expires at (local time)
-          <input
+          <Input
             type="datetime-local"
             name="expires"
             min={localDate(Date.now() / 1000 + 60)}
             defaultValue={localDate(policy?.expires)}
           />
           <small>Leave blank for no expiration.</small>
-        </label>
+        </Label>
         {Object.keys(data.projects).length > 0 && (
-          <label className="wide">
+          <Label className="wide">
             Project
-            <select
+            <Select
               value={project}
               onChange={(e) => {
                 setProject(e.target.value);
@@ -177,8 +181,8 @@ function Editor({
                   {p}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Label>
         )}
         {data.native_projects.includes(project) && (
           <small className="wide">
@@ -188,8 +192,8 @@ function Editor({
         )}
         <fieldset className="wide">
           <legend>Connections</legend>
-          <label className="check">
-            <input
+          <Label className="check">
+            <Input
               type="checkbox"
               checked={connections === null}
               onChange={(e) =>
@@ -197,11 +201,11 @@ function Editor({
               }
             />
             Include all current and future connections
-          </label>
+          </Label>
           <div className="token-grid">
             {items.map((i) => (
-              <label key={i.id} className="check">
-                <input
+              <Label key={i.id} className="check">
+                <Input
                   type="checkbox"
                   checked={allowed.has(i.id)}
                   onChange={() =>
@@ -214,13 +218,13 @@ function Editor({
                   {i.name}
                   <small>{i.brand}</small>
                 </span>
-              </label>
+              </Label>
             ))}
           </div>
           {!items.length ? (
             <small>
               No connections available.{" "}
-              <a href="/providers">Connect a provider</a>
+              <Link href="/providers/connections/add">Connect a provider</Link>
             </small>
           ) : (
             <small>
@@ -234,17 +238,17 @@ function Editor({
         </fieldset>
         <fieldset className="wide">
           <legend>Models</legend>
-          <label className="check">
-            <input
+          <Label className="check">
+            <Input
               type="checkbox"
               checked={!choosing}
               onChange={(e) => setModels(e.target.checked ? null : [])}
             />
             Allow all enabled models
-          </label>
+          </Label>
           {models && (
             <>
-              <input
+              <Input
                 aria-label="Filter models"
                 type="search"
                 placeholder="Find a model"
@@ -253,17 +257,17 @@ function Editor({
               />
               {!catalog && !failed && <small>Loading models…</small>}
               {(failed || sources.some((s) => s.error)) && (
-                <button
+                <Button
                   type="button"
                   onClick={() => void modelsQuery.refetch()}
                 >
                   Retry unavailable catalogs
-                </button>
+                </Button>
               )}
               <div className="token-grid">
                 {ids.map((id) => (
-                  <label className="check" key={id}>
-                    <input
+                  <Label className="check" key={id}>
+                    <Input
                       type="checkbox"
                       checked={models.includes(id)}
                       onChange={() => setModels(toggle(models, id))}
@@ -272,7 +276,7 @@ function Editor({
                     {!available.has(id) &&
                       catalog &&
                       " (currently unavailable)"}
-                  </label>
+                  </Label>
                 ))}
               </div>
               <small>
@@ -285,9 +289,9 @@ function Editor({
         <fieldset className="wide">
           <legend>Usage limits</legend>
           <div className="token-limits">
-            <label>
-              Chat requests per minute
-              <input
+            <Label>
+              Inference requests per minute
+              <Input
                 name="rpm"
                 type="number"
                 min={1}
@@ -295,10 +299,10 @@ function Editor({
                 placeholder="Project default"
                 defaultValue={policy?.rpm ?? ""}
               />
-            </label>
-            <label>
+            </Label>
+            <Label>
               Token budget
-              <input
+              <Input
                 name="budget"
                 type="number"
                 min={1}
@@ -306,31 +310,31 @@ function Editor({
                 placeholder="Unlimited"
                 defaultValue={policy?.budget ?? ""}
               />
-            </label>
-            <label>
+            </Label>
+            <Label>
               Reset
-              <select name="period" defaultValue={policy?.period ?? "month"}>
+              <Select name="period" defaultValue={policy?.period ?? "month"}>
                 <option value="day">Daily (UTC)</option>
                 <option value="month">Monthly (UTC)</option>
-              </select>
-            </label>
+              </Select>
+            </Label>
           </div>
           <small>
-            Budgets count reported input and output tokens. One chat runs at a
-            time. The last response can exceed the budget. Missing usage blocks
-            further chats for that period.
+            Budgets count reported input and output tokens. One request runs at
+            a time. The last response can exceed the budget. Missing usage
+            blocks further requests for that period.
           </small>
         </fieldset>
         <div className="actions wide">
-          <button type="button" disabled={busy} onClick={() => close()}>
+          <Button type="button" disabled={busy} onClick={() => close()}>
             Cancel
-          </button>
-          <button
-            className="primary"
+          </Button>
+          <Button
+            variant="primary"
             disabled={busy || connections?.length === 0 || models?.length === 0}
           >
             {token ? "Save changes" : "Create token"}
-          </button>
+          </Button>
         </div>
       </form>
     </Panel>
@@ -338,66 +342,17 @@ function Editor({
 }
 
 function Secret({ value, done }: { value: string; done: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [feedback, setFeedback] = useState("");
-
-  async function copyToken() {
-    setFeedback("");
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-        setFeedback("Token copied.");
-        return;
-      }
-    } catch {
-      // Clipboard permissions can be denied even on a secure origin.
-    }
-
-    // LAN HTTP can lack the Clipboard API. Copy only the visible token field.
-    const field = input.current;
-    if (!field) return;
-    field.focus();
-    field.select();
-    field.setSelectionRange(0, field.value.length);
-    try {
-      if (document.activeElement === field && document.execCommand("copy")) {
-        setFeedback("Token copied.");
-        return;
-      }
-    } catch {
-      // Keep the token selected for the browser's manual Copy action.
-    }
-    setFeedback(
-      "Automatic copy was blocked. Use Ctrl+C, ⌘C, or your device’s Copy action on the selected token.",
-    );
-  }
-
   return (
     <Panel title="Save your token">
       <p>
         This secret is shown once. Store it in your application’s secret
         manager.
       </p>
-      <div className="secret">
-        <label>
-          API token
-          <input
-            ref={input}
-            autoFocus
-            readOnly
-            value={value}
-            onFocus={(e) => e.target.select()}
-          />
-        </label>
-        <button type="button" onClick={copyToken}>
-          <Copy />
-          Copy
-        </button>
-        <button className="primary" onClick={done}>
+      <CopyField label="API token" value={value} autoFocus>
+        <Button variant="primary" onClick={done}>
           Done
-        </button>
-      </div>
-      <small aria-live="polite">{feedback}</small>
+        </Button>
+      </CopyField>
     </Panel>
   );
 }
@@ -413,25 +368,10 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     const timer = setInterval(() => setNow(Date.now() / 1000), 10000);
     return () => clearInterval(timer);
   }, []);
-  const state = (t: TokenInfo) => {
-    const p = t.policy;
-    return p.expires && p.expires <= now
-      ? "Expired"
-      : p.paused
-        ? "Paused"
-        : p.connections?.length === 0
-          ? "No connections"
-          : p.budget && (t.used >= p.budget || t.unreported)
-            ? "Budget blocked"
-            : t.pending
-              ? "Awaiting usage"
-              : "Active";
-  };
+  const state = (t: TokenInfo) => tokenState(t, now);
   const href = (t: TokenInfo) => "/tokens/" + t.id;
   const badge = (t: TokenInfo) => (
-    <span className={state(t) === "Active" ? "pill" : "pill off"}>
-      {state(t)}
-    </span>
+    <Badge muted={state(t) !== "Active"}>{state(t)}</Badge>
   );
   const scope = (t: TokenInfo) =>
     t.policy.connections
@@ -444,7 +384,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         <Edit href={href(t)} name={t.name} compact={compact} />
         {!compact && state(t) !== "Expired" && (
           <>
-            <button
+            <Button
               disabled={busy}
               onClick={() =>
                 void run(
@@ -459,14 +399,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             >
               {t.policy.paused ? <Play /> : <Pause />}
               {t.policy.paused ? "Resume" : "Pause"}
-            </button>
+            </Button>
             <Confirm
               busy={busy}
               label="Rotate"
               title={"Rotate " + t.name + "?"}
               icon={<RefreshCw />}
               action={() =>
-                void run(async () => {
+                run(async () => {
                   try {
                     setSecret(await rotate.mutateAsync({ identifier }));
                   } finally {
@@ -486,7 +426,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           label="Revoke"
           title={"Revoke " + t.name + "?"}
           action={() =>
-            void run(async () => {
+            run(async () => {
               await revoke.mutateAsync({ identifier });
               if (!compact) location.replace("/tokens");
             }, "Token revoked.")
@@ -512,13 +452,13 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         href="/tokens"
         rows={data.tokens}
         tools={
-          <button
+          <Button
             disabled={busy}
             onClick={() => void run(async () => {}, "Usage refreshed.")}
           >
             <RefreshCw />
             Refresh
-          </button>
+          </Button>
         }
         empty="Create a token for your first application."
         columns={[
@@ -526,16 +466,16 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             label: "Token",
             value: (t) => t.name,
             render: (t) => (
-              <a className="identity" href={href(t)}>
+              <Link className="identity" href={href(t)}>
                 <KeyRound />
                 {t.name}
-              </a>
+              </Link>
             ),
           },
           { label: "Status", value: state, render: badge },
           { label: "Connections", value: scope },
           {
-            label: "Last chat",
+            label: "Last request",
             value: (t) => t.last_used ?? 0,
             render: (t) => (t.last_used ? format(t.last_used) : "Never"),
           },
@@ -574,8 +514,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           ["Models", p.models?.join(", ") ?? "All enabled"],
           ["Created", format(t.created)],
           ["Expiration", p.expires ? format(p.expires) : "No expiration"],
-          ["Last chat", t.last_used ? format(t.last_used) : "Never"],
-          ["Chat requests", t.requests.toLocaleString()],
+          ["Last request", t.last_used ? format(t.last_used) : "Never"],
+          ["Inference requests", t.requests.toLocaleString()],
           ["Requests per minute", p.rpm ?? "Project rate"],
           [
             "Tokens this " + p.period,
@@ -596,7 +536,7 @@ export function Tokens({ view }: { view: View }) {
     detail: "Token details",
   };
   const descriptions = {
-    list: "Manage application access to your workspace.",
+    list: undefined,
     add: "Choose a scope and limits for this application.",
     detail: "Review access, usage and expiration.",
     edit: "Change the permissions and limits for this application.",

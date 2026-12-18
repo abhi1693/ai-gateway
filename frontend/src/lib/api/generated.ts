@@ -24,16 +24,138 @@ import type {
 } from '@tanstack/react-query';
 
 import { request } from './request';
+export type AssessmentProbabilities = {[key: string]: number};
+
+export interface Weights {
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  cost: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  latency: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  quality: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  reliability: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  throughput: number;
+}
+
+export interface Assessment {
+  confidence: number;
+  explanation: string;
+  model: string;
+  probabilities: AssessmentProbabilities;
+  task: string;
+  weights: Weights;
+}
+
 export interface Authorization {
   url: string;
 }
 
+export type CandidateMetrics = {[key: string]: number};
+
+export type CandidateStatus = typeof CandidateStatus[keyof typeof CandidateStatus];
+
+
+export const CandidateStatus = {
+  eligible: 'eligible',
+  excluded: 'excluded',
+  selected: 'selected',
+} as const;
+
+export interface Candidate {
+  assessment?: Assessment | null;
+  connection: string;
+  metrics?: CandidateMetrics;
+  model: string;
+  reason?: string;
+  score?: number | null;
+  status?: CandidateStatus;
+  subscription?: boolean;
+  target: string;
+}
+
+export interface Overrides {
+  context?: number | null;
+  input_usd?: number | null;
+  output?: number | null;
+  output_usd?: number | null;
+}
+
+export type InsightEndpoints = {[key: string]: {[key: string]: number | boolean}};
+
+export type InsightSources = {[key: string]: string};
+
+export type InsightTimes = {[key: string]: number};
+
+export type InsightValues = {[key: string]: number | boolean};
+
+export type InsightWindows = {[key: string]: {[key: string]: number}};
+
+export interface Insight {
+  endpoints: InsightEndpoints;
+  overrides: Overrides;
+  sources: InsightSources;
+  stale: string[];
+  subscription: boolean;
+  times: InsightTimes;
+  values: InsightValues;
+  windows: InsightWindows;
+}
+
+export type CatalogInsights = {[key: string]: Insight} | null;
+
 export type CatalogModels = {[key: string]: string} | null;
 
+export type QuotaSource = typeof QuotaSource[keyof typeof QuotaSource];
+
+
+export const QuotaSource = {
+  subscription: 'subscription',
+  headers: 'headers',
+} as const;
+
+export interface UsageWindow {
+  label: string;
+  limit?: number | null;
+  minutes?: number | null;
+  remaining?: number | null;
+  resets_at?: number | null;
+  used_percent?: number | null;
+}
+
+export interface Quota {
+  checked_at: number;
+  model?: string | null;
+  ordinary_usage_allowed?: boolean | null;
+  plan?: string | null;
+  reset_credits?: number | null;
+  source: QuotaSource;
+  windows: UsageWindow[];
+}
+
 export interface Catalog {
+  checked?: number | null;
   defaults?: string[];
   error?: string | null;
+  insights?: CatalogInsights;
   models?: CatalogModels;
+  quota?: Quota | null;
   source: string;
 }
 
@@ -48,6 +170,16 @@ export interface ConnectionRename {
   name: string;
   revision: number;
   subscription: boolean;
+}
+
+export interface DecisionModel {
+  /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
+  connection: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  model: string;
 }
 
 export interface FeatureFlags {
@@ -87,6 +219,16 @@ export interface ValidationError {
 
 export interface HTTPValidationError {
   detail?: ValidationError[];
+}
+
+export interface OverrideInput {
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  model: string;
+  revision: number;
+  values: Overrides;
 }
 
 export type PolicyPeriod = typeof PolicyPeriod[keyof typeof PolicyPeriod];
@@ -185,33 +327,6 @@ export interface Totals {
   unreported?: number;
 }
 
-export type QuotaSource = typeof QuotaSource[keyof typeof QuotaSource];
-
-
-export const QuotaSource = {
-  subscription: 'subscription',
-  headers: 'headers',
-} as const;
-
-export interface UsageWindow {
-  label: string;
-  limit?: number | null;
-  minutes?: number | null;
-  remaining?: number | null;
-  resets_at?: number | null;
-  used_percent?: number | null;
-}
-
-export interface Quota {
-  checked_at: number;
-  model?: string | null;
-  ordinary_usage_allowed?: boolean | null;
-  plan?: string | null;
-  reset_credits?: number | null;
-  source: QuotaSource;
-  windows: UsageWindow[];
-}
-
 export interface ProviderUsage {
   day: Totals;
   last_used: number | null;
@@ -226,6 +341,67 @@ export interface Registration {
 
 export interface Revision {
   revision: number;
+}
+
+export type RouteStrategy = typeof RouteStrategy[keyof typeof RouteStrategy];
+
+
+export const RouteStrategy = {
+  intent: 'intent',
+  balanced: 'balanced',
+  lowest_cost: 'lowest_cost',
+  fastest: 'fastest',
+  highest_quality: 'highest_quality',
+  highest_throughput: 'highest_throughput',
+  custom: 'custom',
+} as const;
+
+export interface Route {
+  /**
+     * @maxItems 128
+     * @items.pattern ^[a-zA-Z0-9_-]{1,48}$
+     */
+  connections?: string[];
+  decision?: DecisionModel | null;
+  fallback_model?: string | null;
+  max_cost_usd?: number | null;
+  max_latency_ms?: number | null;
+  min_context?: number | null;
+  min_success_pct?: number | null;
+  /** @maxItems 512 */
+  models?: string[];
+  /**
+     * @maxItems 64
+     * @items.pattern ^[a-zA-Z0-9_-]{1,48}$
+     */
+  pools?: string[];
+  prefer_subscriptions?: boolean;
+  routine_tiebreak?: string | null;
+  strategy?: RouteStrategy;
+  weights?: Weights | null;
+}
+
+export interface RouteChange {
+  revision: number;
+  route: Route;
+}
+
+export interface Simulation {
+  /**
+     * @maximum 10000000
+     * @exclusiveMinimum 0
+     */
+  input_tokens?: number;
+  output_tokens?: number | null;
+  prompt?: string | null;
+  reasoning?: boolean;
+  revision: number;
+  streaming?: boolean;
+  structured?: boolean;
+  token_id?: string | null;
+  /** @maxItems 512 */
+  unavailable_models?: string[];
+  web_search?: boolean;
 }
 
 export interface Switch {
@@ -299,6 +475,8 @@ export type WorkspaceInfoProjects = {[key: string]: string[]};
 
 export type WorkspaceInfoProviders = {[key: string]: ProviderInfo};
 
+export type WorkspaceInfoRoutes = {[key: string]: Route};
+
 export type WorkspaceInfoRules = {[key: string]: {[key: string]: boolean}};
 
 export interface WorkspaceInfo {
@@ -317,6 +495,7 @@ export interface WorkspaceInfo {
   provider_catalog: ProviderChoice[];
   providers: WorkspaceInfoProviders;
   revision: number;
+  routes: WorkspaceInfoRoutes;
   rules: WorkspaceInfoRules;
   subscriptions: string[];
   tokens: TokenInfo[];
@@ -328,6 +507,10 @@ export type DeletePoolParams = {
 
 export type DeleteModelRuleParams = {
   model: string;
+};
+
+export type DeleteRouteParams = {
+  revision: number;
 };
 
 export type RevokeToken200 = {[key: string]: boolean};
@@ -1461,6 +1644,79 @@ export const useUpdateProvider = <TError = HTTPValidationError,
       return useMutation(getUpdateProviderMutationOptions(options), queryClient);
     }
 
+export const getSaveModelMetadataUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/providers/${name}/metadata`
+}
+
+/**
+ * @summary Override
+ */
+export const saveModelMetadata = async (name: string,
+    overrideInput: OverrideInput, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getSaveModelMetadataUrl(name),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(overrideInput)
+  }
+);}
+
+
+
+
+
+export const getSaveModelMetadataMutationKey = () => ['saveModelMetadata'] as const;
+
+export const getSaveModelMetadataMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveModelMetadata>>, TError,SaveModelMetadataMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveModelMetadata>>, TError,SaveModelMetadataMutationVariables, TContext> => {
+
+const mutationKey = getSaveModelMetadataMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveModelMetadata>>, SaveModelMetadataMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  saveModelMetadata(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveModelMetadataMutationResult = NonNullable<Awaited<ReturnType<typeof saveModelMetadata>>>
+    export type SaveModelMetadataMutationBody = OverrideInput
+    export type SaveModelMetadataMutationError = HTTPValidationError
+    export type SaveModelMetadataMutationVariables = {name: string;data: OverrideInput}
+
+    /** @summary Override */
+export const useSaveModelMetadata = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveModelMetadata>>, TError,SaveModelMetadataMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveModelMetadata>>,
+        TError,
+        SaveModelMetadataMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSaveModelMetadataMutationOptions(options), queryClient);
+    }
+
 export const getDeleteModelRuleUrl = (name: string,
     params: DeleteModelRuleParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -1716,6 +1972,306 @@ export function useGetProviderUsage<TData = Awaited<ReturnType<typeof getProvide
 
 
 
+
+export const getDeleteRouteUrl = (name: string,
+    params: DeleteRouteParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/routes/${name}?${stringifiedParams}` : `/api/workspace/routes/${name}`
+}
+
+/**
+ * @summary Delete Route
+ */
+export const deleteRoute = async (name: string,
+    params: DeleteRouteParams, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getDeleteRouteUrl(name,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteRouteMutationKey = () => ['deleteRoute'] as const;
+
+export const getDeleteRouteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteRoute>>, TError,DeleteRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteRoute>>, TError,DeleteRouteMutationVariables, TContext> => {
+
+const mutationKey = getDeleteRouteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteRoute>>, DeleteRouteMutationVariables> = (props) => {
+          const {name,params} = props ?? {};
+
+          return  deleteRoute(name,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteRouteMutationResult = NonNullable<Awaited<ReturnType<typeof deleteRoute>>>
+
+    export type DeleteRouteMutationError = HTTPValidationError
+    export type DeleteRouteMutationVariables = {name: string;params: DeleteRouteParams}
+
+    /** @summary Delete Route */
+export const useDeleteRoute = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteRoute>>, TError,DeleteRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteRoute>>,
+        TError,
+        DeleteRouteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteRouteMutationOptions(options), queryClient);
+    }
+
+export const getCreateRouteUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/routes/${name}`
+}
+
+/**
+ * @summary Save Route
+ */
+export const createRoute = async (name: string,
+    routeChange: RouteChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getCreateRouteUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(routeChange)
+  }
+);}
+
+
+
+
+
+export const getCreateRouteMutationKey = () => ['createRoute'] as const;
+
+export const getCreateRouteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRoute>>, TError,CreateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof createRoute>>, TError,CreateRouteMutationVariables, TContext> => {
+
+const mutationKey = getCreateRouteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createRoute>>, CreateRouteMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  createRoute(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof createRoute>>>
+    export type CreateRouteMutationBody = RouteChange
+    export type CreateRouteMutationError = HTTPValidationError
+    export type CreateRouteMutationVariables = {name: string;data: RouteChange}
+
+    /** @summary Save Route */
+export const useCreateRoute = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRoute>>, TError,CreateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createRoute>>,
+        TError,
+        CreateRouteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateRouteMutationOptions(options), queryClient);
+    }
+
+export const getUpdateRouteUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/routes/${name}`
+}
+
+/**
+ * @summary Save Route
+ */
+export const updateRoute = async (name: string,
+    routeChange: RouteChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getUpdateRouteUrl(name),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(routeChange)
+  }
+);}
+
+
+
+
+
+export const getUpdateRouteMutationKey = () => ['updateRoute'] as const;
+
+export const getUpdateRouteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRoute>>, TError,UpdateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateRoute>>, TError,UpdateRouteMutationVariables, TContext> => {
+
+const mutationKey = getUpdateRouteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateRoute>>, UpdateRouteMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  updateRoute(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof updateRoute>>>
+    export type UpdateRouteMutationBody = RouteChange
+    export type UpdateRouteMutationError = HTTPValidationError
+    export type UpdateRouteMutationVariables = {name: string;data: RouteChange}
+
+    /** @summary Save Route */
+export const useUpdateRoute = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRoute>>, TError,UpdateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateRoute>>,
+        TError,
+        UpdateRouteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateRouteMutationOptions(options), queryClient);
+    }
+
+export const getSimulateRouteUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/routes/${name}/simulate`
+}
+
+/**
+ * @summary Simulate
+ */
+export const simulateRoute = async (name: string,
+    simulation: Simulation, options?: Parameters<typeof request>[1]): Promise<Candidate[]> => {
+
+  return request<Candidate[]>(getSimulateRouteUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(simulation)
+  }
+);}
+
+
+
+
+
+export const getSimulateRouteMutationKey = () => ['simulateRoute'] as const;
+
+export const getSimulateRouteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateRoute>>, TError,SimulateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof simulateRoute>>, TError,SimulateRouteMutationVariables, TContext> => {
+
+const mutationKey = getSimulateRouteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof simulateRoute>>, SimulateRouteMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  simulateRoute(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SimulateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof simulateRoute>>>
+    export type SimulateRouteMutationBody = Simulation
+    export type SimulateRouteMutationError = HTTPValidationError
+    export type SimulateRouteMutationVariables = {name: string;data: Simulation}
+
+    /** @summary Simulate */
+export const useSimulateRoute = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateRoute>>, TError,SimulateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof simulateRoute>>,
+        TError,
+        SimulateRouteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSimulateRouteMutationOptions(options), queryClient);
+    }
 
 export const getDisconnectSubscriptionUrl = (name: string,) => {
 

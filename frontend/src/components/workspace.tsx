@@ -1,14 +1,8 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  ArrowLeft,
-  Cable,
-  Layers,
-  Boxes,
-  KeyRound,
-  LogOut,
-  ShieldCheck,
-} from "lucide-react";
+import { Database, Plug, Layers, Box, Route, KeyRound } from "lucide-react";
+import { PageHeader, WorkspaceLayout } from "@/ui/templates/workspace-layout";
+import { Button } from "@/ui/atoms";
 import {
   useGetWorkspace,
   useSignOut,
@@ -19,31 +13,40 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/request";
 import { Brand } from "./brand";
 const links = [
-  ["Providers", "/providers", Cable],
+  ["Providers", "/providers", Database],
+  ["Connections", "/providers/connections", Plug],
   ["Pools", "/pools", Layers],
-  ["Models", "/models", Boxes],
+  ["Routes", "/routes", Route],
+  ["Models", "/models", Box],
   ["API tokens", "/tokens", KeyRound],
 ] as const;
 export type Context = {
   data: WorkspaceInfo;
   options: RequestInit;
   busy: boolean;
-  run: (task: () => Promise<unknown>, notice: string) => Promise<void>;
+  run: (
+    task: () => Promise<unknown>,
+    notice: string,
+  ) => Promise<string | undefined>;
 };
 export function Workspace({
   title,
   description,
+  action,
   page,
   children,
 }: {
   title: (typeof links)[number][0];
-  description: string;
-  page?: string;
+  description?: string;
+  action?: ReactNode | ((data: WorkspaceInfo) => ReactNode);
+  page?: string | ((data: WorkspaceInfo) => string);
   children: (ctx: Context) => ReactNode;
 }) {
   const client = useQueryClient();
   const workspace = useGetWorkspace();
   const { data } = workspace;
+  const heading =
+    typeof page === "function" ? (data ? page(data) : title) : (page ?? title);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -53,29 +56,30 @@ export function Workspace({
       location.replace("/");
       return;
     }
-    setError(
+    const message =
       e instanceof ApiError
         ? e.message
-        : "Could not reach AI Router. Please try again.",
-    );
+        : "Could not reach AI Router. Please try again.";
+    setError(message);
+    return message;
   }
   useEffect(() => {
-    document.title = (page ?? title) + " · AI Router";
+    document.title = heading + " · AI Router";
 
     function restore(e: PageTransitionEvent) {
       if (e.persisted) location.reload();
     }
     window.addEventListener("pageshow", restore);
     return () => window.removeEventListener("pageshow", restore);
-  }, [title, page]);
+  }, [heading]);
   useEffect(() => {
     if (workspace.error) fail(workspace.error);
   }, [workspace.error]);
-  const href = links.find(([label]) => title === label)![1];
+  const parent = links.find(([label]) => title === label);
   const options = { headers: { "X-CSRF-Token": data?.csrf_token ?? "" } };
   const logout = useSignOut({ request: options });
   async function run(task: () => Promise<unknown>, message: string) {
-    if (busy) return;
+    if (busy) return "A request is already in progress.";
     setBusy(true);
     setNotice("");
     setError("");
@@ -87,83 +91,42 @@ export function Workspace({
         client.invalidateQueries({ queryKey: getListModelsQueryKey() }),
       ]);
     } catch (e) {
-      fail(e);
+      return fail(e);
     } finally {
       setBusy(false);
     }
   }
   return (
-    <div className="shell">
-      <a className="skip" href="#content">
-        Skip to content
-      </a>
-      <aside>
-        <Brand />
-        <div className="eyebrow">Workspace</div>
-        <nav aria-label="Workspace">
-          {links.map(([label, url, Icon]) => (
-            <a
-              key={url}
-              aria-current={label === title ? "page" : undefined}
-              href={url}
-            >
-              <Icon />
-              {label}
-            </a>
-          ))}
-        </nav>
-        <footer>
-          {data && (
-            <>
-              <small>Workspace ID</small>
-              <code>{data.owner}</code>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await logout.mutateAsync();
-                    client.clear();
-                    location.replace("/");
-                  }, "")
-                }
-              >
-                <LogOut />
-                Sign out
-              </button>
-            </>
-          )}
-        </footer>
-      </aside>
-      <main id="content">
-        <header>
-          <span>
-            Workspace &nbsp; / &nbsp; <b>{title}</b>
-          </span>
-          <small>
-            <ShieldCheck /> Private workspace
-          </small>
-        </header>
-        <div className="content">
-          {page && (
-            <a className="back-link" href={href}>
-              <ArrowLeft />
-              {title}
-            </a>
-          )}
-          <h1>{page ?? title}</h1>
-          <p>{description}</p>
-          <div role="alert">{error}</div>
-          <div role="status">{notice}</div>
-          {data ? (
-            children({ data, options, busy, run })
-          ) : error ? (
-            <button onClick={() => location.reload()}>Try again</button>
-          ) : (
-            <p>Opening workspace…</p>
-          )}
-        </div>
-      </main>
-    </div>
+    <WorkspaceLayout
+      links={links}
+      current={title}
+      brand={<Brand />}
+      owner={data?.owner}
+      busy={busy}
+      logout={() =>
+        void run(async () => {
+          await logout.mutateAsync();
+          client.clear();
+          location.replace("/");
+        }, "")
+      }
+    >
+      <PageHeader
+        title={heading}
+        parent={page ? parent : undefined}
+        action={data && (typeof action === "function" ? action(data) : action)}
+      />
+      {description && <p>{description}</p>}
+      <div role="alert">{error}</div>
+      <div role="status">{notice}</div>
+      {data ? (
+        children({ data, options, busy, run })
+      ) : error ? (
+        <Button onClick={() => location.reload()}>Try again</Button>
+      ) : (
+        <p>Opening workspace…</p>
+      )}
+    </WorkspaceLayout>
   );
 }
 export function Panel({

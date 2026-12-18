@@ -1,4 +1,6 @@
 "use client";
+import { Button, Link, Input, Label } from "@/ui/atoms";
+
 import { useEffect, useState } from "react";
 import { ExternalLink, Link2 } from "lucide-react";
 import { type Context } from "./workspace";
@@ -170,11 +172,11 @@ export function SubscriptionForm({
             Never share this code. {!grok && "It expires in 15 minutes."}
           </small>
           <div className="actions">
-            <button disabled={starting || checking} onClick={cancel}>
+            <Button disabled={starting || checking} onClick={cancel}>
               Cancel
-            </button>
+            </Button>
             {paused ? (
-              <button
+              <Button
                 disabled={starting}
                 onClick={() => {
                   setPaused(false);
@@ -183,16 +185,16 @@ export function SubscriptionForm({
                 }}
               >
                 Check again
-              </button>
+              </Button>
             ) : null}
-            <a
-              className="button primary"
+            <Link
+              variant="primary"
               href={pending.verification_url}
               target="_blank"
               rel="noopener noreferrer"
             >
               Open {grok ? "xAI" : "OpenAI"} <ExternalLink />
-            </a>
+            </Link>
           </div>
           {!paused && <small role="status">Waiting for authorization…</small>}
         </div>
@@ -224,9 +226,9 @@ export function SubscriptionForm({
               void begin(name);
             }}
           >
-            <label>
+            <Label>
               Account name
-              <input
+              <Input
                 readOnly={!!reconnect}
                 required
                 maxLength={48}
@@ -235,23 +237,23 @@ export function SubscriptionForm({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
-            </label>
+            </Label>
             {google && (
-              <label>
+              <Label>
                 Google Cloud project ID
-                <input
+                <Input
                   required
                   value={project}
                   onChange={(e) => setProject(e.target.value)}
                   pattern="[a-z][a-z0-9\-]{4,28}[a-z0-9]"
                   placeholder="my-cloud-project"
                 />
-              </label>
+              </Label>
             )}
-            <button className="primary" disabled={busy || starting}>
+            <Button variant="primary" disabled={busy || starting}>
               <Link2 />
               {starting ? "Starting…" : "Continue with " + brand}
-            </button>
+            </Button>
             <small className="wide">
               {openrouter
                 ? "Disconnecting removes the saved key here. Revoke unused keys on OpenRouter."

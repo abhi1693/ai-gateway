@@ -37,6 +37,25 @@ services:
       PGUSER: ${PGUSER:-ai_router}
       PGDATABASE: ${PGDATABASE:-ai_router}
       DB_PASSWORD: ${DB_PASSWORD:-}
+  worker:
+    image: ${AI_ROUTER_IMAGE:-ai-router:local}
+    pull_policy: never
+    command: [worker]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [default, database]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment: &metadata_environment
+      <<: *postgres_environment
+      METADATA_PUBLIC_SYNC: ${METADATA_PUBLIC_SYNC:-true}
+      METADATA_CATALOG_SECONDS: ${METADATA_CATALOG_SECONDS:-900}
+      METADATA_ENDPOINT_SECONDS: ${METADATA_ENDPOINT_SECONDS:-300}
+      METADATA_MODELS_DEV_SECONDS: ${METADATA_MODELS_DEV_SECONDS:-21600}
   router:
     networks: [default, database]
     depends_on:
@@ -45,7 +64,7 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
-      <<: *postgres_environment
+      <<: *metadata_environment
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
       OIDC_EXTRA_SCOPES: ${OIDC_EXTRA_SCOPES:-[]}

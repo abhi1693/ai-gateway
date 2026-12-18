@@ -1,0 +1,201 @@
+"use client";
+import { Button, Link, Select, IconButton } from "@/ui/atoms";
+
+import { useState, type ReactNode } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+} from "lucide-react";
+import {
+  getCoreRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type SortingState,
+} from "@tanstack/react-table";
+import { SearchField } from "../molecules/fields";
+export type Column<T> = {
+  label: string;
+  value?: (row: T) => string | number;
+  render?: (row: T) => ReactNode;
+};
+export function Table<T>({
+  label,
+  rows,
+  columns,
+  href,
+  add,
+  tools,
+  empty,
+}: {
+  label: string;
+  rows: T[];
+  columns: Column<T>[];
+  href?: string;
+  add?: string;
+  tools?: ReactNode;
+  empty: string;
+}) {
+  const [search, setSearch] = useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const definitions: ColumnDef<T>[] = columns.map((c) => ({
+    id: c.label,
+    header: c.label,
+    accessorFn: c.value,
+    enableGlobalFilter: !!c.value,
+    enableSorting: !!c.value,
+  }));
+  const table = useReactTable({
+    data: rows,
+    columns: definitions,
+    state: { globalFilter: search, sorting },
+    onGlobalFilterChange: setSearch,
+    onSortingChange: setSorting,
+    globalFilterFn: "includesString",
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
+  const { pageIndex, pageSize } = table.getState().pagination;
+  const total = table.getFilteredRowModel().rows.length;
+  return (
+    <section aria-label={label}>
+      <div className="list-tools">
+        <SearchField
+          label={"Search " + label}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {tools}
+        <Select
+          className="mobile-sort"
+          aria-label="Sort results"
+          value={sorting.length ? JSON.stringify(sorting[0]) : ""}
+          onChange={(e) =>
+            setSorting(e.target.value ? [JSON.parse(e.target.value)] : [])
+          }
+        >
+          <option value="">Original order</option>
+          {columns
+            .filter((c) => c.value)
+            .flatMap((c) =>
+              [false, true].map((desc) => (
+                <option
+                  key={c.label + desc}
+                  value={JSON.stringify({ id: c.label, desc })}
+                >
+                  {c.label} · {desc ? "Descending" : "Ascending"}
+                </option>
+              )),
+            )}
+        </Select>
+        {add && href && (
+          <Link className="button primary add-record" href={href + "/add"}>
+            <Plus />
+            {add}
+          </Link>
+        )}
+      </div>
+      <div className="grid-frame">
+        <div className="grid-scroll">
+          <table aria-label={label}>
+            <thead>
+              {table.getHeaderGroups().map((group) => (
+                <tr key={group.id}>
+                  {group.headers.map((h) => {
+                    const direction = h.column.getIsSorted();
+                    return (
+                      <th
+                        key={h.id}
+                        scope="col"
+                        aria-sort={
+                          direction === "asc"
+                            ? "ascending"
+                            : direction === "desc"
+                              ? "descending"
+                              : undefined
+                        }
+                      >
+                        {h.column.getCanSort() ? (
+                          <Button onClick={h.column.getToggleSortingHandler()}>
+                            {h.id}
+                            {direction === "asc" ? (
+                              <ArrowUp />
+                            ) : direction === "desc" ? (
+                              <ArrowDown />
+                            ) : (
+                              <ArrowUpDown />
+                            )}
+                          </Button>
+                        ) : (
+                          h.id
+                        )}
+                      </th>
+                    );
+                  })}
+                </tr>
+              ))}
+            </thead>
+            <tbody>
+              {table.getRowModel().rows.map((r) => (
+                <tr key={r.id}>
+                  {r.getVisibleCells().map((c, i) => (
+                    <td key={c.id} data-label={columns[i].label}>
+                      {columns[i].render?.(r.original) ??
+                        String(c.getValue() ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!total && (
+          <p className="empty">{search ? "No matching results." : empty}</p>
+        )}
+        <div className="pager">
+          <span>
+            {total
+              ? pageIndex * pageSize +
+                1 +
+                "–" +
+                Math.min((pageIndex + 1) * pageSize, total) +
+                " of " +
+                total
+              : "0 results"}
+          </span>
+          <Select
+            aria-label="Rows per page"
+            value={pageSize}
+            onChange={(e) => table.setPageSize(Number(e.target.value))}
+          >
+            {[10, 25, 50, 100].map((n) => (
+              <option key={n} value={n}>
+                {n} per page
+              </option>
+            ))}
+          </Select>
+          <IconButton
+            label="Previous page"
+            icon={ChevronLeft}
+            onClick={() => table.previousPage()}
+            disabled={!table.getCanPreviousPage()}
+          />
+          <IconButton
+            label="Next page"
+            icon={ChevronRight}
+            onClick={() => table.nextPage()}
+            disabled={!table.getCanNextPage()}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}

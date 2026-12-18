@@ -4,9 +4,11 @@ import asyncio
 from collections import OrderedDict
 
 import database as db
+import httpx
+import intent
 from completions import Admission, failure
 from cryptography.fernet import InvalidToken
-from fastapi import WebSocket
+from fastapi import HTTPException, WebSocket
 from provider_oauth import credential
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
@@ -31,6 +33,12 @@ def resolve(engine, headers):
         ).first()
 
 
+async def deny(scope, receive, send, status, code):
+    if scope["type"] == "websocket":
+        return await WebSocket(scope, receive, send).close(code=1008)
+    await failure(status, code)(scope, receive, send)
+
+
 class Router:
     def __init__(self, engine, pools=None, transport=None):
         self.engine = engine
@@ -46,28 +54,60 @@ class Router:
         self.admissions.pop(owner)
 
     async def __call__(self, scope, receive, send):
+
+        try:
+            result = await asyncio.to_thread(resolve, self.engine, Headers(scope=scope))
+        except SQLAlchemyError:
+            return await deny(scope, receive, send, 503, "configuration_unavailable")
+        if not result:
+            return await deny(scope, receive, send, 401, "invalid_api_key")
+        await self.dispatch(scope, receive, send, *result)
+
+    async def assess(self, token, row, cfg, decision, prompt, *, nested=False):
+        path, payload = intent.prepare(cfg, decision, prompt)
+
+        async def direct(scope, receive, send):
+            # Both previews and nested decisions use a direct, fully qualified
+            # model. Only nested decisions already hold a project slot.
+            scope["intent_decision"] = True
+            scope["nested_decision"] = nested
+            await self.dispatch(scope, receive, send, token, row)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=direct), base_url="http://internal"
+        ) as client:
+            response = await client.post(path, json=payload)
+        if response.status_code != 200:
+            error = response.json().get("error", {}).get("code")
+            if error in {
+                "token_rate_limit",
+                "token_budget_exhausted",
+                "token_budget_pending",
+                "workspace_changed",
+                "invalid_api_key",
+            }:
+                raise HTTPException(response.status_code, error)
+            raise HTTPException(response.status_code, "decision_model_unavailable")
+        return intent.parse(path, response.json())
+
+    async def dispatch(self, scope, receive, send, token, row):
         from gateway import gateway
 
-        async def deny(status, code):
-            if scope["type"] == "websocket":
-                await WebSocket(scope, receive, send).close(code=1008)
-            else:
-                await failure(status, code)(scope, receive, send)
-
-        headers = Headers(scope=scope)
         try:
-            result = await asyncio.to_thread(resolve, self.engine, headers)
-            if not result:
-                return await deny(401, "invalid_api_key")
-            token, row = result
+            headers = Headers(scope=scope)
+
+            async def assess(cfg, decision, prompt):
+                return await self.assess(token, row, cfg, decision, prompt, nested=True)
+
+            scope["assess"] = assess
             policy = Policy.model_validate(token.policy)
             project = token.project
             if not policy.active() or (
                 project != "_personal" and project not in row.config["projects"]
             ):
-                return await deny(401, "invalid_api_key")
+                return await deny(scope, receive, send, 401, "invalid_api_key")
             if scope["type"] == "websocket" and policy.restricted():
-                return await deny(403, "restricted_token")
+                return await deny(scope, receive, send, 403, "restricted_token")
             scope["token_policy"] = policy
             scope["token_meter"] = Meter(self.engine, token, row.revision)
             current = self.apps.get(row.id)
@@ -94,7 +134,7 @@ class Router:
                 app = current[1]
             self.apps.move_to_end(row.id)
         except (SQLAlchemyError, InvalidToken, OSError, ValueError):
-            return await deny(503, "configuration_unavailable")
+            return await deny(scope, receive, send, 503, "configuration_unavailable")
         scope["router_project"] = project
         if scope["type"] == "websocket":
 

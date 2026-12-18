@@ -1,0 +1,289 @@
+import asyncio
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import database as db
+import httpx
+import insights
+import measurements
+import metadata_worker as worker
+import pytest
+from fastapi import HTTPException
+from model_facts import SyncSettings, identity, native, number
+from sqlmodel import Session, select
+
+CONFIG = SyncSettings(metadata_public_sync=True)
+MODEL = "gpt-sample"
+KEY = "openai/" + MODEL
+
+
+def load(engine):
+    with Session(engine) as s:
+        return s.get(db.Workspace, "local")
+
+
+def seed(engine):
+    row = load(engine)
+    items = [
+        {
+            "source": "codex/one",
+            "models": {MODEL: "listed", "private-name": "listed", "hidden": "hidden"},
+            "defaults": [],
+        }
+    ]
+    insights.persist(
+        engine, row, items, {"one": {MODEL: {"context": 12000}}}, int(time.time())
+    )
+    return row
+
+
+async def test_sync_lock_refresh_and_private_ids(storage):
+    row = seed(storage)
+    calls = []
+
+    def send(request):
+        assert "authorization" not in request.headers
+        calls.append(str(request.url))
+        if request.url.host == "models.dev":
+            return httpx.Response(
+                200,
+                json={
+                    "openai": {
+                        "models": {
+                            MODEL: {"limit": {"context": 1000}, "cost": {"input": 5}}
+                        }
+                    }
+                },
+            )
+        if request.url.path.endswith("/endpoints"):
+            assert request.url.path == "/api/v1/models/" + KEY + "/endpoints"
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": KEY,
+                        "endpoints": [
+                            {
+                                "name": "test",
+                                "latency_last_30m": {"p50": 0.3},
+                                "throughput_last_30m": None,
+                            }
+                        ],
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": KEY,
+                        "pricing": {"prompt": "0.000001"},
+                        "benchmarks": {
+                            "artificial_analysis": {"intelligence_index": 57}
+                        },
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(send)
+    await asyncio.gather(
+        worker.sync(storage, CONFIG, transport), worker.sync(storage, CONFIG, transport)
+    )
+    await worker.sync(storage, CONFIG, transport)
+    assert len(calls) == 3
+    assert not any("private-name" in url for url in calls)
+    with Session(storage) as s, s.begin():
+        feed = s.get(db.PublicFeed, "openrouter")
+        assert feed.data[KEY]["input_usd"] == 1
+        feed.checked = 1
+    await worker.sync(
+        storage,
+        CONFIG,
+        httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []})),
+    )
+    result = insights.enrich(
+        storage,
+        row,
+        [{"source": "codex/one", "error": "catalog unavailable"}],
+        {},
+        CONFIG,
+    )[0]
+    assert "hidden" not in result["models"]
+    detail = result["insights"][MODEL]
+    assert detail["values"] == {"intelligence_index": 57, "context": 12000}
+    assert set(detail["stale"]) == {"Provider", "OpenRouter"}
+    assert detail["endpoints"]["test"] == {"latency_p50": 0.3}
+    assert detail["subscription"]
+    assert detail["sources"]["context"] == "Provider"
+    await worker.sync(
+        storage,
+        SyncSettings(metadata_public_sync=False),
+        httpx.MockTransport(lambda _: pytest.fail("disabled")),
+    )
+    with Session(storage) as s:
+        assert s.get(db.PublicFeed, "openrouter").checked == 1
+
+
+def test_custom_urls_cannot_inherit_prices():
+    config = {
+        "accounts": {},
+        "providers": {
+            "a": {"provider_id": "openai", "base_url": "https://local.invalid/v1"}
+        },
+    }
+    assert identity(config, "a") == (None, False)
+    assert number("0.000002", 10**6) == 2
+    assert number("0") == 0
+    for v in ("NaN", "Infinity", -1, True, None):
+        assert number(v) is None
+    assert native(
+        {
+            "context_length": 42,
+            "pricing": {"prompt": "invalid"},
+            "capabilities": {"streaming": False},
+        },
+        "openrouter",
+    ) == {"context": 42, "streaming": False}
+
+
+async def test_refresh_override_revision_and_subscription_pricing(storage):
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        row.identity = "abc"
+        row.registered_at = 1
+    row = load(storage)
+    rpc = AsyncMock(
+        return_value={"data": [{"id": MODEL, "supportedReasoningEfforts": ["low"]}]}
+    )
+    account = SimpleNamespace(name="one", rpc=rpc)
+    view = await insights.refresh(storage, row, [account])
+    assert view[0]["insights"][MODEL]["values"]["reasoning"]
+    user = {"owner": "local", "identity": "abc"}
+    body = insights.OverrideInput(
+        model=MODEL, revision=row.revision, values=insights.Overrides(input_usd=5)
+    )
+    with pytest.raises(HTTPException) as exc:
+        insights.save_override(storage, user, "one", body)
+    assert exc.value.status_code == 400
+    body.values = insights.Overrides(context=999)
+    insights.save_override(storage, user, "one", body)
+    with pytest.raises(HTTPException) as exc:
+        insights.save_override(storage, user, "one", body)
+    assert exc.value.status_code == 409
+    rpc.side_effect = TimeoutError
+    result = await insights.refresh(storage, load(storage), [account])
+    assert result[0]["insights"][MODEL]["values"]["context"] == 999
+    with Session(storage) as s, s.begin():
+        db.adjust_grants(s, "local", "codex/one", "codex/new")
+    with Session(storage) as s, s.begin():
+        assert s.get(db.ModelOverride, ("local", "new", MODEL))
+        db.adjust_grants(s, "local", "codex/new")
+    with Session(storage) as s:
+        assert not s.exec(select(db.ModelOverride)).all()
+        assert not s.exec(select(db.InventorySnapshot)).all()
+
+
+def test_telemetry_windows_isolation_and_retention(storage):
+    with Session(storage) as s, s.begin():
+        s.add(db.Workspace(id="second", config=load(storage).config))
+        s.flush()
+        for owner, status in [("local", 200), ("local", 429), ("second", 504)]:
+            obs = measurements.Observation()
+            obs.model = MODEL
+            obs.dispatch()
+            if status == 200:
+                obs.structured = True
+                obs.token()
+                obs.completed('{"sensitive":true}')
+            obs.check_output()
+            obs.status = status
+            measurements.record(
+                s,
+                SimpleNamespace(
+                    owner=owner,
+                    observation=obs,
+                    connection="one",
+                    stats={"prompt_tokens": 7, "completion_tokens": 4}
+                    if status == 200
+                    else {},
+                ),
+            )
+    now = int(time.time())
+    with Session(storage) as s:
+        windows = measurements.summary(s, "local", now)["one", MODEL]
+        assert set(windows) == set(measurements.WINDOWS)
+        item = windows["5m"]
+        assert item["requests"] == 2 and item["limited"] == 1
+        assert item["success_pct"] == 50 and item["timeouts"] == 0
+        assert item["structured_valid_pct"] == 100 and item["output_tokens"] == 4
+        assert "sensitive" not in str(s.exec(select(db.ModelMinute)).all())
+        assert "5m" not in measurements.summary(s, "local", now + 400)["one", MODEL]
+        assert not measurements.summary(s, "local", now + 31 * 86400)
+    worker.pending(storage, now + 31 * 86400, CONFIG)
+    with Session(storage) as s:
+        assert not s.exec(select(db.ModelMinute)).all()
+
+
+def test_schema_validation_is_local_and_bounded():
+    schema = {
+        "type": "object",
+        "required": ["x"],
+        "properties": {"x": {"type": "integer"}},
+    }
+    assert measurements.validate('{"x":1}', schema)
+    assert not measurements.validate('{"x":true}', schema)
+    assert not measurements.validate("invalid", schema)
+    for unsafe in [
+        {"$ref": "https://example.invalid/schema"},
+        {"pattern": "test"},
+        {"anyOf": [schema]},
+    ]:
+        assert measurements.validate('{"x":1}', unsafe) is None
+    assert (
+        measurements.validate("{}", {"properties": {"x": {"$ref": "file:///unused"}}})
+        is None
+    )
+
+
+async def test_google_resource_names_stay_intact():
+    from catalog import connection, http_models
+    from model_facts import public_id, reference_id
+    from settings import Provider
+
+    p = Provider(
+        provider_id="gemini",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+    )
+
+    def send(request):
+        if request.url.path == "/v1beta/openai/models":
+            return httpx.Response(200, json={"data": [{"id": "models/gemini-example"}]})
+        assert request.url.path == "/v1beta/models"
+        assert "authorization" not in request.headers
+        assert request.headers["x-goog-api-key"] == "synthetic"
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-example",
+                        "inputTokenLimit": 555,
+                        "outputTokenLimit": 42,
+                    },
+                    {"name": "other", "outputTokenLimit": 32},
+                ]
+            },
+        )
+
+    facts = {}
+    models = await http_models(
+        p, httpx.MockTransport(send), connection(p, "synthetic"), facts=facts
+    )
+    assert models == {"models/gemini-example": "listed"}
+    assert facts == {"models/gemini-example": {"input": 555, "output": 42}}
+    assert public_id("gemini", "models/gemini-example") == "google/gemini-example"
+    assert reference_id("gemini", "models/gemini-example") == "gemini-example"
+    assert reference_id("openai", "models/gemini-example") == "models/gemini-example"

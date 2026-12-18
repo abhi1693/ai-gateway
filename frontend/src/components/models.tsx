@@ -1,4 +1,9 @@
 "use client";
+import { Button, Link, Input, Select, Label } from "@/ui/atoms";
+
+import { CopyField } from "@/ui/molecules/fields";
+import { ModelInsights, MetadataForm, display, price } from "./model-insights";
+import type { Insight, Quota } from "@/lib/api/generated";
 import { Features } from "./features";
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
@@ -26,6 +31,8 @@ type Model = {
   visible: boolean;
   defaults: string[];
   accounts: string[];
+  info?: Insight;
+  quota?: Quota | null;
 };
 // Model IDs may contain slashes. A single URL-safe segment encodes the provider and ID.
 function key(provider: string, name: string) {
@@ -43,7 +50,11 @@ function href(row: Model) {
 }
 function Body({ ctx, view }: { ctx: Context; view: View }) {
   const { data, run, busy, options } = ctx;
-  const query = useListModels();
+  const query = useListModels({
+    query: {
+      refetchInterval: view === "list" || view === "detail" ? 300000 : false,
+    },
+  });
   const catalog = query.data ?? [];
   const save = useSaveModelRule({ request: options });
   const remove = useDeleteModelRule({ request: options });
@@ -82,6 +93,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         name,
         provider,
         explicit,
+        info:
+          sources[0]?.insights && Object.hasOwn(sources[0].insights, name)
+            ? sources[0].insights[name]
+            : undefined,
+        quota: sources[0]?.quota,
         visible: visible.has(name),
         enabled: explicit ? rules[name] : true,
         defaults: sources
@@ -120,7 +136,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             label="Delete rule"
             busy={busy}
             action={() =>
-              void run(async () => {
+              run(async () => {
                 await remove.mutateAsync({
                   name: m.provider,
                   params: { model: m.name },
@@ -147,7 +163,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           empty={query.isLoading ? "Loading models…" : "No models available."}
           tools={
             <>
-              <select
+              <Select
                 value={filter}
                 aria-label="Filter by provider"
                 onChange={(e) => setFilter(e.target.value)}
@@ -156,14 +172,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                 {names.map((n) => (
                   <option key={n}>{n}</option>
                 ))}
-              </select>
-              <button
+              </Select>
+              <Button
                 disabled={query.isFetching}
                 onClick={() => void query.refetch()}
               >
                 <RefreshCw />
                 Refresh
-              </button>
+              </Button>
             </>
           }
           columns={[
@@ -172,15 +188,42 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               value: (m) => m.name,
               render: (m) => (
                 <>
-                  <a href={href(m)}>{m.name}</a>
+                  <Link href={href(m)}>{m.name}</Link>
+                  {data.providers[m.provider]?.provider_id === "typesafe" && (
+                    <small>Decision model</small>
+                  )}
                   {m.defaults.length > 0 && (
                     <small>Default for {m.defaults.join(", ")}</small>
                   )}
+                  {!!m.info?.stale.length && <small>Stale data</small>}
                   {!m.visible && <small>Outside current catalog</small>}
                 </>
               ),
             },
-            { label: "Provider", value: (m) => m.provider },
+            { label: "Connection", value: (m) => m.provider },
+            {
+              label: "Context / input",
+              value: (m) =>
+                Number(m.info?.values.context ?? m.info?.values.input ?? -1),
+              render: (m) =>
+                display(m.info?.values.context ?? m.info?.values.input),
+            },
+            {
+              label: "In / out per 1M",
+              value: (m) => Number(m.info?.values.input_usd ?? -1),
+              render: (m) => price(m.info),
+            },
+            {
+              label: "Mean time · 24h",
+              value: (m) => m.info?.windows["24h"]?.duration_ms ?? -1,
+              render: (m) =>
+                display(m.info?.windows["24h"]?.duration_ms, " ms"),
+            },
+            {
+              label: "Success · 24h",
+              value: (m) => m.info?.windows["24h"]?.success_pct ?? -1,
+              render: (m) => display(m.info?.windows["24h"]?.success_pct, "%"),
+            },
             {
               label: "Access",
               value: (m) => (m.enabled ? "Enabled" : "Disabled"),
@@ -214,17 +257,21 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               ["Provider", row.provider],
               [
                 "Direct model ID",
-                <code key="direct">
-                  provider/{row.provider}/{row.name}
-                </code>,
+                <CopyField
+                  key="direct"
+                  label="Route"
+                  value={`provider/${row.provider}/${row.name}`}
+                />,
               ],
               ...(group
                 ? [
                     [
                       "Pool model ID",
-                      <code key="pool">
-                        pool/{group}/{row.name}
-                      </code>,
+                      <CopyField
+                        key="pool"
+                        label="Route"
+                        value={`pool/${group}/${row.name}`}
+                      />,
                     ] as [string, React.ReactNode],
                   ]
                 : []),
@@ -236,6 +283,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               ["Access rule", row.explicit ? "Workspace" : "Automatic"],
             ]}
           />
+          {row.info && <ModelInsights info={row.info} quota={row.quota} />}
+          <h3>Workspace permissions</h3>
           <Features ctx={ctx} name={row.provider} model={row.name} />
         </Panel>
       );
@@ -245,7 +294,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     if (!names.length)
       return (
         <Panel title="No providers">
-          <a href="/providers/add">Connect a provider</a> to discover models.
+          <Link href="/providers/connections/add">Connect a provider</Link> to
+          discover models.
         </Panel>
       );
     return (
@@ -253,6 +303,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         {" "}
         {row && (
           <Features ctx={ctx} name={row.provider} model={row.name} edit />
+        )}
+        {row?.info && (
+          <MetadataForm
+            ctx={ctx}
+            provider={row.provider}
+            model={row.name}
+            info={row.info}
+          />
         )}
         <Panel title={row?.name ?? "New access rule"}>
           <form
@@ -271,26 +329,26 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             }}
           >
             {row ? (
-              <label>
+              <Label>
                 Provider
-                <input readOnly value={row.provider} />
-              </label>
+                <Input readOnly value={row.provider} />
+              </Label>
             ) : (
               <>
-                <label>
+                <Label>
                   Provider
-                  <select
+                  <Select
                     value={target}
                     onChange={(e) => setTarget(e.target.value)}
                   >
                     {names.map((n) => (
                       <option key={n}>{n}</option>
                     ))}
-                  </select>
-                </label>
-                <label>
+                  </Select>
+                </Label>
+                <Label>
                   Model
-                  <select name="model" required key={target} defaultValue="">
+                  <Select name="model" required key={target} defaultValue="">
                     <option value="" disabled>
                       {choices.length
                         ? "Choose a model"
@@ -299,30 +357,30 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                     {choices.map((m) => (
                       <option key={m.name}>{m.name}</option>
                     ))}
-                  </select>
-                </label>
+                  </Select>
+                </Label>
               </>
             )}
-            <label>
+            <Label>
               Access
-              <select
+              <Select
                 name="access"
                 defaultValue={row?.enabled ? "enabled" : "disabled"}
               >
                 <option value="enabled">Enabled</option>
                 <option value="disabled">Disabled</option>
-              </select>
-            </label>
+              </Select>
+            </Label>
             <div className="actions wide">
-              <a className="button" href={row ? href(row) : "/models"}>
+              <Link variant="secondary" href={row ? href(row) : "/models"}>
                 Cancel
-              </a>
-              <button
-                className="primary"
+              </Link>
+              <Button
+                variant="primary"
                 disabled={busy || (!row && !choices.length)}
               >
                 Save rule
-              </button>
+              </Button>
             </div>
           </form>
         </Panel>
@@ -340,6 +398,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         <p role="alert" key={c.source}>
           <strong>{c.source.split("/")[1]}</strong>
           {" · "}
+          {c.checked && "Showing the last saved catalog. "}
           {c.error === "catalog unavailable"
             ? "Check this connection’s credentials and endpoint."
             : c.error}
@@ -357,7 +416,7 @@ export function Models({ view }: { view: View }) {
     edit: "Edit model rule",
   };
   const descriptions = {
-    list: "Browse provider catalogs and manage model access.",
+    list: undefined,
     add: "Choose a discovered model without an existing workspace rule.",
     edit: "Set access for this model across the selected provider.",
     detail: "Review availability and workspace access.",

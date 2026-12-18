@@ -307,7 +307,7 @@ def routes(api, session, engine, entries, clients, transport):
     async def openrouter_callback(request: Request, user=session):
         query = request.query_params
         failure = RedirectResponse(
-            "/providers?oauth=openrouter_failed", 303, headers=PRIVATE
+            "/providers/connections?oauth=openrouter_failed", 303, headers=PRIVATE
         )
         # OpenRouter omits state on denial. Never consume another pending grant.
         if not query.get("state"):
@@ -372,7 +372,9 @@ def routes(api, session, engine, entries, clients, transport):
             )
             await asyncio.to_thread(save, engine, user, flow, "gemini", data)
         except ERRORS:
-            return RedirectResponse("/providers?oauth=failed", 303, headers=PRIVATE)
+            return RedirectResponse(
+                "/providers/connections?oauth=failed", 303, headers=PRIVATE
+            )
         return RedirectResponse("/models", 303, headers=PRIVATE)
 
     @api.post(

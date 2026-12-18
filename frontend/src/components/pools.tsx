@@ -1,4 +1,6 @@
 "use client";
+import { Button, Link, Input, Select, Label } from "@/ui/atoms";
+
 import { FeatureFields, readFeatures, PoolFeatureSummary } from "./features";
 import { useState } from "react";
 import {
@@ -25,16 +27,19 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   const connections = [
     ...data.subscriptions.map((name) => ({
       name,
+      id: "openai",
       kind: "codex",
       label: "OpenAI · ChatGPT",
     })),
     ...data.managed_accounts.map((name) => ({
       name,
+      id: "openai",
       kind: "managed",
       label: "OpenAI · Managed",
     })),
     ...Object.entries(data.providers).map(([name, p]) => ({
       name,
+      id: p.provider_id,
       kind: p.provider_id + "-" + (p.oauth ?? "direct"),
       label: p.provider_name + " · " + (p.oauth ? "OAuth" : "API"),
     })),
@@ -45,6 +50,9 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     members,
     provider: identify(members[0])?.label ?? "Unavailable",
   }));
+  const [filter, setFilter] = useState(
+    () => new URLSearchParams(location.search).get("provider") ?? "",
+  );
   const current = rows.find((r) => r.name === recordId());
   const row = view === "edit" || view === "detail" ? current : undefined;
   const available = connections.filter(
@@ -56,6 +64,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   const [kind, setKind] = useState(
     (row && identify(row.members[0])?.kind) || groups[0]?.[0] || "",
   );
+  const decision = connections.find((c) => c.kind === kind)?.id === "typesafe";
   const [members, select] = useState(row?.members ?? []);
   const flags =
     row && Object.hasOwn(data.pool_features, row.name)
@@ -72,7 +81,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           busy={busy}
           compact={compact}
           action={() =>
-            void run(async () => {
+            run(async () => {
               await remove.mutateAsync({
                 name,
                 params: { revision: data.revision },
@@ -91,7 +100,21 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return (
       <Table
         label="pools"
-        rows={rows}
+        rows={rows.filter(
+          (r) => !filter || identify(r.members[0])?.id === filter,
+        )}
+        tools={
+          filter && (
+            <Button
+              onClick={() => {
+                setFilter("");
+                history.replaceState(null, "", "/pools");
+              }}
+            >
+              Show all pools
+            </Button>
+          )
+        }
         add="Add pool"
         href="/pools"
         empty="No pools yet. Group connections to share requests."
@@ -99,7 +122,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           {
             label: "Pool",
             value: (r) => r.name,
-            render: (r) => <a href={href(r.name)}>{r.name}</a>,
+            render: (r) => <Link href={href(r.name)}>{r.name}</Link>,
           },
           { label: "Provider", value: (r) => r.provider },
           { label: "Connections", value: (r) => r.members.join(", ") },
@@ -127,8 +150,16 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             ],
           ]}
         />
-        <h3>Pool features</h3>
-        <PoolFeatureSummary flags={flags} />
+        {decision ? (
+          <p>
+            Decision endpoint <code>POST /v1/systemone</code>
+          </p>
+        ) : (
+          <>
+            <h3>Pool features</h3>
+            <PoolFeatureSummary flags={flags} />
+          </>
+        )}
         <p>
           Only connections allowed by the token and model settings can serve a
           request.
@@ -139,8 +170,9 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return (
       <Panel title="Two matching connections required">
         <p>
-          <a href="/providers/add">Add another connection</a> with the same
-          provider and connection type. A connection can belong to one pool.
+          <Link href="/providers/connections/add">Add another connection</Link>{" "}
+          with the same provider and connection type. A connection can belong to
+          one pool.
         </p>
       </Panel>
     );
@@ -162,20 +194,20 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         }}
       >
         {!row && (
-          <label>
+          <Label>
             Pool name
-            <input
+            <Input
               name="name"
               required
               pattern="(?!add$)[a-zA-Z0-9_\-]+"
               title="Use letters, numbers, underscores or hyphens. The name add is reserved."
               maxLength={48}
             />
-          </label>
+          </Label>
         )}
-        <label>
+        <Label>
           Provider
-          <select
+          <Select
             value={kind}
             onChange={(e) => {
               setKind(e.target.value);
@@ -187,14 +219,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                 {label}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Label>
         <div className="wide token-grid">
           {available
             .filter((c) => c.kind === kind)
             .map(({ name }) => (
-              <label className="check" key={name}>
-                <input
+              <Label className="check" key={name}>
+                <Input
                   type="checkbox"
                   checked={members.includes(name)}
                   onChange={(e) =>
@@ -206,30 +238,34 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                   }
                 />
                 {name}
-              </label>
+              </Label>
             ))}
         </div>
         <small className="wide">
           Choose at least two connections. Each can belong to one pool. Clients
           can still select an individual connection.
         </small>
-        <div className="wide">
-          <h3>Pool features</h3>
-          <p>
-            These settings apply to every model routed through this pool. Block
-            disables a feature across the pool. Allow enables it where supported
-            unless a connection or model explicitly blocks it. Direct requests
-            keep their own settings.
-          </p>
-        </div>
-        <FeatureFields key={kind} flags={flags} busy={busy} />
+        {!decision && (
+          <>
+            <div className="wide">
+              <h3>Pool features</h3>
+              <p>
+                These settings apply to every model routed through this pool.
+                Block disables a feature across the pool. Allow enables it where
+                supported unless a connection or model explicitly blocks it.
+                Direct requests keep their own settings.
+              </p>
+            </div>
+            <FeatureFields key={kind} flags={flags} busy={busy} />
+          </>
+        )}
         <div className="actions wide">
-          <a className="button" href={row ? href(row.name) : "/pools"}>
+          <Link variant="secondary" href={row ? href(row.name) : "/pools"}>
             Cancel
-          </a>
-          <button className="primary" disabled={busy || members.length < 2}>
+          </Link>
+          <Button variant="primary" disabled={busy || members.length < 2}>
             Save pool
-          </button>
+          </Button>
         </div>
       </form>
     </Panel>
@@ -246,7 +282,11 @@ export function Pools({ view }: { view: View }) {
     <Workspace
       title="Pools"
       page={pages[view]}
-      description="Share requests across selected connections from the same provider."
+      description={
+        view === "list"
+          ? undefined
+          : "Share requests across selected connections from the same provider."
+      }
     >
       {(ctx) => <Body ctx={ctx} view={view} />}
     </Workspace>

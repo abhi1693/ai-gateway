@@ -1,4 +1,4 @@
-import { Providers } from "@/components/providers";
+import { Dashboard } from "@/components/dashboard";
 export default function Page() {
-  return <Providers view="list" />;
+  return <Dashboard />;
 }

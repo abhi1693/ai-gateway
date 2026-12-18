@@ -1,20 +1,19 @@
 "use client";
+import { Button, Link, Input, Select, Label } from "@/ui/atoms";
+
+import {
+  ProviderIcon,
+  getConnections,
+  source,
+  subscription,
+  href,
+  type Connection,
+} from "./connections";
+import { Field, SearchField } from "@/ui/molecules/fields";
 import { ConnectionUsage } from "./usage";
 import { Features } from "./features";
 import { useState, useRef, useEffect } from "react";
-import { ArrowLeft, ArrowRight, Server, KeyRound, Link2 } from "lucide-react";
-import deepseek from "@lobehub/icons-static-svg/icons/deepseek-color.svg";
-import groq from "@lobehub/icons-static-svg/icons/groq.svg";
-import mistral from "@lobehub/icons-static-svg/icons/mistral-color.svg";
-import openrouter from "@lobehub/icons-static-svg/icons/openrouter-color.svg";
-import fireworks from "@lobehub/icons-static-svg/icons/fireworks-color.svg";
-import together from "@lobehub/icons-static-svg/icons/together-color.svg";
-import ollama from "@lobehub/icons-static-svg/icons/ollama.svg";
-import vllm from "@lobehub/icons-static-svg/icons/vllm-color.svg";
-import lmstudio from "@lobehub/icons-static-svg/icons/lmstudio.svg";
-import openai from "@lobehub/icons-static-svg/icons/openai.svg";
-import gemini from "@lobehub/icons-static-svg/icons/gemini-color.svg";
-import xai from "@lobehub/icons-static-svg/icons/xai.svg";
+import { ArrowLeft, ArrowRight, KeyRound, Link2 } from "lucide-react";
 import {
   Table,
   Confirm,
@@ -36,31 +35,6 @@ import {
   type ProviderChoiceMethodsItem as Method,
 } from "@/lib/api/generated";
 
-const icons: Record<string, { src: string }> = {
-  openai,
-  gemini,
-  xai,
-  deepseek,
-  groq,
-  mistral,
-  openrouter,
-  fireworks,
-  together,
-  ollama,
-  vllm,
-  lmstudio,
-};
-function Icon({ id }: { id: string }) {
-  return (
-    <span className="provider-icon">
-      {Object.hasOwn(icons, id) ? (
-        <img width="29" height="29" alt="" src={icons[id].src} />
-      ) : (
-        <Server />
-      )}
-    </span>
-  );
-}
 const labels = { oauth: "OAuth", api_key: "API key", keyless: "No key" };
 type Selection = {
   provider: ProviderChoice;
@@ -82,6 +56,7 @@ function Connect({
   const update = useUpdateProvider({ request: options });
   const [selected, select] = useState<Selection | undefined>(initial);
   const [locked, lock] = useState(false);
+  const [search, setSearch] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const chooser = useRef<HTMLHeadingElement>(null);
   function change(next?: Selection) {
@@ -117,9 +92,19 @@ function Connect({
           <h2 ref={chooser} tabIndex={-1}>
             Choose a provider
           </h2>
+          <SearchField
+            label="Search providers"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {!data.provider_catalog.some((p) =>
+            p.name.toLowerCase().includes(search.toLowerCase()),
+          ) && <p>No matching providers.</p>}
           {[false, true].map((local) => {
             const choices = data.provider_catalog.filter(
-              (p) => !!p.local === local,
+              (p) =>
+                !!p.local === local &&
+                p.name.toLowerCase().includes(search.toLowerCase()),
             );
             if (!choices.length) return null;
             return (
@@ -131,7 +116,7 @@ function Connect({
                 )}
                 <div className="provider-grid">
                   {choices.map((item) => (
-                    <button
+                    <Button
                       type="button"
                       key={item.id}
                       onClick={() =>
@@ -144,15 +129,16 @@ function Connect({
                         })
                       }
                     >
-                      <Icon id={item.id} />
+                      <ProviderIcon id={item.id} />
                       <span className="provider-label">
                         {item.name}
                         <small>
+                          {item.id === "typesafe" && "Jev decisions · "}
                           {item.methods.map((m) => labels[m]).join(" or ")}
                         </small>
                       </span>
                       <ArrowRight />
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -162,7 +148,7 @@ function Connect({
       ) : (
         <section className="panel connect-panel">
           {!editing && (
-            <button
+            <Button
               className="back"
               disabled={locked || busy}
               onClick={() =>
@@ -175,10 +161,10 @@ function Connect({
             >
               <ArrowLeft />
               Back
-            </button>
+            </Button>
           )}
           <h2 ref={heading} tabIndex={-1}>
-            <Icon id={provider.id} />
+            <ProviderIcon id={provider.id} />
             {editing
               ? method === "oauth"
                 ? "Reconnect "
@@ -191,7 +177,7 @@ function Connect({
               <p>How would you like to connect?</p>
               <div className="methods">
                 {provider.methods.map((m) => (
-                  <button
+                  <Button
                     key={m}
                     onClick={() => change({ provider, method: m })}
                   >
@@ -213,7 +199,7 @@ function Connect({
                       </small>
                     </span>
                     <ArrowRight />
-                  </button>
+                  </Button>
                 ))}
               </div>
             </>
@@ -251,26 +237,28 @@ function Connect({
                       mutation.reset();
                     }
                     form.reset();
-                    location.assign("/providers/provider-" + name);
+                    location.assign("/providers/connections/provider-" + name);
                   },
                   editing ? "Connection updated." : "Provider connected.",
                 );
               }}
             >
-              <label>
-                Connection name
-                <input
-                  required
-                  name="name"
-                  defaultValue={editing ?? suggestion}
-                  readOnly={!!editing}
-                  maxLength={48}
-                  pattern="[a-zA-Z0-9_\-]+"
-                />
-              </label>
-              <label className="wide">
+              <Field label="Connection name">
+                {(props) => (
+                  <Input
+                    {...props}
+                    required
+                    name="name"
+                    defaultValue={editing ?? suggestion}
+                    readOnly={!!editing}
+                    maxLength={48}
+                    pattern="[a-zA-Z0-9_\-]+"
+                  />
+                )}
+              </Field>
+              <Label className="wide">
                 API base URL
-                <input
+                <Input
                   type="url"
                   required
                   name="base_url"
@@ -287,14 +275,18 @@ function Connect({
                 />
                 <small>
                   Enter the base path reachable from the router, without /models
-                  or /chat/completions. Private hosts must be approved by the
-                  operator. {method === "api_key" && "API keys require HTTPS."}
+                  or{" "}
+                  {provider.id === "typesafe"
+                    ? "/systemone"
+                    : "/chat/completions"}
+                  . Private hosts must be approved by the operator.{" "}
+                  {method === "api_key" && "API keys require HTTPS."}
                 </small>
-              </label>
+              </Label>
               {method === "api_key" && (
-                <label>
+                <Label>
                   API key
-                  <input
+                  <Input
                     key={endpoint}
                     required={!current?.has_key || changed}
                     type="password"
@@ -306,7 +298,7 @@ function Connect({
                         : "Paste your API key"
                     }
                   />
-                </label>
+                </Label>
               )}
               {changed && current?.has_key && (
                 <small className="wide">
@@ -316,9 +308,9 @@ function Connect({
               )}
               <details className="wide">
                 <summary>Advanced settings</summary>
-                <label>
+                <Label>
                   Concurrent requests
-                  <input
+                  <Input
                     type="number"
                     name="limit"
                     min={1}
@@ -326,12 +318,12 @@ function Connect({
                     required
                     defaultValue={current?.concurrency ?? 8}
                   />
-                </label>
+                </Label>
               </details>
               <div className="actions wide">
-                <button type="submit" className="primary" disabled={busy}>
+                <Button type="submit" variant="primary" disabled={busy}>
                   {editing ? "Save changes" : "Connect " + provider.name}
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -343,7 +335,7 @@ function Connect({
 
 function Body({ ctx, view }: { ctx: Context; view: View }) {
   const { data, options, busy, run } = ctx;
-  const entries = Object.entries(data.providers);
+
   const remove = useDeleteProvider({ request: options });
   const disconnect = useDisconnectSubscription({ request: options });
   const rename = useRenameConnection({ request: options });
@@ -358,43 +350,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           ? "Google authorization failed or was cancelled. Check your Cloud project and try again."
           : "OpenRouter authorization failed or was cancelled. Start again to connect your account.",
       );
-      history.replaceState(null, "", "/providers");
+      history.replaceState(null, "", "/providers/connections");
     }
   }, [view]);
-  const connections = [
-    ...data.subscriptions.map((name) => ({
-      name,
-      id: "openai",
-      brand: "OpenAI",
-      auth: "OAuth · ChatGPT",
-      kind: "oauth" as const,
-    })),
-    ...entries.map(([name, p]) => ({
-      name,
-      id: p.provider_id,
-      brand: p.provider_name,
-      auth: p.oauth ? "OAuth" : p.has_key ? "API key" : "No key",
-      kind: p.oauth
-        ? ("oauth" as const)
-        : p.has_key
-          ? ("api_key" as const)
-          : ("keyless" as const),
-    })),
-    ...data.managed_accounts.map((name) => ({
-      name,
-      id: "openai",
-      brand: "OpenAI",
-      auth: "Operator managed",
-      kind: "managed" as const,
-    })),
-  ];
-
-  type Connection = (typeof connections)[number];
-  const subscription = (c: Connection) =>
-    c.kind === "oauth" && c.id === "openai";
-  const source = (c: Connection) =>
-    subscription(c) || c.kind === "managed" ? "codex" : "provider";
-  const href = (c: Connection) => "/providers/" + source(c) + "-" + c.name;
+  const connections = getConnections(data);
+  const [filter, setFilter] = useState(() => {
+    const id = new URLSearchParams(location.search).get("provider");
+    return id && connections.some((c) => c.id === id) ? id : "";
+  });
   function actions(c: Connection, compact = false) {
     if (c.kind === "managed")
       return <Edit href={href(c)} name={c.name} compact={compact} />;
@@ -402,16 +365,16 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
       <div className="actions">
         <Edit href={href(c)} name={c.name} compact={compact} />
         <Confirm
-          label="Delete"
-          title={"Delete " + c.name + "?"}
+          label="Disconnect"
+          title={"Disconnect " + c.name + "?"}
           compact={compact}
           busy={busy}
           action={() =>
-            void run(async () => {
+            run(async () => {
               await (subscription(c) ? disconnect : remove).mutateAsync({
                 name: c.name,
               });
-              if (!compact) location.replace("/providers");
+              if (!compact) location.replace("/providers/connections");
             }, "Connection removed.")
           }
         >
@@ -429,20 +392,51 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
       <>
         {failed && <p role="alert">{failed}</p>}
         <Table
-          rows={connections}
-          label="providers"
-          add="Add provider"
-          href="/providers"
-          empty="Add a provider to connect your first account."
+          rows={connections.filter((c) => !filter || c.id === filter)}
+          tools={
+            <Select
+              aria-label="Filter by provider"
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                history.replaceState(
+                  null,
+                  "",
+                  location.pathname +
+                    (e.target.value
+                      ? "?provider=" + encodeURIComponent(e.target.value)
+                      : ""),
+                );
+              }}
+            >
+              <option value="">All providers</option>
+              {Array.from(new Map(connections.map((c) => [c.id, c.brand]))).map(
+                ([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ),
+              )}
+            </Select>
+          }
+          label="connections"
+          add="Add connection"
+          href="/providers/connections"
+
+          empty={
+            filter
+              ? "No matching connections."
+              : "Connect a provider account or add a self-hosted endpoint."
+          }
           columns={[
             {
               label: "Connection",
               value: (c) => c.name,
               render: (c) => (
-                <a className="identity" href={href(c)}>
-                  <Icon id={c.id} />
+                <Link className="identity" href={href(c)}>
+                  <ProviderIcon id={c.id} />
                   {c.name}
-                </a>
+                </Link>
               ),
             },
             { label: "Provider", value: (c) => c.brand },
@@ -459,8 +453,10 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         />
       </>
     );
-  const c = connections.find((c) => href(c) === "/providers/" + recordId());
-  if (!c) return <Missing href="/providers" />;
+  const c = connections.find(
+    (c) => href(c) === "/providers/connections/" + recordId(),
+  );
+  if (!c) return <Missing href="/providers/connections" />;
   const choice = data.provider_catalog.find((p) => p.id === c.id);
   const details = source(c) === "provider" ? data.providers[c.name] : undefined;
   if (view === "detail") {
@@ -474,10 +470,10 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         (!data.pins[n] || details || data.pins[n] === c.name),
     );
     return (
-      <Panel title={c.name}>
+      <section className="panel">
         <div className="record-head">
           <span className="identity">
-            <Icon id={c.id} />
+            <ProviderIcon id={c.id} />
             {c.brand}
           </span>
           {actions(c)}
@@ -493,9 +489,9 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             [
               "Pool",
               group ? (
-                <a key="group" href={"/pools/" + group}>
+                <Link key="group" href={"/pools/" + group}>
                   {group}
-                </a>
+                </Link>
               ) : (
                 "None"
               ),
@@ -509,8 +505,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           ]}
         />
         <Features ctx={ctx} name={route} />
-        <a href={"/models?provider=" + route}>View models</a>
-      </Panel>
+        <Link href={"/models?provider=" + route}>View models</Link>
+      </section>
     );
   }
   if (c.kind === "managed") return <Features ctx={ctx} name={c.name} edit />;
@@ -536,9 +532,9 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             }, "Connection renamed.");
           }}
         >
-          <label>
+          <Label>
             Name
-            <input
+            <Input
               required
               name="name"
               disabled={locked || busy}
@@ -546,14 +542,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               pattern="[a-zA-Z0-9_\-]+"
               maxLength={48}
             />
-          </label>
+          </Label>
           <div className="actions">
-            <a href={href(c)} className="button">
+            <Link href={href(c)} variant="secondary">
               Cancel
-            </a>
-            <button className="primary" disabled={locked || busy}>
+            </Link>
+            <Button variant="primary" disabled={locked || busy}>
               Rename
-            </button>
+            </Button>
           </div>
           {details && (
             <small className="wide">
@@ -577,22 +573,19 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
 export function Providers({ view }: { view: View }) {
   const pages = {
     list: undefined,
-    add: "Add provider",
-    edit: "Edit connection",
-    detail: "Connection details",
-  };
-  const descriptions = {
-    list: "Manage the accounts available to your applications.",
-    add: "Choose a provider and connect an account.",
-    detail: "Review authentication and routing for this connection.",
-    edit: "Rename the connection or update its authentication settings.",
+    add: "Add connection",
+    edit: (data: Context["data"]) => {
+      const c = getConnections(data).find(
+        (c) => href(c) + "/edit" === location.pathname,
+      );
+      return c ? "Edit " + c.name : "Edit connection";
+    },
+    detail: (data: Context["data"]) =>
+      getConnections(data).find((c) => href(c) === location.pathname)?.name ??
+      "Connection details",
   };
   return (
-    <Workspace
-      title="Providers"
-      page={pages[view]}
-      description={descriptions[view]}
-    >
+    <Workspace title="Connections" page={pages[view]}>
       {(ctx) => <Body ctx={ctx} view={view} />}
     </Workspace>
   );

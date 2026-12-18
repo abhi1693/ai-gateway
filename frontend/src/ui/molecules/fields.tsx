@@ -1,0 +1,228 @@
+"use client";
+import {
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type ComponentProps,
+} from "react";
+import { Copy, Search, ChevronDown, Check } from "lucide-react";
+import { Button, Icon, Input, Label } from "../atoms";
+
+export function Field({
+  label,
+  hint,
+  error,
+  children,
+  className,
+}: {
+  label: string;
+  hint?: ReactNode;
+  error?: string;
+  className?: string;
+  children: (props: {
+    id: string;
+    "aria-describedby"?: string;
+    "aria-invalid"?: boolean;
+  }) => ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className={"field " + (className ?? "")}>
+      <Label htmlFor={id}>{label}</Label>
+      {children({
+        id,
+        "aria-describedby": error || hint ? id + "-help" : undefined,
+        "aria-invalid": error ? true : undefined,
+      })}
+      <small role={error ? "alert" : undefined} id={id + "-help"}>
+        {error || hint}
+      </small>
+    </div>
+  );
+}
+export function SearchField({
+  label,
+  ...props
+}: ComponentProps<typeof Input> & { label: string }) {
+  return (
+    <Label className="lookup">
+      <Icon icon={Search} />
+      <Input type="search" aria-label={label} placeholder={label} {...props} />
+    </Label>
+  );
+}
+type Choice = { value: string; label: string; icon?: ReactNode };
+export function Combobox({
+  label,
+  value,
+  choices,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  choices: Choice[];
+  onChange: (v: string) => void;
+}) {
+  const id = useId(),
+    input = useRef<HTMLInputElement>(null);
+  const [query, search] = useState<string | null>(null),
+    [index, highlight] = useState(0);
+  const selected = choices.find((c) => c.value === value);
+  const options = choices.filter((c) =>
+    c.label.toLowerCase().includes((query ?? "").toLowerCase()),
+  );
+  const open = query !== null;
+  function close() {
+    search(null);
+    highlight(0);
+  }
+  function choose(c: Choice) {
+    onChange(c.value);
+    close();
+    input.current?.focus();
+  }
+  function move(next: number) {
+    highlight(next);
+    document.getElementById(id + next)?.scrollIntoView({ block: "nearest" });
+  }
+  return (
+    <div
+      className="combo"
+      onBlur={close}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          input.current?.focus();
+          if (open) close();
+          else search("");
+        }
+      }}
+    >
+      {selected?.icon}
+      <Input
+        ref={input}
+        aria-label={label}
+        role="combobox"
+        aria-controls={open ? id : undefined}
+        aria-expanded={open}
+        aria-autocomplete="list"
+        aria-activedescendant={open && options[index] ? id + index : undefined}
+        value={query ?? selected?.label ?? ""}
+        placeholder={selected?.label}
+        autoComplete="off"
+        onClick={() => {
+          if (!open) search("");
+        }}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          search(e.target.value);
+          highlight(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && open) {
+            e.preventDefault();
+            close();
+          }
+          if (e.key === "Enter" && open) {
+            e.preventDefault();
+            if (options[index]) choose(options[index]);
+          }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!open) {
+              search("");
+              return;
+            }
+            if (options.length)
+              move(
+                (index + (e.key === "ArrowDown" ? 1 : -1) + options.length) %
+                  options.length,
+              );
+          }
+        }}
+      />
+      <Icon icon={ChevronDown} />
+      {open && (
+        <ul id={id} role="listbox" aria-label={label}>
+          {options.map((c, i) => (
+            <li
+              key={c.value}
+              id={id + i}
+              role="option"
+              aria-selected={value === c.value}
+              data-active={index === i}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(c)}
+            >
+              {c.icon}
+              {c.label}
+              {value === c.value && <Icon icon={Check} />}
+            </li>
+          ))}
+          {!options.length && (
+            <li role="option" aria-disabled>
+              No matches
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+export function CopyField({
+  label,
+  value,
+  children,
+  autoFocus = false,
+}: {
+  label: string;
+  value: string;
+  children?: ReactNode;
+  autoFocus?: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [feedback, setFeedback] = useState("");
+  async function copy() {
+    const field = input.current;
+    if (!field) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setFeedback("Copied.");
+      return;
+    } catch {}
+    field.focus();
+    field.select();
+    field.setSelectionRange(0, value.length);
+    try {
+      if (document.activeElement === field && document.execCommand("copy")) {
+        setFeedback("Copied.");
+        return;
+      }
+    } catch {}
+    setFeedback(
+      "Copy was blocked. Use Ctrl+C, ⌘C or your device’s Copy action.",
+    );
+  }
+  return (
+    <div>
+      <div className="secret">
+        <Label>
+          {label}
+          <Input
+            ref={input}
+            autoFocus={autoFocus}
+            readOnly
+            value={value}
+            onFocus={(e) => e.target.select()}
+          />
+        </Label>
+        <Button type="button" onClick={copy}>
+          <Icon icon={Copy} />
+          Copy
+        </Button>
+        {children}
+      </div>
+      <small aria-live="polite">{feedback}</small>
+    </div>
+  );
+}

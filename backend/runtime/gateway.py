@@ -541,10 +541,14 @@ async def run(stack):
     tasks = []
     servers = []
     retention = None
+    refresh_task = None
     try:
         await workers.restore(configs, stack)
-        api = workspace_app(engine, pools=workers.pools, subscriptions=subscriptions)
-        api.mount("/", Router(engine, workers.pools))
+        router = Router(engine, workers.pools)
+        api = workspace_app(
+            engine, pools=workers.pools, subscriptions=subscriptions, router=router
+        )
+        api.mount("/", router)
         servers = [
             listener(api, 4501),
             listener(health(workers.accounts, engine=engine), 4502),
@@ -559,6 +563,10 @@ async def run(stack):
                 start_new_session=True,
             )
             tasks.append(asyncio.create_task(retention.wait()))
+        from insights import background
+
+        refresh_task = asyncio.create_task(background(engine, workers.pools))
+        tasks.append(refresh_task)
         tasks.extend(asyncio.create_task(s.serve()) for s in servers)
         tasks.extend(
             [
@@ -571,6 +579,8 @@ async def run(stack):
             raise RuntimeError("Listener or Codex worker stopped")
     finally:
         stop.set()
+        if refresh_task:
+            refresh_task.cancel()
         for server in servers:
             server.should_exit = True
         if retention:

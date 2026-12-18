@@ -98,11 +98,21 @@ async def pages(fetch, codex):
     raise ValueError
 
 
-async def codex_models(account):
+async def codex_models(account, facts=None):
     async def fetch(cursor):
-        return await account.rpc(
+        result = await account.rpc(
             "model/list", {"includeHidden": True, "cursor": cursor}
         )
+        if facts is not None:
+            from model_facts import native
+
+            for row in result["data"]:
+                name = model_id(row.get("model", row.get("id")))
+                info = native(row, "codex")
+                if isinstance(row.get("supportedReasoningEfforts"), list):
+                    info["reasoning"] = bool(row["supportedReasoningEfforts"])
+                facts[name] = info
+        return result
 
     async with asyncio.timeout(12):
         return await pages(fetch, True)
@@ -147,7 +157,46 @@ async def check_access(response, provider):
     response.raise_for_status()
 
 
-async def http_models(provider, transport=None, credentials=None, capabilities=None):
+async def google_limits(client, provider, models, facts):
+    # The compatibility catalog owns availability. Only enrich its exact resource
+    # names on Google's own host, never a user-supplied compatible destination.
+    params = {"pageSize": 1000}
+    auth = client.headers.get("authorization", "")
+    async with asyncio.timeout(5):
+        for _ in range(10):
+            request = client.build_request(
+                "GET",
+                provider.base_url.rstrip("/").removesuffix("/openai") + "/models",
+                params=params,
+            )
+            if not provider.oauth and auth.startswith("Bearer "):
+                del request.headers["authorization"]
+                request.headers["x-goog-api-key"] = auth[7:]
+            response = await client.send(request, stream=True)
+            try:
+                response.raise_for_status()
+                body = json.loads(b"".join([c async for c in bounded(response)]))
+            finally:
+                await response.aclose()
+            for row in body["models"]:
+                name = model_id(row["name"])
+                if name in models:
+                    for key, field in (
+                        ("input", "inputTokenLimit"),
+                        ("output", "outputTokenLimit"),
+                    ):
+                        value = row.get(field)
+                        if type(value) is int and 0 < value <= 10**10:
+                            facts.setdefault(name, {})[key] = value
+            token = body.get("nextPageToken")
+            if not isinstance(token, str) or not token or len(token) > 2048:
+                return
+            params["pageToken"] = token
+
+
+async def http_models(
+    provider, transport=None, credentials=None, capabilities=None, facts=None
+):
     discovered = {}
     item = definition(provider.base_url, provider.provider_id)
     headers, tls = credentials or connection(provider)
@@ -170,6 +219,18 @@ async def http_models(provider, transport=None, credentials=None, capabilities=N
             ) as response:
                 await check_access(response, provider)
                 data = json.loads(b"".join([part async for part in bounded(response)]))
+                if item.id == "typesafe":
+                    rows = data["models"]
+                    if not isinstance(rows, list):
+                        raise TypeError
+                    if facts is not None:
+                        facts.update(
+                            {
+                                model_id(row["name"]): {"streaming": False}
+                                for row in rows
+                            }
+                        )
+                    return {"data": [{"id": row["name"]} for row in rows]}
                 if item.id in ("together", "fireworks") and isinstance(data, list):
                     data = {"data": data}
                 if provider.oauth == "xai":
@@ -207,11 +268,25 @@ async def http_models(provider, transport=None, credentials=None, capabilities=N
                         if item.supports_chat(row):
                             name = model_id(row["id"])
                             data["data"].append({"id": name})
+                            if facts is not None:
+                                from model_facts import native
+
+                                facts[name] = native(row, item.id)
                             if capabilities is not None:
                                 discovered[name] = item.capabilities(row)
                 return data
 
         models = await pages(fetch, False)
+        if (
+            facts is not None
+            and item.id == "gemini"
+            and provider.base_url.rstrip("/") == item.url
+        ):
+            try:
+                await google_limits(client, provider, models, facts)
+            except ERRORS:
+                # Some keys are restricted to the compatibility endpoint.
+                pass
         if capabilities is not None:
             capabilities.clear()
             capabilities.update(discovered)
@@ -241,7 +316,9 @@ class Cache:
             return self.models
 
 
-async def inventory(cfg, row=None, accounts=(), engine=None):
+async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
+    def details(name):
+        return facts.setdefault(name, {}) if facts is not None else None
 
     async def check(name, lookup):
         try:
@@ -263,7 +340,11 @@ async def inventory(cfg, row=None, accounts=(), engine=None):
     jobs = [
         check(
             "provider/" + name,
-            http_models(p, credentials=connection(p, credential(engine, row, name)))
+            http_models(
+                p,
+                credentials=connection(p, credential(engine, row, name)),
+                facts=details(name),
+            )
             if row
             else http_models(p),
         )
@@ -271,7 +352,12 @@ async def inventory(cfg, row=None, accounts=(), engine=None):
     ]
     for account in accounts:
         if account.name in cfg.accounts:
-            jobs.append(check("codex/" + account.name, codex_models(account)))
+            jobs.append(
+                check(
+                    "codex/" + account.name,
+                    codex_models(account, details(account.name)),
+                )
+            )
     results = list(await asyncio.gather(*jobs))
     for name in cfg.accounts.keys() - {account.name for account in accounts}:
         results.append({"source": "codex/" + name, "error": "worker unavailable"})

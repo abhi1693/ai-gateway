@@ -117,11 +117,17 @@ class Meter:
         self.identifier = token.id
         self.policy = token.policy
         self.project = token.project
+        from measurements import Observation
+
+        self.observation = Observation()
         self.stats = {}
         self.started = 0
         self.sent = False
 
-    def begin(self):
+    def begin(self, continuation=False):
+        """The classifier already consumed the request slot on a continuation.
+        Revalidate grants and reserve the remaining budget for the answer.
+        """
         import database as db
 
         with db.Session(self.engine) as s, s.begin():
@@ -142,7 +148,7 @@ class Meter:
             now = time.time()
             a = dict(t.activity)
             recent = [x for x in a.get("recent", []) if x > now - 60] if p.rpm else []
-            if p.rpm and len(recent) >= p.rpm:
+            if not continuation and p.rpm and len(recent) >= p.rpm:
                 return "token_rate_limit"
             period = usage(a, p.period, now)
             if p.budget:
@@ -156,20 +162,23 @@ class Meter:
             self.started = now
             t.activity = {
                 **a,
-                "requests": a.get("requests", 0) + 1,
+                "requests": a.get("requests", 0) + int(not continuation),
                 "last_used": int(now),
-                "recent": [*recent, now] if p.rpm else [],
+                "recent": [*recent, now] if p.rpm and not continuation else recent,
             }
         return None
 
     def finish(self):
         import database as db
 
+        self.observation.check_output()
         with db.Session(self.engine) as s, s.begin():
             total = self.stats.get("total_tokens")
             if type(total) is not int or total <= 0:
                 total = 0
-            if self.connection and (self.sent or self.report):
+            if self.connection and (
+                self.sent or self.report or self.observation.dispatched
+            ):
                 from connection_usage import record
 
                 record(s, self, total)

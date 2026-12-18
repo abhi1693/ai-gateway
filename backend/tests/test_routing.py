@@ -1,0 +1,650 @@
+import json
+import time
+
+import database as db
+import httpx
+import insights
+import pytest
+import routing
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from service import Router
+from settings import Route, Settings
+from sqlmodel import Session
+from token_policy import Policy
+
+DATA = {"model": "route/test", "messages": [{"role": "user", "content": "hi"}]}
+AUTH = {"Authorization": "Bearer air_test"}
+
+
+def config(**options):
+    return Settings(
+        providers={
+            k: {"provider_id": "groq", "base_url": f"https://{k}.example/v1"}
+            for k in ["a", "b"]
+        },
+        projects={"app": {"providers": ["a", "b"]}},
+        pools={"pair": ["a", "b"]},
+        routes={"test": {"pools": ["pair"], **options}},
+    )
+
+
+def detail(price, quality, latency, throughput):
+    values = {
+        "input_usd": price,
+        "output_usd": price,
+        "intelligence_index": quality,
+        "context": 8192,
+    }
+    return {
+        "insights": {
+            "m": {
+                "values": values,
+                "sources": dict.fromkeys(values, "Provider"),
+                "windows": {
+                    "24h": {
+                        "duration_ms": latency,
+                        "success_pct": 97,
+                        "output_per_second": throughput,
+                    }
+                },
+            }
+        }
+    }
+
+
+def scores(cfg, **kw):
+    return routing.rank(
+        cfg.routes["test"],
+        cfg,
+        {"a": {"m"}, "b": {"m"}},
+        kw.pop("details", {"a": detail(2, 88, 90, 10), "b": detail(4, 65, 70, 13)}),
+        DATA,
+        100,
+        100,
+        **kw,
+    )
+
+
+@pytest.mark.parametrize(
+    ("strategy", "winner"),
+    [
+        ("lowest_cost", "a"),
+        ("highest_quality", "a"),
+        ("fastest", "b"),
+        ("highest_throughput", "b"),
+        ("balanced", "a"),
+    ],
+)
+def test_strategy(strategy, winner):
+    rows = scores(config(strategy=strategy))
+    assert rows[0].connection == winner
+    assert rows[0].status == "selected" and rows[0].score > rows[1].score
+
+
+def test_constraints_and_missing_values():
+    cfg = config(
+        strategy="custom",
+        weights={**dict.fromkeys(routing.BALANCED, 0), "latency": 100},
+    )
+    assert scores(cfg)[0].connection == "b"
+    for constraint in [
+        {"min_context": 10000},
+        {"min_success_pct": 98},
+        {"max_latency_ms": 30},
+        {"max_cost_usd": 0.0001},
+    ]:
+        assert all(x.status == "excluded" for x in scores(config(**constraint)))
+    details = {"a": detail(0, 22, 1, 99), "b": {}}
+    details["a"]["insights"]["m"]["stale"] = ["Provider"]
+    assert all(
+        x.status == "excluded" for x in scores(config(max_cost_usd=1), details=details)
+    )
+    assert scores(config(), details={"a": {}, "b": {}})[0].connection == "a"
+    details["b"]["subscription"] = True
+    assert (
+        scores(config(prefer_subscriptions=True), details=details)[0].connection == "b"
+    )
+    details["b"]["quota"] = {"checked_at": time.time(), "windows": [{"remaining": 0}]}
+    assert (
+        scores(config(prefer_subscriptions=True), details=details)[0].connection == "a"
+    )
+    assert scores(cfg, disabled={"b": ["m"]})[0].connection == "a"
+    assert (
+        scores(cfg, blocked=lambda n, _: "busy" if n == "b" else None)[0].connection
+        == "a"
+    )
+    with pytest.raises(ValidationError):
+        Route(
+            connections=["a"],
+            strategy="custom",
+            weights=dict.fromkeys(routing.BALANCED, 30),
+        )
+    with pytest.raises(ValidationError):
+        config(pools=["missing"])
+    with pytest.raises(ValidationError):
+        Settings(
+            providers={"t": {"base_url": "https://api.typesafe.ai/v1"}},
+            routes={"test": {"connections": ["t"]}},
+            projects={"app": {"providers": ["t"]}},
+        )
+
+
+def seed(storage, policy):
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        row.identity = "owner"
+        row.registered_at = 1
+        row.config = config(strategy="lowest_cost").model_dump()
+        row.config["pool_features"] = {"pair": {"streaming": False}}
+        s.add(
+            db.ApiToken(
+                owner="local",
+                issued_to="owner",
+                project="app",
+                digest=db.digest("air_test"),
+                id="test",
+                label="test",
+                policy=policy.model_dump(),
+            )
+        )
+    with Session(storage) as s:
+        row = s.get(db.Workspace, "local")
+    insights.persist(
+        storage,
+        row,
+        [
+            {"source": "provider/" + name, "models": {"m": "listed"}, "defaults": []}
+            for name in ("a", "b")
+        ],
+        {
+            name: {"m": {"input_usd": i, "output_usd": i}}
+            for i, name in enumerate(("a", "b"), 1)
+        },
+        int(time.time()),
+    )
+    return row.revision
+
+
+async def test_token_pool_and_simulation(storage):
+    calls = []
+
+    def send(req):
+        calls.append(req.method)
+        assert req.url.host == "b.example"
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "m"}, {"id": "secret"}]})
+        assert json.loads(req.content)["model"] == "m"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"total_tokens": 3},
+            },
+        )
+
+    rev = seed(storage, Policy(connections=["provider/b"], models=["m"], rpm=1))
+    sim = routing.Simulation(revision=rev, token_id="test")
+    rows = await routing.simulate(storage, "local", "test", sim, None)
+    assert rows[0].connection == "b" and rows[1].reason == "Connection not granted"
+    sim.unavailable_models = ["m"]
+    rows = await routing.simulate(storage, "local", "test", sim, None)
+    assert all(c.status == "excluded" for c in rows)
+    assert {c.reason for c in rows} == {
+        "Connection not granted",
+        "Simulated unavailable",
+    }
+    with Session(storage) as s:
+        assert not s.get(db.ApiToken, db.digest("air_test")).activity
+    app = FastAPI()
+    app.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    with TestClient(app) as client:
+        path = "/v1/chat/completions"
+        ids = {m["id"] for m in client.get("/v1/models", headers=AUTH).json()["data"]}
+        assert ids == {"pool/pair/m", "route/test"}
+
+        def ask(**fields):
+            return client.post(path, headers=AUTH, json={**DATA, **fields})
+
+        assert ask(provider="b").status_code == 400
+        assert ask(model="route/missing").status_code == 404
+        assert ask(stream=True).status_code == 503
+        assert ask().json()["model"] == "m"
+        assert ask().status_code == 429
+        assert calls == ["GET", "POST"]
+
+
+def test_unavailable_catalog_does_not_stop_another_target(storage):
+    seed(storage, Policy())
+
+    def send(req):
+        if req.url.host == "a.example":
+            assert req.method == "GET"
+            return httpx.Response(503)
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        return httpx.Response(200, json={"choices": []})
+
+    app = FastAPI()
+    app.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    with TestClient(app) as client:
+        response = client.post("/v1/chat/completions", headers=AUTH, json=DATA)
+        assert response.status_code == 200
+
+
+def test_cross_provider_subscription_and_pinned_account():
+    cfg = Settings(
+        accounts={"one": {}, "two": {}},
+        providers={"cloud": {"base_url": "https://api.groq.com/openai/v1"}},
+        projects={"p": {"providers": ["codex", "cloud"], "pin": "one"}},
+        pools={"team": ["one", "two"]},
+        routes={
+            "smart": {
+                "connections": ["cloud"],
+                "pools": ["team"],
+                "prefer_subscriptions": True,
+            }
+        },
+    )
+    project = cfg.projects["p"]
+    catalogs = {n: {"m"} for n in routing.grants(cfg, project)}
+    assert set(catalogs) == {"one", "cloud"}
+    details = {"one": {"subscription": True}, "cloud": detail(1, 99, 20, 50)}
+
+    def choose(**options):
+        return routing.rank(
+            cfg.routes["smart"], cfg, catalogs, details, {**DATA, **options}, 100, 200
+        )
+
+    rows = choose()
+    assert rows[0].connection == "one" and rows[0].target == "pool/team"
+    assert rows[-1].reason == "Connection not granted"
+    assert choose(max_tokens=200)[0].connection == "cloud"
+    details["one"]["quota"] = {
+        "checked_at": time.time(),
+        "windows": [{"used_percent": 100, "resets_at": time.time() + 3600}],
+    }
+    assert choose()[0].connection == "cloud"
+    assert all(r.status == "excluded" for r in choose(web_search_options={}))
+
+
+def test_route_limit_fail_closed_and_no_dispatch(storage):
+    seed(storage, Policy())
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        row.config = config(max_cost_usd=0).model_dump()
+
+    def send(req):
+        assert req.method == "GET"
+        return httpx.Response(200, json={"data": [{"id": "m"}, {"id": "no-price"}]})
+
+    api = FastAPI()
+    api.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    with TestClient(api) as client:
+        response = client.post("/v1/chat/completions", headers=AUTH, json=DATA)
+        assert (
+            response.status_code == 503
+            and response.json()["error"]["code"] == "no_eligible_model"
+        )
+    with Session(storage) as s:
+        assert not s.get(db.ApiToken, db.digest("air_test")).activity
+
+
+@pytest.mark.parametrize("strategy", ["fastest", "highest_throughput"])
+def test_performance_fallback(strategy):
+    cold = {"a": {}, "b": {}}
+    assert all(
+        c.status == "excluded" for c in scores(config(strategy=strategy), details=cold)
+    )
+    cfg = config(strategy=strategy, fallback_model="m")
+    winner = scores(cfg, details=cold)[0]
+    assert winner.status == "selected" and winner.reason.startswith("Fallback")
+    assert winner.score is None
+    observed = detail(1, 12, 400, 32)
+    assert scores(cfg, details={"a": {}, "b": observed})[0].connection == "b"
+    observed["insights"]["m"]["windows"]["24h"]["success_pct"] = 0
+    assert scores(cfg, details={"a": observed, "b": {}})[0].connection == "b"
+    for rule in (
+        {"max_latency_ms": 200},
+        {"min_success_pct": 90},
+        {"max_cost_usd": 1},
+        {"fallback_model": "other"},
+    ):
+        strict = config(**{"strategy": strategy, "fallback_model": "m", **rule})
+        assert all(c.status == "excluded" for c in scores(strict, details=cold))
+    with pytest.raises(ValidationError):
+        config(strategy=strategy, fallback_model="m", models=["other"])
+
+
+def seed_intent(storage, policy, jev=True):
+    rev = seed(storage, policy)
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        raw = json.loads(json.dumps(row.config))
+        raw["providers"]["judge"] = (
+            {"provider_id": "typesafe", "base_url": "https://api.typesafe.ai/v1"}
+            if jev
+            else {"provider_id": "groq", "base_url": "https://judge.example/v1"}
+        )
+        raw["projects"]["app"].update(providers=["a", "b", "judge"], concurrency=1)
+        raw["routes"]["test"].update(
+            strategy="intent",
+            decision={
+                "connection": "judge",
+                "model": "jev-latest" if jev else "classifier",
+            },
+        )
+        row.config = raw
+    return rev
+
+
+def classifier(calls, *, invalid=False, revoke=None):
+    def send(request):
+        host = request.url.host
+        jev = host == "api.typesafe.ai"
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "jev-latest"}]}
+                if jev
+                else {
+                    "data": [{"id": "classifier" if host == "judge.example" else "m"}]
+                },
+            )
+        body = json.loads(request.content)
+        calls.append(host)
+        if host in ("judge.example", "api.typesafe.ai"):
+            assert "private history" not in request.content.decode()
+            if revoke:
+                with Session(revoke) as s, s.begin():
+                    s.get(db.Workspace, "local").revision += 1
+            values = {
+                "reasoning": 0.1,
+                "routine": 2 if invalid else 0.94,
+                "extraction": 0.1,
+                "research": 0.2,
+            }
+            if jev:
+                assert body["state"] == "hi" and set(body["questions"]) == set(values)
+                assert request.url.path == "/v1/systemone"
+                return httpx.Response(
+                    200,
+                    json={
+                        "model": "jev-v1",
+                        "answers": {
+                            k: {"type": "noul", "noul": v} for k, v in values.items()
+                        },
+                        "usage": {"input_tokens": 10, "output_tokens": 2},
+                    },
+                )
+            assert body["messages"][-1]["content"] == "hi"
+            content = json.dumps(values)
+        else:
+            assert body["model"] == "m"
+            content = "ok"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": content}}],
+                "usage": {"total_tokens": 12},
+            },
+        )
+
+    return httpx.MockTransport(send)
+
+
+@pytest.mark.parametrize("jev", [True, False])
+def test_intent_live(storage, jev):
+    calls = []
+    seed_intent(storage, Policy(rpm=1, budget=50), jev)
+    api = FastAPI()
+    api.mount("/", Router(storage, transport=classifier(calls)))
+    with TestClient(api) as client:
+        data = {
+            **DATA,
+            "messages": [
+                {"role": "system", "content": "private history"},
+                *DATA["messages"],
+            ],
+        }
+        r = client.post("/v1/chat/completions", headers=AUTH, json=data)
+        assert r.status_code == 200, r.text
+        assert r.json()["model"] == "m"
+        assert (
+            client.post("/v1/chat/completions", headers=AUTH, json=data).status_code
+            == 429
+        )
+    assert calls == ["api.typesafe.ai" if jev else "judge.example", "a.example"]
+    with Session(storage) as s:
+        activity = s.get(db.ApiToken, db.digest("air_test")).activity
+        assert activity["requests"] == 1 and activity["month"]["tokens"] == 24
+
+
+@pytest.mark.parametrize(
+    ("case", "status"),
+    [("budget", 429), ("invalid", 502), ("grant", 403), ("revision", 409)],
+)
+def test_intent_fails_closed(storage, case, status):
+    calls = []
+    seed_intent(
+        storage,
+        Policy(
+            budget=10 if case == "budget" else None,
+            models=["m"] if case == "grant" else None,
+        ),
+    )
+    api = FastAPI()
+    api.mount(
+        "/",
+        Router(
+            storage,
+            transport=classifier(
+                calls,
+                invalid=case == "invalid",
+                revoke=storage if case == "revision" else None,
+            ),
+        ),
+    )
+    with TestClient(api) as client:
+        r = client.post("/v1/chat/completions", headers=AUTH, json=DATA)
+        assert r.status_code == status, r.text
+    assert calls == ([] if case == "grant" else ["api.typesafe.ai"])
+
+
+async def test_intent_preview(storage):
+    calls = []
+    rev = seed_intent(storage, Policy())
+    sim = routing.Simulation(revision=rev, token_id="test", prompt="hi")
+    rows = await routing.simulate(
+        storage,
+        "local",
+        "test",
+        sim,
+        None,
+        Router(storage, transport=classifier(calls)),
+    )
+    assert calls == ["api.typesafe.ai"]
+    assert (
+        rows[0].assessment.task == "routine" and rows[0].assessment.confidence == 0.94
+    )
+    assert rows[0].assessment.model == "jev-v1"
+    assert rows[0].connection == "a"
+
+
+def test_intent_changes_winner():
+    import intent
+
+    cfg = config(strategy="intent", decision={"connection": "a", "model": "m"})
+    for task, expected in [("reasoning", "a"), ("routine", "b"), ("balanced", "b")]:
+        probabilities = {k: 0.95 if k == task else 0.2 for k in intent.QUESTIONS}
+        assessment = intent.parse(
+            "/v1/chat/completions",
+            {
+                "model": "decision",
+                "choices": [{"message": {"content": json.dumps(probabilities)}}],
+            },
+        )
+        rows = scores(
+            cfg,
+            assessment=assessment,
+            details={"a": detail(4, 88, 90, 10), "b": detail(1, 65, 70, 13)},
+        )
+        assert assessment.task == task
+        assert rows[0].connection == expected
+
+
+def test_intent_requires_explicit_valid_connection():
+    with pytest.raises(ValidationError):
+        config(strategy="intent")
+    with pytest.raises(ValidationError):
+        config(strategy="intent", decision={"connection": "gone", "model": "m"})
+    with pytest.raises(ValidationError):
+        config(strategy="balanced", decision={"connection": "a", "model": "m"})
+
+
+def test_intent_prefers_confirmed_capability_on_tie():
+    import intent
+
+    cfg = config(strategy="intent", decision={"connection": "a", "model": "m"})
+    probabilities = {k: float(k == "extraction") for k in intent.QUESTIONS}
+    assessment = intent.parse(
+        "/v1/chat/completions",
+        {
+            "model": "judge",
+            "choices": [{"message": {"content": json.dumps(probabilities)}}],
+        },
+    )
+    details = {name: detail(1, 50, 42, 10) for name in ("a", "b")}
+    info = details["b"]["insights"]["m"]
+    info["values"]["structured_outputs"] = True
+    info["sources"]["structured_outputs"] = "Provider"
+    assert scores(cfg, details=details, assessment=assessment)[0].connection == "b"
+    assert scores(cfg, details=details)[0].connection == "a"
+
+
+async def test_intent_simulation_needs_authorized_token_and_prompt(storage):
+    from fastapi import HTTPException
+
+    calls = []
+    rev = seed_intent(storage, Policy(connections=["provider/a"]))
+    router = Router(storage, transport=classifier(calls))
+    for args, code in [
+        ({"prompt": "hi"}, 400),
+        ({"token_id": "test"}, 400),
+        ({"token_id": "test", "prompt": "hi"}, 403),
+    ]:
+        with pytest.raises(HTTPException) as error:
+            await routing.simulate(
+                storage,
+                "local",
+                "test",
+                routing.Simulation(revision=rev, **args),
+                None,
+                router,
+            )
+        assert error.value.status_code == code
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    ("routine", "reasoning", "expected"),
+    [
+        (0.5, 0.1, "routine"),
+        (0.5, 0.3, "routine"),
+        (0.49, 0.1, "routine"),
+        (0.19, 0.01, "balanced"),
+        (0.42, 0.23, "balanced"),
+        (0.42, 0.22, "routine"),
+        (0.5, 0.31, "balanced"),
+        (0.8, 0.8, "balanced"),
+        (0.2, 0.7, "reasoning"),
+    ],
+)
+def test_intent_lead(routine, reasoning, expected):
+    import intent
+
+    probabilities = {
+        "reasoning": reasoning,
+        "research": 0.09,
+        "extraction": 0.06,
+        "routine": routine,
+    }
+    result = intent.parse(
+        "/v1/systemone",
+        {
+            "model": "jev-1.14.0",
+            "answers": {k: {"noul": v} for k, v in probabilities.items()},
+        },
+    )
+    assert result.task == expected
+
+
+def test_email_subscription_tie():
+    import intent
+
+    result = intent.parse(
+        "/v1/systemone",
+        {
+            "model": "jev-1.14.0",
+            "answers": {
+                k: {"noul": v}
+                for k, v in {
+                    "reasoning": 0.10,
+                    "research": 0.09,
+                    "extraction": 0.06,
+                    "routine": 0.50,
+                }.items()
+            },
+        },
+    )
+    cfg = config(
+        strategy="intent",
+        decision={"connection": "a", "model": "judge"},
+        prefer_subscriptions=True,
+    )
+    route = cfg.routes["test"]
+    facts = {
+        m: {
+            "values": {"intelligence_index": v},
+            "sources": {"intelligence_index": "Provider"},
+        }
+        for m, v in {"luna": 24, "astra": 64, "terra": 51}.items()
+    }
+
+    def rank(disabled=()):
+        return routing.rank(
+            route,
+            cfg,
+            {"a": set(facts)},
+            {"a": {"subscription": True, "insights": facts}},
+            DATA,
+            256,
+            4096,
+            assessment=result,
+            disabled={"a": disabled},
+        )
+
+    assert rank()[0].score == 45 and "3 models tied" in rank()[0].reason
+    route.routine_tiebreak = "terra"
+    assert rank()[0].model == "terra"
+    assert rank(["terra"])[0].model != "terra"
+    facts["luna"]["windows"] = {"24h": {"duration_ms": 200}}
+    assert rank()[0].model == "luna"
+
+
+def test_poem_jev_scores_keep_raw_confidence():
+    import intent
+
+    values = {"reasoning": 0.08, "research": 0.03, "extraction": 0.03, "routine": 0.42}
+    result = intent.parse(
+        "/v1/systemone",
+        {
+            "model": "jev-1.14.0",
+            "answers": {k: {"noul": v} for k, v in values.items()},
+        },
+    )
+    assert result.task == "routine"
+    assert result.confidence == 0.42
+    assert "34 percentage points" in result.explanation
+    assert result.weights.quality == 0

@@ -1,4 +1,6 @@
 "use client";
+import { Button, Select, Label } from "@/ui/atoms";
+
 import { useSaveFeatures, type FeatureFlags } from "@/lib/api/generated";
 import { Panel, type Context } from "./workspace";
 import { Facts } from "./resources";
@@ -25,6 +27,14 @@ export function Features({
 }) {
   const { data, options, busy, run } = ctx;
   const save = useSaveFeatures({ request: options });
+  if (data.providers[name]?.provider_id === "typesafe")
+    return edit ? null : (
+      <Facts
+        items={[
+          ["Decision endpoint", <code key="endpoint">POST /v1/systemone</code>],
+        ]}
+      />
+    );
   const policy = Object.hasOwn(data.features, name)
     ? data.features[name]
     : undefined;
@@ -69,9 +79,9 @@ export function Features({
       >
         <FeatureFields flags={flags} base={base} busy={busy} />
         <div className="actions wide">
-          <button className="primary" disabled={busy}>
+          <Button variant="primary" disabled={busy}>
             Save features
-          </button>
+          </Button>
         </div>
       </form>
     </Panel>
@@ -100,9 +110,9 @@ export function FeatureFields({
   return (
     <>
       {keys.map((k) => (
-        <label key={k}>
+        <Label key={k}>
           {labels[k]}
-          <select
+          <Select
             disabled={busy}
             name={k}
             defaultValue={
@@ -116,8 +126,8 @@ export function FeatureFields({
             </option>
             <option value="allow">Allow</option>
             <option value="block">Block</option>
-          </select>
-        </label>
+          </Select>
+        </Label>
       ))}
       <small className="wide">
         Web search lets clients request hosted search with{" "}

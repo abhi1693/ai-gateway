@@ -126,6 +126,7 @@ def save(engine, user, name, home_id):
             db.adjust_grants(session, row.id, "codex/" + name)
             del accounts[name]
         else:
+            db.clear_quota(session, row.id, name)
             accounts[name] = {"auth": "chatgpt", "home_id": home_id}
         row.config = {**row.config, "accounts": accounts}
         if home_id is None:

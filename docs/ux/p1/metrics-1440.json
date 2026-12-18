@@ -1,0 +1,339 @@
+[
+  {
+    "name": "00-access",
+    "url": "/",
+    "title": "Welcome to AI Router",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "One workspace for your AI providers."
+    ]
+  },
+  {
+    "name": "01-empty",
+    "url": "/providers",
+    "title": "Providers",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": []
+  },
+  {
+    "name": "02-add",
+    "url": "/providers/add",
+    "title": "Add provider",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Choose a provider"
+    ]
+  },
+  {
+    "name": "03-method",
+    "url": "/providers/add",
+    "title": "Add provider",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Connect OpenAI"
+    ]
+  },
+  {
+    "name": "04-credentials",
+    "url": "/providers/add",
+    "title": "Add provider",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Connect OpenAI"
+    ]
+  },
+  {
+    "name": "05-connected",
+    "url": "/providers/provider-openai",
+    "title": "Connection details",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "openai",
+      "Delete openai?"
+    ]
+  },
+  {
+    "name": "06-discovered",
+    "url": "/models?provider=openai",
+    "title": "Models",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [
+      67
+    ],
+    "firstRowTop": 376,
+    "sections": []
+  },
+  {
+    "name": "07-connections",
+    "url": "/providers",
+    "title": "Providers",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [
+      69,
+      69,
+      69,
+      69,
+      69
+    ],
+    "firstRowTop": 376,
+    "sections": [
+      "Delete personal?",
+      "Delete research?",
+      "Delete lab?",
+      "Delete east?",
+      "Delete west?"
+    ]
+  },
+  {
+    "name": "08-models",
+    "url": "/models",
+    "title": "Models",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [
+      67,
+      67,
+      67,
+      67,
+      79,
+      67,
+      79
+    ],
+    "firstRowTop": 376,
+    "sections": [
+      "Delete the rule for gpt-6.3-astra?",
+      "Delete the rule for gpt-6.3-astra?"
+    ]
+  },
+  {
+    "name": "09-filtered",
+    "url": "/models",
+    "title": "Models",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [
+      67,
+      79
+    ],
+    "firstRowTop": 376,
+    "sections": [
+      "Delete the rule for gpt-6.3-astra?"
+    ]
+  },
+  {
+    "name": "10-routes",
+    "url": "/models/WyJwZXJzb25hbCIsImdwdC02LjMtYXN0cmEiXQ",
+    "title": "Model details",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "gpt-6.3-astra",
+      "Delete the rule for gpt-6.3-astra?"
+    ]
+  },
+  {
+    "name": "11-pool-check",
+    "url": "/pools/openai",
+    "title": "Pool details",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "openai",
+      "Delete pool openai?"
+    ]
+  },
+  {
+    "name": "12-usage",
+    "url": "/providers/codex-personal",
+    "title": "Connection details",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "personal",
+      "Delete personal?"
+    ]
+  },
+  {
+    "name": "13-edit-connection",
+    "url": "/providers/codex-personal/edit",
+    "title": "Edit connection",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Default features",
+      "Connection name",
+      "Reconnect OpenAI"
+    ]
+  },
+  {
+    "name": "14-pools",
+    "url": "/pools",
+    "title": "Pools",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [
+      67
+    ],
+    "firstRowTop": 376,
+    "sections": [
+      "Delete pool openai?"
+    ]
+  },
+  {
+    "name": "15-create-pool",
+    "url": "/pools/add",
+    "title": "Add pool",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "New pool"
+    ]
+  },
+  {
+    "name": "16-pool",
+    "url": "/pools/openai",
+    "title": "Pool details",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "openai",
+      "Delete pool openai?"
+    ]
+  },
+  {
+    "name": "17-edit-pool",
+    "url": "/pools/openai/edit",
+    "title": "Edit pool",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "openai"
+    ]
+  },
+  {
+    "name": "18-create-rule",
+    "url": "/models/add",
+    "title": "Add model rule",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "New access rule"
+    ]
+  },
+  {
+    "name": "19-edit-rule",
+    "url": "/models/WyJwZXJzb25hbCIsImdwdC02LjMtYXN0cmEiXQ/edit",
+    "title": "Edit model rule",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Model features",
+      "gpt-6.3-astra"
+    ]
+  },
+  {
+    "name": "20-tokens",
+    "url": "/tokens",
+    "title": "API tokens",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [
+      67,
+      67
+    ],
+    "firstRowTop": 376,
+    "sections": [
+      "Revoke Research notebook?",
+      "Revoke Local evaluation?"
+    ]
+  },
+  {
+    "name": "21-create-token",
+    "url": "/tokens/add",
+    "title": "Add token",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Create token"
+    ]
+  },
+  {
+    "name": "22-token",
+    "url": "/tokens/notebook",
+    "title": "Token details",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Research notebook",
+      "Rotate Research notebook?",
+      "Revoke Research notebook?"
+    ]
+  },
+  {
+    "name": "23-edit-token",
+    "url": "/tokens/notebook/edit",
+    "title": "Edit token",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "Edit token"
+    ]
+  },
+  {
+    "name": "24-confirm",
+    "url": "/pools/openai",
+    "title": "Pool details",
+    "documentWidth": 1440,
+    "tableOverflow": 0,
+    "rows": [],
+    "firstRowTop": null,
+    "sections": [
+      "openai",
+      "Delete pool openai?"
+    ]
+  }
+]

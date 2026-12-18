@@ -181,6 +181,7 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
         raise Unavailable
     if meter:
         meter.connection = account.name
+        meter.observation.dispatch()
     try:
         async with connect(
             account.url,
@@ -208,7 +209,9 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                 raise ValueError
             tid = result["thread"]["id"]
             turn["threadId"] = tid
-            await pool.before_turn(account, pin)
+            # A scorer-selected pin must never implicitly spend reset credits.
+            if not getattr(meter, "routed", False):
+                await pool.before_turn(account, pin)
             if not account.limits or account.limits.exhausted:
                 raise Unavailable
             await ws.send(json.dumps({"id": 3, "method": "turn/start", "params": turn}))
@@ -243,6 +246,8 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                         complete = True
                         if params["turn"]["status"] != "completed" or not size:
                             raise ValueError
+                        if meter:
+                            meter.observation.completed()
                         return
                     if params.get("turnId") != turn_id:
                         continue

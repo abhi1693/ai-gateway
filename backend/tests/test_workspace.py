@@ -149,9 +149,9 @@ def test_public_home_and_private_workspace(storage):
         assert "Create account" in home.text
         assert 'href="/register"' not in home.text
         assert client.get("/register").headers["location"] == "/"
-        paths = [
+        paths = ["/providers"] + [
             f"/{section}{suffix}"
-            for section in ("providers", "pools", "models", "tokens")
+            for section in ("providers/connections", "pools", "models", "tokens")
             for suffix in ("", "/add", "/sample", "/sample/edit")
         ]
         for path in paths:
@@ -1244,7 +1244,15 @@ def test_provider_choices_and_url_defaults(storage, monkeypatch):
         "LOCAL_PROVIDER_URLS", '{"vllm":"https://inference.internal/v1"}'
     )
     monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", '["192.168.30.0/24"]')
-    hosted = ["deepseek", "groq", "mistral", "openrouter", "fireworks", "together"]
+    hosted = [
+        "deepseek",
+        "groq",
+        "mistral",
+        "openrouter",
+        "fireworks",
+        "together",
+        "typesafe",
+    ]
     local = ["ollama", "lmstudio", "vllm"]
     cfg = Login(
         issuer=ISSUER,
@@ -1602,6 +1610,14 @@ def test_provider_usage_scope_and_read_only_limits(storage):
         assert report["windows"][1]["resets_at"] is None
         assert c.get(path).json()["quota"] == report
         account.rpc.assert_awaited_once_with(READ)
+        account.rpc.return_value = {"data": [{"id": "test-model"}]}
+        catalog = c.get("/api/workspace/models")
+        assert catalog.status_code == 200
+        assert catalog.headers["cache-control"] == "no-store"
+        assert "sensitive" not in catalog.text
+        (entry,) = catalog.json()
+        assert entry["models"] == {"test-model": "listed"}
+        assert entry["quota"] == report
         account.usage_until = 0
         account.rpc.side_effect = TimeoutError
         assert c.get(path).json()["quota"] is None
@@ -1857,3 +1873,160 @@ def test_upgrade_preserves_account_rules_and_reset_history(empty_database):
         assert row.rules == {"a": {"m": True}, "b": {"m": False}}
         assert row.config["providers"]["http"]["provider_id"] == definition(URL).id
     assert not db.ResetLedger(engine, "workspace").reserve("shared", "retry")
+
+
+def test_typesafe_decisions_are_explicit_scoped_and_metered(storage, monkeypatch):
+    idp = IdP()
+    login = Login(
+        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=["typesafe"]
+    )
+    api = workspace_app(storage, login, httpx.MockTransport(idp))
+    calls = []
+    body = {
+        "model": "jev-latest",
+        "state": "Duplicate charge",
+        "questions": {
+            "billing": {"type": "noul", "instructions": "Is this about billing?"}
+        },
+    }
+    result = {
+        "model": "jev-1.14.0",
+        "answers": {"billing": {"type": "noul", "noul": 0.98}},
+        "usage": {"input_tokens": 12, "output_tokens": 1},
+    }
+
+    def provider(request):
+        calls.append(request.url.path)
+        assert request.url.host == "api.typesafe.ai"
+        assert request.headers["authorization"] == "Bearer synthetic"
+        if request.method == "GET":
+            assert request.url.path == "/v1/models"
+            return httpx.Response(
+                200, json={"models": [{"name": "jev-latest"}, {"name": "jev-1.14.0"}]}
+            )
+        assert request.url.path == "/v1/systemone"
+        assert json.loads(request.content) == body
+        return httpx.Response(200, json=result)
+
+    api.mount("/", Router(storage, transport=httpx.MockTransport(provider)))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        idp.login(c, "owner", register=True)
+        h = {
+            "origin": ORIGIN,
+            "X-CSRF-Token": c.get("/api/workspace").json()["csrf_token"],
+        }
+        assert c.post(
+            "/api/workspace/providers/decisions",
+            headers=h,
+            json={
+                "provider_id": "typesafe",
+                "method": "api_key",
+                "api_key": "synthetic",
+            },
+        ).is_success
+        token = c.post(
+            "/api/workspace/tokens",
+            headers=h,
+            json={
+                "name": "limited",
+                "project": "_personal",
+                "policy": {
+                    "connections": ["provider/decisions"],
+                    "models": ["jev-latest"],
+                    "budget": 13,
+                },
+            },
+        ).json()["token"]
+        auth = {"Authorization": "Bearer " + token}
+        route = "provider/decisions/jev-latest"
+        payload = {**body, "model": route}
+        assert c.post("/v1/systemone", json=payload).status_code == 401
+        assert c.get("/v1/models", headers=auth).json()["data"] == []
+        assert (
+            c.post(
+                CHAT_PATH, headers=auth, json={**CHAT_BODY, "model": route}
+            ).status_code
+            == 404
+        )
+        assert not calls
+        models = c.get("/v1/models?purpose=decision", headers=auth).json()["data"]
+        assert [m["id"] for m in models] == [route]
+
+        def ask(**changes):
+            return c.post("/v1/systemone", headers=auth, json={**payload, **changes})
+
+        assert ask(model="provider/decisions/jev-1.14.0").status_code == 404
+        assert ask(stream=True).status_code == 400
+        assert ask(questions={}).status_code == 400
+        assert ask().json() == result
+        assert ask().json()["error"]["code"] == "token_budget_exhausted"
+        assert calls == ["/v1/models", "/v1/systemone"]
+
+        import catalog
+
+        real = catalog.http_models
+
+        async def lookup(*args, **kwargs):
+            return await real(*args, transport=httpx.MockTransport(provider), **kwargs)
+
+        monkeypatch.setattr(catalog, "http_models", lookup)
+
+        def insights():
+            response = c.get("/api/workspace/models")
+            assert "synthetic" not in response.text
+            return response.json()[0]["insights"]["jev-latest"]
+
+        detail = insights()
+        assert detail["windows"]["24h"]["input_tokens"] == 12
+        assert "estimate_usd" not in detail["windows"]["24h"]
+        path = "/api/workspace/providers/decisions/metadata"
+        data = {
+            "revision": c.get("/api/workspace").json()["revision"],
+            "model": "jev-latest",
+            "values": {"input_usd": 1, "output_usd": 0},
+        }
+        assert c.put(path, json=data).status_code == 403
+        assert c.put(path, headers=h, json=data).is_success
+        detail = insights()
+        assert detail["sources"]["output_usd"] == "Override"
+        assert detail["windows"]["24h"]["estimate_usd"] == pytest.approx(12 / 10**6)
+        assert c.put(path, headers=h, json=data).status_code == 409
+
+
+def test_route_crud_and_workspace_isolation(storage):
+    idp = IdP()
+    with app(storage, idp) as client:
+        idp.login(client, "person", register=True)
+
+        def config():
+            return client.get("/api/workspace").json()
+
+        headers = {"origin": ORIGIN, "X-CSRF-Token": config()["csrf_token"]}
+        provider = "/api/workspace/providers/first"
+        assert client.post(
+            provider, headers=headers, json={**PROVIDER, "api_key": "user-secret"}
+        ).is_success
+        url = "/api/workspace/routes/smart"
+        body = {"route": {"connections": ["first"]}, "revision": config()["revision"]}
+        assert client.post(url, json=body).status_code == 403
+        assert client.post(url, headers=headers, json=body).is_success
+        assert client.put(url, headers=headers, json=body).status_code == 409
+        assert client.delete(provider, headers=headers).status_code == 409
+        rev = config()["revision"]
+        assert (
+            client.post(
+                url + "/simulate", headers=headers, json={"revision": rev}
+            ).json()[0]["reason"]
+            == "Catalog unavailable"
+        )
+        body["revision"] = rev
+        body["route"]["strategy"] = "fastest"
+        assert client.put(url, headers=headers, json=body).is_success
+        assert config()["routes"]["smart"]["strategy"] == "fastest"
+        with app(storage, idp) as other:
+            idp.login(other, "other", register=True)
+            assert not other.get("/api/workspace").json()["routes"]
+        assert client.delete(
+            url, headers=headers, params={"revision": config()["revision"]}
+        ).is_success
+        assert not config()["routes"]

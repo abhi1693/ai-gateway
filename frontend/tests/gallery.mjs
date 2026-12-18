@@ -1,0 +1,24 @@
+// Compile the actual controls into a standalone review file outside the Next export.
+import { build } from "esbuild";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+const result = await build({
+  entryPoints: ["tests/gallery.tsx"],
+  bundle: true,
+  write: false,
+  outdir: "gallery",
+  minify: true,
+  jsx: "automatic",
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+const asset = (ext) =>
+  result.outputFiles.find((f) => f.path.endsWith(ext)).text;
+const path = resolve(
+  process.argv[2] ?? resolve(tmpdir(), "ai-router-controls.html"),
+);
+await writeFile(
+  path,
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Router · Shared controls</title><style>${asset(".css")}</style><body><div id="root"></div><script>${asset(".js").replaceAll("</script", "<\\/script")}</script></body></html>`,
+);
+console.log(path);

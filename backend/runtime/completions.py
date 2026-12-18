@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat routing. Discover exact model IDs within project-authorized providers."""
+"""Chat and decision routing. Discover exact model IDs within project-authorized providers."""
 
 import asyncio
 import json
@@ -10,13 +10,15 @@ from contextlib import AsyncExitStack, aclosing
 import codex_chat
 import grok_responses
 import httpx
+import intent
+import routing
 from catalog import Cache, bounded, connection, http_models, model_id, resolve_headers
 from connection_usage import header_quota
 from endpoints import provider_transport
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pool import ModelMissing, matches
-from providers import Capabilities
+from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
 
 INPUT_LIMIT = 1024 * 1024
@@ -83,7 +85,31 @@ def failure(status, code):
     )
 
 
-async def payload(request):
+DECISION_FIELDS = {"model", "provider", "pool", "state", "questions"}
+
+
+def decision_result(result, questions):
+    if not isinstance(result, dict) or not result.get("model"):
+        raise ValueError
+    answers = result.get("answers")
+    usage = result.get("usage")
+    if not isinstance(answers, dict) or answers.keys() != questions.keys():
+        raise ValueError
+    for key, answer in answers.items():
+        if not isinstance(answer, dict) or answer.get("type") != questions[key]["type"]:
+            raise ValueError
+    if (
+        not isinstance(usage, dict)
+        or not {"input_tokens", "output_tokens"} <= usage.keys()
+    ):
+        raise ValueError
+    counts = {key: usage[key] for key in ("input_tokens", "output_tokens")}
+    if any(type(n) is not int or n < 0 for n in counts.values()):
+        raise ValueError
+    return {"model": model_id(result.get("model")), "answers": answers, "usage": counts}
+
+
+async def payload(request, decision=False):
     body = bytearray()
     async with asyncio.timeout(15):
         async for chunk in request.stream():
@@ -93,10 +119,25 @@ async def payload(request):
     data = json.loads(body)
     if (
         not isinstance(data, dict)
-        or data.keys() - FIELDS
+        or data.keys() - (DECISION_FIELDS if decision else FIELDS)
         or not isinstance(data.get("model"), str)
     ):
         raise ValueError
+    if decision:
+        questions = data.get("questions")
+        if (
+            not isinstance(data.get("state"), (str, dict, list))
+            or not isinstance(questions, dict)
+            or not questions
+            or any(
+                not isinstance(q, dict)
+                or q.get("type") not in ("choice", "score", "noul")
+                for q in questions.values()
+            )
+        ):
+            raise ValueError
+        json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+        return data
     if type(data.get("stream", False)) is not bool:
         raise ValueError
     messages = data.get("messages")
@@ -123,13 +164,7 @@ async def payload(request):
 
 
 def denied_feature(data, flags):
-    fmt = data.get("response_format")
-    requested = {
-        "web_search": "web_search_options" in data,
-        "structured_output": fmt is not None and fmt != {"type": "text"},
-        "streaming": data.get("stream"),
-        "reasoning_effort": "reasoning_effort" in data,
-    }
+    requested = routing.requested(data)
     return next(
         (
             name + "_disabled"
@@ -194,9 +229,15 @@ async def events(response, model, meter=None, hide_usage=False):
                         raise ValueError
                     raw = line[5:].strip()
                     if raw == b"[DONE]":
+                        if meter:
+                            meter.observation.completed()
                         yield b"data: [DONE]\n\n"
                         return
                     obj = public_result(json.loads(raw), model)
+                    if meter and any(
+                        (c.get("delta") or {}).get("content") for c in obj["choices"]
+                    ):
+                        meter.observation.token()
                     if meter and isinstance(obj.get("usage"), dict):
                         meter.stats.update(obj["usage"])
                         if hide_usage:
@@ -262,14 +303,19 @@ def install(
 ):
     disabled = disabled or {}
     bindings = {}
+    decisions = set()
     local_admission = Admission()
     caches = {}
     capabilities = {name: {} for name in cfg.providers}
     for provider_name, provider in cfg.providers.items():
         headers, tls = connection(provider, (keys or {}).get(provider_name))
         caches[provider_name] = Cache()
+        decision = definition(provider.base_url, provider.provider_id).id == "typesafe"
+        if decision:
+            decisions.add(provider_name)
         bindings[provider_name] = (
-            provider.base_url.rstrip("/") + "/chat/completions",
+            provider.base_url.rstrip("/")
+            + ("/systemone" if decision else "/chat/completions"),
             headers,
             tls,
             provider.token_field,
@@ -278,7 +324,7 @@ def install(
     cursors = {}
     default_policy = FeaturePolicy()
 
-    def selection(project, targets):
+    def selection(project, targets, decision):
         # Intersect grants and pins before exposing pool names or looking up catalogs.
         sources = [n for n in project.providers if n != "codex"]
         accounts = [
@@ -287,20 +333,22 @@ def install(
             if "codex" in project.providers and matches(n, project.pin)
         ]
         sources.extend(accounts)
-        return cfg.routing_targets(sources, targets)
+        return cfg.routing_targets(
+            [n for n in sources if (n in decisions) == decision], targets
+        )
+
+    async def lookup(source):
+        if source in cfg.accounts:
+            return await pool.visible_models(source) if pool else None
+        return await caches[source].get(
+            http_models,
+            cfg.providers[source],
+            transport,
+            bindings[source][1:3],
+            capabilities[source],
+        )
 
     async def discover(selected, policy):
-        async def lookup(source):
-            if source in cfg.accounts:
-                return await pool.visible_models(source) if pool else None
-            return await caches[source].get(
-                http_models,
-                cfg.providers[source],
-                transport,
-                bindings[source][1:3],
-                capabilities[source],
-            )
-
         catalogs = await asyncio.gather(*(lookup(source) for source in selected))
         available = {
             selected[n] for n, ids in zip(selected, catalogs) if ids is not None
@@ -319,6 +367,84 @@ def install(
                 )
         return routes
 
+    async def choose(route, project, policy, meter, admission, data, assess):
+        names = sorted(
+            {n for n, _ in route.targets(cfg.pools)} & routing.grants(cfg, project)
+        )
+        if not names or not meter:
+            return None
+        catalogs = dict(
+            zip(names, await asyncio.gather(*(lookup(n) for n in names)), strict=True)
+        )
+        accounts = (
+            {a.name: a for a in pool.accounts if a.name in names}
+            if pool and cfg.accounts
+            else {}
+        )
+        await asyncio.gather(*(a.refresh() for a in accounts.values()))
+        details = await asyncio.to_thread(
+            routing.snapshot,
+            meter.engine,
+            meter.owner,
+            meter.revision,
+            names,
+            routing.reports(pool) if accounts else {},
+        )
+
+        def blocked(name, model):
+            if name in cfg.accounts:
+                account = accounts.get(name)
+                if not account or not account.limits or account.limits.exhausted:
+                    return "Subscription unavailable"
+            else:
+                if admission.providers[name] >= cfg.providers[name].concurrency:
+                    return "Connection busy"
+                caps = capabilities[name].get(model, Capabilities())
+                if caps.unsupported(data, policy and policy.budget):
+                    return "Unsupported request"
+                if caps.protocol == "responses":
+                    try:
+                        grok_responses.translate(
+                            {**data, "model": model, "max_tokens": project.max_tokens},
+                            "max_tokens",
+                        )
+                    except (TypeError, KeyError, AttributeError, ValueError):
+                        return "Unsupported request"
+            return None
+
+        inputs = routing.input_estimate(data)
+
+        def ranked(assessment=None):
+            return routing.rank(
+                route,
+                cfg,
+                catalogs,
+                details,
+                data,
+                inputs,
+                data.get(
+                    "max_tokens", data.get("max_completion_tokens", project.max_tokens)
+                ),
+                assessment=assessment,
+                blocked=blocked,
+                policy=policy,
+                disabled=disabled,
+            )
+
+        rows = ranked()
+        if route.decision and rows and rows[0].status == "selected":
+            prompt = next(
+                (
+                    m["content"]
+                    for m in reversed(data["messages"])
+                    if m["role"] == "user"
+                ),
+                None,
+            )
+            result = await assess(cfg, route.decision, prompt)
+            rows = ranked(result)
+        return rows[0] if rows and rows[0].status == "selected" else None
+
     @api.get("/v1/models")
     async def models(request: Request):
         name = request.scope.get("router_project")
@@ -328,9 +454,17 @@ def install(
         policy = request.scope.get("token_policy")
         if policy:
             project = policy.narrow(project, cfg.accounts)
+        purpose = request.query_params.get("purpose", "chat")
+        if purpose not in ("chat", "decision"):
+            return failure(400, "invalid_model_purpose")
         try:
             routes = await discover(
-                selection(project, request.headers.getlist("x-ai-provider")), policy
+                selection(
+                    project,
+                    request.headers.getlist("x-ai-provider"),
+                    purpose == "decision",
+                ),
+                policy,
             )
         except ValueError:
             return failure(404, "provider_not_found")
@@ -348,6 +482,29 @@ def install(
                     }
                     for model, sources in routes.items()
                     for source in sources
+                ]
+                + [
+                    {
+                        "id": "route/" + key,
+                        "created": 0,
+                        "object": "model",
+                        "owned_by": "router",
+                    }
+                    for key, r in sorted(cfg.routes.items())
+                    if purpose == "chat"
+                    and intent.permitted(
+                        r, routing.grants(cfg, project), policy, disabled
+                    )
+                    and "x-ai-provider" not in request.headers
+                    and any(
+                        (not r.models or model in r.models)
+                        and any(
+                            n in members
+                            for n, _ in r.targets(cfg.pools)
+                            for members in sources.values()
+                        )
+                        for model, sources in routes.items()
+                    )
                 ],
             },
             headers={"Cache-Control": "no-store"},
@@ -355,6 +512,13 @@ def install(
 
     @api.post("/v1/chat/completions")
     async def complete(request: Request):
+        return await inference(request, decision=False)
+
+    @api.post("/v1/systemone")
+    async def systemone(request: Request):
+        return await inference(request, decision=True)
+
+    async def inference(request, *, decision):
         name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
@@ -372,37 +536,88 @@ def install(
         recent = admission.calls[name]
         while recent and recent[0] <= now - 60:
             recent.popleft()
-        if (
+        nested = request.scope.get("nested_decision", False)
+        if not nested and (
             len(recent) >= project.requests_per_minute
             or admission.projects[name] >= project.concurrency
         ):
             return failure(429, "project_limit")
-        recent.append(now)
+        if not nested:
+            recent.append(now)
         async with AsyncExitStack() as stack:
-            admission.reserve(stack, admission.projects, name)
+            if not nested:
+                admission.reserve(stack, admission.projects, name)
             try:
-                data = await payload(request)
+                data = await payload(request, decision)
             except OverflowError:
                 return failure(413, "request_too_large")
             except (ValueError, RecursionError, TimeoutError):
                 return failure(400, "invalid_request")
-            try:
-                target = chat_target(data, request.headers)
-            except ValueError:
-                return failure(400, "invalid_or_conflicting_routing_target")
-            if target is None:
-                return failure(400, "provider_or_pool_required")
-            model = data["model"]
-            try:
-                routes = await discover(selection(project, [target]), policy)
-            except ValueError:
-                return failure(404, "provider_not_found")
-            if routes is None:
-                return failure(503, "model_catalog_unavailable")
-            if model not in routes:
-                return failure(404, "model_not_found")
-            route = target
-            members = routes[model][route]
+            routed = data["model"].startswith("route/")
+            if routed:
+                if (
+                    decision
+                    or "x-ai-provider" in request.headers
+                    or {"provider", "pool"} & data.keys()
+                ):
+                    return failure(400, "invalid_or_conflicting_routing_target")
+                config = cfg.routes.get(data["model"][6:])
+                if not config:
+                    return failure(404, "route_not_found")
+                if not intent.permitted(
+                    config, routing.grants(cfg, project), policy, disabled
+                ):
+                    return failure(403, "decision_model_not_granted")
+                limits = [
+                    data[k]
+                    for k in ("max_tokens", "max_completion_tokens")
+                    if k in data
+                ]
+                if len(limits) > 1 or any(
+                    type(v) is not int or not 0 < v <= project.max_tokens
+                    for v in limits
+                ):
+                    return failure(400, "invalid_token_limit")
+                try:
+                    choice = await choose(
+                        config,
+                        project,
+                        policy,
+                        request.scope.get("token_meter"),
+                        admission,
+                        data,
+                        request.scope.get("assess"),
+                    )
+                except HTTPException as exc:
+                    return failure(
+                        exc.status_code,
+                        "workspace_changed" if exc.status_code == 409 else exc.detail,
+                    )
+                if choice is None:
+                    return failure(503, "no_eligible_model")
+                route = choice.target
+                model = data["model"] = choice.model
+                members = [choice.connection]
+            else:
+                try:
+                    target = chat_target(data, request.headers)
+                except ValueError:
+                    return failure(400, "invalid_or_conflicting_routing_target")
+                if target is None:
+                    return failure(400, "provider_or_pool_required")
+                model = data["model"]
+                try:
+                    routes = await discover(
+                        selection(project, [target], decision), policy
+                    )
+                except ValueError:
+                    return failure(404, "provider_not_found")
+                if routes is None:
+                    return failure(503, "model_catalog_unavailable")
+                if model not in routes:
+                    return failure(404, "model_not_found")
+                route = target
+                members = routes[model][route]
             pool_flags = (
                 cfg.pool_features.get(route.removeprefix("pool/"))
                 if route.startswith("pool/")
@@ -444,13 +659,34 @@ def install(
 
             async def admit():
                 if meter:
-                    error = await asyncio.to_thread(meter.begin)
+                    if routed and config.decision:
+                        error = await asyncio.to_thread(meter.begin, continuation=True)
+                    else:
+                        error = await asyncio.to_thread(meter.begin)
                     if error:
                         return failure(
                             {"invalid_api_key": 401, "workspace_changed": 409}.get(
                                 error, 429
                             ),
                             error,
+                        )
+                    meter.routed = routed or request.scope.get("intent_decision", False)
+                    meter.observation.model = model
+                    meter.observation.structured = isinstance(
+                        data.get("response_format"), dict
+                    ) and data["response_format"].get("type") in (
+                        "json_object",
+                        "json_schema",
+                    )
+                    if (
+                        meter.observation.structured
+                        and data["response_format"]["type"] == "json_schema"
+                    ):
+                        spec = data["response_format"].get("json_schema")
+                        meter.observation.schema = (
+                            spec.get("schema", False)
+                            if isinstance(spec, dict)
+                            else False
                         )
                     stack.push_async_callback(meter.close)
                 return None
@@ -473,6 +709,7 @@ def install(
                     first = await anext(source)
                     if meter:
                         meter.sent = True
+                        meter.observation.token()
                     if data.get("stream"):
                         include = data.get("stream_options") == {"include_usage": True}
                         return Stream(
@@ -482,6 +719,8 @@ def install(
                             stack.pop_all(),
                         )
                     text = first + "".join([part async for part in source])
+                    if meter:
+                        meter.observation.completed(text)
                     result = {
                         **meta,
                         "object": "chat.completion",
@@ -502,6 +741,8 @@ def install(
                 except codex_chat.Unavailable:
                     return failure(503, "codex_unavailable")
                 except TimeoutError:
+                    if meter:
+                        meter.observation.status = 504
                     return failure(504, "provider_timeout")
                 except codex_chat.ERRORS:
                     return failure(502, "codex_turn_failed")
@@ -514,7 +755,8 @@ def install(
                 else "max_tokens"
             )
             budget = data.pop(limit, project.max_tokens)
-            data[token_field] = budget
+            if not decision:
+                data[token_field] = budget
             if type(budget) is not int or not 0 < budget <= project.max_tokens:
                 return failure(400, "invalid_token_limit")
             support = capabilities[source_name].get(model, Capabilities())
@@ -546,6 +788,9 @@ def install(
                         timeout=httpx.Timeout(90, connect=5),
                     )
                 )
+                if meter:
+                    meter.connection = source_name
+                    meter.observation.dispatch()
                 async with asyncio.timeout(120):
                     upstream = await stack.enter_async_context(
                         client.stream(
@@ -555,8 +800,9 @@ def install(
                             headers=await resolve_headers(headers),
                         )
                     )
+                    if meter:
+                        meter.observation.status = upstream.status_code
                     if meter and upstream.status_code in (200, 429):
-                        meter.connection = source_name
                         meter.report = header_quota(upstream.headers, model)
                     if upstream.status_code != 200:
                         if upstream.status_code in (400, 422, 429):
@@ -598,18 +844,31 @@ def install(
                     if mime != "application/json":
                         return failure(502, "invalid_provider_response")
                     raw = b"".join([part async for part in bounded(upstream)])
-                    result = (
-                        grok_responses.result(json.loads(raw), model)
-                        if responses
-                        else public_result(json.loads(raw), model)
-                    )
-                    if meter and isinstance(result.get("usage"), dict):
-                        meter.stats.update(result["usage"])
+                    body = json.loads(raw)
+                    if decision:
+                        result = decision_result(body, data["questions"])
+                        if meter:
+                            meter.stats.update(result["usage"])
+                            meter.stats["total_tokens"] = sum(result["usage"].values())
+                    else:
+                        result = (
+                            grok_responses.result(body, model)
+                            if responses
+                            else public_result(body, model)
+                        )
+                        if meter and isinstance(result.get("usage"), dict):
+                            meter.stats.update(result["usage"])
+                    if meter:
+                        choices = result.get("choices") or []
+                        message = (choices[0].get("message") or {}) if choices else {}
+                        meter.observation.completed(message.get("content"))
                     return JSONResponse(
                         result,
                         headers={"Cache-Control": "no-store"},
                     )
             except (httpx.TimeoutException, TimeoutError):
+                if meter:
+                    meter.observation.status = 504
                 return failure(504, "provider_timeout")
             except (httpx.HTTPError, ValueError, RecursionError, OverflowError):
                 return failure(502, "invalid_provider_response")
