@@ -1,0 +1,88 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: codex-accounts
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 4Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: codex-server
+spec:
+  selector:
+    app: codex-server
+  ports:
+    - name: wss
+      port: 4501
+      targetPort: wss
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: codex-server
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: codex-server
+  template:
+    metadata:
+      labels:
+        app: codex-server
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: router
+          image: ghcr.io/abhi1693/codex-server:0.1.0
+          args: [router]
+          ports:
+            - name: wss
+              containerPort: 4501
+            - name: health
+              containerPort: 4502
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            timeoutSeconds: 4
+          livenessProbe:
+            httpGet: {path: /readyz, port: health}
+            timeoutSeconds: 4
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 200m, memory: 768Mi}
+            limits: {memory: 4Gi}
+          volumeMounts:
+            - {name: accounts, mountPath: /var/lib/codex}
+            - {name: runtime, mountPath: /run/codex}
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /etc/codex, readOnly: true}
+      volumes:
+        - name: accounts
+          persistentVolumeClaim:
+            claimName: codex-accounts
+        - name: runtime
+          emptyDir: {sizeLimit: 2Gi}
+        - name: tmp
+          emptyDir: {sizeLimit: 512Mi}
+        - name: config
+          secret:
+            secretName: codex-router
+            defaultMode: 0440

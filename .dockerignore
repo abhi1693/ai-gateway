@@ -1,0 +1,6 @@
+*
+!runtime/
+!package*.json
+!pyproject.toml
+!uv.lock
+**/__pycache__/

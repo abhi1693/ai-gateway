@@ -1,0 +1,25 @@
+services:
+  router:
+    image: ${CODEX_SERVER_IMAGE:-codex-server:local}
+    build: .
+    command: [router]
+    restart: unless-stopped
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:4501:4501"
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /run/codex:uid=10001,gid=10001,mode=0700,size=256m
+    volumes:
+      - accounts:/var/lib/codex
+      - ./private:/etc/codex:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:4502/readyz]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+volumes:
+  accounts:

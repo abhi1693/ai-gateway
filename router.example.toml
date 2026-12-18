@@ -1,0 +1,21 @@
+cert = "/etc/codex/tls.crt"
+key = "/etc/codex/tls.key"
+auto_reset = true
+
+[accounts.primary]
+auth = "chatgpt"
+# Set auth to "api" to use this key instead of the saved subscription.
+# api_key_file = "/etc/codex/primary.key"
+
+[accounts.secondary]
+auth = "chatgpt"
+
+[projects.devfeed]
+token_file = "/etc/codex/devfeed.token"
+
+[projects.hardwaretoday]
+token_file = "/etc/codex/hardwaretoday.token"
+
+[projects.wardn]
+token_file = "/etc/codex/wardn.token"
+# pin = "primary"

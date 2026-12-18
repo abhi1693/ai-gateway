@@ -1,0 +1,25 @@
+# Dedicated analysis service: no inherited host configuration or integrations.
+cli_auth_credentials_store = "file"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+# Each analysis owns a disposable thread; retain no inactive unsubscribed sessions.
+thread_unload_delay_secs = 0
+
+[features]
+shell_tool = false
+unified_exec = false
+shell_snapshot = false
+apps = false
+hooks = false
+plugins = false
+code_mode = false
+# Tool dispatch for models using Code Mode; each analysis sets its own tools.
+code_mode_host = true
+memories = false
+
+[agents]
+enabled = false
+
+[analytics]
+enabled = false
