@@ -11,10 +11,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: codex-server
+  name: ai-router
 spec:
   selector:
-    app: codex-server
+    app: ai-router
   ports:
     - name: wss
       port: 4501
@@ -23,18 +23,18 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: codex-server
+  name: ai-router
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      app: codex-server
+      app: ai-router
   template:
     metadata:
       labels:
-        app: codex-server
+        app: ai-router
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: router
-          image: ghcr.io/abhi1693/codex-server:0.1.0
+          image: ghcr.io/abhi1693/ai-router:0.1.0
           args: [router]
           ports:
             - name: wss

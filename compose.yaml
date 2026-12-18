@@ -1,6 +1,6 @@
 services:
   router:
-    image: ${CODEX_SERVER_IMAGE:-codex-server:local}
+    image: ${AI_ROUTER_IMAGE:-${CODEX_SERVER_IMAGE:-ai-router:local}}
     build: .
     command: [router]
     restart: unless-stopped

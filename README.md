@@ -1,4 +1,4 @@
-# Codex Server
+# AI Router
 
 One FastAPI router accepts authenticated WebSocket connections from trusted internal applications at `wss://HOST:4501/`. Each named account runs its own pinned Codex app-server on loopback. Each client connection gets one upstream connection for its entire lifetime. The router never replays a turn.
 
@@ -58,12 +58,12 @@ uv sync --locked --python 3.14
 uv run pytest
 uv run ruff check runtime tests scripts
 npm test
-docker build -t codex-server:local .
-bash scripts/ci/smoke-codex.sh codex-server:local amd64 0.1.0
+docker build -t ai-router:local .
+bash scripts/ci/smoke-codex.sh ai-router:local amd64 0.1.0
 ```
 
 Use the native architecture for smoke tests. Fixtures run with networking disabled, synthetic credentials and a mock model. The tests exercise actual CLI initialization, thread lifecycle, TLS, socket health, both legacy contracts, API login, SQLite retention and the protected RPCs. Reset tests use fake quota responses only.
 
-Update the exact CLI dependency and npm lock with `npm install --save-exact --package-lock-only @openai/codex@VERSION`. Update Python through `uv lock --upgrade`. Verify the generated CLI schema and run both native image jobs before promotion. Bump the image version in package.json and package-lock.json, update the deployment tag, and publish a matching v-prefixed GitHub release. CI uses the shared image workflow for native AMD64 and ARM64 smoke, SBOM generation, strict scanning and publication. Keep the deployed digest pinned until acceptance.
+Update the exact CLI dependency and npm lock with `npm install --save-exact --package-lock-only @openai/codex@VERSION`. Update Python through `uv lock --upgrade`. Verify the generated CLI schema and run both native image jobs before promotion. Bump the image version in package.json, package-lock.json and pyproject.toml, refresh uv.lock, update the deployment tag, and publish a matching v-prefixed GitHub release. CI uses the shared image workflow for native AMD64 and ARM64 smoke, SBOM generation, strict scanning and publication. Keep the deployed digest pinned until acceptance.
 
 The [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server) labels WebSockets experimental. The [0.179.0 release](https://github.com/openai/codex/releases/tag/rust-v0.179.0) is the initial baseline. Recheck the account schema, quota windows and earned-reset outcomes on each upgrade.

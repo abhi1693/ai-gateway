@@ -1,8 +1,8 @@
 {
   "schema-version": 1,
   "images": [{
-    "id": "codex-server",
-    "image": "ghcr.io/abhi1693/codex-server",
+    "id": "ai-router",
+    "image": "ghcr.io/abhi1693/ai-router",
     "platforms": ["linux/amd64", "linux/arm64"],
     "build-args": {"APP_VERSION": "{version}"},
     "smoke-script": "scripts/ci/smoke-codex.sh"
