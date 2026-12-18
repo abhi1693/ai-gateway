@@ -204,14 +204,8 @@ def workspace_app(
             url = provider["base_url"]
             if provider["oauth"]:
                 item = provider_oauth.destination(provider["oauth"])[0]
-            elif provider["provider_id"]:
-                item = definition(url, provider["provider_id"])
             else:
-                # Older rows stored only the endpoint.
-                item = next(
-                    (entry for entry in entries.values() if entry.url == url),
-                    definition(url),
-                )
+                item = definition(url, provider["provider_id"])
             provider.pop("token_field")
             provider.update(provider_id=item.id, provider_name=item.name)
         info = WorkspaceInfo(
@@ -307,7 +301,6 @@ def workspace_app(
             "add" if request.method == "POST" else "update",
             name=name,
             provider=provider,
-            legacy_url=item.url.rstrip("/"),
             key=key,
             method=body.method,
             projects=body.projects,

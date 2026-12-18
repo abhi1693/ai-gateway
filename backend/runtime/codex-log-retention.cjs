@@ -1,4 +1,4 @@
-// Codex 0.154 SQLite diagnostics are independent of ephemeral analysis threads.
+// Codex SQLite diagnostics are independent of ephemeral analysis threads.
 // Operate only on log databases; never open authentication or thread state.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -63,40 +63,19 @@ function maintain(directory) {
     const result = retain(path.join(directory, entry.name));
     console.log(JSON.stringify({ event: "codex_log_retention", database: entry.name, ...result }));
   }
-  fs.writeFileSync(path.join(directory, ".retention-health"), String(Date.now()), { mode: 0o600 });
-}
-
-function cleanupLegacy(directory) {
-  // Recreate stops the sole writer before the deployment's init container runs.
-  for (const name of ["logs_2.sqlite", "logs_2.sqlite-wal", "logs_2.sqlite-shm"]) {
-    try {
-      fs.unlinkSync(path.join(directory, name));
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-  }
 }
 
 if (require.main === module) {
-  const cleanup = process.argv[2] === "--cleanup-legacy";
-  const workers = process.argv[2] === "--workers";
-  const directory = process.argv[cleanup || workers ? 3 : 2];
-  if (!directory || !path.isAbsolute(directory)) throw new Error("An absolute SQLite directory is required");
-  if (cleanup) {
-    cleanupLegacy(directory);
-    console.log("Removed obsolete Codex diagnostic logs; authentication and other state preserved");
-    process.exit(0);
-  }
+  const directory = process.argv[2];
+  if (!directory || !path.isAbsolute(directory)) throw new Error("An absolute worker directory is required");
   const runOne = (directory) => {
     try {
       maintain(directory);
     } catch (error) {
       console.error(JSON.stringify({ event: "codex_log_retention_failed", code: error.code || "unknown" }));
-      // Leave the heartbeat stale so the sidecar's health checks expose failure.
     }
   };
   const run = () => {
-    if (!workers) return process.argv.slice(2).forEach(runOne);
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       if (entry.isDirectory() && /^\d+$/.test(entry.name)) runOne(path.join(directory, entry.name));
     }
@@ -105,4 +84,4 @@ if (require.main === module) {
   setInterval(run, 30000);
 }
 
-module.exports = { retain, maintain, cleanupLegacy, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };
+module.exports = { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };

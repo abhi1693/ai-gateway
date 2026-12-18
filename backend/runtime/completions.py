@@ -1,7 +1,6 @@
 """OpenAI-compatible chat routing. Discover exact model IDs within project-authorized providers."""
 
 import asyncio
-import hmac
 import json
 import re
 import time
@@ -74,19 +73,6 @@ def chat_target(data, headers):
         raise ValueError
     data["model"] = model_id(model)
     return targets[0]
-
-
-def authenticate(headers, tokens):
-    auth = headers.getlist("authorization")
-    supplied = auth[0].encode() if len(auth) == 1 else b""
-    return next(
-        (
-            name
-            for token, name in tokens.items()
-            if hmac.compare_digest(token, supplied)
-        ),
-        None,
-    )
 
 
 def failure(status, code):
@@ -268,7 +254,6 @@ class Admission:
 def install(
     api: FastAPI,
     cfg: Settings,
-    tokens,
     pool,
     transport=None,
     *,
@@ -325,9 +310,7 @@ def install(
         routes = {}
         for source, ids in zip(selected, catalogs):
             for model in sorted(ids or ()):
-                if model in disabled.get(source, ()) or (
-                    source in cfg.accounts and model in disabled.get("codex", ())
-                ):
+                if model in disabled.get(source, ()):
                     continue
                 if policy and policy.models is not None and model not in policy.models:
                     continue
@@ -338,9 +321,7 @@ def install(
 
     @api.get("/v1/models")
     async def models(request: Request):
-        name = request.scope.get("router_project") or authenticate(
-            request.headers, tokens
-        )
+        name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
         project = cfg.projects[name]
@@ -374,9 +355,7 @@ def install(
 
     @api.post("/v1/chat/completions")
     async def complete(request: Request):
-        name = request.scope.get("router_project") or authenticate(
-            request.headers, tokens
-        )
+        name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
         project = cfg.projects[name]

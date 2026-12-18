@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from providers import definition
 from service import Router
 from settings import Settings
-from sqlalchemy import create_engine, text
 from sqlmodel import Session, select
 from workspace import workspace_app
 
@@ -584,10 +583,10 @@ def test_local_workspace_tokens_and_restart(storage):
             "/api/workspace/tokens", headers=headers, json={"name": "test"}
         ).json()["token"]
     assert models(project) == models(person) == {"provider/one/m", "provider/one/other"}
-    db.mutate(storage, "local", "disable", name="codex", model="m")
+    db.mutate(storage, "local", "disable", name="one", model="m")
     db.bootstrap(storage)
     assert models(project) == models(person) == {"provider/one/other"}
-    db.mutate(storage, "local", "enable", name="codex", model="m")
+    db.mutate(storage, "local", "enable", name="one", model="m")
     assert "provider/one/m" in models(person)
     with Session(storage) as s:
         assert s.get(db.ApiToken, person) is None
@@ -680,10 +679,10 @@ def test_http_without_server_certificate(storage):
         assert client.get("/api/workspace").status_code == 401
 
 
-def test_matching_legacy_identity_still_requires_registration(storage):
+def test_matching_unregistered_identity_still_requires_registration(storage):
     from starlette.websockets import WebSocketDisconnect
 
-    identity = db.identity(ISSUER, "legacy")
+    identity = db.identity(ISSUER, "unregistered")
     with Session(storage) as session, session.begin():
         row = session.get(db.Workspace, "local")
         row.identity = identity
@@ -691,8 +690,8 @@ def test_matching_legacy_identity_still_requires_registration(storage):
             db.ApiToken(
                 owner=row.id,
                 issued_to=identity,
-                label="legacy",
-                digest=db.digest("air_legacy"),
+                label="unregistered",
+                digest=db.digest("air_unregistered"),
                 project="app",
             )
         )
@@ -700,7 +699,7 @@ def test_matching_legacy_identity_still_requires_registration(storage):
     with pytest.raises(ValueError):
         db.issue(storage, {"owner": "local", "identity": identity}, "new", "app")
     with app(storage, IdP()) as client:
-        headers = {"Authorization": "Bearer air_legacy"}
+        headers = {"Authorization": "Bearer air_unregistered"}
         assert client.get("/v1/models", headers=headers).status_code == 401
         with (
             pytest.raises(WebSocketDisconnect),
@@ -749,42 +748,6 @@ def test_no_credential_before_verified_ownership(storage):
         with Session(storage) as session, session.begin():
             session.get(db.Workspace, "local").identity = db.identity(ISSUER, "alice")
         assert client.get("/v1/models", headers=headers).status_code == 401
-
-
-def test_api_schema_gate_and_legacy_token_upgrade(tmp_path, monkeypatch):
-    from alembic import command
-
-    engine = create_engine(f"sqlite:///{tmp_path}/legacy.db")
-    with pytest.raises(RuntimeError):
-        db.require_current(engine)
-    migration = db.migration_config()
-    with engine.begin() as conn:
-        migration.attributes["connection"] = conn
-        command.upgrade(migration, "001")
-        conn.execute(
-            text(
-                "INSERT INTO workspace (id,revision,config,disabled,credentials) VALUES ('local',1,'{}','{}','{}')"
-            )
-        )
-        conn.execute(
-            text(
-                "INSERT INTO apitoken (digest,id,owner,project,label,created) VALUES ('old','id','local','app','legacy',0)"
-            )
-        )
-        command.upgrade(migration, "002")
-        conn.execute(
-            text(
-                "INSERT INTO browser (digest,expires,data) VALUES ('old',2147483647,'{}')"
-            )
-        )
-    with pytest.raises(RuntimeError):
-        db.require_current(engine)
-    db.bootstrap(engine)
-    db.require_current(engine)
-    with Session(engine) as session:
-        assert session.exec(select(db.ApiToken)).first() is None
-        assert session.get(db.Workspace, "local").registered_at is None
-        assert session.exec(select(db.Browser)).first() is None
 
 
 def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
@@ -1585,47 +1548,6 @@ def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
         assert "second-key" not in str(saved)
 
 
-def test_remove_tool_permissions_only(tmp_path):
-    from alembic import command
-
-    engine = create_engine(f"sqlite:///{tmp_path}/legacy.db")
-    migration = db.migration_config()
-    with engine.begin() as conn:
-        migration.attributes["connection"] = conn
-        command.upgrade(migration, "005")
-    config = {
-        "providers": {},
-        "accounts": {},
-        "projects": {},
-        "pool_features": {
-            "chat": {"tools": True, "web_search": False},
-            "second": {"tools": False},
-        },
-        "features": {
-            "first": {
-                "defaults": {"tools": True, "streaming": False},
-                "models": {
-                    "tools": {"tools": False, "web_search": True},
-                    "old": {"tools": True},
-                },
-            }
-        },
-    }
-    with Session(engine) as s, s.begin():
-        s.add(db.Workspace(id="local", config=config))
-        s.add(db.Workspace(id="empty", config={}))
-    db.bootstrap(engine)
-    with Session(engine) as s:
-        row = s.get(db.Workspace, "local")
-        assert row.revision == 2
-        assert row.config["pool_features"] == {"chat": {"web_search": False}}
-        assert row.config["features"]["first"] == {
-            "defaults": {"streaming": False},
-            "models": {"tools": {"web_search": True}},
-        }
-        assert s.get(db.Workspace, "empty").revision == 1
-
-
 def test_provider_usage_scope_and_read_only_limits(storage):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -1894,3 +1816,44 @@ async def test_provider_reserved_before_meter_and_released_on_rejection(
             release.set()
             assert (await task).status_code == 429
         assert (await client.post(CHAT_PATH, json=CHAT_BODY)).is_success
+
+
+def test_upgrade_preserves_account_rules_and_reset_history(empty_database):
+    from alembic import command
+
+    engine = empty_database
+    migration = db.migration_config()
+    with engine.begin() as conn:
+        migration.attributes["connection"] = conn
+        command.upgrade(migration, "008")
+    with pytest.raises(RuntimeError):
+        db.require_current(engine)
+    with Session(engine) as s, s.begin():
+        s.add(
+            db.Workspace(
+                id="workspace",
+                config=Settings(
+                    projects={"app": {"providers": ["codex"]}},
+                    accounts={"a": {}, "b": {}},
+                    providers={"http": {"base_url": URL}},
+                ).model_dump(),
+                rules={"codex": {"m": False}, "a": {"m": True}},
+            )
+        )
+        s.flush()
+        s.add(
+            db.ResetAttempt(
+                owner="workspace",
+                account="shared",
+                key="saved",
+                at=int(time.time()),
+                outcome="unknown",
+            )
+        )
+    db.bootstrap(engine)
+    db.require_current(engine)
+    with Session(engine) as s:
+        row = s.get(db.Workspace, "workspace")
+        assert row.rules == {"a": {"m": True}, "b": {"m": False}}
+        assert row.config["providers"]["http"]["provider_id"] == definition(URL).id
+    assert not db.ResetLedger(engine, "workspace").reserve("shared", "retry")

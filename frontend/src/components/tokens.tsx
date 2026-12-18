@@ -147,7 +147,7 @@ function Editor({
             maxLength={100}
             pattern=".*\S.*"
             defaultValue={token?.name}
-            placeholder="e.g. DevFeed"
+            placeholder="e.g. Research service"
           />
         </label>
         <label>

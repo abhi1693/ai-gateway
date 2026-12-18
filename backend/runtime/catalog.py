@@ -250,12 +250,7 @@ async def inventory(cfg, row=None, accounts=(), engine=None):
                 model for model, status in models.items() if status == "default"
             ]
             if row:
-                provider = (
-                    "codex" if name.startswith("codex/") else name.split("/", 1)[1]
-                )
-                blocked = set(row.disabled.get(provider, []))
-                if provider == "codex":
-                    blocked.update(row.disabled.get(name.split("/", 1)[1], []))
+                blocked = row.disabled.get(name.split("/", 1)[1], [])
                 for model in blocked:
                     if model in models:
                         models[model] = "disabled"

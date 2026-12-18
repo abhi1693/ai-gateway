@@ -5,7 +5,7 @@ import time
 
 import httpx
 from catalog import codex_models
-from gateway import gateway, token
+from gateway import gateway
 from pool import Account, Limits, Pool
 from settings import Settings
 
@@ -25,12 +25,15 @@ async def main():
         if status != "hidden"
     )
     pool = Pool([account], ledger=None, auto_reset=False)
-    auth = token("x" * 32)
-    api = gateway(cfg, {auth: "dev"}, pool)
+    app = gateway(cfg, pool)
+
+    async def api(scope, receive, send):
+        scope["router_project"] = "dev"
+        await app(scope, receive, send)
+
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api),
         base_url="https://fixture",
-        headers={"Authorization": auth.decode()},
     ) as client:
         for stream in (False, True):
             # The fixture CLI has no authenticated quota service. Seed each synthetic turn.

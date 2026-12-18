@@ -43,7 +43,6 @@ jobs:
       - run: npm --prefix frontend run build
       - name: Test PostgreSQL migrations, authentication and routing
         env:
-          TEST_POSTGRES: "1"
           PGHOST: 127.0.0.1
           PGDATABASE: postgres
           PGUSER: postgres
@@ -52,7 +51,7 @@ jobs:
       - run: npm --prefix frontend audit --omit=dev --audit-level=high
       - run: npm --prefix backend audit --omit=dev --audit-level=high
       - run: npm --prefix backend test
-      - run: shellcheck backend/runtime/*.sh scripts/ci/*.sh
+      - run: shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
       - run: docker compose --env-file .env.example config --quiet
       - run: kubectl kustomize deploy > /dev/null
   images:

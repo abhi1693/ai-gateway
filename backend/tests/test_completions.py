@@ -5,9 +5,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gateway import gateway, token
+from gateway import gateway as make_gateway
 from pydantic import ValidationError
 from settings import Provider, Settings
+from starlette.datastructures import Headers
 from starlette.testclient import WebSocketDenialResponse
 
 CHAT = "/v1/chat/completions"
@@ -20,6 +21,19 @@ DATA = {
 
 
 SERVER = {**DATA, "model": "provider/server/private-model"}
+
+
+def gateway(cfg, projects, *args, **kwargs):
+    app = make_gateway(cfg, *args, **kwargs)
+
+    async def fixture(scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            values = Headers(scope=scope).getlist("authorization")
+            if len(values) == 1 and values[0] in projects:
+                scope["router_project"] = projects[values[0]]
+        await app(scope, receive, send)
+
+    return fixture
 
 
 def build(tmp_path, handler, catalog_handler=None, **options):
@@ -50,7 +64,7 @@ def build(tmp_path, handler, catalog_handler=None, **options):
     )
     return gateway(
         cfg,
-        {token("a" * 32): "one", token("b" * 32): "two"},
+        {AUTH["Authorization"]: "one", OTHER["Authorization"]: "two"},
         transport=httpx.MockTransport(dispatch),
         keys={"hosted": "only-for-provider"},
     )
@@ -235,7 +249,7 @@ def test_codex_access_does_not_grant_raw_websocket(tmp_path):
     pool = AsyncMock()
     pool.visible_models.return_value = {"private-model"}
     pool.acquire.return_value = None
-    with TestClient(gateway(cfg, {token("a" * 32): "one"}, pool)) as client:
+    with TestClient(gateway(cfg, {AUTH["Authorization"]: "one"}, pool)) as client:
         with (
             pytest.raises(WebSocketDenialResponse),
             client.websocket_connect("/", headers=AUTH),
@@ -453,7 +467,7 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
             features={"a": {"defaults": {"web_search": True}}},
             projects={"one": {"pin": "a", "providers": ["codex"]}},
         )
-        api = gateway(cfg, {token("a" * 32): "one"}, pool)
+        api = gateway(cfg, {AUTH["Authorization"]: "one"}, pool)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=api), base_url="https://test"
         ) as client:
@@ -570,13 +584,13 @@ def test_grok_oauth_routes_by_model_backend(stream):
                 json={
                     "data": [
                         {"id": "grok-4.7", "api_backend": "responses"},
-                        {"model": "legacy", "apiBackend": "chat"},
+                        {"model": "chat-model", "apiBackend": "chat"},
                         {"id": "image", "backend": "image"},
                     ]
                 },
             )
         body = json.loads(request.content)
-        if body["model"] == "legacy":
+        if body["model"] == "chat-model":
             assert request.url.path == CHAT
             return httpx.Response(200, json={"choices": []})
         assert request.url.path == "/v1/responses"
@@ -614,16 +628,16 @@ def test_grok_oauth_routes_by_model_backend(stream):
     )
     api = gateway(
         cfg,
-        {token("a" * 32): "app"},
+        {AUTH["Authorization"]: "app"},
         transport=httpx.MockTransport(dispatch),
         keys={"grok": "synthetic"},
     )
     with TestClient(api) as client:
         assert [
             r["id"] for r in client.get("/v1/models", headers=AUTH).json()["data"]
-        ] == ["provider/grok/grok-4.7", "provider/grok/legacy"]
+        ] == ["provider/grok/chat-model", "provider/grok/grok-4.7"]
         assert client.post(
-            CHAT, headers=AUTH, json={**DATA, "provider": "grok", "model": "legacy"}
+            CHAT, headers=AUTH, json={**DATA, "provider": "grok", "model": "chat-model"}
         ).is_success
         r = client.post(
             CHAT,
@@ -714,7 +728,7 @@ def test_provider_catalog_and_chat_contract(name, base):
     )
     api = gateway(
         cfg,
-        {token("a" * 32): "app"},
+        {AUTH["Authorization"]: "app"},
         transport=httpx.MockTransport(dispatch),
         keys={} if item.local else {name: "secret"},
     )
@@ -765,7 +779,7 @@ def test_explicit_pool_and_feature_routing():
     with TestClient(
         gateway(
             cfg,
-            {token("a" * 32): "one", token("b" * 32): "two"},
+            {AUTH["Authorization"]: "one", OTHER["Authorization"]: "two"},
             transport=httpx.MockTransport(dispatch),
             keys={"a": "first", "b": "second"},
         )
@@ -813,7 +827,7 @@ def test_chatgpt_grouping_is_explicit():
             projects={"p": {"providers": ["codex"]}},
             pools=groups,
         )
-        with TestClient(gateway(cfg, {token("a" * 32): "p"}, pool)) as client:
+        with TestClient(gateway(cfg, {AUTH["Authorization"]: "p"}, pool)) as client:
             response = client.post(CHAT, headers=AUTH, json={**DATA, "pool": "chat"})
             if not groups:
                 assert response.status_code == 404
@@ -857,7 +871,9 @@ def test_native_multi_account_requires_explicit_route_and_honors_pin():
     pool = AsyncMock()
     pool.acquire.return_value = None
     with TestClient(
-        gateway(cfg, {token("a" * 32): "both", token("b" * 32): "pinned"}, pool)
+        gateway(
+            cfg, {AUTH["Authorization"]: "both", OTHER["Authorization"]: "pinned"}, pool
+        )
     ) as client:
         for headers, status in (
             (AUTH, 409),
@@ -902,7 +918,7 @@ def test_pool_features_all_models_and_direct_requests():
     with TestClient(
         gateway(
             cfg,
-            {token("a" * 32): "one"},
+            {AUTH["Authorization"]: "one"},
             transport=httpx.MockTransport(dispatch),
             keys={"a": "first", "b": "second"},
         )
@@ -948,7 +964,7 @@ def test_chatgpt_pool_features():
     cfg = Settings(
         **params, pool_features={"team": {"web_search": True, "streaming": False}}
     )
-    with TestClient(gateway(cfg, {token("a" * 32): "p"}, pool)) as client:
+    with TestClient(gateway(cfg, {AUTH["Authorization"]: "p"}, pool)) as client:
         assert (
             client.post(
                 CHAT, headers=AUTH, json={**DATA, "pool": "team", "stream": True}
@@ -1040,7 +1056,7 @@ def test_single_provider_and_single_pool_never_infer_a_route(tmp_path):
         pools={"work": ["one", "two"]},
         projects={"p": {"providers": ["codex"]}},
     )
-    with TestClient(gateway(cfg, {token("a" * 32): "p"}, pool)) as client:
+    with TestClient(gateway(cfg, {AUTH["Authorization"]: "p"}, pool)) as client:
         assert client.post(CHAT, headers=AUTH, json=DATA).status_code == 400
         pool.visible_models.assert_not_awaited()
         pool.visible_models.return_value = {"private-model"}

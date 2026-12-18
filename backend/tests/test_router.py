@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import database
 import pytest
 from fastapi.testclient import TestClient
-from gateway import configure, gateway, health, token
+from gateway import configure, gateway, health
 from pool import CONSUME, READ, Account, Limits, Pool
 from pydantic import ValidationError
 from settings import Settings
@@ -118,16 +118,16 @@ def test_multi_bucket_and_secondary():
     assert Limits.parse(data) == Limits(True, 400, 2)
 
 
-def test_private_health_and_denial():
+def test_private_health_and_denial(storage):
     account = Account("x", "ws://127.0.0.1:1")
-    with TestClient(health([account], False)) as client:
+    with TestClient(health([account], storage)) as client:
         assert client.get("/readyz").status_code == 503
         assert client.get("/openapi.json").status_code == 404
     cfg = Settings(
         accounts={"a": {}},
         projects={"app": {"codex": True}},
     )
-    with TestClient(gateway(cfg, {token("x" * 32): "app"}, pool=object())) as client:
+    with TestClient(gateway(cfg, pool=object())) as client:
         for headers in ({}, {"authorization": "Bearer bad"}):
             with (
                 pytest.raises(WebSocketDenialResponse) as error,
@@ -135,8 +135,6 @@ def test_private_health_and_denial():
             ):
                 pytest.fail()
             assert error.value.status_code == 401
-    with pytest.raises(ValueError):
-        token("short")
 
 
 def test_settings_and_persistent_login(tmp_path):
@@ -170,8 +168,6 @@ def test_same_login_cannot_reset_again_under_an_alias(tmp_path):
 
 
 async def test_reset_reservation_is_atomic_across_pools(storage):
-    if storage.dialect.name != "postgresql":
-        pytest.skip("PostgreSQL row locking")
     first, second = [database.ResetLedger(storage, "local") for _ in range(2)]
     results = await asyncio.gather(
         asyncio.to_thread(first.reserve, "shared", "a"),
@@ -184,34 +180,3 @@ async def test_reset_reservation_is_atomic_across_pools(storage):
     other = database.ResetLedger(storage, "other")
     assert other.recent() == set()
     assert other.reserve("shared", "a")
-
-
-def test_legacy_reset_migration_preserves_daily_gate(tmp_path, storage):
-    import sqlite3
-
-    from alembic import command
-
-    owner = "a" * 32
-    home = tmp_path / ".workspaces" / owner
-    home.mkdir(parents=True)
-    with sqlite3.connect(home / "resets.sqlite") as old:
-        old.execute(
-            "CREATE TABLE attempts(account TEXT, at INTEGER, key TEXT PRIMARY KEY, outcome TEXT)"
-        )
-        old.execute(
-            "INSERT INTO attempts VALUES('shared', ?, 'original', 'unknown')",
-            (int(time.time()),),
-        )
-    with database.Session(storage) as s, s.begin():
-        s.add(database.Workspace(id=owner, config={}))
-    with storage.begin() as conn:
-        migration = database.migration_config()
-        migration.attributes["connection"] = conn
-        command.downgrade(migration, "007")
-    database.bootstrap(storage, legacy_accounts=tmp_path)
-    database.bootstrap(storage, legacy_accounts=tmp_path)
-    ledger = database.ResetLedger(storage, owner)
-    assert ledger.recent() == {"shared"}
-    assert not ledger.reserve("shared", "retry")
-    with database.Session(storage) as s:
-        assert s.get(database.ResetAttempt, (owner, "original")).outcome == "unknown"

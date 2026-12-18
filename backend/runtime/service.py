@@ -82,7 +82,6 @@ class Router:
                 }
                 app = gateway(
                     cfg,
-                    {},
                     self.pools.get(row.id),
                     self.transport,
                     disabled=row.disabled,

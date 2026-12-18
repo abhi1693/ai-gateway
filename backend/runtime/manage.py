@@ -7,6 +7,7 @@ import os
 import sys
 
 import database as db
+from providers import definition
 from pydantic import TypeAdapter
 from settings import Name, Project, Provider
 from sqlmodel import Session
@@ -97,6 +98,7 @@ def main():
     if args.action in ("add", "update"):
         kw["provider"] = Provider(
             base_url=args.url,
+            provider_id=definition(args.url).id,
             allow_private_http=args.private_http,
             token_field=args.token_field,
             concurrency=args.concurrency,

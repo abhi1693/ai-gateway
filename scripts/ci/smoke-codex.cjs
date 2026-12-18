@@ -1,21 +1,15 @@
-// Native candidate-image contracts: shipped config, disposable analysis lifecycle,
-// TLS/health probes and Fleet's mounted SQLite/init commands. No real model/auth.
+// Exercise the shipped Codex config and ephemeral chat lifecycle offline.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { once } = require("node:events");
-const { spawn, spawnSync, execFileSync } = require("node:child_process");
-const { DatabaseSync } = require("node:sqlite");
+const { spawn } = require("node:child_process");
 
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const version = process.argv[2];
 const home = "/var/lib/codex";
 const runtime = "/var/lib/codex-runtime";
-const retention = "/opt/codex/codex-log-retention.cjs";
-const heartbeat = path.join(runtime, ".retention-health");
-const heartbeatProbe =
-  "process.exit(Date.now() - Number(require('node:fs').readFileSync('/var/lib/codex-runtime/.retention-health', 'utf8')) < 90000 ? 0 : 1)";
 const clients = new Set();
 const children = new Set();
 const deadline = setTimeout(() => {
@@ -32,12 +26,6 @@ function track(child) {
     });
   }
   return child;
-}
-
-function startRetention() {
-  return track(
-    spawn(process.execPath, [retention, runtime], { stdio: ["ignore", "pipe", "pipe"] }),
-  );
 }
 
 async function stop(child) {
@@ -105,129 +93,25 @@ async function connection() {
   };
   clients.add(client);
   await client.request("initialize", {
-    clientInfo: { name: "devfeed-native-ci", version },
+    clientInfo: { name: "router-native-ci", version },
     capabilities: { experimentalApi: true },
   });
   socket.send(JSON.stringify({ method: "initialized", params: {} }));
   return client;
 }
 
-async function verifyMountedCommands() {
-  const preserved = {
-    "auth.json": '{"fixture":"synthetic-not-a-login"}',
-    "config.toml": "fixture = true\n",
-    "state_5.sqlite": "synthetic unrelated state",
-  };
-  for (const [name, contents] of Object.entries(preserved)) {
-    fs.writeFileSync(path.join(home, name), contents, { mode: 0o600 });
-  }
-  // Exact Fleet init command: existing sign-in bypasses interactive login.
-  execFileSync(
-    "sh",
-    ["-ec", "if test -s /var/lib/codex/auth.json; then exit 0; fi; exec codex login --device-auth"],
-    { timeout: 3000, stdio: "pipe" },
-  );
-  for (const suffix of ["", "-wal", "-shm"]) {
-    fs.writeFileSync(path.join(home, `logs_2.sqlite${suffix}`), "obsolete diagnostic fixture");
-  }
-  execFileSync(process.execPath, [retention, "--cleanup-legacy", home], { stdio: "pipe" });
-  for (const suffix of ["", "-wal", "-shm"]) {
-    assert.equal(fs.existsSync(path.join(home, `logs_2.sqlite${suffix}`)), false);
-  }
-  for (const [name, contents] of Object.entries(preserved)) {
-    assert.equal(fs.readFileSync(path.join(home, name), "utf8"), contents);
-  }
-  // Never let the app-server consume synthetic authentication or corrupt state.
-  fs.unlinkSync(path.join(home, "auth.json"));
-  fs.unlinkSync(path.join(home, "state_5.sqlite"));
-
-  const filename = path.join(runtime, "logs_2.sqlite");
-  const database = new DatabaseSync(filename);
-  database.exec(
-    "PRAGMA journal_mode=WAL; CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, level TEXT NOT NULL, feedback_log_body TEXT, estimated_bytes INTEGER NOT NULL DEFAULT 0)",
-  );
-  const now = Math.floor(Date.now() / 1000);
-  const insert = database.prepare("INSERT INTO logs VALUES (?, ?, ?, ?, 0)");
-  insert.run(1, now, "DEBUG", "verbose fixture");
-  insert.run(2, now - 86401, "ERROR", "expired fixture");
-  insert.run(3, now, "WARN", "retained fixture");
-  let sidecar = startRetention();
-  await eventually(() => fs.existsSync(heartbeat), "Retention CLI did not publish its heartbeat");
-  assert.deepEqual(
-    database
-      .prepare("SELECT level FROM logs ORDER BY id")
-      .all()
-      .map((row) => row.level),
-    ["WARN"],
-  );
-  assert.equal(spawnSync(process.execPath, ["-e", heartbeatProbe]).status, 0);
-  await stop(sidecar);
-  fs.writeFileSync(heartbeat, String(Date.now() - 90001));
-  assert.notEqual(spawnSync(process.execPath, ["-e", heartbeatProbe]).status, 0);
-  sidecar = startRetention();
-  await eventually(
-    () => Number(fs.readFileSync(heartbeat, "utf8")) > Date.now() - 5000,
-    "Restarted retention CLI did not recover its stale heartbeat",
-  );
-  assert.equal(spawnSync(process.execPath, ["-e", heartbeatProbe]).status, 0);
-  await stop(sidecar);
-  database.close();
-  // The fixture has its own minimal log schema; the native server creates its real schema next.
-  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(`${filename}${suffix}`, { force: true });
-  console.log("Native SQLite retention, fresh/stale/recovered probes and init commands passed");
-}
-
 async function main() {
   assert.equal(process.getuid(), 10001);
   assert.equal(process.getgid(), 10001);
-  assert.equal(process.env.CODEX_HOME, home, "Native fixture CODEX_HOME must match Fleet");
+  assert.equal(process.env.CODEX_HOME, home, "Native fixture CODEX_HOME must match the container");
   assert.equal(
     process.env.CODEX_SQLITE_HOME,
     runtime,
-    "Native fixture SQLite home must match Fleet",
+    "Native fixture SQLite home must match the container",
   );
   assert.throws(() => fs.writeFileSync("/opt/codex/smoke-must-not-write", "x"), {
     code: "EROFS",
   });
-  const tlsDirectory = fs.statSync("/run/smoke-tls");
-  assert.equal(tlsDirectory.uid, 0);
-  assert.equal(tlsDirectory.gid, 10001);
-  assert.equal(tlsDirectory.mode & 0o777, 0o550);
-  for (const name of ["cert.pem", "key.pem"]) {
-    const filename = `/run/smoke-tls/${name}`;
-    // Validate and read the same opened object, without following a replaced symlink.
-    const descriptor = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      const metadata = fs.fstatSync(descriptor);
-      assert.ok(metadata.isFile(), "TLS fixture must be a regular file");
-      assert.equal(metadata.uid, 0);
-      assert.equal(metadata.gid, 10001);
-      assert.equal(metadata.mode & 0o777, 0o440);
-      assert.ok(fs.readFileSync(descriptor).length > 0, "App UID/GID cannot read its TLS fixture");
-    } finally {
-      fs.closeSync(descriptor);
-    }
-    assert.throws(() => {
-      const writeDescriptor = fs.openSync(
-        filename,
-        fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW,
-      );
-      try {
-        fs.writeSync(writeDescriptor, "read-only fixture probe");
-      } finally {
-        fs.closeSync(writeDescriptor);
-      }
-    }, /EROFS|EACCES/);
-  }
-  const tlsMount = fs
-    .readFileSync("/proc/self/mountinfo", "utf8")
-    .split("\n")
-    .map((line) => line.split(" "))
-    .find((fields) => fields[4] === "/run/smoke-tls");
-  assert.ok(tlsMount?.[5].split(",").includes("ro"), "TLS fixture volume must be read-only");
-  console.log("TLS root:10001 ownership, 0440 files, app read access and read-only mount passed");
-  await verifyMountedCommands();
-
   let responseStream;
   let modelRequests = 0;
   const sendEvent = (event) =>
@@ -321,7 +205,7 @@ async function main() {
       assert.equal(typeof account.requiresOpenaiAuth, "boolean");
       assert.equal(account.account, null, "Native smoke must not have operator credentials");
       const startThread = async (owner) => {
-        const profile = "devfeed-native-smoke";
+        const profile = "router-native-smoke";
         const thread = await owner.request("thread/start", {
           model: "mock-model",
           ephemeral: true,

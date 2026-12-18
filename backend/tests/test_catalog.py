@@ -149,7 +149,7 @@ async def test_default_is_independent_of_access():
     cfg = Settings(
         accounts={"personal": {}}, projects={"app": {"providers": ["codex"]}}
     )
-    row = SimpleNamespace(disabled={"codex": ["preferred"]})
+    row = SimpleNamespace(disabled={"personal": ["preferred"]})
     (result,) = await catalog.inventory(cfg, row, [account])
     assert result["defaults"] == ["preferred"]
     assert result["models"] == {"preferred": "disabled", "standard": "listed"}

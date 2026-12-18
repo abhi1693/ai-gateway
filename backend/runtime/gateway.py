@@ -49,17 +49,16 @@ def app():
     return FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
 
-def health(accounts, http_enabled=False, engine=None):
+def health(accounts, engine):
     api = app()
     pending = None
 
     async def check():
-        if engine is not None:
-            try:
-                await asyncio.to_thread(database.check_database, engine)
-            except (SQLAlchemyError, ValueError, AttributeError):
-                return False
-        if http_enabled or not accounts:
+        try:
+            await asyncio.to_thread(database.check_database, engine)
+        except SQLAlchemyError:
+            return False
+        if not accounts:
             # Local readiness never makes a billable call or depends on an external model.
             return True
         async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
@@ -212,18 +211,16 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                 raise result
 
 
-def gateway(cfg, tokens, pool=None, transport=None, *, disabled=None, keys=None):
+def gateway(cfg, pool=None, transport=None, *, disabled=None, keys=None):
     api = app()
-    completions.install(api, cfg, tokens, pool, transport, disabled=disabled, keys=keys)
+    completions.install(api, cfg, pool, transport, disabled=disabled, keys=keys)
     if not pool:
         return api
     slots = asyncio.Semaphore(64)
 
     @api.websocket("/")
     async def websocket(ws: WebSocket):
-        project = ws.scope.get("router_project") or completions.authenticate(
-            ws.headers, tokens
-        )
+        project = ws.scope.get("router_project")
         if project is None or not cfg.projects[project].codex:
             await ws.send_denial_response(PlainTextResponse("", 401))
             return
@@ -269,8 +266,7 @@ def gateway(cfg, tokens, pool=None, transport=None, *, disabled=None, keys=None)
                         pool,
                         account,
                         pin,
-                        (disabled or {}).get("codex", [])
-                        + (disabled or {}).get(account.name, []),
+                        (disabled or {}).get(account.name, []),
                     )
             except (
                 OSError,
@@ -293,12 +289,12 @@ def gateway(cfg, tokens, pool=None, transport=None, *, disabled=None, keys=None)
 
 
 class Server(uvicorn.Server):
-    # The supervisor coordinates shutdown across all three listeners.
+    # The supervisor coordinates shutdown across both listeners.
     def capture_signals(self):
         return contextlib.nullcontext()
 
 
-def listener(api, port, **kw):
+def listener(api, port):
     return Server(
         uvicorn.Config(
             api,
@@ -309,15 +305,8 @@ def listener(api, port, **kw):
             proxy_headers=False,
             access_log=False,
             timeout_graceful_shutdown=2,
-            **kw,
         )
     )
-
-
-def token(value):
-    if not value or len(value.strip()) < 32:
-        raise ValueError("Expected at least 32 characters in service token")
-    return b"Bearer " + value.strip().encode()
 
 
 def configure(home):
@@ -565,7 +554,6 @@ async def run(stack):
             retention = await asyncio.create_subprocess_exec(
                 "/usr/local/bin/node",
                 "/opt/codex/codex-log-retention.cjs",
-                "--workers",
                 str(workers.sqlite),
                 env=child_env(root),
                 start_new_session=True,

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Run the same PostgreSQL-backed suite as CI without touching the app database.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PGHOST=127.0.0.1 PGDATABASE=postgres PGUSER=postgres
+DB_PASSWORD=$(openssl rand -hex 24)
+export DB_PASSWORD
+container=$(docker run -d -e POSTGRES_PASSWORD="$DB_PASSWORD" -p 127.0.0.1::5432 postgres:18-alpine)
+trap 'docker rm -fv "$container" >/dev/null' EXIT
+PGPORT=$(docker port "$container" 5432/tcp | cut -d: -f2)
+export PGPORT
+for _ in {1..30}; do
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
+    uv run --project backend --locked pytest backend/tests "$@"
+    exit 0
+  fi
+  sleep 1
+done
+echo "Test PostgreSQL failed to start" >&2
+exit 1

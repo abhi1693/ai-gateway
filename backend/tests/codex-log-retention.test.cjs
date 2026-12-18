@@ -4,10 +4,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const test = require("node:test");
-const { retain, maintain, cleanupLegacy, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS } = require("../runtime/codex-log-retention.cjs");
+const { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS } = require("../runtime/codex-log-retention.cjs");
 
 function fixture(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "devfeed-log-retention-"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "router-log-retention-"));
   const filename = path.join(directory, "logs_2.sqlite");
   const db = new DatabaseSync(filename);
   db.exec(`PRAGMA journal_mode=WAL;
@@ -60,23 +60,12 @@ test("a concurrent writer causes a bounded retry without deleting committed reco
   assert.equal(retain(filename).rows, 0);
 });
 
-test("maintenance and idempotent legacy cleanup preserve authentication and other state", (t) => {
+test("maintenance preserves authentication and other state", (t) => {
   const { directory } = fixture(t);
   const preserved = ["auth.json", "config.toml", "state_5.sqlite", "models_cache.json"];
   for (const name of preserved) fs.writeFileSync(path.join(directory, name), "preserve exactly");
   maintain(directory);
-  assert.ok(Number(fs.readFileSync(path.join(directory, ".retention-health"), "utf8")) > 0);
-  // Use separate inactive legacy files; never unlink a database with live writers.
-  const legacy = path.join(directory, "legacy");
-  fs.mkdirSync(legacy);
-  for (const name of [...preserved, "logs_2.sqlite", "logs_2.sqlite-wal", "logs_2.sqlite-shm"]) {
-    fs.writeFileSync(path.join(legacy, name), "preserve exactly");
-  }
-  cleanupLegacy(legacy);
-  cleanupLegacy(legacy);
-  assert.deepEqual(fs.readdirSync(legacy).sort(), preserved.sort());
   for (const name of preserved) {
     assert.equal(fs.readFileSync(path.join(directory, name), "utf8"), "preserve exactly");
-    assert.equal(fs.readFileSync(path.join(legacy, name), "utf8"), "preserve exactly");
   }
 });

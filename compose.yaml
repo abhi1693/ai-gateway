@@ -21,9 +21,6 @@ services:
     image: ${AI_ROUTER_IMAGE:-ai-router:local}
     pull_policy: never
     command: [migrate]
-    # Migration 008 reads pre-upgrade reset ledgers once.
-    volumes:
-      - accounts:/var/lib/codex:ro
     restart: "no"
     read_only: true
     cap_drop: [ALL]

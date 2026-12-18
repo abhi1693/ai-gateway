@@ -9,11 +9,9 @@ from pathlib import Path
 sys.path.insert(0, "/opt/codex")
 import database
 from settings import Settings
-from sqlalchemy import create_engine
 
 os.umask(0o077)
 os.environ["CREDENTIAL_ENCRYPTION_KEY"] = database.Fernet.generate_key().decode()
-database.engine = lambda: create_engine("sqlite:////tmp/fixture.db")
 # Seed the disposable fixture with a synthetic owner and project credential.
 engine = database.engine()
 database.bootstrap(engine)

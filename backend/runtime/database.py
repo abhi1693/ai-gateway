@@ -33,21 +33,10 @@ class Workspace(SQLModel, table=True):
     rules: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
     @property
-    def connection_rules(self):
-        # Expand older workspace-wide Codex rules onto individual connections.
-        if "codex" not in self.rules:
-            return self.rules
-        rules = dict(self.rules)
-        shared = rules.pop("codex")
-        for account in self.config["accounts"]:
-            rules[account] = {**shared, **rules.get(account, {})}
-        return rules
-
-    @property
     def disabled(self):
         return {
             name: [m for m, enabled in rules.items() if not enabled]
-            for name, rules in self.connection_rules.items()
+            for name, rules in self.rules.items()
         }
 
     credentials: dict = Field(default_factory=dict, sa_column=Column(JSON))
@@ -181,12 +170,10 @@ def require_current(db):
             )
 
 
-def bootstrap(db, *, legacy_accounts=None):
+def bootstrap(db):
     migration = migration_config()
-    migration.attributes["legacy_accounts"] = legacy_accounts
     with db.begin() as conn:
-        if conn.dialect.name == "postgresql":
-            conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
+        conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
         migration.attributes["connection"] = conn
         command.upgrade(migration, "head")
 
@@ -225,10 +212,7 @@ def configuration(row):
 
 def workspace_for_login(s, who, *, register: bool):
     # Serialize simultaneous first callbacks for this identity across API processes.
-    if s.get_bind().dialect.name == "postgresql":
-        s.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(who[:15], 16)}
-        )
+    s.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(who[:15], 16)})
     row = s.exec(select(Workspace).where(Workspace.identity == who)).one_or_none()
     if not register:
         return row if row and row.registered_at is not None else None
@@ -325,7 +309,7 @@ def describe(s, row):
         "pool_features": row.config.get("pool_features", {}),
         "pools": row.config.get("pools", {}),
         "features": row.config.get("features", {}),
-        "rules": row.connection_rules,
+        "rules": row.rules,
         "projects": {k: v["providers"] for k, v in row.config["projects"].items()},
         "pins": {
             k: v["pin"] for k, v in row.config["projects"].items() if v.get("pin")
@@ -383,7 +367,6 @@ def mutate(
     method=None,
     projects=None,
     feature_change=None,
-    legacy_url=None,
     members=None,
     pool_features=None,
     revision=None,
@@ -424,7 +407,6 @@ def mutate(
                 policies.pop(name, None)
             else:
                 pools[name] = members
-                # Membership-only updates from older clients preserve permissions.
                 if pool_features is not None:
                     flags = pool_features.model_dump(exclude_none=True)
                     if flags:
@@ -454,15 +436,9 @@ def mutate(
             if not policy:
                 features.pop(name)
         elif action in ("enable", "disable", "reset"):
-            if (
-                name not in providers
-                and name not in raw["accounts"]
-                and not (name == "codex" and raw["accounts"])
-            ):
+            if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")
             model_id(model)
-            if name in raw["accounts"]:
-                row.rules = row.connection_rules
             rules = dict(row.rules.get(name, {}))
             if action == "reset":
                 rules.pop(model, None)
@@ -489,13 +465,7 @@ def mutate(
                 if item.oauth or old.get("oauth"):
                     raise ValueError("Use OAuth to reconnect")
                 if method and old:
-                    previous = old.get("provider_id")
-                    same_provider = (
-                        previous == item.provider_id
-                        if previous
-                        else old["base_url"].rstrip("/") == legacy_url
-                    )
-                    if not same_provider:
+                    if old["provider_id"] != item.provider_id:
                         raise ValueError("Provider cannot be changed")
                     if (
                         old["base_url"] != item.base_url

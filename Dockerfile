@@ -34,8 +34,7 @@ RUN --mount=from=uv,source=/uv,target=/uv cd /opt/codex && /uv sync --locked --n
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY backend/runtime/ /opt/codex/
 COPY --from=web /frontend/out/ /opt/codex/web/
-RUN chmod 755 /opt/codex/manage.py /opt/codex/catalog.py && ln -s /opt/codex/manage.py /usr/local/bin/router-admin && ln -s /opt/codex/catalog.py /usr/local/bin/router-models && ln -s /opt/codex/native.sh /usr/local/bin/codex-app-server-wrapper \
-    && chmod 755 /opt/codex/native.sh && codex --version
+RUN chmod 755 /opt/codex/manage.py /opt/codex/catalog.py && ln -s /opt/codex/manage.py /usr/local/bin/router-admin && ln -s /opt/codex/catalog.py /usr/local/bin/router-models && codex --version
 WORKDIR /workspace
 USER 10001:10001
 ENTRYPOINT ["sh", "/opt/codex/entrypoint.sh"]

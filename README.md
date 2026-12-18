@@ -38,17 +38,16 @@ Browser sessions use a persistent HttpOnly cookie and a server-side record in Po
 
 After editing Compose or `.env`, stop the old Watch process and start `docker compose up --build --watch` again. A running watcher may recreate containers from the configuration it loaded at startup. Recreating only the router leaves that watcher unchanged.
 
-Migration 003 expires prior browser sessions. Previously created workspaces retain their data. To activate one, choose **Create account** with the same issuer and identity. Its existing API tokens are inactive until registration and resume afterward.
 
 1. Under **Providers → Add provider**, choose a provider by name and icon. OpenAI offers OAuth for ChatGPT subscriptions and API keys for API billing. xAI offers Grok device authorization and API keys. Gemini offers Google OAuth when configured and API keys. Give each connection a unique name. Manage all linked accounts under **Connections**. Choose **Rename** to change a connection name without signing in again. Project grants, pins and model rules follow the rename. Update any application that sends the old HTTP connection name in `X-AI-Provider`.
-2. Open **Models** to filter discovered IDs and create or update access rules. Deleting a rule restores default access. Migration 004 preserves previous disabled IDs. Catalog entries remain controlled by the provider.
+2. Open **Models** to filter discovered IDs and create or update access rules. Deleting a rule restores default access. Catalog entries remain controlled by the provider.
 3. Under **API tokens → Add token**, create a token and copy it once to your client’s secret store. Edit permissions, pause, resume, rotate or revoke it from the token details page. Rotation immediately invalidates the previous secret and keeps permissions and usage. PostgreSQL stores its digest. Use a separate token per client.
 
 ### Connection usage
 
 Open **Providers → connection name → Usage and limits**. The page refreshes every minute while visible. ChatGPT subscriptions show account-wide limits, remaining percentages, reset times in your local time zone and available reset credits when reported. The read-only lookup is cached for 15 seconds and never starts a turn or spends credits. HTTP connections show the latest reported request and token limits from supported rate-limit headers on chat responses, including the model and observation time. After a reset, wait for a new report before relying on the remaining amount.
 
-Router totals start with migration 007. They cover Chat Completions that received an upstream response accepted by the router, including streams and pool requests attributed to the selected member. Today and this month use UTC. Token counts exclude missing reports. Native WebSocket sessions and requests spanning a workspace configuration revision are excluded. Renaming preserves these counters and disconnecting removes them.
+Router totals cover Chat Completions that received an upstream response accepted by the router, including streams and pool requests attributed to the selected member. Today and this month use UTC. Token counts exclude missing reports. Native WebSocket sessions and requests spanning a workspace configuration revision are excluded. Renaming preserves these counters and disconnecting removes them.
 
 ### Pools and model features
 
@@ -57,7 +56,7 @@ Open **Pools → Add pool**, name the pool and select at least two connections o
 * Every Chat Completions request must name a connection or a pool and a model. Discovery groups pooled connections under their pool. To discover a specific connection directly, use `GET /v1/models` with `X-AI-Provider: personal`. Use the actual connection name even when you have only one ChatGPT subscription.
 * Token grants and project pins always limit eligible members. For chat, the router skips members without the requested model or feature. HTTP connections use round robin among available members. ChatGPT uses account limits and active request counts. The router never retries a submitted prompt on another account. Native Codex WebSockets also require one unambiguous route before connecting.
 * **Pools → Edit → Pool features** applies to every current and future model routed through that pool. **Inherit** uses each member’s settings. **Allow** enables the feature where supported, subject to explicit member and model restrictions. **Block** denies it for every pooled request. Direct connection requests keep their own settings. Save the features and membership together with **Save pool**.
-* **Providers → Edit → Default features** sets permissions for a connection. **Models → Edit → Model features** overrides individual permissions for that connection and exact model ID. Choose **Inherit** to follow future changes. Feature overrides and model access rules are saved independently. Existing workspace-wide Codex model rules carry over to the individual accounts.
+* **Providers → Edit → Default features** sets permissions for a connection. **Models → Edit → Model features** overrides individual permissions for that connection and exact model ID. Choose **Inherit** to follow future changes. Feature overrides and model access rules are saved independently.
 * Chat Completions allows structured output (`response_format`), streaming and reasoning effort by default where supported. Hosted web search defaults off. To request it after enabling it, include `"web_search_options": {}`. The router forwards this option to compatible HTTP endpoints, maps it to a hosted search tool for Grok Responses and enables live search for that Codex turn. Search can incur charges and share queries with external services.
 * Disallowed feature requests return HTTP 403 before inference. Permissions cannot add capabilities missing from an upstream model or adapter. They control explicit request options. Providers may perform their own retrieval, including on search-specific models. Disable such models to exclude them. Trusted native RPC is separate from Chat Completions feature permissions.
 
@@ -71,7 +70,7 @@ For Codex connections and pools, read the top-level integer `web_search_calls` f
 
 ### Token permissions and limits
 
-Migration 005 preserves existing grants and digests. New personal tokens default to all current and future connections. Project tokens can only narrow their project’s grants.
+New personal tokens default to all current and future connections. Project tokens can only narrow their project’s grants.
 
 * Clear **Include all current and future connections** to freeze the current list. Check only the accounts this application needs. One selected ChatGPT connection pins routing to it. Several grant access to those connections. Configure routing separately in Pools. Renames update token grants. Disconnecting removes explicit grants, even if the name is reused.
 * Clear **Allow all enabled models** to select exact IDs across the permitted connections. Workspace restrictions still apply. Both discovery and chat enforce the selection. A provider header cannot expand access. Native WebSockets require an explicitly trusted project with `codex=true` and no token-level connection, model, rate or usage restrictions.
@@ -80,7 +79,6 @@ Migration 005 preserves existing grants and digests. New personal tokens default
 * For budgeted streams the router requests usage from the upstream. Missing usage on a successful response or a restart during an unsettled request blocks further budgeted chats for the period. Unreported totals are excluded from displayed counts. No prompts or responses are stored for metering.
 
 * Tokens authenticate API requests independently of browser sessions. Signing out ends the browser session. Revoke a token in the dashboard to stop subsequent API requests. Bearer tokens cannot manage settings.
-* Migration 002 retires legacy credentials, including file-based project tokens and CLI-generated keys. They must be replaced through the dashboard. No token files are read.
 
 ```sh
 curl -H "Authorization: Bearer $API_TOKEN" http://localhost:4501/v1/models
@@ -148,7 +146,7 @@ Do not commit `.env` or share rendered Compose output. Docker administrators can
 
 The router uses PostgreSQL via SQLAlchemy, SQLModel and the psycopg driver for all application data, including reset attempts. There is no runtime SQLite fallback. Codex manages its own worker files and diagnostic logs separately.
 
-When upgrading from a version before migration 008, stop old router processes before running migrations. Compose and Kubernetes mount the account volume read-only in the migration container so it can import existing reset attempts once. Keep the original volume mounted at `/var/lib/codex` for this upgrade. The migration leaves legacy files untouched.
+Fresh installations start at PostgreSQL revision 008. Existing databases at 008 upgrade directly. For an earlier database, first use [the migration build at f65c6b7](https://github.com/abhi1693/ai-router/tree/f65c6b7) with the original account volume to reach 008 and import reset history. Never stamp an older schema as current.
 
 Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple connections can use the same provider with different base URLs.
 
@@ -175,11 +173,11 @@ docker compose up --build --watch
 ```
 
 * Repeat `set-account` and `device-login` for each subscription. All eligible accounts are shared across the workspace by default. Create a named pool to distribute requests. A pin never falls back.
-* For API billing, use `set-account NAME --key-stdin` with `docker compose run --rm -T` and pipe the key from a secret manager. The key is encrypted in PostgreSQL and bound to the workspace and account. Re-enter any previously environment-supplied account keys this way before starting workers. API mode can incur charges immediately.
+* For API billing, use `set-account NAME --key-stdin` with `docker compose run --rm -T` and pipe the key from a secret manager. The key is encrypted in PostgreSQL and bound to the workspace and account. API mode can incur charges immediately.
 * Use `remove-account NAME` to remove the database configuration after clearing affected project grants. The persistent subscription home remains on the account volume. Use `auto-reset on` or `auto-reset off` to change the workspace reset policy. New workspaces start with automatic resets off.
 * Earned reset attempts require fresh exhaustion across every eligible subscription, all natural resets more than one hour away and at least two credits on the selected account. Unknown quota or an eligible API account blocks spending. The PostgreSQL ledger reserves at most one attempt per subscription per rolling 24 hours, including failures and timeouts. Use one replica.
 * `docker compose exec router router-models --workspace "$WORKSPACE" --check` inspects local catalogs without starting inference. Visible models are enabled by default. Disabled IDs are scoped to owner and provider. HTTP discovery uses `GET /models`, and Codex uses `model/list`. Successful lookups cache for 60 seconds. Failures retry after five seconds. Unavailable catalogs return HTTP 503.
-* HTTP providers support text chat, JSON Schema and sampling controls. Client function calls and tool messages are rejected with HTTP 400. Migration 006 removes obsolete tool permissions from connection, model and pool settings. Hosted web search remains independently configurable. Codex chat uses ephemeral environment-free threads and rejects explicit output token limits.
+* HTTP providers support text chat, JSON Schema and sampling controls. Client function calls and tool messages are rejected with HTTP 400. Hosted web search remains independently configurable. Codex chat uses ephemeral environment-free threads and rejects explicit output token limits.
 * Project limits default to 60 requests per minute, four concurrent requests and 4096 output tokens for HTTP providers. Requests are capped at 1 MiB and upstream responses at 8 MiB. Native RPC bypasses HTTP limits. Restrict this grant to trusted clients. Provider credentials entered in the panel are encrypted in PostgreSQL. A saved API key cannot be transferred to a different destination.
 
 ## Deployment and tests
@@ -192,14 +190,14 @@ npm --prefix frontend ci
 uv run --project backend --locked python backend/runtime/export_openapi.py
 npm --prefix frontend run generate
 npm --prefix frontend run build
-uv run --project backend --locked pytest backend/tests
+bash scripts/test-postgres.sh
 uv run --project backend --locked ruff check backend/runtime scripts backend/tests
 npm --prefix backend test
 docker build -t ai-router:local .
 bash scripts/ci/smoke-codex.sh ai-router:local amd64 0.1.0
 ```
 
-CI uses an isolated PostgreSQL database for migration and authorization tests. Docker fixtures use synthetic credentials, an offline model and a disposable database. Keep the Codex CLI pin and npm lock in sync when upgrading.
+The test script starts and removes an isolated PostgreSQL 18 container. To run pytest directly, set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `DB_PASSWORD` for a test role with schema creation privileges. Each database test runs in its own temporary schema. CI provides PostgreSQL 18. Docker fixtures use synthetic credentials, an offline model and a disposable database. Keep the Codex CLI pin and npm lock in sync when upgrading.
 
 
 ### Provider OAuth setup
