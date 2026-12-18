@@ -1,6 +1,6 @@
 services:
   router:
-    image: ${AI_ROUTER_IMAGE:-${CODEX_SERVER_IMAGE:-ai-router:local}}
+    image: ${AI_ROUTER_IMAGE:-ai-router:local}
     build: .
     command: [router]
     restart: unless-stopped
@@ -8,6 +8,7 @@ services:
     init: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     ports:
       - "127.0.0.1:4501:4501"
     tmpfs:

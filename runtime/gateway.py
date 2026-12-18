@@ -2,17 +2,16 @@
 
 import asyncio
 import contextlib
-import hmac
 import json
 import logging
 import os
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+import completions
 import httpx
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -22,7 +21,6 @@ from settings import Settings
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
-SOCKET = Path("/run/codex/app-server.sock")
 CLI = "/usr/local/bin/codex"
 CONFIG = Path(__file__).with_name("config.toml")
 MAX_SIZE = 32 * 1024**2
@@ -45,11 +43,14 @@ def app():
     return FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
 
-def health(accounts, private):
+def health(accounts, http_enabled=False):
     api = app()
     pending = None
 
     async def check():
+        if http_enabled:
+            # Local readiness never makes a billable call or depends on an external model.
+            return True
         async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
 
             async def probe(a):
@@ -61,13 +62,7 @@ def health(accounts, private):
                     return False
 
             async with asyncio.timeout(2.5):
-                if not any(await asyncio.gather(*(probe(a) for a in accounts))):
-                    return False
-                if private:
-                    _, writer = await asyncio.open_unix_connection(SOCKET)
-                    writer.close()
-                    await writer.wait_closed()
-                return True
+                return any(await asyncio.gather(*(probe(a) for a in accounts)))
 
     @api.get("/readyz")
     async def ready():
@@ -162,28 +157,25 @@ async def relay(client, upstream, pool, account, pin):
                 raise result
 
 
-def gateway(default, tokens=None, pool=None):
+def gateway(cfg, tokens, pool=None, transport=None):
     api = app()
+    completions.install(api, cfg, tokens, pool, transport)
+    if not pool:
+        return api
     slots = asyncio.Semaphore(64)
 
     @api.websocket("/")
     async def websocket(ws: WebSocket):
-        pin = None
-        if tokens is not None:
-            auth = ws.headers.getlist("authorization")
-            supplied = auth[0].encode() if len(auth) == 1 else b""
-            matches = [
-                p for token, p in tokens.items() if hmac.compare_digest(token, supplied)
-            ]
-            if not matches:
-                await ws.send_denial_response(PlainTextResponse("", 401))
-                return
-            pin = matches[0]
+        project = completions.authenticate(ws.headers, tokens)
+        if project is None or not cfg.projects[project].codex:
+            await ws.send_denial_response(PlainTextResponse("", 401))
+            return
+        pin = cfg.projects[project].pin
         if slots.locked():
             await ws.send_denial_response(PlainTextResponse("", 503))
             return
         async with slots:
-            account = await pool.acquire(pin) if pool else default
+            account = await pool.acquire(pin)
             if account is None:
                 await ws.send_denial_response(PlainTextResponse("", 503))
                 return
@@ -209,8 +201,7 @@ def gateway(default, tokens=None, pool=None):
                 if not accepted:
                     await ws.send_denial_response(PlainTextResponse("", 503))
             finally:
-                if pool:
-                    account.active -= 1
+                account.active -= 1
                 if accepted:
                     with contextlib.suppress(
                         RuntimeError, OSError, WebSocketDisconnect
@@ -278,44 +269,42 @@ def api_login(key_path, env):
 
 async def run(stack):
     root = Path(os.environ["CODEX_HOME"])
-    shared = sys.argv[1] != "app-server"
-    accounts, children, servers = [], [], []
-    tokens, pool, unix = {}, None, None
-    if shared:
-        cfg = Settings.load(os.getenv("ROUTER_CONFIG", "/etc/codex/router.toml"))
-        if sys.argv[1] == "device-login":
-            name = sys.argv[2]
-            if name not in cfg.accounts:
-                raise ValueError("Unknown account")
-            home = root / name
-            configure(home)
-            os.execve(CLI, [CLI, "login", "--device-auth"], child_env(home))
-        cert, key = cfg.cert, cfg.key
-        if not cert or not key:
-            raise ValueError("Router requires TLS")
-        for project in cfg.projects.values():
-            bearer = token(Path(project.token_file).read_text())
-            if bearer in tokens:
-                raise ValueError("Duplicate project token")
-            tokens[bearer] = project.pin
-        for i, (name, profile) in enumerate(cfg.accounts.items()):
-            api = profile.auth == "api"
-            home = (
-                Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/run/codex")))
-                if api
-                else root / name
-            )
-            configure(home)
-            env = child_env(home)
-            # Keep high-volume session databases away from persistent credentials.
-            sqlite_dir = Path("/run/codex") / name
-            sqlite_dir.mkdir(exist_ok=True, mode=0o700)
-            env["CODEX_SQLITE_HOME"] = str(sqlite_dir)
-            if api:
-                await asyncio.to_thread(api_login, profile.api_key_file, env)
-            url = f"ws://127.0.0.1:{4600 + i}"
-            accounts.append(Account(name, url, api, home))
-            children.append(([CLI, "app-server", "--listen", url], env))
+    tokens, accounts, children, pool = {}, [], [], None
+    cfg = Settings.load(os.getenv("ROUTER_CONFIG", "/etc/codex/router.toml"))
+    if sys.argv[1] == "device-login":
+        name = sys.argv[2]
+        if name not in cfg.accounts:
+            raise ValueError("Unknown account")
+        home = root / name
+        configure(home)
+        os.execve(CLI, [CLI, "login", "--device-auth"], child_env(home))
+    cert, key = cfg.cert, cfg.key
+    if not cert or not key:
+        raise ValueError("Router requires TLS")
+    for project_name, project in cfg.projects.items():
+        bearer = token(Path(project.token_file).read_text())
+        if bearer in tokens:
+            raise ValueError("Duplicate project token")
+        tokens[bearer] = project_name
+    for i, (name, profile) in enumerate(cfg.accounts.items()):
+        api = profile.auth == "api"
+        home = (
+            Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/run/codex")))
+            if api
+            else root / name
+        )
+        configure(home)
+        env = child_env(home)
+        # Keep high-volume session databases away from persistent credentials.
+        sqlite_dir = Path("/run/codex") / name
+        sqlite_dir.mkdir(exist_ok=True, mode=0o700)
+        env["CODEX_SQLITE_HOME"] = str(sqlite_dir)
+        if api:
+            await asyncio.to_thread(api_login, profile.api_key_file, env)
+        url = f"ws://127.0.0.1:{4600 + i}"
+        accounts.append(Account(name, url, api, home))
+        children.append(([CLI, "app-server", "--listen", url], env))
+    if accounts:
         children.append(
             (
                 [
@@ -327,44 +316,10 @@ async def run(stack):
             )
         )
         pool = Pool(accounts, root / "resets.sqlite", cfg.auto_reset)
-    else:
-        configure(root)
-        if sys.argv[2:4] != ["--listen", "ws://127.0.0.1:4500"] or any(
-            x.startswith("--listen") for x in sys.argv[4:]
-        ):
-            raise ValueError("Private listener must use loopback port 4500")
-        accounts.append(Account("local", sys.argv[3]))
-        cert, key = (
-            os.getenv("DEVFEED_CODEX_TLS_CERT"),
-            os.getenv("DEVFEED_CODEX_TLS_KEY"),
-        )
-        if cert or key:
-            if not cert or not key:
-                raise ValueError("Incomplete TLS configuration")
-            tokens[token(os.getenv("DEVFEED_CODEX_AUTH_TOKEN"))] = None
-        env = child_env(root)
-        if "CODEX_SQLITE_HOME" in os.environ:
-            env["CODEX_SQLITE_HOME"] = os.environ["CODEX_SQLITE_HOME"]
-        children.append(([CLI, *sys.argv[1:]], env))
-        SOCKET.unlink(missing_ok=True)
-        unix = stack.enter_context(socket.socket(socket.AF_UNIX))
-        unix.bind(str(SOCKET))
-        stack.callback(SOCKET.unlink, missing_ok=True)
-        SOCKET.chmod(0o600)
-        servers.append((listener(gateway(accounts[0]), 0), [unix]))
-    if cert:
-        servers.append(
-            (
-                listener(
-                    gateway(accounts[0], tokens, pool),
-                    4501,
-                    ssl_certfile=cert,
-                    ssl_keyfile=key,
-                ),
-                None,
-            )
-        )
-    servers.append((listener(health(accounts, not shared), 4502), None))
+    servers = [
+        listener(gateway(cfg, tokens, pool), 4501, ssl_certfile=cert, ssl_keyfile=key),
+        listener(health(accounts, bool(cfg.providers)), 4502),
+    ]
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -377,16 +332,14 @@ async def run(stack):
             )
             processes.append(proc)
             tasks.append(asyncio.create_task(proc.wait()))
-        tasks.extend(
-            asyncio.create_task(s.serve(sockets=socks)) for s, socks in servers
-        )
+        tasks.extend(asyncio.create_task(s.serve()) for s in servers)
         tasks.append(asyncio.create_task(stop.wait()))
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         if not stop.is_set():
             raise RuntimeError("Listener or Codex worker stopped")
     finally:
         stop.set()
-        for s, _ in servers:
+        for s in servers:
             s.should_exit = True
         for proc in processes:
             with contextlib.suppress(ProcessLookupError):
@@ -403,5 +356,6 @@ async def run(stack):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     with contextlib.ExitStack() as stack:
         asyncio.run(run(stack))

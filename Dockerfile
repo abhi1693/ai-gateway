@@ -24,13 +24,9 @@ COPY pyproject.toml uv.lock /opt/codex/
 RUN --mount=from=uv,source=/uv,target=/uv cd /opt/codex && /uv sync --locked --no-dev --no-install-project --python /usr/bin/python3 --no-cache
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY runtime/ /opt/codex/
-RUN ln -s /opt/codex /opt/devfeed \
-    && mkdir /opt/codex-runtime \
-    && ln -s /opt/codex/codex-log-retention.cjs /opt/codex-runtime/retention.cjs \
-    && ln -s /opt/codex/codex-retention-health.sh /opt/codex-runtime/retention-health.sh \
-    && ln -s /opt/codex/native.sh /usr/local/bin/codex-app-server-wrapper \
+RUN ln -s /opt/codex/native.sh /usr/local/bin/codex-app-server-wrapper \
     && chmod 755 /opt/codex/native.sh && codex --version
 WORKDIR /workspace
 USER 10001:10001
 ENTRYPOINT ["sh", "/opt/codex/entrypoint.sh"]
-CMD ["app-server", "--listen", "ws://127.0.0.1:4500"]
+CMD ["router"]

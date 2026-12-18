@@ -125,7 +125,13 @@ def test_private_health_and_denial():
     with TestClient(health([account], False)) as client:
         assert client.get("/readyz").status_code == 503
         assert client.get("/openapi.json").status_code == 404
-    with TestClient(gateway(account, {token("x" * 32): None})) as client:
+    cfg = Settings(
+        cert="cert",
+        key="key",
+        accounts={"a": {}},
+        projects={"app": {"token_file": "token", "codex": True}},
+    )
+    with TestClient(gateway(cfg, {token("x" * 32): "app"}, pool=object())) as client:
         for headers in ({}, {"authorization": "Bearer bad"}):
             with (
                 pytest.raises(WebSocketDenialResponse) as error,
@@ -142,7 +148,7 @@ def test_settings_and_persistent_login(tmp_path):
         "cert": "cert",
         "key": "key",
         "accounts": {"a": {"api_key_file": "optional"}},
-        "projects": {"web": {"token_file": "t"}},
+        "projects": {"web": {"token_file": "t", "codex": True}},
     }
     assert Settings(**params).accounts["a"].auth == "chatgpt"
     for changes in (

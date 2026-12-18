@@ -22,7 +22,7 @@ for name in ("one", "two"):
 token = secrets.token_hex(32)
 (root / "token").write_text(token)
 with config.open("a") as f:
-    f.write('[projects.test]\ntoken_file="/tmp/token"\n')
+    f.write('[projects.test]\ncodex=true\ntoken_file="/tmp/token"\n')
 os.environ["ROUTER_CONFIG"] = str(config)
 server = subprocess.Popen(["sh", "/opt/codex/entrypoint.sh", "router"])
 

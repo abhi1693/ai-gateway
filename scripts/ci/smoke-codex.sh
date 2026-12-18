@@ -6,7 +6,7 @@ version=$3
 container=""
 tls_initializer=""
 tls_volume=""
-fixture_directory=$(mktemp -d "${TMPDIR:-/tmp}/devfeed-codex-smoke.XXXXXX")
+fixture_directory=$(mktemp -d "${TMPDIR:-/tmp}/router-codex-smoke.XXXXXX")
 cleanup() {
   if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || true; fi
   if [[ -n "$tls_initializer" ]]; then docker rm -f "$tls_initializer" >/dev/null || true; fi
@@ -16,7 +16,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'echo "Codex native smoke failed at line $LINENO" >&2; if [[ -n "$container" ]]; then docker logs "$container" >&2; fi; if [[ -n "$tls_initializer" ]]; then docker logs "$tls_initializer" >&2; fi' ERR
 [[ $(docker image inspect "$image" --format '{{.Architecture}}') = "$architecture" ]]
-# The harness invokes this same entrypoint inside the isolated native fixture.
+# Verify the default runtime and CLI pin.
 [[ $(docker image inspect "$image" --format '{{json .Config.Entrypoint}}') = '["sh","/opt/codex/entrypoint.sh"]' ]]
 [[ $(docker image inspect "$image" --format '{{.Config.User}}') = '10001:10001' ]]
 expected_version=$(python3 -c 'import json; print(json.load(open("package.json"))["dependencies"]["@openai/codex"])')
@@ -42,7 +42,7 @@ fs.chownSync("/run/smoke-tls", 0, 10001);
 fs.chmodSync("/run/smoke-tls", 0o550);
 JS
 chmod 644 "$fixture_directory/tls-init.cjs"
-tls_volume=$(docker volume create --label devfeed.ci.fixture=codex-tls)
+tls_volume=$(docker volume create --label router.ci.fixture=codex-tls)
 tls_initializer=$(docker create --network none --read-only --cap-drop ALL --cap-add CHOWN \
   --security-opt no-new-privileges --user 0:0 \
   --mount "type=bind,src=$fixture_directory,dst=/run/tls-source,readonly" \
@@ -58,10 +58,10 @@ container=$(docker run -d --network none --read-only --cap-drop ALL \
   --tmpfs /var/lib/codex-runtime:rw,nosuid,nodev,size=64m,mode=0700,uid=10001,gid=10001 \
   --tmpfs /run/codex:rw,nosuid,nodev,size=1m,mode=0700,uid=10001,gid=10001 \
   -e CODEX_SQLITE_HOME=/var/lib/codex-runtime \
-  --mount "type=bind,src=$PWD/scripts/ci,dst=/opt/devfeed-smoke,readonly" \
+  --mount "type=bind,src=$PWD/scripts/ci,dst=/opt/router-smoke,readonly" \
   --mount "type=volume,src=$tls_volume,dst=/run/smoke-tls,readonly" \
-  --entrypoint node "$image" /opt/devfeed-smoke/smoke-codex.cjs "$version")
-# The in-container harness launches the normal shipped entrypoint with Fleet flags.
+  --entrypoint node "$image" /opt/router-smoke/smoke-codex.cjs "$version")
+# Test the pinned CLI against an offline model fixture.
 # Wait is bounded even if a child fails to exit or its protocol stops responding.
 if ! timeout 75 docker wait "$container" > "$fixture_directory/status"; then
   echo "Codex native smoke exceeded 75 seconds" >&2
@@ -70,6 +70,11 @@ fi
 docker logs "$container"
 [[ $(cat "$fixture_directory/status") = 0 ]]
 echo "Codex $actual_version on $architecture passed native lifecycle and Fleet command contracts"
+docker run --rm --network none --read-only --cap-drop ALL \
+  --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+  --mount "type=bind,src=$PWD/scripts/ci,dst=/smoke,readonly" \
+  --mount "type=volume,src=$tls_volume,dst=/run/smoke-tls,readonly" \
+  --entrypoint /opt/codex/.venv/bin/python "$image" /smoke/http-smoke.py
 docker run --rm --network none --read-only --cap-drop ALL \
   --tmpfs /run/codex:rw,mode=0700,uid=10001,gid=10001 \
   --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \

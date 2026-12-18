@@ -2,6 +2,24 @@ cert = "/etc/codex/tls.crt"
 key = "/etc/codex/tls.key"
 auto_reset = true
 
+# Replace these model IDs with models installed locally and available to your account.
+[providers.local]
+base_url = "http://ollama:11434/v1"
+allow_private_http = true
+models = { local = "llama3.2" }
+concurrency = 2
+
+# To enable a hosted model, mount its key, uncomment this section and add
+# "hosted" to the models of each authorized project.
+# [providers.hosted]
+# base_url = "https://api.openai.com/v1"
+# api_key_file = "/etc/codex/openai.key"
+# token_field = "max_completion_tokens"
+# models = { hosted = "gpt-5-mini" }
+
+[codex_models]
+analysis = "gpt-5.4-mini"
+
 [accounts.primary]
 auth = "chatgpt"
 # Set auth to "api" to use this key instead of the saved subscription.
@@ -10,12 +28,24 @@ auth = "chatgpt"
 [accounts.secondary]
 auth = "chatgpt"
 
+# HTTP access to these two aliases only. No raw WebSocket access.
+[projects.app]
+token_file = "/etc/codex/app.token"
+models = ["local", "analysis"]
+requests_per_minute = 60
+concurrency = 4
+max_tokens = 4096
+# pin = "primary"
+
+# The following trusted clients use native Codex RPC for research and account status.
 [projects.devfeed]
+codex = true
 token_file = "/etc/codex/devfeed.token"
 
 [projects.hardwaretoday]
+codex = true
 token_file = "/etc/codex/hardwaretoday.token"
 
 [projects.wardn]
+codex = true
 token_file = "/etc/codex/wardn.token"
-# pin = "primary"

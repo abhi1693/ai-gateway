@@ -16,9 +16,9 @@ spec:
   selector:
     app: ai-router
   ports:
-    - name: wss
+    - name: https
       port: 4501
-      targetPort: wss
+      targetPort: https
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -49,7 +49,7 @@ spec:
           image: ghcr.io/abhi1693/ai-router:0.1.0
           args: [router]
           ports:
-            - name: wss
+            - name: https
               containerPort: 4501
             - name: health
               containerPort: 4502

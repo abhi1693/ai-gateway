@@ -3,11 +3,8 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
-const https = require("node:https");
-const { createSecureContext } = require("node:tls");
 const path = require("node:path");
 const { once } = require("node:events");
-const { randomBytes } = require("node:crypto");
 const { spawn, spawnSync, execFileSync } = require("node:child_process");
 const { DatabaseSync } = require("node:sqlite");
 
@@ -15,7 +12,7 @@ const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
 const version = process.argv[2];
 const home = "/var/lib/codex";
 const runtime = "/var/lib/codex-runtime";
-const retention = "/opt/codex-runtime/retention.cjs";
+const retention = "/opt/codex/codex-log-retention.cjs";
 const heartbeat = path.join(runtime, ".retention-health");
 const heartbeatProbe =
   "process.exit(Date.now() - Number(require('node:fs').readFileSync('/var/lib/codex-runtime/.retention-health', 'utf8')) < 90000 ? 0 : 1)";
@@ -180,36 +177,6 @@ async function verifyMountedCommands() {
   console.log("Native SQLite retention, fresh/stale/recovered probes and init commands passed");
 }
 
-function tlsUpgrade(authorization, agent) {
-  return new Promise((resolve, reject) => {
-    const request = https.request({
-      host: "127.0.0.1",
-      servername: "localhost",
-      port: 4501,
-      agent,
-      headers: {
-        Connection: "Upgrade",
-        Upgrade: "websocket",
-        "Sec-WebSocket-Version": "13",
-        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
-        ...(authorization ? { Authorization: authorization } : {}),
-      },
-      timeout: 3000,
-    });
-    request.on("error", reject);
-    request.on("timeout", () => request.destroy(new Error("TLS probe timed out")));
-    request.on("response", (response) => {
-      response.resume();
-      resolve(response.statusCode);
-    });
-    request.on("upgrade", (response, socket) => {
-      socket.destroy();
-      resolve(response.statusCode);
-    });
-    request.end();
-  });
-}
-
 async function main() {
   assert.equal(process.getuid(), 10001);
   assert.equal(process.getgid(), 10001);
@@ -219,7 +186,7 @@ async function main() {
     runtime,
     "Native fixture SQLite home must match Fleet",
   );
-  assert.throws(() => fs.writeFileSync("/opt/devfeed/smoke-must-not-write", "x"), {
+  assert.throws(() => fs.writeFileSync("/opt/codex/smoke-must-not-write", "x"), {
     code: "EROFS",
   });
   const tlsDirectory = fs.statSync("/run/smoke-tls");
@@ -302,14 +269,12 @@ async function main() {
   model.listen(0, "127.0.0.1");
   await once(model, "listening");
   try {
-    const token = "synthetic-native-smoke-service-token-minimum-32-characters";
-    // Run the SHIPPED entrypoint and production flags. Model overrides point only
-    // to this in-container fixture; never override the thread-unload setting.
+    fs.copyFileSync("/opt/codex/config.toml", path.join(home,"config.toml"));
+    fs.chmodSync(path.join(home,"config.toml"), 0o600);
     const server = track(
       spawn(
-        "sh",
+        "/usr/local/bin/codex",
         [
-          "/opt/devfeed/entrypoint.sh",
           "app-server",
           "--listen",
           "ws://127.0.0.1:4500",
@@ -338,9 +303,6 @@ async function main() {
           stdio: ["ignore", "pipe", "pipe"],
           env: {
             ...process.env,
-            DEVFEED_CODEX_TLS_CERT: "/run/smoke-tls/cert.pem",
-            DEVFEED_CODEX_TLS_KEY: "/run/smoke-tls/key.pem",
-            DEVFEED_CODEX_AUTH_TOKEN: token,
             RUST_LOG: "warn",
           },
         },
@@ -348,38 +310,7 @@ async function main() {
     );
     try {
       const client = await connection();
-      assert.equal(fs.statSync("/run/codex/app-server.sock").mode & 0o777, 0o600);
       assert.equal(fs.statSync(path.join(home, "config.toml")).mode & 0o777, 0o600);
-      execFileSync(process.execPath, ["/opt/devfeed/health.cjs"], { timeout: 5000 });
-      assert.equal((await fetch("http://127.0.0.1:4502/readyz")).status, 200);
-      execFileSync("wget", ["-q", "-O", "/dev/null", "http://127.0.0.1:4502/readyz"], {
-        timeout: 5000,
-      });
-      const cpuMicros = () =>
-        Number(
-          fs.readFileSync("/sys/fs/cgroup/cpu.stat", "utf8").match(/^usage_usec (\d+)$/m)?.[1],
-        );
-      for (const probe of ["legacy-node", "existing-process-http"]) {
-        const cpuStart = cpuMicros();
-        const wallStart = performance.now();
-        for (let check = 0; check < 20; check++) {
-          if (probe === "legacy-node")
-            execFileSync(process.execPath, ["/opt/devfeed/health.cjs"], { timeout: 5000 });
-          else
-            execFileSync("wget", ["-q", "-O", "/dev/null", "http://127.0.0.1:4502/readyz"], {
-              timeout: 5000,
-            });
-        }
-        console.log(
-          JSON.stringify({
-            event: "codex_health_cost",
-            probe,
-            checks: 20,
-            cgroup_cpu_microseconds: cpuMicros() - cpuStart,
-            wall_ms: performance.now() - wallStart,
-          }),
-        );
-      }
       const configuration = await client.request("config/read", { includeLayers: false });
       assert.equal(
         configuration.config.thread_unload_delay_secs,
@@ -389,22 +320,6 @@ async function main() {
       const account = await client.request("account/read", { refreshToken: false });
       assert.equal(typeof account.requiresOpenaiAuth, "boolean");
       assert.equal(account.account, null, "Native smoke must not have operator credentials");
-      // The self-signed fixture must fail without its CA. Keep certificate and
-      // hostname verification enabled; CA bytes configure TLS, never HTTP data.
-      await assert.rejects(tlsUpgrade(`Bearer ${token}`), {
-        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
-      });
-      const tlsAgent = new https.Agent({
-        secureContext: createSecureContext({ ca: fs.readFileSync("/run/smoke-tls/cert.pem") }),
-      });
-      try {
-        assert.equal(await tlsUpgrade(undefined, tlsAgent), 401);
-        assert.equal(await tlsUpgrade("Bearer invalid", tlsAgent), 401);
-        assert.equal(await tlsUpgrade(`Bearer ${token}`, tlsAgent), 101);
-      } finally {
-        tlsAgent.destroy();
-      }
-
       const startThread = async (owner) => {
         const profile = "devfeed-native-smoke";
         const thread = await owner.request("thread/start", {
@@ -497,8 +412,20 @@ async function main() {
         "Successfully completed analysis thread stayed loaded",
       );
       assert.equal(modelRequests, 2);
+      const chat = track(spawn("/opt/codex/.venv/bin/python", ["/opt/router-smoke/codex-chat-smoke.py"], {
+        env: { ...process.env, PYTHONPATH: "/opt/codex" },
+        stdio: ["ignore", "pipe", "pipe"],
+      }));
+      const finished = once(chat, "exit");
+      for (const expected of [3, 4]) {
+        await eventually(() => chat.exitCode !== null || modelRequests === expected, "Chat request missing", 12000);
+        assert.equal(chat.exitCode, null, chat.output);
+        completeModelResponse();
+      }
+      assert.equal((await finished)[0], 0, chat.output);
+      console.log("Codex through Chat Completions and SSE passed");
       console.log(
-        "Shipped entrypoint/config, TLS/health, idle/disconnect cleanup, successful output and active-turn safety passed",
+        "Shipped CLI/config, idle/disconnect cleanup, successful output and active-turn safety passed",
       );
     } catch (error) {
       console.error(server.output);
