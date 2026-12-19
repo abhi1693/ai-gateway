@@ -27,6 +27,20 @@
             "title": "Task",
             "type": "string"
           },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          },
           "weights": {
             "$ref": "#/components/schemas/Weights"
           }
@@ -89,6 +103,17 @@
             "title": "Reason",
             "type": "string"
           },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
           "score": {
             "anyOf": [
               {
@@ -109,6 +134,17 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
           },
           "subscription": {
             "default": false,
@@ -233,6 +269,69 @@
         "title": "Challenge",
         "type": "object"
       },
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "operator": {
+            "enum": [
+              "exists",
+              "equals",
+              "contains",
+              "equals_field",
+              "matches_input",
+              "grounded_in",
+              "subset_of"
+            ],
+            "title": "Operator",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 256,
+            "pattern": "^(?:/(?:[^~/\\x00-\\x1f]|~[01])*)*$",
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "pattern": "^(?:/(?:[^~/\\x00-\\x1f]|~[01])*)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "path",
+          "operator"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
       "ConnectionRename": {
         "additionalProperties": false,
         "properties": {
@@ -278,6 +377,35 @@
           "model"
         ],
         "title": "DecisionModel",
+        "type": "object"
+      },
+      "Evaluator": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+            "title": "Connection",
+            "type": "string"
+          },
+          "criteria": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Criteria",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "model",
+          "criteria"
+        ],
+        "title": "Evaluator",
         "type": "object"
       },
       "FeatureChange": {
@@ -426,8 +554,29 @@
             "title": "Endpoints",
             "type": "object"
           },
+          "expires": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Expires",
+            "type": "array"
+          },
           "overrides": {
             "$ref": "#/components/schemas/Overrides"
+          },
+          "reasoning_efforts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Efforts"
           },
           "sources": {
             "additionalProperties": {
@@ -490,6 +639,199 @@
           "subscription"
         ],
         "title": "Insight",
+        "type": "object"
+      },
+      "Metrics": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "cached_input_tokens": {
+            "title": "Cached Input Tokens",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "classifier_tokens": {
+            "title": "Classifier Tokens",
+            "type": "integer"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "decision_hits": {
+            "title": "Decision Hits",
+            "type": "integer"
+          },
+          "evaluator_tokens": {
+            "title": "Evaluator Tokens",
+            "type": "integer"
+          },
+          "invalid": {
+            "title": "Invalid",
+            "type": "integer"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p95_router_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Router Ms"
+          },
+          "p99_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P99 Ms"
+          },
+          "rated": {
+            "title": "Rated",
+            "type": "integer"
+          },
+          "reasoning_tokens": {
+            "title": "Reasoning Tokens",
+            "type": "integer"
+          },
+          "recovered": {
+            "title": "Recovered",
+            "type": "integer"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "retries": {
+            "title": "Retries",
+            "type": "integer"
+          },
+          "searches": {
+            "title": "Searches",
+            "type": "integer"
+          },
+          "timed_out": {
+            "title": "Timed Out",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tokens_per_accepted": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Accepted"
+          },
+          "unchecked": {
+            "title": "Unchecked",
+            "type": "integer"
+          },
+          "unknown_usage": {
+            "title": "Unknown Usage",
+            "type": "integer"
+          },
+          "usage_estimate_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Estimate Usd"
+          },
+          "usd_per_accepted": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Per Accepted"
+          },
+          "web_operations": {
+            "title": "Web Operations",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "completed",
+          "retries",
+          "recovered",
+          "timed_out",
+          "cancelled",
+          "checked",
+          "invalid",
+          "unchecked",
+          "rated",
+          "accepted",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms",
+          "p95_router_ms",
+          "decision_hits",
+          "unknown_usage",
+          "tokens",
+          "cached_input_tokens",
+          "reasoning_tokens",
+          "classifier_tokens",
+          "evaluator_tokens",
+          "web_operations",
+          "searches",
+          "usage_estimate_usd",
+          "tokens_per_accepted",
+          "usd_per_accepted"
+        ],
+        "title": "Metrics",
         "type": "object"
       },
       "OverrideInput": {
@@ -648,6 +990,22 @@
             ],
             "title": "Period",
             "type": "string"
+          },
+          "routes": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                  "type": "string"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routes"
           },
           "rpm": {
             "anyOf": [
@@ -1021,6 +1379,229 @@
         "title": "Registration",
         "type": "object"
       },
+      "Report": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Metrics"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/Sample"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "recommendations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommendations",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "variants": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Metrics"
+            },
+            "title": "Variants",
+            "type": "object"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/Version"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy_id",
+          "days",
+          "truncated",
+          "metrics",
+          "models",
+          "variants",
+          "versions",
+          "recent",
+          "recommendations"
+        ],
+        "title": "Report",
+        "type": "object"
+      },
+      "Result": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "classifier_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classifier Tokens"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "evaluator_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluator Tokens"
+          },
+          "executed": {
+            "title": "Executed",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "policy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Id"
+          },
+          "preflight": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preflight"
+          },
+          "retries": {
+            "default": 0,
+            "title": "Retries",
+            "type": "integer"
+          },
+          "searches": {
+            "default": 0,
+            "title": "Searches",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "usage_estimate_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Estimate Usd"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "web_operations": {
+            "default": 0,
+            "title": "Web Operations",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "executed",
+          "status",
+          "accepted",
+          "elapsed_ms"
+        ],
+        "title": "Result",
+        "type": "object"
+      },
       "Revision": {
         "additionalProperties": false,
         "properties": {
@@ -1038,6 +1619,27 @@
       "Route": {
         "additionalProperties": false,
         "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "maxItems": 16,
+            "title": "Checks",
+            "type": "array"
+          },
+          "concurrency": {
+            "anyOf": [
+              {
+                "maximum": 256.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concurrency"
+          },
           "connections": {
             "items": {
               "pattern": "^[a-zA-Z0-9_-]{1,48}$",
@@ -1047,10 +1649,70 @@
             "title": "Connections",
             "type": "array"
           },
+          "deadline_ms": {
+            "anyOf": [
+              {
+                "maximum": 3600000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Ms"
+          },
           "decision": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DecisionModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_cache_seconds": {
+            "default": 0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Decision Cache Seconds",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Description",
+            "type": "string"
+          },
+          "escalate_on": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "empty_output",
+                    "incomplete_output",
+                    "invalid_json_object",
+                    "schema_mismatch",
+                    "search_missing",
+                    "check_failed",
+                    "evaluation_failed"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalate On"
+          },
+          "evaluator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Evaluator"
               },
               {
                 "type": "null"
@@ -1069,6 +1731,26 @@
               }
             ],
             "title": "Fallback Model"
+          },
+          "max_attempts": {
+            "default": 1,
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "max_calls": {
+            "anyOf": [
+              {
+                "maximum": 7.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Calls"
           },
           "max_cost_usd": {
             "anyOf": [
@@ -1096,6 +1778,71 @@
             ],
             "title": "Max Latency Ms"
           },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "maximum": 131072.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "max_searches": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Searches"
+          },
+          "max_tokens_per_call": {
+            "anyOf": [
+              {
+                "maximum": 1000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tokens Per Call"
+          },
+          "max_total_tokens": {
+            "anyOf": [
+              {
+                "maximum": 1000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Tokens"
+          },
+          "max_web_operations": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Web Operations"
+          },
           "min_context": {
             "anyOf": [
               {
@@ -1108,6 +1855,19 @@
               }
             ],
             "title": "Min Context"
+          },
+          "min_quality": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Quality"
           },
           "min_success_pct": {
             "anyOf": [
@@ -1130,6 +1890,18 @@
             "title": "Models",
             "type": "array"
           },
+          "output_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Schema"
+          },
           "pools": {
             "items": {
               "pattern": "^[a-zA-Z0-9_-]{1,48}$",
@@ -1142,6 +1914,30 @@
           "prefer_subscriptions": {
             "default": false,
             "title": "Prefer Subscriptions",
+            "type": "boolean"
+          },
+          "quota_reserve_pct": {
+            "default": 0,
+            "maximum": 99.0,
+            "minimum": 0.0,
+            "title": "Quota Reserve Pct",
+            "type": "integer"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "require_search": {
+            "default": false,
+            "title": "Require Search",
             "type": "boolean"
           },
           "routine_tiebreak": {
@@ -1157,9 +1953,25 @@
             ],
             "title": "Routine Tiebreak"
           },
+          "send_schema": {
+            "default": false,
+            "title": "Send Schema",
+            "type": "boolean"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "maxItems": 32,
+            "title": "Steps",
+            "type": "array"
+          },
           "strategy": {
             "default": "balanced",
             "enum": [
+              "strict",
+              "canary",
+              "ordered",
               "intent",
               "balanced",
               "lowest_cost",
@@ -1169,6 +1981,64 @@
               "custom"
             ],
             "title": "Strategy",
+            "type": "string"
+          },
+          "streaming": {
+            "default": true,
+            "title": "Streaming",
+            "type": "boolean"
+          },
+          "strict_limits": {
+            "default": false,
+            "title": "Strict Limits",
+            "type": "boolean"
+          },
+          "structured_output": {
+            "default": "allow",
+            "enum": [
+              "allow",
+              "require",
+              "deny"
+            ],
+            "title": "Structured Output",
+            "type": "string"
+          },
+          "task_only": {
+            "default": false,
+            "title": "Task Only",
+            "type": "boolean"
+          },
+          "task_rules": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "maxProperties": 32,
+            "title": "Task Rules",
+            "type": "object"
+          },
+          "trial_percent": {
+            "default": 0,
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Trial Percent",
+            "type": "integer"
+          },
+          "validate_output": {
+            "default": false,
+            "title": "Validate Output",
+            "type": "boolean"
+          },
+          "web_search": {
+            "default": "allow",
+            "enum": [
+              "allow",
+              "enable",
+              "deny"
+            ],
+            "title": "Web Search",
             "type": "string"
           },
           "weights": {
@@ -1201,6 +2071,109 @@
           "route"
         ],
         "title": "RouteChange",
+        "type": "object"
+      },
+      "Sample": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "benchmark": {
+            "default": false,
+            "title": "Benchmark",
+            "type": "boolean"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          }
+        },
+        "required": [
+          "trace_id",
+          "created",
+          "policy_id",
+          "outcome",
+          "model",
+          "effort",
+          "latency_ms",
+          "tokens",
+          "attempts",
+          "accepted"
+        ],
+        "title": "Sample",
         "type": "object"
       },
       "Simulation": {
@@ -1243,9 +2216,39 @@
             "title": "Reasoning",
             "type": "boolean"
           },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
+          },
+          "routing_task": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routing Task"
+          },
+          "simulate_candidate": {
+            "default": false,
+            "title": "Simulate Candidate",
+            "type": "boolean"
           },
           "streaming": {
             "default": false,
@@ -1256,6 +2259,18 @@
             "default": false,
             "title": "Structured",
             "type": "boolean"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_.-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           },
           "token_id": {
             "anyOf": [
@@ -1286,6 +2301,34 @@
           "revision"
         ],
         "title": "Simulation",
+        "type": "object"
+      },
+      "Step": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "Step",
         "type": "object"
       },
       "Switch": {
@@ -1494,6 +2537,75 @@
         "title": "Totals",
         "type": "object"
       },
+      "Trial": {
+        "additionalProperties": false,
+        "properties": {
+          "bypass_cache": {
+            "default": false,
+            "title": "Bypass Cache",
+            "type": "boolean"
+          },
+          "contains": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Contains",
+            "type": "array"
+          },
+          "execute": {
+            "default": false,
+            "title": "Execute",
+            "type": "boolean"
+          },
+          "expected_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Json"
+          },
+          "request": {
+            "additionalProperties": true,
+            "title": "Request",
+            "type": "object"
+          },
+          "require_search": {
+            "default": false,
+            "title": "Require Search",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "target": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          },
+          "token_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Token Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "token_id",
+          "target",
+          "request"
+        ],
+        "title": "Trial",
+        "type": "object"
+      },
       "UsageWindow": {
         "additionalProperties": false,
         "properties": {
@@ -1601,6 +2713,41 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "Version": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "route": {
+            "$ref": "#/components/schemas/Route"
+          }
+        },
+        "required": [
+          "revision",
+          "policy_id",
+          "created",
+          "route"
+        ],
+        "title": "Version",
         "type": "object"
       },
       "Weights": {
@@ -2724,6 +3871,108 @@
           }
         },
         "summary": "Save Route"
+      }
+    },
+    "/api/workspace/routes/{name}/evaluate": {
+      "post": {
+        "operationId": "evaluateRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Trial"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate Route"
+      }
+    },
+    "/api/workspace/routes/{name}/report": {
+      "get": {
+        "operationId": "getRouteReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Route Report"
       }
     },
     "/api/workspace/routes/{name}/simulate": {

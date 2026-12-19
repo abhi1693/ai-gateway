@@ -1,0 +1,113 @@
+# Reliability and operations
+
+Use this guide when integrating a worker, deploying AI Router or deciding whether a change is safe to release. Start with the [v1 HTTP contract](api-v1.md) for client behavior. The [local setup](../README.md#start-locally) covers deployment settings.
+
+## Release checks
+
+Run the [checkout test commands](../README.md#deployment-and-tests) with Docker, Chrome, Node, uv and Python available. Keep the candidate image tag separate from any running development stack. The PostgreSQL suite creates a disposable container on loopback and a fresh schema per test. The image checks run with synthetic credentials and an offline provider. Neither check requires a user token.
+
+```sh
+uv run --project backend --locked ruff format --check backend/runtime scripts backend/tests
+shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
+docker compose --env-file .env.example config --quiet
+kubectl kustomize deploy >/dev/null
+uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
+npm --prefix frontend audit --omit=dev --audit-level=high
+npm --prefix backend audit --omit=dev --audit-level=high
+trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 ai-router:check
+```
+
+The example benchmark is a dry run. `--preflight` contacts a configured router. `--run` sends potentially billable requests. The workspace browser suite intercepts requests and uses synthetic identities. CI also checks Orval regeneration, executes PostgreSQL tests, builds images and runs `scripts/ci/smoke-codex.sh`, which includes database recovery. Verify each architecture you will ship and record the tested image digest. Check scanner support for the exact OS version and review any unscanned components.
+
+### Regressions that block release
+
+These rows describe the failure modes exercised by the suite and the expected outcome. Each scenario runs without a real provider account.
+
+| Priority | Reproduction | Pass condition | Test evidence |
+| --- | --- | --- | --- |
+| P0 | Revoke identity, change grants during discovery or revise a policy between attempts | No unauthorized dispatch. Any previous reported usage remains counted. | [Lifecycle tests](../backend/tests/test_reliability.py), [workspace tests](../backend/tests/test_workspace.py) |
+| P0 | Pause the credential or revise the workspace during a quota refresh, or cross the one-hour cutoff while waiting for the owner lock | No credit reservation or consumption after a withdrawal in either Chat Completions or WebSocket delivery. An eligible unchanged account still has one attempt. | [Reset race](../backend/tests/test_reliability.py), [reset gates](../backend/tests/test_router.py) |
+| P0 | Competing instances use the same credential and job key, or an SDK receives a validation 502 | One admitted job. No silent SDK replay of a withheld answer. No cross-workspace collision. | [Lifecycle](../backend/tests/test_reliability.py), [client contract](../backend/tests/test_client_contract.py) |
+| P0 | Reject an answer, exhaust quota during classification, interrupt a stream or cancel twice during admission | No failed validated answer reaches the caller. No successful stream terminator after interruption. Preserve known usage and release capacity. | [Execution tests](../backend/tests/test_route_execution.py), [lifecycle](../backend/tests/test_reliability.py) |
+| P0 | Concurrent settlement, revocation, rotation, malformed or incomplete replies | Count each reported total once, including auxiliary calls. Mark missing usage unknown. Do not charge a replacement connection. | [Lifecycle](../backend/tests/test_reliability.py), [adapters](../backend/tests/test_client_contract.py) |
+| P1 | Replay a structured case over direct and ordered routes, including a rejected first answer | Preflight sends zero inferences. Fixed and routed outputs pass the same application checks. Extra attempts appear in totals. | [Client contract](../backend/tests/test_client_contract.py), [benchmark](../backend/tests/test_benchmark.py) |
+| P1 | Reorder discovery with equal scores, change reasoning levels or send an unsupported schema | Stable ranking given the same inputs, policy, capacity, metrics and classification. OPTIONS and preflight reflect the constraints. | [Routing](../backend/tests/test_routing.py), [client contract](../backend/tests/test_client_contract.py) |
+| P2 | Reuse a warm two-member catalog and an unrelated public feed | No repeated provider catalog calls on a warm hit. At most 2, 7 and 8 application SQL statements for preflight, direct and validated requests in the fixture. | [Lifecycle](../backend/tests/test_reliability.py), [metadata](../backend/tests/test_metadata.py) |
+| P3 | Upgrade populated PostgreSQL, stop it at boot or during service, terminate with an active request | Migrations are repeatable, the old credential still works, readiness withdraws and recovers, completed jobs stay deduplicated across restart. | [Router](../backend/tests/test_router.py), [drain and restart](../scripts/ci/http-smoke.py), [DB outage](../scripts/ci/smoke-recovery.sh) |
+| P4 | Change provider translation, runtime image, Codex CLI or workspace schemas | Re-run the same client and image checks. Reject drift in the generated client, lost usage, missing validation observations or changed access boundaries. | [Image checks](../scripts/ci/smoke-codex.sh), [workflow](../.github/workflows/ci.yml) |
+
+Separate router correctness from model quality. For instance, the supplied Shipyard run reported 16/16 structurally valid routed answers and 15/16 accepted answers. The missed requirement was an exact supporting quotation. The application owns that check. In a paired evaluation keep the original schemas, isolate benchmark credentials, rotate arm order, include unsuccessful attempts in consumption, and compare acceptance before latency or tokens per accepted result. Do not promote a policy on speed alone. The [checked-in scenarios](../backend/tests/test_shipyard_routes.py) and the synthetic extract-and-escalate case test mechanics. They do not measure live output quality.
+
+### Offline compatibility check
+
+A separate local check replayed two historical consumer datasets through the production HTTP handlers backed by disposable PostgreSQL. The upstream transport returned recorded JSON objects serialized again for the test. The original datasets remain outside the repository.
+
+| Evidence | What the check established |
+| --- | --- |
+| DevFeed | The archived contract report recorded 14/48 cases compatible with validation. Current preflight accepted 48/48 through a pool and 48/48 through a validated route, without generating answers. All 46 recorded objects passed both paths. Two search cases had no archived output. |
+| Shipyard | All five original provider and validation schema pairs passed preflight. All 201 available objects passed the matching structural checks. The archive contained another 43 requests without answers. |
+| Negative controls | A 500-character value passed. At 501 characters the response was withheld. An unexpected JSON root type was also withheld. Both failures returned 502 without answer content. |
+| Counters | The measurement ledger checked all 293 replays and three controls, including the two expected failures. Token accounting retained 92 missing reports as unknown. No active reservations remained. |
+
+These results establish local schema handling and measurement coverage. They do not show that a provider accepts a generation schema, that a stored value preserves the original wire encoding, or that an answer is factually correct. To repeat the method for another consumer, use an isolated fixture like [the replay contract test](../backend/tests/test_client_contract.py), supply the original schemas and approved sample outputs, include a boundary failure, and compare both application acceptance and database counters. Keep sensitive examples out of source control.
+
+## Measuring local overhead
+
+```sh
+PROFILE_REQUESTS=120 PROFILE_SOAK=1000 bash scripts/test-postgres.sh --profile
+PROFILE_PUBLIC=1 PROFILE_REQUESTS=250 PROFILE_SOAK=3000 bash scripts/test-postgres.sh --profile
+```
+
+The [profiler](../backend/tests/profile_router.py) uses the real ASGI application, disposable PostgreSQL 18 and a synthetic HTTP transport with immediate answers. The fixture has one workspace, one credential, two upstream connections, a small locally validated object and about 4 MB of unrelated catalog entries. `PROFILE_PUBLIC=1` uses a built-in provider identity to exercise reference lookup, still with mocked upstream I/O. The first request per case and five warmups are outside the timed sample. Timing includes authentication, scheduling, validation, accounting and ASGI delivery. It excludes the network to a real model, TLS, external clients and startup.
+
+Local before/after measurements with 120 timed requests per case, in milliseconds. The baseline used the same fixture before the reliability changes.
+
+| Request | Callers | SQL before → after | p50 before → after | p95 before → after | p99 before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Route preflight | 1 | 2 → 2 | 12.70 → 4.48 | 18.10 → 9.93 | 19.27 → 10.99 |
+| Pool | 1 | 17 → 7 | 24.70 → 12.78 | 37.69 → 20.32 | 39.67 → 23.09 |
+| Validated route | 1 | 19 → 8 | 33.96 → 14.43 | 43.49 → 23.86 | 47.85 → 25.56 |
+| Validated route | 4 | 19.05 → 8 | 112.98 → 50.31 | 148.49 → 62.44 | 190.73 → 72.94 |
+
+SQL counts are SQLAlchemy cursor executions per timed request, excluding transaction control. Occasional metadata refreshes raise the average above the warm statement budget. The PostgreSQL test fixture uses isolated schemas and omits production pool health pings. Database timings include lock waits. Four simultaneous requests in one workspace contend over admission and settlement. The warm target of p95 below 50 ms and p99 below 100 ms was met for a single caller. **Four callers missed the p95 target.** Repeat under deployment load before sizing capacity. Latency varies with host load and cache expiry.
+
+The 1,000-request soak plus timed generations and warmups reconciled 1,378 journal entries and 13,780 reported tokens with zero active leases. Traced live Python allocations rose from 138,204 bytes at 250 requests to 174,315 at 1,000. Peak traced allocations were 1,041,911 bytes. These readings include bounded rolling request histories. They exclude native allocations, model workers and the database. Use a longer steady-state test and process RSS before drawing conclusions about memory limits.
+
+With the synthetic public catalog enabled, 250 timed requests per case produced validated p95/p99 of 26.01/28.84 ms for one caller and 74.89/92.13 ms for four. Four callers again missed the p95 target. The p99 result is sensitive to contention. Earlier runs before preparing the authorization and quota reads reached 112.20 ms and, before combining the last accounting writes, 156.89 ms. The public catalog run with 3,000 additional requests reconciled 3,768 journal entries, 37,680 tokens and zero active leases. Traced live allocations reached 189,325 bytes with a peak of 1,119,624. Both profiles used immediate synthetic responses. No model-quality or production latency conclusions follow from these timings.
+
+## Upgrading a self-hosted installation
+
+1. Record the old image digest, application version and installed schema. Drain callers, wait for in-flight work and pause Compose Watch before a planned upgrade. Reject a rollout if the candidate fails any integrity or isolation check.
+2. Back up PostgreSQL, persistent account homes (`/var/lib/codex`) and deployment secrets together. Preserve the original `CREDENTIAL_ENCRYPTION_KEY` separately from the database. Protect home snapshots as credentials. Check that the backup restores on an isolated instance. A PostgreSQL dump alone cannot restore device logins.
+3. Use the same candidate image for `migrate`, `worker` and `router`. In Compose, start PostgreSQL first. The one-shot migration runs under a PostgreSQL advisory transaction lock and must exit zero before either process serves traffic. Keep existing volumes. A plain container restart skips the migration dependency.
+
+```sh
+docker compose build router
+docker compose up -d --wait postgres
+docker compose up -d --force-recreate migrate worker router
+docker compose ps -a
+docker compose logs --tail=50 migrate router worker
+docker compose exec -T postgres sh -ec 'psql -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT version_num FROM alembic_version"'
+docker compose exec -T router curl -fsS http://127.0.0.1:4502/readyz
+```
+
+4. Check that `migrate` exited 0, `router` is healthy and the worker logged `Metadata worker ready`. An unauthenticated request to `/v1/models` should return 401. With an isolated application credential, confirm scoped discovery and run preflight before re-enabling queues. Never use the issuance of an HTTP 200 alone to decide whether preflight succeeded.
+5. For Kubernetes, pin all three images to the tested digest and use the migration init container. Keep one supervisor per set of Codex homes. The manifest uses `Recreate`. PostgreSQL coordinates request capacity across processes, while each account home has one writer. Ensure the termination grace period allows the ten-second HTTP drain and worker cleanup.
+6. On failure, stop sending jobs and keep the old volumes. If the old image cannot read the new schema, restore the matching database, encryption key and home snapshot into an isolated deployment with the previous image. Verify schema, access and preflight before switching traffic back. Restoring older state may restore revoked credentials or lose recent usage and duplicate markers. Reconcile it against the caller's job ledger before resuming. Avoid dropping journal tables for rollback.
+
+## Diagnosing failures
+
+Use `docker compose logs -f router worker`. Match `event=request` and `event=dispatch` by `id`, then correlate an admitted request with its trace ID. The HTTP status for a stream can remain 200 after an in-band failure. Inspect the terminal event and history. Logs use route templates and model identifiers. Keep access restricted and never paste credentials, browser cookies, bearer headers, prompts or upstream error bodies into a ticket.
+
+| Symptom | Operator checks |
+| --- | --- |
+| `Waiting for PostgreSQL` at startup | Verify host, port, role, password and network from the services. The router and metadata worker retry transient connection failures with backoff capped at 30 seconds. A migration mismatch stops startup. Check `migrate` before restarting. |
+| Worker shows `Created` after a Watch rebuild | End the old Watch session and relaunch `docker compose up --build --watch` with the shared application rules. Check for `migrate` exiting 0 and both application services starting. Keep the existing volumes. |
+| Readiness fails | Check internal port 4502. `/livez` only checks the running listener. `/readyz` requires the current schema, a non-draining process and at least one ready local worker if accounts are configured. Neither endpoint sends an inference. Remote provider health is separate. |
+| Database unavailable during inference | Stop queue retries. A 503 may follow a paid dispatch. Verify the transaction and current trace before resubmission. The router never blindly reruns a commit with an ambiguous outcome. Unknown usage can keep a budget reservation pending. |
+| A job appears stuck after a crash | Capacity expires at the request deadline plus a minute, using a one-hour default deadline. The cleanup worker marks abandoned pending traces interrupted after a further grace period. Keep it running even when public sync is off. The budget gate is separate and may last through the UTC budget period. |
+| `provider_busy`, `route_busy` or `project_limit` | Check concurrency and recent admissions. An active stream holds capacity. Preserve backpressure in the application queue. Inspect `Retry-After` before scheduling a later attempt. |
+| `quota_unavailable` or `token_budget_exhausted` | Check connection usage, quota freshness, reserve policy and the token's UTC window. Provider reset time, router token resets and project rate windows are independent. |
+| `model_catalog_unavailable` or `provider_cooling_down` | Check the affected connection's authorized catalog, server-side endpoint settings and credentials. Repeated upstream server errors can temporarily exclude a connection. Do not relax destination controls to recover. |
+| `output_validation_failed` | Inspect the validation reason, chosen model and retries. Run preflight with the same schema. Compare against an explicit baseline and retain application-level checks. The rejected answer is unavailable by design. |
+| `workspace_changed` or missing history | Reload the route and check the token's current policy. History is scoped to its credential, workspace revision and grants. Revocation removes the token's history. Keep a separate application job ledger. |

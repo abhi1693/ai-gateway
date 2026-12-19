@@ -1,0 +1,263 @@
+"""Public Chat Completions envelopes and bounded server-sent event delivery."""
+
+import asyncio
+import json
+import time
+import uuid
+
+import console
+import execution
+import httpx
+from catalog import bounded, model_id
+from contracts import unique_object
+from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
+from usage import Usage
+
+
+def metadata(model):
+    return {
+        "id": "chatcmpl-" + uuid.uuid4().hex,
+        "created": int(time.time()),
+        "model": model,
+    }
+
+
+def capture_usage(body, meter):
+    """Count usable counters even when the answer itself must be rejected."""
+    if not isinstance(body, dict) or not isinstance(body.get("usage"), dict):
+        return {}
+    stats = meter.stats if meter else Usage()
+    stats.update(body["usage"])
+    return stats.chat()
+
+
+async def error_usage(response, meter):
+    """Read only a small JSON error body, never redirect or forward diagnostics."""
+    if (
+        not meter
+        or response.headers.get("content-encoding", "identity") != "identity"
+        or response.headers.get("content-type", "").split(";")[0].strip().lower()
+        != "application/json"
+    ):
+        return
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(1):
+            async for chunk in bounded(response):
+                if len(raw) + len(chunk) > 65536:
+                    return
+                raw.extend(chunk)
+            capture_usage(json.loads(raw, object_pairs_hook=unique_object), meter)
+    except (TimeoutError, httpx.HTTPError, ValueError, RecursionError):
+        return
+
+
+def public_result(data, model, *, stream=None, usage=None):
+    if (
+        not isinstance(data, dict)
+        or "error" in data
+        or not isinstance(data.get("choices"), list)
+    ):
+        raise ValueError
+    streaming = stream is not None
+    if not data["choices"] and not (streaming and usage):
+        raise ValueError
+    result = dict(stream) if streaming else metadata(model)
+    result["object"] = "chat.completion.chunk" if streaming else "chat.completion"
+    result["model"] = model_id(data.get("model", result["model"]))
+    if "created" in data:
+        if type(data["created"]) is not int or not 0 <= data["created"] < 2**53:
+            raise ValueError
+        result["created"] = data["created"]
+    for key in ("id", "system_fingerprint", "service_tier"):
+        if data.get(key) is not None:
+            value = data[key]
+            if (
+                not isinstance(value, str)
+                or not value.isprintable()
+                or len(value) > 512
+            ):
+                raise ValueError
+            result[key] = value
+    choices = []
+    indices = set()
+    field = "delta" if streaming else "message"
+    for i, choice in enumerate(data["choices"]):
+        if not isinstance(choice, dict):
+            raise TypeError
+        part = choice.get(field)
+        finish = choice.get("finish_reason")
+        index = choice.get("index", i)
+        if (
+            type(index) is not int
+            or index < 0
+            or index in indices
+            or not isinstance(part, dict)
+            or part.get("role", "assistant") != "assistant"
+            or part.get("tool_calls")
+            or part.get("function_call")
+            or finish not in (None, "stop", "length", "content_filter")
+        ):
+            raise ValueError
+        indices.add(index)
+        for key in ("content", "refusal"):
+            if part.get(key) is not None and not isinstance(part[key], str):
+                raise ValueError
+        message = {
+            k: part[k]
+            for k in ("role", "content", "refusal", "annotations")
+            if k in part
+        }
+        if not streaming:
+            if (
+                part.get("content") is None
+                and not part.get("refusal")
+                and finish not in ("length", "content_filter")
+            ):
+                raise ValueError
+            message.setdefault("role", "assistant")
+        choices.append({"index": index, field: message, "finish_reason": finish})
+    result["choices"] = choices
+    if usage:
+        result["usage"] = usage
+    return result
+
+
+async def event_data(response):
+    """Parse data lines without repeatedly copying the remaining response."""
+    pending = bytearray()
+    async with asyncio.timeout(300):
+        async for chunk in bounded(response):
+            fields = chunk.split(b"\n")
+            pending.extend(fields[0])
+            if len(fields) == 1:
+                continue
+            fields[0] = bytes(pending)
+            pending = bytearray(fields.pop())
+            for line in fields:
+                line = line.strip()
+                if not line or line.startswith((b":", b"event:", b"id:", b"retry:")):
+                    continue
+                if not line.startswith(b"data:"):
+                    raise ValueError
+                yield line[5:].strip()
+
+
+def stream_error(meter=None, *, code="upstream_error", status=502, message=None):
+    console.annotate(error=code)
+    if meter:
+        meter.observation.success = False
+        meter.observation.status = status
+        if meter.run:
+            meter.run.status = status
+            meter.call["status"] = status
+    error = {
+        "code": code,
+        "type": code,
+        "message": message or "Upstream stream interrupted",
+    }
+    return "data: " + json.dumps({"error": error}) + "\n\n"
+
+
+async def events(response, model, meter=None, hide_usage=False):
+    meta = metadata(model)
+    seen = set()
+    finished = set()
+    try:
+        async for raw in event_data(response):
+            if raw == b"[DONE]":
+                if not finished or seen != finished:
+                    raise ValueError
+                if meter:
+                    meter.observation.completed()
+                yield "data: [DONE]\n\n"
+                return
+            data = json.loads(raw, object_pairs_hook=unique_object)
+            usage = capture_usage(data, meter)
+            obj = public_result(data, model, stream=meta, usage=usage)
+            if not seen:
+                meta = {key: obj[key] for key in ("id", "created", "model")}
+            if meter:
+                meter.observation.reported_model = obj["model"]
+            for choice in obj["choices"]:
+                index = choice["index"]
+                if index in finished:
+                    raise ValueError
+                seen.add(index)
+                if choice["finish_reason"]:
+                    finished.add(index)
+                if meter and (content := choice["delta"].get("content")):
+                    meter.observation.token()
+                    if index == 0:
+                        meter.observation.fragment(content)
+            if hide_usage:
+                obj.pop("usage", None)
+                if not obj["choices"]:
+                    continue
+            yield "data: " + json.dumps(obj, allow_nan=False) + "\n\n"
+    except (TimeoutError, httpx.TimeoutException):
+        yield stream_error(meter, code="provider_timeout", status=504)
+        return
+    except (ValueError, TypeError, RecursionError, httpx.HTTPError):
+        pass
+    yield stream_error(meter)
+
+
+class Stream(StreamingResponse):
+    """Own transport and capacity until delivery, cancellation or disconnect."""
+
+    def __init__(self, content, stack):
+        super().__init__(
+            content,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+        self.stack = stack
+
+    async def __call__(self, scope, receive, send):
+        async def deliver(message):
+            # A client treats [DONE] as success. Withhold it until the ledger
+            # commits. HTTP status cannot change once a stream has started.
+            if message.get("body") == b"data: [DONE]\n\n":
+                try:
+                    await self.stack.aclose()
+                except SQLAlchemyError:
+                    message = {
+                        **message,
+                        "body": stream_error(
+                            code="configuration_unavailable",
+                            status=503,
+                            message="Could not confirm request accounting",
+                        ).encode(),
+                    }
+            await send(message)
+
+        try:
+            await execution.watched(scope, receive, self.stream_response(deliver))
+        except TimeoutError:
+            await send(
+                {
+                    "type": "http.response.body",
+                    "body": stream_error(
+                        code="route_deadline_exceeded",
+                        status=504,
+                        message="Route deadline exceeded",
+                    ).encode(),
+                    "more_body": False,
+                }
+            )
+        except (HTTPException, OSError):
+            pass
+        finally:
+            try:
+                await self.body_iterator.aclose()
+            finally:
+                try:
+                    await self.stack.aclose()
+                except SQLAlchemyError as exc:
+                    # The stream was already interrupted.
+                    console.log.warning(
+                        "Stream settlement failed (%s)", type(exc).__name__
+                    )

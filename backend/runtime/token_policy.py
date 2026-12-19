@@ -2,14 +2,17 @@
 
 import asyncio
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import Field, model_validator
-from settings import Strict
+from settings import Name, Strict
+from sqlalchemy.exc import SQLAlchemyError
 
 
 class Policy(Strict):
+    # None grants normal project access. An empty list after route deletion grants nothing.
+    routes: list[Name] | None = Field(default=None, max_length=128)
     connections: list[str] | None = Field(default=None, max_length=128)
     models: list[str] | None = Field(default=None, max_length=512)
     expires: int | None = Field(default=None, gt=0, le=253402300799)
@@ -32,11 +35,15 @@ class Policy(Strict):
 
     def restricted(self):
         return (
-            self.connections is not None
+            self.routes is not None
+            or self.connections is not None
             or self.models is not None
             or self.rpm
             or self.budget
         )
+
+    def allows_route(self, name):
+        return self.routes is None or name in self.routes
 
     def narrow(self, project, accounts):
         if self.connections is None:
@@ -58,6 +65,35 @@ class Policy(Strict):
         p = cfg.projects[project]
         if self.expires is not None and self.expires <= time.time():
             raise ValueError("Expiration must be in the future")
+        if self.routes is not None:
+            if (
+                not self.routes
+                or len(set(self.routes)) != len(self.routes)
+                or set(self.routes) - cfg.routes.keys()
+            ):
+                raise ValueError("Choose existing routes")
+            allowed = self.narrow(p, cfg.accounts)
+            from routing import grants
+
+            names = grants(cfg, allowed)
+            for key in self.routes:
+                route = cfg.routes[key]
+                if (
+                    not any(n in names for n, _ in route.targets(cfg.pools))
+                    or any(
+                        aux
+                        and (
+                            aux.connection not in names
+                            or self.models is not None
+                            and aux.model not in self.models
+                        )
+                        for aux in (route.decision, route.evaluator)
+                    )
+                    or route.models
+                    and self.models is not None
+                    and not set(route.models).intersection(self.models)
+                ):
+                    raise ValueError("Include the route's connections and models")
         if self.connections is not None:
             possible = {"provider/" + n for n in p.providers if n != "codex"}
             if "codex" in p.providers:
@@ -72,6 +108,17 @@ def window(period, now):
     return datetime.fromtimestamp(now, UTC).strftime(
         "%Y-%m-%d" if period == "day" else "%Y-%m"
     )
+
+
+def until_reset(period, now):
+    midnight = datetime.fromtimestamp(now, UTC).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    if period == "day":
+        end = midnight + timedelta(days=1)
+    else:
+        end = (midnight.replace(day=1) + timedelta(days=32)).replace(day=1)
+    return int(end.timestamp()) - int(now)
 
 
 def usage(activity, period, now):
@@ -104,11 +151,31 @@ def describe(t):
     }
 
 
+async def settle(write, *args):
+    """Wait for the transaction even if the caller disconnects.
+
+    Cancelling to_thread only detaches the Python future. Letting another
+    finalizer run first can overwrite the outcome or leave a pending lease.
+    """
+    task = asyncio.create_task(asyncio.to_thread(write, *args))
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    result = task.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
 class Meter:
     """Count chat requests and reported token usage, including streaming responses."""
 
     def __init__(self, engine, token, revision):
         self.owner = token.owner
+        self.identity = token.issued_to
         self.revision = revision
         self.connection = None
         self.report = None
@@ -120,9 +187,54 @@ class Meter:
         from measurements import Observation
 
         self.observation = Observation()
-        self.stats = {}
+        from usage import Usage
+
+        self.stats = Usage()
+        self.prices = {}
+        self.capacity = None
+        self.run = None
+        self.role = "answer"
+        self.operations = {}
+        self.searches = set()
+        self.retry_after = 1
         self.started = 0
         self.sent = False
+
+    def authorized(self, session, *, read=False):
+        """Acquire locks in the same order as owner and permission changes."""
+        import journal
+
+        row = session.exec(
+            journal.AUTHORIZATION[read],
+            params={
+                "owner_id": self.owner,
+                "subject": self.identity,
+                "credential": self.digest,
+            },
+        ).first()
+        if not row:
+            return None, "invalid_api_key"
+        token, revision = row
+        if revision != self.revision:
+            return None, "workspace_changed"
+        if (
+            not token
+            or token.id != self.identifier
+            or token.owner != self.owner
+            or token.issued_to != self.identity
+            or token.policy != self.policy
+            or token.project != self.project
+            or not Policy.model_validate(token.policy).active()
+        ):
+            return None, "invalid_api_key"
+        return token, None
+
+    def recheck(self):
+        """For adapters with a potentially slow handshake after admission."""
+        import database as db
+
+        with db.Session(self.engine) as session:
+            return self.authorized(session, read=True)[1]
 
     def begin(self, continuation=False):
         """The classifier already consumed the request slot on a continuation.
@@ -131,78 +243,172 @@ class Meter:
         import database as db
 
         with db.Session(self.engine) as s, s.begin():
-            # Match the workspace-before-token lock order of permission changes.
-            revision = s.exec(
-                db.select(db.Workspace.revision)
-                .where(db.Workspace.id == self.owner)
-                .with_for_update(read=True)
-            ).first()
-            if revision != self.revision:
-                return "workspace_changed"
-            t = s.get(db.ApiToken, self.digest, with_for_update=True)
-            if not t or t.policy != self.policy or t.project != self.project:
-                return "invalid_api_key"
+            t, error = self.authorized(s)
+            if error:
+                return error
             p = Policy.model_validate(t.policy)
-            if not p.active():
-                return "invalid_api_key"
             now = time.time()
+            if self.run and self.run.dedupe and not self.run.registered:
+                from journal import duplicate
+
+                if duplicate(s, self.run, now):
+                    return "duplicate_request"
             a = dict(t.activity)
             recent = [x for x in a.get("recent", []) if x > now - 60] if p.rpm else []
             if not continuation and p.rpm and len(recent) >= p.rpm:
+                self.retry_after = max(1, int(recent[0] + 61 - now))
                 return "token_rate_limit"
             period = usage(a, p.period, now)
             if p.budget:
                 if period.get("tokens", 0) >= p.budget or period.get("unreported"):
+                    self.retry_after = until_reset(p.period, now)
                     return "token_budget_exhausted"
                 if a.get("pending") and window(p.period, a["pending"]) == window(
                     p.period, now
                 ):
                     return "token_budget_pending"
                 a["pending"] = now
-            self.started = now
-            t.activity = {
+            activity = {
                 **a,
                 "requests": a.get("requests", 0) + int(not continuation),
                 "last_used": int(now),
                 "recent": [*recent, now] if p.rpm and not continuation else recent,
             }
+            if self.run:
+                from journal import reserve
+
+                if error := reserve(s, self, now, activity):
+                    return error
+            else:
+                t.activity = activity
+        self.started = now
+        if self.run:
+            self.run.registered = True
         return None
+
+    async def admit(self, continuation=False):
+        try:
+            if continuation:
+                return await settle(self.begin, True)
+            return await settle(self.begin)
+        except asyncio.CancelledError:
+            # A disconnect and a shutdown may arrive together. Once the
+            # transaction committed, release its reservation before unwinding.
+            if self.started:
+                await self.close()
+            raise
+
+    def dispatch(self):
+        import console
+
+        self.sent = True
+        self.observation.dispatch()
+        console.dispatch(self.observation.model, self.role)
+
+    def _activity(self, previous, total):
+        a = dict(previous)
+        if a.get("pending") == self.started:
+            a.pop("pending")
+        now = time.time()
+        for period in ("day", "month"):
+            if window(period, self.started) != window(period, now):
+                continue
+            old = usage(a, period, self.started)
+            a[period] = {
+                "window": window(period, self.started),
+                "tokens": old.get("tokens", 0) + total,
+                "unreported": old.get("unreported", 0) + int(self.sent and not total),
+            }
+        return a
 
     def finish(self):
         import database as db
+        import journal
+        import measurements
+        from connection_usage import activity_update
 
         self.observation.check_output()
+        if self.run:
+            self.run.record_usage(self)
+        total = self.stats.get("total_tokens") or 0
+        final = bool(self.run and self.role == "answer" and self.run.status)
         with db.Session(self.engine) as s, s.begin():
-            total = self.stats.get("total_tokens")
-            if type(total) is not int or total <= 0:
-                total = 0
-            if self.connection and (
-                self.sent or self.report or self.observation.dispatched
-            ):
-                from connection_usage import record
-
-                record(s, self, total)
-            t = s.exec(
-                db.select(db.ApiToken)
-                .where(db.ApiToken.id == self.identifier)
-                .with_for_update()
+            # Take a fresh snapshot of activity *after* acquiring the owner lock.
+            # Never charge a renamed or replaced connection at the old name.
+            revision = s.scalar(journal.LOCK_OWNER, {"owner_id": self.owner})
+            activity = s.execute(
+                journal.ACTIVITY,
+                {
+                    "token_id": self.identifier,
+                    "provider": self.connection,
+                    "owner_id": self.owner,
+                    "subject": self.identity,
+                },
             ).first()
-            if not t:
-                return
-            a = dict(t.activity)
-            if a.get("pending") == self.started:
-                a.pop("pending")
-            for period in ("day", "month"):
-                if window(period, self.started) != window(period, time.time()):
-                    continue
-                old = usage(a, period, self.started)
-                a[period] = {
-                    "window": window(period, self.started),
-                    "tokens": old.get("tokens", 0) + total,
-                    "unreported": old.get("unreported", 0)
-                    + int(self.sent and not total),
+            connection = counters = sample = None
+            token = (
+                journal.token_values(self, self._activity(activity[0], total))
+                if activity
+                else None
+            )
+            if (
+                revision == self.revision
+                and self.connection
+                and (self.sent or self.report or self.observation.dispatched)
+            ):
+                # Revocation removes the token and its journal entry while
+                # the independent connection counters and lease still exist.
+                previous = (
+                    activity[1]
+                    if activity
+                    else s.scalar(
+                        db.select(db.ConnectionUsage.activity).where(
+                            db.ConnectionUsage.owner == self.owner,
+                            db.ConnectionUsage.name == self.connection,
+                        )
+                    )
+                )
+                if self.run:
+                    sample = measurements.sample(self)
+                else:
+                    measurements.record(s, self)
+                connection = "insert" if previous is None else "update"
+                counters = {
+                    "owner_id": self.owner,
+                    "connection_name": self.connection,
+                    "connection_activity": activity_update(self, previous, total),
                 }
-            t.activity = a
+            if self.run:
+                journal.write(
+                    s,
+                    self.run,
+                    final=final,
+                    connection=connection,
+                    counters=counters,
+                    sample=sample,
+                    token=token,
+                )
+            else:
+                if token:
+                    s.execute(journal.TOKEN_UPDATE, token)
+                if connection:
+                    s.execute(journal.CONNECTION_WRITES[connection], counters)
+        if final:
+            self.run.settled = True
 
     async def close(self):
-        await asyncio.shield(asyncio.to_thread(self.finish))
+        try:
+            await settle(self.finish)
+        except SQLAlchemyError:
+            # Never blindly retry a commit whose result is unknown. A budget
+            # reservation stays in force. Preserve reported counters in a
+            # best-effort final journal entry if PostgreSQL becomes reachable.
+            if self.run:
+                self.run.status = 503
+                self.run.record_usage(self)
+            raise
+        except asyncio.CancelledError:
+            if self.run:
+                self.run.cancel()
+                self.run.settled = False
+            raise

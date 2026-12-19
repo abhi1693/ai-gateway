@@ -1,0 +1,46 @@
+"""Only cumulative integer counters can reach a usage ledger or trace."""
+
+
+class Usage(dict):
+    def chat(self):
+        counts = dict(self)
+        for field, alias in (
+            ("prompt_tokens", "input_tokens"),
+            ("completion_tokens", "output_tokens"),
+        ):
+            if alias in counts:
+                counts.setdefault(field, counts.pop(alias))
+        return counts
+
+    def update(self, values=None, **kwargs):
+        raw = {**(values or {}), **kwargs}
+        for name in (
+            "prompt_tokens",
+            "input_tokens",
+            "completion_tokens",
+            "output_tokens",
+            "total_tokens",
+        ):
+            v = raw.get(name)
+            if type(v) is int and 0 <= v <= 10**12:
+                self[name] = max(self.get(name, 0), v)
+        # A stream can start with chat fields and end with Responses fields.
+        # They describe the same cumulative counters, never separate charges.
+        for field, alias in (
+            ("prompt_tokens", "input_tokens"),
+            ("completion_tokens", "output_tokens"),
+        ):
+            if field in self and alias in self:
+                self[field] = self[alias] = max(self[field], self[alias])
+        for field, alias, name in (
+            ("prompt_tokens_details", "input_tokens_details", "cached_tokens"),
+            ("completion_tokens_details", "output_tokens_details", "reasoning_tokens"),
+        ):
+            for detail in (raw.get(field), raw.get(alias)):
+                count = detail.get(name) if isinstance(detail, dict) else None
+                if type(count) is int and 0 <= count <= 10**12:
+                    self[field] = {name: max(count, self.get(field, {}).get(name, 0))}
+        inputs = self.get("prompt_tokens", self.get("input_tokens"))
+        outputs = self.get("completion_tokens", self.get("output_tokens"))
+        if inputs is not None and outputs is not None:
+            self["total_tokens"] = max(self.get("total_tokens", 0), inputs + outputs)

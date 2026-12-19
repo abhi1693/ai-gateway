@@ -224,7 +224,17 @@ def test_unavailable_catalog_does_not_stop_another_target(storage):
             return httpx.Response(503)
         if req.method == "GET":
             return httpx.Response(200, json={"data": [{"id": "m"}]})
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     app = FastAPI()
     app.mount("/", Router(storage, transport=httpx.MockTransport(send)))
@@ -386,7 +396,7 @@ def classifier(calls, *, invalid=False, revoke=None):
         return httpx.Response(
             200,
             json={
-                "choices": [{"message": {"content": content}}],
+                "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
                 "usage": {"total_tokens": 12},
             },
         )
@@ -482,7 +492,12 @@ def test_intent_changes_winner():
             "/v1/chat/completions",
             {
                 "model": "decision",
-                "choices": [{"message": {"content": json.dumps(probabilities)}}],
+                "choices": [
+                    {
+                        "message": {"content": json.dumps(probabilities)},
+                        "finish_reason": "stop",
+                    }
+                ],
             },
         )
         rows = scores(
@@ -512,7 +527,12 @@ def test_intent_prefers_confirmed_capability_on_tie():
         "/v1/chat/completions",
         {
             "model": "judge",
-            "choices": [{"message": {"content": json.dumps(probabilities)}}],
+            "choices": [
+                {
+                    "message": {"content": json.dumps(probabilities)},
+                    "finish_reason": "stop",
+                }
+            ],
         },
     )
     details = {name: detail(1, 50, 42, 10) for name in ("a", "b")}
@@ -648,3 +668,387 @@ def test_poem_jev_scores_keep_raw_confidence():
     assert result.confidence == 0.42
     assert "34 percentage points" in result.explanation
     assert result.weights.quality == 0
+
+
+@pytest.mark.parametrize("jev", [True, False])
+def test_task_description_isolated_and_effort_checked_before_decision(storage, jev):
+    seed_intent(storage, Policy(), jev)
+    calls = []
+    upstream = classifier(calls)
+    evidence = [{"role": "user", "content": '{"private history": "evidence"}'}]
+
+    def send(request):
+        if request.url.host in ("a.example", "b.example"):
+            if request.method == "GET":
+                levels = ["low"] if request.url.host == "a.example" else ["high"]
+                return httpx.Response(
+                    200,
+                    json={"data": [{"id": "m", "supported_reasoning_efforts": levels}]},
+                )
+            body = json.loads(request.content)
+            assert body["messages"] == evidence and "routing_task" not in body
+            assert body["reasoning_effort"] == "high"
+        return upstream.handle_request(request)
+
+    app = FastAPI()
+    app.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    with TestClient(app) as client:
+        data = {**DATA, "messages": evidence, "routing_task": "hi"}
+        for override in [
+            {"reasoning_effort": "none"},
+            {"routing_task": " "},
+            {"routing_task": "x" * 2049},
+            {"model": "provider/a/m"},
+        ]:
+            res = client.post(
+                "/v1/chat/completions", headers=AUTH, json={**data, **override}
+            )
+            assert res.status_code == 400
+            if "reasoning_effort" in override:
+                assert res.json()["error"]["code"] == "unsupported_reasoning_effort"
+        assert not calls
+        response = client.post(
+            "/v1/chat/completions",
+            headers=AUTH,
+            json={**data, "reasoning_effort": "high"},
+        )
+        assert response.status_code == 200, response.text
+        assert calls == ["api.typesafe.ai" if jev else "judge.example", "b.example"]
+
+
+async def test_preview_efforts_and_task(storage):
+    rev = seed_intent(storage, Policy())
+    with Session(storage) as s:
+        row = s.get(db.Workspace, "local")
+    insights.persist(
+        storage,
+        row,
+        [
+            {"source": "provider/" + n, "models": {"m": "listed"}, "defaults": []}
+            for n in ("a", "b")
+        ],
+        {
+            n: {"m": {"reasoning_efforts": [v], "reasoning": True}}
+            for n, v in (("a", "low"), ("b", "high"))
+        },
+        int(time.time()),
+    )
+    calls = []
+    router = Router(storage, transport=classifier(calls))
+    sim = routing.Simulation(
+        revision=rev,
+        token_id="test",
+        prompt="private history",
+        routing_task="hi",
+        reasoning_effort="none",
+    )
+    rows = await routing.simulate(storage, "local", "test", sim, None, router)
+    assert not calls and all(c.reason == "Unsupported reasoning effort" for c in rows)
+    sim.reasoning_effort = "high"
+    rows = await routing.simulate(storage, "local", "test", sim, None, router)
+    assert calls == ["api.typesafe.ai"] and rows[0].connection == "b"
+
+
+def test_capability_contract_is_authenticated_and_local(storage):
+    seed(storage, Policy())
+    api = FastAPI()
+    api.mount(
+        "/",
+        Router(
+            storage,
+            transport=httpx.MockTransport(
+                lambda _: pytest.fail("unexpected upstream request")
+            ),
+        ),
+    )
+    with TestClient(api) as client:
+        for endpoint, method in (
+            ("models", "GET"),
+            ("chat/completions", "POST"),
+            ("systemone", "POST"),
+        ):
+            path = "/v1/" + endpoint
+            assert client.options(path).status_code == 401
+            result = client.options(path, headers=AUTH)
+            assert result.status_code == 200
+            assert result.headers["cache-control"] == "no-store"
+            assert result.headers["allow"] == method + ", OPTIONS"
+            assert result.json()["method"] == method
+        chat = client.options("/v1/chat/completions", headers=AUTH).json()
+        assert chat["required"] == ["model", "messages"]
+        assert "routing_task" in chat["parameters"]
+        assert chat["project_max_tokens"] == 4096
+        assert (
+            client.options(
+                "/v1/chat/completions?model=a&model=b", headers=AUTH
+            ).status_code
+            == 400
+        )
+
+
+@pytest.mark.parametrize("judge", [False, True])
+def test_route_capabilities_respect_grants_and_never_infer(storage, judge):
+    seed_intent(
+        storage,
+        Policy(
+            connections=["provider/b"] + (["provider/judge"] if judge else []),
+            models=["m", "jev-latest"],
+            rpm=1,
+        ),
+    )
+    calls = []
+
+    def send(req):
+        calls.append((req.method, req.url.host))
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "m", "supported_reasoning_efforts": ["low", "high"]},
+                    {"id": "secret"},
+                ]
+            },
+        )
+
+    api = FastAPI()
+    api.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    with TestClient(api) as client:
+
+        def options(model):
+            return client.options(
+                "/v1/chat/completions", params={"model": model}, headers=AUTH
+            )
+
+        assert options("provider/a/m").status_code == 404
+        r = options("route/test")
+        if not judge:
+            assert r.status_code == 404 and not calls
+            return
+        assert r.status_code == 200, r.text
+        result = r.json()
+        assert (
+            result["strategy"] == "intent" and result["routing_task"]["classifier_only"]
+        )
+        assert result["common_reasoning_efforts"] == ["high", "low"]
+        assert "routing_task" in result["common_parameters"]
+        assert "stream" not in result["common_parameters"]
+        assert result["variants"][0]["candidates"] == 1
+        assert "secret" not in r.text and "judge" not in r.text
+        assert options("pool/pair/secret").status_code == 404
+        direct = options("provider/b/m").json()
+        assert (
+            "stream" in direct["common_parameters"]
+            and "routing_task" not in direct["common_parameters"]
+        )
+        assert calls == [("GET", "b.example")]
+    with Session(storage) as s:
+        assert not s.get(db.ApiToken, db.digest("air_test")).activity
+
+
+def update_route(storage, **kwargs):
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        raw = json.loads(json.dumps(row.config))
+        raw["routes"]["test"].update(kwargs)
+        row.config = raw
+        row.revision += 1
+
+
+TRACE = {**AUTH, "X-AI-Trace": "true"}
+CHAT = "/v1/chat/completions"
+
+
+def test_exact_classification_cache_and_policy_override(storage):
+    seed_intent(storage, Policy(budget=1000))
+    update_route(storage, decision_cache_seconds=60, task_rules={"draft": ["m"]})
+    calls = []
+    api = FastAPI()
+    api.mount("/", Router(storage, transport=classifier(calls)))
+    with TestClient(api) as client:
+
+        def send(task, headers=TRACE):
+            res = client.post(
+                CHAT, headers=headers, json={**DATA, "routing_task": task}
+            )
+            assert res.status_code == 200, res.text
+            return res.json()["routing"]
+
+        first = send("hi")
+        assert (
+            first["decision_cache"] == "miss"
+            and first["decision_usage"]["total_tokens"] == 12
+        )
+        hit = send("hi")
+        assert hit["decision_cache"] == "hit" and hit["task_id"] == first["task_id"]
+        policy = send("draft")
+        assert policy["task_rule"] and "decision_model" not in policy
+        assert send("hi", {**TRACE, "X-AI-Cache": "bypass"})["decision_cache"] == "off"
+        update_route(storage, decision_cache_seconds=30)
+        assert not client.get("/v1/traces", headers=AUTH).json()["data"]
+        assert send("hi")["decision_cache"] == "miss"
+        assert calls.count("api.typesafe.ai") == 3
+        assert len(calls) == 8
+    with Session(storage) as s:
+        activity = s.get(db.ApiToken, db.digest("air_test")).activity
+        assert activity["requests"] == 5 and activity["month"]["tokens"] == 96
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_validation_escalation_trace_and_feedback(storage, stream):
+    seed(storage, Policy(budget=100, rpm=1))
+    if stream:
+        with Session(storage) as s, s.begin():
+            row = s.get(db.Workspace, "local")
+            row.config = {**row.config, "pool_features": {}}
+    update_route(
+        storage,
+        strategy="ordered",
+        models=["small", "large"],
+        validate_output=True,
+        max_attempts=2,
+    )
+    calls = []
+
+    def send(req):
+        if req.method == "GET":
+            return httpx.Response(
+                200, json={"data": [{"id": "large"}, {"id": "small"}]}
+            )
+        data = json.loads(req.content)
+        assert not {"stream", "stream_options", "validation_schema"} & data.keys()
+        calls.append(data["model"])
+        text = "private invalid answer" if data["model"] == "small" else "ok"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps({"angle": text}),
+                        },
+                    }
+                ],
+                "usage": {"total_tokens": 7},
+            },
+        )
+
+    body = {
+        **DATA,
+        "stream": stream,
+        "validation_schema": {
+            "type": "object",
+            "required": ["angle"],
+            "properties": {"angle": {"type": "string", "maxLength": 4}},
+        },
+    }
+    api = FastAPI()
+    api.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    with TestClient(api) as client:
+        result = client.post(CHAT, headers=TRACE, json=body)
+        assert result.status_code == 200, result.text
+        assert "private invalid answer" not in result.text and "ok" in result.text
+        assert calls == ["small", "large"]
+        if stream:
+            assert "[DONE]" in result.text
+        else:
+            assert result.json()["routing"]["attempts"][1]["validation"] == "passed"
+        trace_id = result.headers["X-AI-Trace-ID"]
+        traces = client.get("/v1/traces", headers=AUTH).json()["data"]
+        assert traces[0]["trace_id"] == trace_id
+        assert [x["tokens"] for x in traces[0]["attempts"]] == [7, 7]
+        assert traces[0]["attempts"][0]["validation"] == "schema_mismatch"
+        assert traces[0]["attempts"][1]["reported_model"] == "large"
+        assert "angle" not in json.dumps(traces)
+        feedback = {"trace_id": trace_id, "accepted": True, "score": 0.95}
+        assert (
+            client.post("/v1/feedback", headers=AUTH, json=feedback).status_code == 200
+        )
+        assert client.get("/v1/traces", headers=AUTH).json()["quality"] == [
+            {
+                "model": "large",
+                "route": "route/test",
+                "task_id": None,
+                "rated": 1,
+                "accepted": 1,
+                "mean_score": 0.95,
+            }
+        ]
+        assert client.get("/v1/traces", headers=AUTH).json()["data"][0]["feedback"][
+            "accepted"
+        ]
+        assert (
+            client.post(
+                "/v1/feedback", headers=AUTH, json={**feedback, "trace_id": "0" * 32}
+            ).status_code
+            == 404
+        )
+        assert client.post(CHAT, headers=TRACE, json=body).status_code == 429
+    with Session(storage) as s:
+        activity = s.get(db.ApiToken, db.digest("air_test")).activity
+        assert activity["requests"] == 1 and activity["month"]["tokens"] == 14
+
+
+@pytest.mark.parametrize(
+    "case,expected",
+    [
+        ("budget", 429),
+        ("disabled", 502),
+        ("refusal", 502),
+        ("invalid_schema", 400),
+        ("upstream", 502),
+    ],
+)
+def test_escalation_boundaries(storage, case, expected):
+    seed(
+        storage,
+        Policy(
+            budget=5 if case == "budget" else 100,
+            models=["small"] if case == "disabled" else None,
+        ),
+    )
+    update_route(
+        storage,
+        strategy="ordered",
+        models=["small", "large"],
+        validate_output=True,
+        max_attempts=2,
+    )
+    calls = []
+
+    def send(req):
+        if req.method == "GET":
+            return httpx.Response(
+                200, json={"data": [{"id": "large"}, {"id": "small"}]}
+            )
+        calls.append(json.loads(req.content)["model"])
+        if case == "upstream":
+            return httpx.Response(500)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "content_filter"
+                        if case == "refusal"
+                        else "length",
+                        "message": {"content": "partial"},
+                    }
+                ],
+                "usage": {"total_tokens": 7},
+            },
+        )
+
+    api = FastAPI()
+    api.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    with TestClient(api) as client:
+        data = (
+            DATA
+            if case != "invalid_schema"
+            else {**DATA, "validation_schema": {"$ref": "https://example.com"}}
+        )
+        r = client.post(CHAT, headers=TRACE, json=data)
+        assert r.status_code == expected, r.text
+        assert calls == ([] if case == "invalid_schema" else ["small"])
+        assert "partial" not in r.text

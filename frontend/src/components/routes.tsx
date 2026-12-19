@@ -1,5 +1,16 @@
 "use client";
 import { useState } from "react";
+import { RouteSections } from "./route-report";
+import {
+  Budgets,
+  Checks,
+  controls,
+  Effort,
+  Escalation,
+  EvaluationModel,
+  Features,
+  Steps,
+} from "./route-controls";
 import { Button, Input, Label, Link, Select, Textarea } from "@/ui/atoms";
 import { CopyField, SearchField } from "@/ui/molecules/fields";
 import {
@@ -25,6 +36,9 @@ import { Workspace, Panel, type Context } from "./workspace";
 
 const strategies: Record<RouteStrategy, string> = {
   balanced: "Balanced",
+  ordered: "Ordered policy",
+  strict: "Strict order",
+  canary: "Controlled rollout",
   intent: "Intent",
   lowest_cost: "Lowest cost",
   fastest: "Fastest",
@@ -44,6 +58,7 @@ const limits = {
   max_latency_ms: "Max mean latency (ms)",
   min_success_pct: "Min success rate (%)",
   min_context: "Min context (tokens)",
+  min_quality: "Min intelligence index",
 };
 const limitKeys = Object.keys(limits) as (keyof typeof limits)[];
 const href = (name: string) => "/routes/" + name;
@@ -56,6 +71,66 @@ function optional(form: FormData, key: string) {
   return value ? Number(value) : null;
 }
 
+function ModelOrder({
+  models,
+  available,
+  onChange,
+}: {
+  models: string[];
+  available: string[];
+  onChange: (models: string[]) => void;
+}) {
+  return (
+    <div className="wide">
+      {models.map((m, i) => (
+        <div className="row" key={m}>
+          <span>
+            {i + 1}. {m}
+            {!available.includes(m) ? " · unavailable" : ""}
+          </span>
+          <div className="actions">
+            <Button
+              type="button"
+              disabled={!i}
+              onClick={() => {
+                const next = [...models];
+                [next[i - 1], next[i]] = [m, next[i - 1]];
+                onChange(next);
+              }}
+            >
+              Move up
+            </Button>
+            <Button
+              type="button"
+              onClick={() => onChange(models.filter((n) => n !== m))}
+            >
+              Remove
+            </Button>
+          </div>
+        </div>
+      ))}
+      <Label>
+        Add model in priority order
+        <Select
+          value=""
+          onChange={(e) => {
+            if (e.target.value) onChange([...models, e.target.value]);
+          }}
+        >
+          <option value="">Choose a model</option>
+          {available
+            .filter((m) => !models.includes(m))
+            .sort()
+            .map((m) => (
+              <option value={m} key={m}>
+                {m}
+              </option>
+            ))}
+        </Select>
+      </Label>
+    </div>
+  );
+}
 function Editor({
   ctx,
   name,
@@ -103,7 +178,7 @@ function Editor({
       .filter((c) => members.includes(c.source.split("/")[1]))
       .flatMap((c) =>
         Object.entries(c.models ?? {})
-          .filter(([, status]) => status !== "hidden")
+          .filter(([, status]) => status !== "hidden" && status !== "disabled")
           .map(([id]) => id),
       ),
   );
@@ -117,6 +192,45 @@ function Editor({
           ...(current?.fallback_model ? [current.fallback_model] : []),
         ],
   );
+  const [rules, setRules] = useState(Object.entries(current?.task_rules ?? {}));
+  const [verify, setVerify] = useState(!!current?.validate_output);
+  const [requireJson, setRequireJson] = useState(
+    current?.structured_output === "require",
+  );
+  const [searchRequired, setSearchRequired] = useState(
+    !!current?.require_search,
+  );
+  const rollout = strategy === "canary";
+  const ordered = strategy === "ordered" || strategy === "strict" || rollout;
+  const [steps, setSteps] = useState(
+    current?.steps?.length
+      ? current.steps
+      : selected.map((model) => ({ model, reasoning_effort: null })),
+  );
+  const [schema, setSchema] = useState(
+    current?.output_schema
+      ? JSON.stringify(current.output_schema, null, 2)
+      : "",
+  );
+  const [checks, setChecks] = useState(current?.checks ?? []);
+  const [review, setReview] = useState(!!current?.evaluator);
+  const [localError, setLocalError] = useState("");
+  const orderedModels = [...new Set(steps.map((s) => s.model))];
+  const allowedModels = ordered
+    ? orderedModels
+    : restrict
+      ? selected
+      : [...available];
+  const [routeEffort, setRouteEffort] = useState(
+    current?.reasoning_effort ?? "",
+  );
+  const duplicate =
+    ordered &&
+    new Set(
+      steps.map((s) =>
+        JSON.stringify([s.model, s.reasoning_effort || routeEffort]),
+      ),
+    ).size !== steps.length;
   const total = Object.values(weights).reduce((a, b) => a + b, 0);
   function toggle(list: string[], v: string) {
     return list.includes(v) ? list.filter((k) => k !== v) : [...list, v];
@@ -129,13 +243,38 @@ function Editor({
       </Panel>
     );
   return (
-    <Panel title={current ? "route/" + name : "New route"}>
+    <section className="panel route-config">
+      {current && <h2>{"route/" + name}</h2>}
       <form
+        className="route-editor route-policy"
+        onChange={(e) => {
+          if (
+            e.target instanceof HTMLSelectElement &&
+            e.target.name === "reasoning_effort"
+          )
+            setRouteEffort(e.target.value);
+          if (
+            e.target instanceof HTMLSelectElement &&
+            e.target.name === "structured_output"
+          )
+            setRequireJson(e.target.value === "require");
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           const form = new FormData(e.currentTarget);
           const id = current ? name : String(form.get("name"));
+          let extra: Partial<Route>;
+          try {
+            extra = controls(form, checks, review, schema);
+            setLocalError("");
+          } catch {
+            setLocalError(
+              "Enter a JSON object for the schema and a JSON string, number, boolean or null for each comparison value.",
+            );
+            return;
+          }
           const route: Route = {
+            ...extra,
             strategy,
             decision:
               strategy === "intent" ? { connection: judge, model } : null,
@@ -143,7 +282,14 @@ function Editor({
             pools: chosen
               .filter((n) => n.startsWith("pool/"))
               .map((n) => n.slice(5)),
-            models: restrict ? selected : [],
+            models: ordered ? orderedModels : restrict ? selected : [],
+            steps: ordered ? steps : [],
+            trial_percent: rollout ? Number(form.get("trial_percent")) : 0,
+            validate_output: verify,
+            require_search: searchRequired,
+            decision_cache_seconds:
+              strategy === "intent" ? Number(form.get("cache")) : 0,
+            task_rules: Object.fromEntries(rules),
             routine_tiebreak:
               String(form.get("routine_tiebreak") || "") || null,
             fallback_model: String(form.get("fallback") || "") || null,
@@ -160,257 +306,545 @@ function Editor({
           }, "Route saved.");
         }}
       >
-        {!current && (
+        <div className="route-fields">
+          {!current && (
+            <Label>
+              Route name
+              <Input
+                required
+                name="name"
+                pattern="(?!add$)[a-zA-Z0-9_\-]+"
+                maxLength={48}
+                placeholder="balanced"
+              />
+            </Label>
+          )}
           <Label>
-            Route name
+            Strategy
+            <Select
+              value={strategy}
+              onChange={(e) => {
+                const next = e.target.value as RouteStrategy;
+                if (
+                  !ordered &&
+                  restrict &&
+                  ["strict", "ordered", "canary"].includes(next)
+                )
+                  setSteps(
+                    selected.map((model) => ({
+                      model,
+                      reasoning_effort: null,
+                    })),
+                  );
+                setStrategy(next);
+              }}
+            >
+              {Object.entries(strategies).map(([k, label]) => (
+                <option value={k} key={k}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </Label>
+          <Label className="wide">
+            Description
             <Input
-              required
-              name="name"
-              pattern="(?!add$)[a-zA-Z0-9_\-]+"
-              maxLength={48}
-              placeholder="balanced"
+              name="description"
+              placeholder="What should this route do?"
+              maxLength={512}
+              defaultValue={current?.description ?? ""}
             />
           </Label>
-        )}
-        <Label>
-          Strategy
-          <Select
-            value={strategy}
-            onChange={(e) => setStrategy(e.target.value as RouteStrategy)}
-          >
-            {Object.entries(strategies).map(([k, label]) => (
-              <option value={k} key={k}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </Label>
-        {strategy === "intent" && (
-          <>
-            <Label>
-              Decision connection
-              <Select
-                required
-                value={judge}
-                onChange={(e) => {
-                  setJudge(e.target.value);
-                  setModel("");
-                }}
-              >
-                <option value="">Choose a connection</option>
-                {[
-                  ...data.subscriptions,
-                  ...data.managed_accounts,
-                  ...Object.keys(data.providers),
-                ].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                    {data.providers[n]?.provider_id === "typesafe"
-                      ? " · TypeSafe"
-                      : ""}
-                  </option>
-                ))}
-              </Select>
-            </Label>
-            <Label>
-              Decision model
-              <Select
-                required
-                value={model}
-                disabled={!judge || catalog.isLoading}
-                onChange={(e) => setModel(e.target.value)}
-              >
-                <option value="">
-                  {judge && !catalog.isLoading && !judgeModels.length
-                    ? "No enabled models"
-                    : "Choose a model"}
-                </option>
-                {judgeModels.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-            </Label>
-            <small className="wide">
-              The selected model receives the latest user message and scores the
-              task before routing. This extra call can incur charges outside the
-              answer cost limit. Tokens must have access to both models. Only
-              the connections and pools below can answer.
-            </small>
-          </>
-        )}
-        {strategy === "custom" && (
-          <>
-            <h3 className="wide">Weights · {total} / 100</h3>
-            {(Object.keys(weights) as (keyof Weights)[]).map((k) => (
-              <Label key={k}>
-                {k[0].toUpperCase() + k.slice(1)} (%)
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
+          {strategy === "intent" && (
+            <>
+              <Label>
+                Decision connection
+                <Select
                   required
-                  value={weights[k]}
-                  onChange={(e) =>
-                    setWeights({ ...weights, [k]: Number(e.target.value) })
-                  }
+                  value={judge}
+                  onChange={(e) => {
+                    setJudge(e.target.value);
+                    setModel("");
+                  }}
+                >
+                  <option value="">Choose a connection</option>
+                  {[
+                    ...data.subscriptions,
+                    ...data.managed_accounts,
+                    ...Object.keys(data.providers),
+                  ].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                      {data.providers[n]?.provider_id === "typesafe"
+                        ? " · TypeSafe"
+                        : ""}
+                    </option>
+                  ))}
+                </Select>
+              </Label>
+              <Label>
+                Decision model
+                <Select
+                  required
+                  value={model}
+                  disabled={!judge || catalog.isLoading}
+                  onChange={(e) => setModel(e.target.value)}
+                >
+                  <option value="">
+                    {judge && !catalog.isLoading && !judgeModels.length
+                      ? "No enabled models"
+                      : "Choose a model"}
+                  </option>
+                  {judgeModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
+              </Label>
+              <small className="wide">
+                The classifier receives the routing task or the latest user
+                message. This extra call uses the caller’s token and budget.
+                Only the connections and pools below can answer.
+              </small>
+              <Label className="wide check">
+                <Input
+                  type="checkbox"
+                  name="task_only"
+                  defaultChecked={current?.task_only}
                 />
+                Require a task ID or routing task so messages stay out of
+                classification
+              </Label>
+            </>
+          )}
+          {strategy === "custom" && (
+            <>
+              <h3 className="wide">Weights · {total} / 100</h3>
+              {(Object.keys(weights) as (keyof Weights)[]).map((k) => (
+                <Label key={k}>
+                  {k[0].toUpperCase() + k.slice(1)} (%)
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    required
+                    value={weights[k]}
+                    onChange={(e) =>
+                      setWeights({ ...weights, [k]: Number(e.target.value) })
+                    }
+                  />
+                </Label>
+              ))}
+            </>
+          )}
+          <small className="wide">
+            {strategy === "balanced"
+              ? "Quality 30%, cost 25%, latency 20%, reliability 15% and throughput 10%. "
+              : ""}
+            {rollout
+              ? "Put the control first and the candidate second. Further steps are shared fallbacks. Only the selected path runs."
+              : strategy === "strict"
+                ? "Starts at the first step and stops if it is unavailable. Only a failed check can advance to the next step."
+                : ordered
+                  ? "Tries the first eligible model in your list. Only failed validation can trigger another answer."
+                  : strategy === "intent"
+                    ? "A task wins if it leads by at least 20 percentage points or is the sole leader at 70% or higher. Other results use Balanced."
+                    : strategy === "balanced" || strategy === "custom"
+                      ? "Missing metrics earn zero points."
+                      : "Models without the required metric are excluded."}
+          </small>
+          <h3 className="wide">Connections and pools</h3>
+          <div className="wide token-grid">
+            {[...groups, ...connections].map((v) => (
+              <Label className="check" key={v}>
+                <Input
+                  type="checkbox"
+                  checked={chosen.includes(v)}
+                  onChange={() => setChosen(toggle(chosen, v))}
+                />
+                {v}
               </Label>
             ))}
-          </>
-        )}
-        <small className="wide">
-          {strategy === "balanced"
-            ? "Quality 30%, cost 25%, latency 20%, reliability 15% and throughput 10%. "
-            : ""}
-          {strategy === "intent"
-            ? "A task wins if it leads by at least 20 percentage points or is the sole leader at 70% or higher. Other results use Balanced."
-            : strategy === "balanced" || strategy === "custom"
-              ? "Missing metrics earn zero points."
-              : "Models without the required metric are excluded."}
-        </small>
-        <h3 className="wide">Connections and pools</h3>
-        <div className="wide token-grid">
-          {[...groups, ...connections].map((v) => (
-            <Label className="check" key={v}>
+          </div>
+          <small className="wide">
+            Select at least one target. A direct connection uses its own
+            permissions even when it belongs to a pool.
+          </small>
+          <Label className="wide check">
+            <Input
+              type="checkbox"
+              name="prefer"
+              defaultChecked={current?.prefer_subscriptions}
+            />
+            Prefer eligible subscriptions before comparing scores
+          </Label>
+          {ordered ? (
+            <>
+              <Steps
+                steps={steps}
+                available={[...available]}
+                catalog={(catalog.data ?? []).filter((c) =>
+                  members.includes(c.source.split("/")[1]),
+                )}
+                change={(s) => {
+                  setSteps(s);
+                  setSelected([...new Set(s.map((step) => step.model))]);
+                }}
+              />
+              {rollout && (
+                <>
+                  <Label>
+                    Candidate traffic (%)
+                    <Input
+                      name="trial_percent"
+                      type="number"
+                      required
+                      min={0}
+                      max={50}
+                      defaultValue={current?.trial_percent ?? 0}
+                    />
+                  </Label>
+                  <small>
+                    Zero pauses the candidate. Identical messages and task use
+                    the same split for this token and policy. Lower acceptance
+                    across two groups of 20 results can pause candidate traffic.
+                    Promotion is manual.
+                  </small>
+                  {steps.length < 2 && (
+                    <small className="wide">
+                      Add a control and a candidate to continue.
+                    </small>
+                  )}
+                  {!!rules.length && (
+                    <small role="alert">
+                      Remove task rules to start a controlled rollout.
+                    </small>
+                  )}
+                </>
+              )}
+              {duplicate && (
+                <small role="alert">
+                  Each step needs a unique model and effort.
+                </small>
+              )}
+            </>
+          ) : (
+            <Label className="wide check">
               <Input
                 type="checkbox"
-                checked={chosen.includes(v)}
-                onChange={() => setChosen(toggle(chosen, v))}
+                checked={restrict}
+                onChange={(e) => setRestrict(e.target.checked)}
               />
-              {v}
+              Limit this route to selected models
             </Label>
-          ))}
-        </div>
-        <small className="wide">
-          Select at least one target. A direct connection uses its own
-          permissions even when it belongs to a pool.
-        </small>
-        <Label className="wide check">
-          <Input
-            type="checkbox"
-            name="prefer"
-            defaultChecked={current?.prefer_subscriptions}
-          />
-          Prefer eligible subscriptions before comparing scores
-        </Label>
-        <Label className="wide check">
-          <Input
-            type="checkbox"
-            checked={restrict}
-            onChange={(e) => setRestrict(e.target.checked)}
-          />
-          Limit this route to selected models
-        </Label>
-        {restrict && (
-          <>
-            <div className="wide">
-              <SearchField
-                label="Filter models"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />{" "}
+          )}
+          {!ordered && restrict && (
+            <>
+              <div className="wide">
+                <SearchField
+                  label="Filter models"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />{" "}
+                <small>
+                  {selected.length} selected · {available.size} discovered
+                </small>
+              </div>
+              <div className="wide token-grid">
+                {Array.from(new Set([...selected, ...available]))
+                  .sort()
+                  .filter((m) => m.toLowerCase().includes(search.toLowerCase()))
+                  .map((m) => (
+                    <Label className="check" key={m}>
+                      <Input
+                        type="checkbox"
+                        checked={selected.includes(m)}
+                        onChange={() => setSelected(toggle(selected, m))}
+                      />
+                      {m}
+                      {!available.has(m) && " · unavailable"}
+                    </Label>
+                  ))}
+              </div>
+            </>
+          )}
+          {strategy === "intent" && (
+            <Label className="wide">
+              Preferred model for tied routine tasks
+              <Select
+                name="routine_tiebreak"
+                key={String(catalog.isLoading)}
+                defaultValue={current?.routine_tiebreak ?? ""}
+              >
+                <option value="">Use standard tie order</option>
+                {[
+                  ...new Set(
+                    restrict
+                      ? selected
+                      : [
+                          ...available,
+                          ...(current?.routine_tiebreak
+                            ? [current.routine_tiebreak]
+                            : []),
+                        ],
+                  ),
+                ]
+                  .sort()
+                  .map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+              </Select>
               <small>
-                {selected.length} selected · {available.size} discovered
+                Applies only when eligible models tie on routine tasks such as
+                drafting an email.
+              </small>
+            </Label>
+          )}
+          {performance && (
+            <>
+              <Label className="wide">
+                Fallback when no eligible model has measurements
+                <Select
+                  name="fallback"
+                  defaultValue={current?.fallback_model ?? ""}
+                  key={String(catalog.isLoading)}
+                >
+                  <option value="">None · require 24h measurements</option>
+                  {[...fallbackOptions].sort().map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
+              </Label>
+              <small className="wide">
+                The fallback still needs to pass every limit. Once a qualifying
+                model has measurements, the route uses measured performance.
+              </small>
+            </>
+          )}
+        </div>
+        <div className="route-options">
+          <details open>
+            <summary>Features</summary>
+            <div className="route-fields">
+              <Features route={current} />
+            </div>
+          </details>
+          {(!rollout || rules.length > 0) && (
+            <details open={strategy === "intent" || rules.length > 0}>
+              <summary>
+                Task rules{rules.length ? " · " + rules.length : ""}
+              </summary>
+              <div className="route-fields">
+                {strategy === "intent" && (
+                  <>
+                    <Label>
+                      Cache decisions (seconds)
+                      <Input
+                        type="number"
+                        name="cache"
+                        min={0}
+                        max={86400}
+                        defaultValue={current?.decision_cache_seconds ?? 0}
+                        required
+                      />
+                    </Label>
+                    <small>
+                      Zero disables caching. Only identical routing tasks can
+                      reuse a classification. Answers are always generated.
+                    </small>
+                  </>
+                )}
+                {rules.map(([task, order], i) => (
+                  <div key={i} className="wide">
+                    <Label>
+                      Exact task ID or routing task
+                      <Input
+                        maxLength={2048}
+                        value={task}
+                        required
+                        onChange={(e) =>
+                          setRules(
+                            rules.map((r, n) =>
+                              i === n ? [e.target.value, order] : r,
+                            ),
+                          )
+                        }
+                      />
+                    </Label>
+                    <ModelOrder
+                      models={order}
+                      available={allowedModels}
+                      onChange={(v) =>
+                        setRules(rules.map((r, n) => (i === n ? [task, v] : r)))
+                      }
+                    />
+                    <Button
+                      type="button"
+                      onClick={() => setRules(rules.filter((_, n) => n !== i))}
+                    >
+                      Remove task rule
+                    </Button>
+                  </div>
+                ))}
+                <div className="wide actions">
+                  <small>
+                    Optional. A matching task_id uses its own model order and
+                    skips classification.
+                  </small>
+                  <Button
+                    disabled={rollout || rules.length >= 32}
+                    type="button"
+                    onClick={() => setRules([...rules, ["", []]])}
+                  >
+                    Add task rule
+                  </Button>
+                </div>
+                {new Set(rules.map(([k]) => k)).size !== rules.length && (
+                  <small role="alert">Each task must be unique.</small>
+                )}
+              </div>
+            </details>
+          )}
+          <details
+            open={
+              !!(
+                current?.validate_output ||
+                current?.checks?.length ||
+                current?.output_schema ||
+                current?.evaluator ||
+                current?.require_search
+              )
+            }
+          >
+            <summary>Answer validation</summary>
+            <div className="route-fields">
+              <Label className="check wide">
+                <Input
+                  type="checkbox"
+                  checked={verify}
+                  onChange={(e) => setVerify(e.target.checked)}
+                />
+                Check completion and structured output before delivery
+              </Label>
+              <Label className="check wide">
+                <Input
+                  type="checkbox"
+                  checked={searchRequired}
+                  onChange={(e) => setSearchRequired(e.target.checked)}
+                />
+                Require a completed web search (Codex only)
+              </Label>
+              <Label className="wide">
+                Output schema (optional)
+                <Textarea
+                  className="json-input"
+                  value={schema}
+                  onChange={(e) => setSchema(e.target.value)}
+                  rows={schema ? 8 : 2}
+                  spellCheck={false}
+                  placeholder='{"type":"object","required":["summary"]}'
+                />
+                <small>
+                  The router checks every answer against this schema. The client
+                  can still supply additional constraints.
+                </small>
+              </Label>
+              {schema.trim() && (
+                <Label className="check wide">
+                  <Input
+                    name="send_schema"
+                    type="checkbox"
+                    defaultChecked={current?.send_schema}
+                  />
+                  Also send this schema to the provider for generation
+                </Label>
+              )}
+              <Checks items={checks} change={setChecks} />
+              <EvaluationModel
+                route={current}
+                connections={connections}
+                catalog={catalog.data ?? []}
+                enabled={review}
+                change={setReview}
+              />
+              <Escalation
+                route={current}
+                enabled={
+                  verify ||
+                  requireJson ||
+                  searchRequired ||
+                  !!schema.trim() ||
+                  !!checks.length ||
+                  review
+                }
+              />
+            </div>
+          </details>
+          <details
+            open={
+              !!(
+                current?.deadline_ms ||
+                current?.max_output_tokens ||
+                current?.max_total_tokens ||
+                current?.max_calls ||
+                current?.max_searches != null ||
+                current?.max_tokens_per_call ||
+                current?.max_web_operations != null ||
+                current?.concurrency ||
+                current?.quota_reserve_pct ||
+                current?.strict_limits
+              )
+            }
+          >
+            <summary>Execution budgets</summary>
+            <div className="route-fields">
+              <Budgets route={current} />
+            </div>
+          </details>
+          <details open={limitKeys.some((k) => current?.[k] != null)}>
+            <summary>Candidate filters</summary>
+            <div className="route-fields">
+              {limitKeys.map((k) => (
+                <Label key={k}>
+                  {limits[k]}
+                  <Input
+                    name={k}
+                    type="number"
+                    placeholder="No limit"
+                    min={k === "min_context" || k === "max_latency_ms" ? 1 : 0}
+                    step={
+                      k === "max_cost_usd" || k === "min_success_pct"
+                        ? "any"
+                        : 1
+                    }
+                    max={
+                      k === "min_success_pct" || k === "min_quality"
+                        ? 100
+                        : undefined
+                    }
+                    defaultValue={current?.[k] ?? ""}
+                  />
+                </Label>
+              ))}
+              <small className="wide">
+                Limits require known values. Latency and success use local
+                24-hour averages. Prices use base rates and the output budget.
+                Provider fees may differ.
               </small>
             </div>
-            <div className="wide token-grid">
-              {Array.from(new Set([...selected, ...available]))
-                .sort()
-                .filter((m) => m.toLowerCase().includes(search.toLowerCase()))
-                .map((m) => (
-                  <Label className="check" key={m}>
-                    <Input
-                      type="checkbox"
-                      checked={selected.includes(m)}
-                      onChange={() => setSelected(toggle(selected, m))}
-                    />
-                    {m}
-                    {!available.has(m) && " · unavailable"}
-                  </Label>
-                ))}
-            </div>
-          </>
+          </details>
+        </div>
+        {localError && (
+          <p className="wide" role="alert">
+            {localError}
+          </p>
         )}
-        {strategy === "intent" && (
-          <Label className="wide">
-            Preferred model for tied routine tasks
-            <Select
-              name="routine_tiebreak"
-              key={String(catalog.isLoading)}
-              defaultValue={current?.routine_tiebreak ?? ""}
-            >
-              <option value="">Use standard tie order</option>
-              {[
-                ...new Set(
-                  restrict
-                    ? selected
-                    : [
-                        ...available,
-                        ...(current?.routine_tiebreak
-                          ? [current.routine_tiebreak]
-                          : []),
-                      ],
-                ),
-              ]
-                .sort()
-                .map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-            </Select>
-            <small>
-              Applies only when eligible models tie on routine tasks such as
-              drafting an email.
-            </small>
-          </Label>
-        )}
-        {performance && (
-          <>
-            <Label className="wide">
-              Fallback when no eligible model has measurements
-              <Select
-                name="fallback"
-                defaultValue={current?.fallback_model ?? ""}
-                key={String(catalog.isLoading)}
-              >
-                <option value="">None · require 24h measurements</option>
-                {[...fallbackOptions].sort().map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-            </Label>
-            <small className="wide">
-              The fallback still needs to pass every limit. Once a qualifying
-              model has measurements, the route uses measured performance.
-            </small>
-          </>
-        )}
-        <h3 className="wide">Optional limits</h3>
-        {limitKeys.map((k) => (
-          <Label key={k}>
-            {limits[k]}
-            <Input
-              name={k}
-              type="number"
-              placeholder="No limit"
-              min={k === "min_context" || k === "max_latency_ms" ? 1 : 0}
-              step={k === "max_cost_usd" || k === "min_success_pct" ? "any" : 1}
-              max={k === "min_success_pct" ? 100 : undefined}
-              defaultValue={current?.[k] ?? ""}
-            />
-          </Label>
-        ))}
-        <small className="wide">
-          Limits require known values. Latency and success use local 24-hour
-          averages. Prices use base rates and the output budget. Provider fees
-          may differ.
-        </small>
-        <div className="wide actions">
+        <div className="wide actions save-bar">
           <Link variant="secondary" href={current ? href(name) : "/routes"}>
             Cancel
           </Link>
@@ -421,7 +855,18 @@ function Editor({
               !chosen.length ||
               (strategy === "intent" &&
                 (!judge || !judgeModels.includes(model))) ||
-              (restrict && !selected.length) ||
+              (ordered ? !steps.length : restrict && !selected.length) ||
+              duplicate ||
+              (rollout && (steps.length < 2 || !!rules.length)) ||
+              new Set(rules.map(([k]) => k)).size !== rules.length ||
+              rules.some(
+                ([task, order]) =>
+                  !task.trim() ||
+                  !order.length ||
+                  order.length > 32 ||
+                  ((restrict || ordered) &&
+                    order.some((m) => !allowedModels.includes(m))),
+              ) ||
               (strategy === "custom" && total !== 100)
             }
           >
@@ -429,13 +874,15 @@ function Editor({
           </Button>
         </div>
       </form>
-    </Panel>
+    </section>
   );
 }
 function Simulator({ ctx, name }: { ctx: Context; name: string }) {
   const sim = useSimulateRoute({ request: ctx.options });
   const route = ctx.data.routes?.[name];
   const decision = route?.decision;
+  const [task, setTask] = useState("");
+  const [taskId, setTaskId] = useState("");
   const decisionKey =
     decision &&
     (Object.hasOwn(ctx.data.providers, decision.connection)
@@ -485,10 +932,11 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
       <p>
         {route?.decision ? (
           <>
-            Each simulation, including reruns, sends the prompt to{" "}
-            {route.decision.connection} / {route.decision.model} using the
-            selected token. Decision usage is billed. The answer model is never
-            called.
+            Exact task rules skip classification. Otherwise each simulation,
+            including reruns, sends the routing task or, when blank, the test
+            prompt to {route.decision.connection} / {route.decision.model} using
+            the selected token. Decision usage is billed. The answer model is
+            never called.
           </>
         ) : (
           "Uses saved inventory and token grants. No inference or credits are used."
@@ -508,13 +956,17 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
             data: {
               revision: ctx.data.revision,
               token_id: String(form.get("token")) || null,
-              prompt: route?.decision ? String(form.get("prompt")) : null,
+              simulate_candidate: form.has("simulate_candidate"),
+              task_id: taskId.trim() || null,
+              routing_task: decision ? task.trim() || null : null,
+              prompt:
+                decision && !task.trim() ? String(form.get("prompt")) : null,
               input_tokens: Number(form.get("input")),
               output_tokens: optional(form, "output"),
               streaming: form.has("stream"),
               web_search: form.has("search"),
               structured: form.has("structured"),
-              reasoning: form.has("reasoning"),
+              reasoning_effort: String(form.get("effort")) || null,
             },
           });
         }}
@@ -528,17 +980,49 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
             {tokenOptions}
           </Select>
         </Label>
-        {route?.decision && (
-          <Label className="wide">
-            Test prompt
-            <Textarea
-              required
-              name="prompt"
-              rows={3}
-              maxLength={16000}
-              placeholder="Describe the task to classify"
-            />
+        {route?.strategy === "canary" && (
+          <Label className="wide check">
+            <Input type="checkbox" name="simulate_candidate" />
+            Simulate the candidate path regardless of traffic percentage
           </Label>
+        )}
+        <Label className="wide">
+          Task ID (optional)
+          <Input
+            value={taskId}
+            maxLength={96}
+            pattern="[A-Za-z0-9_.\\-]+"
+            onChange={(e) => setTaskId(e.target.value)}
+            placeholder="summarize"
+          />
+        </Label>
+        {decision && (
+          <>
+            <Label className="wide">
+              Routing task (optional)
+              <Input
+                value={task}
+                maxLength={2048}
+                onChange={(e) => setTask(e.target.value)}
+                placeholder="Extract product details from JSON evidence"
+              />
+            </Label>
+            <Label className="wide">
+              Test prompt
+              <Textarea
+                disabled={!!task.trim() || !!taskId.trim() || route?.task_only}
+                required={!task.trim() && !taskId.trim()}
+                name="prompt"
+                rows={3}
+                maxLength={16000}
+                placeholder={
+                  task.trim()
+                    ? "Only the routing task will be sent"
+                    : "Describe the task to classify"
+                }
+              />
+            </Label>
+          </>
         )}
         <Label>
           Estimated input tokens
@@ -561,11 +1045,11 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
             placeholder="Default · Codex compatible"
           />
         </Label>
+        <Effort name="effort" />
         {Object.entries({
           stream: "Streaming",
           search: "Web search",
           structured: "Structured output",
-          reasoning: "Reasoning effort",
         }).map(([k, v]) => (
           <Label className="check" key={k}>
             <Input name={k} type="checkbox" />
@@ -618,6 +1102,10 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
             <Facts
               items={[
                 ["Decision model", assessment.model],
+                [
+                  "Decision tokens",
+                  assessment.usage?.total_tokens ?? "Unreported",
+                ],
                 ["Routing profile", assessment.task],
                 ["Profile selection", assessment.explanation],
                 [
@@ -665,6 +1153,11 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
                 .sort((a, b) => b[1] - a[1])
                 .map(([reason, count]) => count + " × " + reason)
                 .join(" · ")}
+            </p>
+          )}
+          {!winner && excluded.has("Unsupported reasoning effort") && (
+            <p>
+              Choose Model default or a supported level from the model details.
             </p>
           )}
           {!winner &&
@@ -720,6 +1213,7 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
                 render: (c) => (
                   <>
                     {c.model || "—"}
+                    {c.reasoning_effort ? " · " + c.reasoning_effort : ""}
                     <small>
                       {c.connection}
                       {c.target.startsWith("pool/") ? " · " + c.target : ""}
@@ -824,7 +1318,12 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           {
             label: "Route",
             value: ([id]) => id,
-            render: ([id]) => <Link href={href(id)}>{id}</Link>,
+            render: ([id, r]) => (
+              <>
+                <Link href={href(id)}>{id}</Link>
+                {r.description && <small>{r.description}</small>}
+              </>
+            ),
           },
           {
             label: "Strategy",
@@ -849,9 +1348,21 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           <CopyField label="Model ID" value={"route/" + name} />
           {actions(name)}
         </div>
+        {row.description && <p>{row.description}</p>}
+      </Panel>
+      <RouteSections name={name} ctx={ctx}>
         <Facts
           items={[
             ["Strategy", strategies[row.strategy ?? "balanced"]],
+            ...(row.strategy === "canary"
+              ? [
+                  [
+                    "Candidate traffic",
+                    (row.trial_percent ?? 0) +
+                      "% · Step 1 is the control, step 2 is the candidate",
+                  ] as [string, string],
+                ]
+              : []),
             ["Targets", targets(row).join(", ")],
             ...(row.routine_tiebreak
               ? [
@@ -872,7 +1383,80 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             ...(row.fallback_model
               ? [["Fallback", row.fallback_model] as [string, string]]
               : []),
-            ["Models", row.models?.join(", ") || "All eligible"],
+            [
+              "Models",
+              row.steps
+                ?.map(
+                  (s) =>
+                    s.model +
+                    (s.reasoning_effort ? " (" + s.reasoning_effort + ")" : ""),
+                )
+                .join(" → ") ||
+                row.models?.join(
+                  row.strategy === "ordered" ||
+                    row.strategy === "strict" ||
+                    row.strategy === "canary"
+                    ? " → "
+                    : ", ",
+                ) ||
+                "All eligible",
+            ],
+            [
+              "Validation",
+              [
+                row.validate_output ? "Check output" : "",
+                row.require_search ? "Require search" : "",
+                row.output_schema ? "Saved schema" : "",
+                row.checks?.length ? row.checks.length + " field checks" : "",
+                row.evaluator ? "Evaluator · " + row.evaluator.model : "",
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Off",
+            ],
+            ["Maximum answer attempts", row.max_attempts ?? 1],
+            ["Route effort", row.reasoning_effort || "Model default"],
+            [
+              "Features",
+              [
+                row.streaming === false ? "No streaming" : "Streaming",
+                "Web search · " + (row.web_search ?? "allow"),
+                "Structured · " + (row.structured_output ?? "allow"),
+              ].join(" / "),
+            ],
+            [
+              "Execution budgets",
+              [
+                row.deadline_ms && row.deadline_ms + " ms",
+                row.max_calls && row.max_calls + " calls",
+                row.max_tokens_per_call &&
+                  row.max_tokens_per_call + " tokens per call",
+                row.max_searches != null && row.max_searches + " searches",
+                row.max_total_tokens &&
+                  row.max_total_tokens + " reported tokens",
+                row.max_output_tokens &&
+                  row.max_output_tokens + " output tokens",
+                row.max_web_operations != null &&
+                  row.max_web_operations + " web operations",
+                row.quota_reserve_pct && row.quota_reserve_pct + "% reserve",
+                row.concurrency && row.concurrency + " in flight",
+                row.strict_limits && "Strict limits",
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Project and token limits",
+            ],
+            ...(row.decision
+              ? [
+                  [
+                    "Decision cache",
+                    row.decision_cache_seconds
+                      ? row.decision_cache_seconds + " seconds"
+                      : "Off",
+                  ] as [string, string],
+                ]
+              : []),
+            ...Object.entries(row.task_rules ?? {}).map(
+              ([k, v]) => [k, v.join(" → ")] as [string, string],
+            ),
             [
               "Subscriptions",
               row.prefer_subscriptions ? "Prefer" : "Standard ranking",
@@ -885,7 +1469,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                     .join(" · ")
                 : row.decision
                   ? "Determined per request"
-                  : "Single metric",
+                  : row.strategy === "ordered" ||
+                      row.strategy === "strict" ||
+                      row.strategy === "canary"
+                    ? "Model priority"
+                    : "Single metric",
             ],
             ...limitKeys.map(
               (k) =>
@@ -893,8 +1481,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             ),
           ]}
         />
-      </Panel>
-      <Simulator ctx={ctx} name={name} />
+        <Simulator ctx={ctx} name={name} />
+      </RouteSections>
     </>
   );
 }

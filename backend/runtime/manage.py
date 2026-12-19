@@ -9,8 +9,52 @@ import sys
 import database as db
 from providers import definition
 from pydantic import TypeAdapter
-from settings import Name, Project, Provider
+from settings import Name, Project, Provider, Route
 from sqlmodel import Session
+
+
+def route_command(engine, row, args):
+    """Run the normal workspace validators for both preview and apply."""
+    from contracts import unique_object
+    from execution import policy_id
+
+    TypeAdapter(Name).validate_python(args.name)
+    current = db.configuration(row).routes.get(args.name)
+    if args.action == "export-route":
+        if current is None:
+            raise ValueError("Unknown route")
+        return current.model_dump()
+    if row.revision != args.revision:
+        raise db.ConnectionConflict(
+            "Workspace changed. Refresh the revision and retry."
+        )
+    raw = sys.stdin.read(262145)
+    if len(raw) > 262144:
+        raise ValueError("Route too large")
+    route = Route.model_validate(json.loads(raw, object_pairs_hook=unique_object))
+    # Validate all references against this workspace without persisting the preview.
+    routes = {**row.config.get("routes", {}), args.name: route.model_dump()}
+    preview = row.model_copy(update={"config": {**row.config, "routes": routes}})
+    db.configuration(preview)
+    change = "unchanged" if route == current else "update" if current else "create"
+    result = {
+        "name": args.name,
+        "revision": row.revision,
+        "policy_id": policy_id(route),
+        "change": change,
+        "applied": False,
+    }
+    if args.apply and change != "unchanged":
+        saved = db.mutate(
+            engine,
+            row.id,
+            change + "_route",
+            name=args.name,
+            revision=row.revision,
+            route=route,
+        )
+        result.update(saved, applied=True)
+    return result
 
 
 def main():
@@ -19,6 +63,15 @@ def main():
     parser.add_argument("--workspace", required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("show")
+    commands.add_parser("export-route", help="Print one route as JSON").add_argument(
+        "name"
+    )
+    sync = commands.add_parser(
+        "apply-route", help="Check route JSON on stdin. Add --apply to save."
+    )
+    sync.add_argument("name")
+    sync.add_argument("--revision", required=True, type=int)
+    sync.add_argument("--apply", action="store_true")
     account = commands.add_parser(
         "set-account", help="Save a subscription account or read its API key from stdin"
     )
@@ -49,6 +102,15 @@ def main():
         target = session.get(db.Workspace, args.workspace)
         if not target or not target.identity or target.registered_at is None:
             parser.error("Unknown workspace")
+    if args.action in ("export-route", "apply-route"):
+        try:
+            result = route_command(engine, target, args)
+        except db.ConnectionConflict as exc:
+            parser.error(str(exc))
+        except (ValueError, TypeError, RecursionError, ArithmeticError):
+            parser.error("Invalid route or unavailable workspace reference")
+        print(json.dumps(result, indent=2))
+        return
     if args.action in ("set-account", "remove-account", "auto-reset", "set-project"):
         try:
             with Session(engine) as s, s.begin():

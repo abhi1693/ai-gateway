@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Disposable loopback-only network. Exercise both startup and mid-flight DB loss.
+set -euo pipefail
+image=${1:?Supply the image under test}
+router=""
+worker=""
+postgres=""
+holder=""
+cleanup() {
+  local status=$?
+  for id in "$router" "$worker" "$postgres" "$holder"; do
+    if [[ -n $id ]]; then
+      if ((status)) && [[ $id == "$router" || $id == "$worker" ]]; then
+        docker logs --tail 40 "$id" >&2 || true
+      fi
+      docker rm -fv "$id" >/dev/null || true
+    fi
+  done
+}
+trap cleanup EXIT
+holder=$(docker run -d --network none --entrypoint tail postgres:18-alpine -f /dev/null)
+network="container:$holder"
+postgres=$(docker run -d --network "$network" -e POSTGRES_PASSWORD=fixture postgres:18-alpine)
+start_db() {
+  for _ in {1..30}; do
+    if docker exec "$postgres" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then return; fi
+    sleep 1
+  done
+  echo "Temporary database startup timed out" >&2
+  return 1
+}
+wait_log() {
+  for _ in {1..30}; do
+    if docker logs "$1" 2>&1 | grep -F "$2" >/dev/null; then return; fi
+    sleep 1
+  done
+  echo "Did not see $2" >&2
+  return 1
+}
+expect() {
+  local code
+  for _ in {1..25}; do
+    code=$(docker exec "$router" curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
+      -H 'Authorization: Bearer air_fixture' "http://127.0.0.1:$1" || true)
+    if [[ $code == "$2" ]]; then return; fi
+    sleep 1
+  done
+  echo "$1 returned $code, expected $2" >&2
+  return 1
+}
+settings=(--network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges
+  -e PGHOST=127.0.0.1 -e PGUSER=postgres -e PGDATABASE=postgres -e DB_PASSWORD=fixture
+  -e METADATA_PUBLIC_SYNC=false --tmpfs "/tmp:rw,nosuid,nodev,mode=1777")
+start_db
+# A second run must be a no-op, including on an upgraded installation.
+for _ in 1 2; do docker run --rm "${settings[@]}" "$image" migrate; done
+docker stop "$postgres" >/dev/null
+worker=$(docker run -d "${settings[@]}" "$image" worker)
+router=$(docker run -d "${settings[@]}" \
+  --tmpfs /run/codex:rw,mode=0700,uid=10001,gid=10001 \
+  --tmpfs /var/lib/codex:rw,mode=0700,uid=10001,gid=10001 \
+  -e CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '/+' '_-')" "$image" router)
+wait_log "$worker" 'Waiting for PostgreSQL'
+wait_log "$router" 'Waiting for PostgreSQL'
+docker start "$postgres" >/dev/null
+start_db
+wait_log "$worker" 'Metadata worker ready'
+expect 4502/readyz 200
+expect 4501/v1/models 401
+echo "Both processes recovered from startup outage"
+docker stop "$postgres" >/dev/null
+expect 4502/livez 200
+expect 4502/readyz 503
+expect 4501/v1/models 503
+docker start "$postgres" >/dev/null
+start_db
+expect 4502/readyz 200
+expect 4501/v1/models 401
+echo "Readiness and authentication recovered without restarting the router"
+docker stop -t 25 "$router" "$worker" >/dev/null
+for id in "$router" "$worker"; do
+  [[ $(docker inspect -f '{{.State.ExitCode}}' "$id") == 0 ]]
+  if docker logs "$id" 2>&1 | grep -F Traceback >/dev/null; then exit 1; fi
+done
+echo "Router and metadata worker shut down cleanly"

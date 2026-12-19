@@ -1,0 +1,45 @@
+{
+  "description": "Draft an article from the supplied interview and research.",
+  "pools": [
+    "openai"
+  ],
+  "strategy": "strict",
+  "models": [
+    "gpt-6.3-astra"
+  ],
+  "reasoning_effort": "high",
+  "deadline_ms": 240000,
+  "max_attempts": 1,
+  "max_calls": 1,
+  "streaming": false,
+  "web_search": "deny",
+  "structured_output": "require",
+  "validate_output": true,
+  "send_schema": false,
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 180
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32000
+      }
+    },
+    "required": [
+      "title",
+      "summary",
+      "body"
+    ],
+    "additionalProperties": false
+  }
+}

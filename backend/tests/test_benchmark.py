@@ -1,0 +1,245 @@
+import json
+import runpy
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+benchmark = runpy.run_path(str(ROOT / "scripts/benchmark.py"))
+
+
+def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
+    suite = benchmark["Suite"].model_validate_json(
+        (ROOT / "examples/benchmark.json").read_bytes()
+    )
+    calls = []
+
+    def send(request):
+        payload = json.loads(request.content)
+        model = payload["model"]
+        calls.append(model)
+        assert request.headers["x-ai-trace"] == "true"
+        assert ("routing_task" in payload) == (model == "route/intent")
+        bad = len(calls) == 3
+        body = {
+            "model": "answer",
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": "{}" if bad else '{"name":"Sparrow"}'},
+                }
+            ],
+            "usage": {"total_tokens": 7},
+        }
+        if model == "route/intent":
+            body["routing"] = {
+                "attempts": [{"tokens": 5}, {"tokens": 7}],
+                "decision_model": "judge",
+                "decision_cache": "miss" if bad else "hit",
+                "decision_usage": {"total_tokens": 3} if bad else None,
+            }
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(
+        base_url="https://router.example", transport=httpx.MockTransport(send)
+    ) as client:
+        report = benchmark["replay"](client, suite, 2)
+    assert calls[3:] == calls[1:3] + calls[:1]
+    intent = report["summary"]["intent"]
+    assert intent["accepted"] == intent["paired_count"] == 1
+    assert intent["tokens_per_accepted"] == 27
+    assert report["summary"]["ordered"]["tokens_per_accepted"] is None
+    assert report["summary"]["baseline"]["tokens_per_accepted"] == 7
+    assert "Sparrow" not in json.dumps(report)
+
+
+def test_replay_aggregate_usage_and_dry_validation():
+    case = benchmark["Case"](
+        id="x",
+        task_id="extract",
+        request={"messages": [{"role": "user", "content": "private"}]},
+    )
+    arm = benchmark["Arm"](model="route/strict", effort="low", send_task_id=True)
+
+    def send(request):
+        data = json.loads(request.content)
+        assert data["task_id"] == "extract" and data["reasoning_effort"] == "low"
+        if request.url.path.endswith("/validate"):
+            return httpx.Response(
+                200,
+                json={
+                    "valid": True,
+                    "eligible_candidates": 2,
+                    "measurement": {"supported": True},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "m",
+                "choices": [
+                    {"message": {"content": "accepted"}, "finish_reason": "stop"}
+                ],
+                "routing": {
+                    "total_tokens": 13,
+                    "usage_estimate_usd": 0.002,
+                    "attempts": [{"tokens": 2}, {"tokens": 4}],
+                    "auxiliary": [
+                        {"role": "evaluator", "tokens": 4, "dispatched": True},
+                        {"role": "classifier", "tokens": 3, "dispatched": True},
+                    ],
+                },
+            },
+        )
+
+    with httpx.Client(
+        base_url="https://router.example", transport=httpx.MockTransport(send)
+    ) as client:
+        preview = benchmark["trial"](client, arm, case, preflight=True)
+        assert preview["valid"] and preview["measurement"] and preview["eligible"] == 2
+        suite = benchmark["Suite"](arms={"first": arm, "second": arm}, cases=[case])
+        result = benchmark["replay"](client, suite, 2)
+    stats = result["summary"]["second"]
+    assert stats["accepted"] == 2 and stats["tokens_per_accepted"] == 13
+    assert stats["usd_per_accepted"] == 0.002 and stats["retries"] == 2
+    assert "private" not in json.dumps(result)
+    assert (
+        result["trials"][0]["evaluator_tokens"] == 4
+        and result["trials"][0]["classifier_tokens"] == 3
+    )
+
+
+def test_comparisons_apply_case_schema_to_both_targets():
+    import pytest
+    from pydantic import ValidationError
+
+    arms = {
+        "baseline": benchmark["Arm"](model="pool/team/m"),
+        "named": benchmark["Arm"](model="route/summarize"),
+    }
+    case = benchmark["Case"](
+        id="summary",
+        request={
+            "messages": [{"role": "user", "content": "Summary"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "result",
+                    "schema": {"type": "object", "required": ["summary"]},
+                },
+            },
+            "validation_schema": {
+                "properties": {"summary": {"type": "string", "maxLength": 500}}
+            },
+        },
+    )
+    suite = benchmark["Suite"](arms=arms, cases=[case])
+    outputs = iter(
+        [
+            json.dumps({"summary": "a" * 501}),
+            json.dumps({"summary": "a" * 500}),
+            "{}",
+            '{"summary":"1","summary":"2"}',
+        ]
+    )
+
+    def send(request):
+        data = json.loads(request.content)
+        assert ("validation_schema" in data) == data["model"].startswith("route/")
+        return httpx.Response(
+            200,
+            json={
+                "model": "m",
+                "choices": [
+                    {"finish_reason": "stop", "message": {"content": next(outputs)}}
+                ],
+                "usage": {"total_tokens": 10},
+            },
+        )
+
+    with httpx.Client(
+        base_url="https://router.example", transport=httpx.MockTransport(send)
+    ) as client:
+        result = benchmark["replay"](client, suite, 2)
+    assert [r["accepted"] for r in result["trials"]] == [False, True, False, False]
+    case.request["deadline_ms"] = 1000
+    with pytest.raises(ValidationError, match="Direct baselines cannot enforce"):
+        benchmark["Suite"](arms=arms, cases=[case])
+
+
+def test_replay_validates_router_evidence_and_excludes_partial_outputs():
+    case = benchmark["Case"](
+        id="check",
+        request={"messages": [{"role": "user", "content": "question"}]},
+        require_search=True,
+    )
+    arm = benchmark["Arm"](model="route/check")
+    calls = []
+    changes = iter(
+        [
+            {"error": {"code": "failed"}},
+            {"web_search_calls": "0"},
+            {"web_search_calls": -1},
+            {"web_search_calls": True},
+            {"routing": {"outcome": "failed", "total_tokens": 11}},
+            {"routing": {"total_tokens": False, "usage_estimate_usd": -1}},
+            {"routing": {"total_tokens": 0}},
+            {},
+        ]
+    )
+
+    def send(request):
+        calls.append(request.headers.get("Idempotency-Key"))
+        if request.url.path.endswith("/validate"):
+            return httpx.Response(200, json={"valid": "false"})
+        return httpx.Response(
+            200,
+            json={
+                "model": "m",
+                "choices": [
+                    {"message": {"content": "private"}, "finish_reason": "stop"}
+                ],
+                "routing": {"total_tokens": 11},
+                "web_search_calls": 1,
+                **next(changes),
+            },
+        )
+
+    with httpx.Client(
+        base_url="https://router.example", transport=httpx.MockTransport(send)
+    ) as client:
+        check = benchmark["trial"](client, arm, case, preflight=True)
+        suite = benchmark["Suite"](arms={"a": arm, "b": arm}, cases=[case])
+        result = benchmark["replay"](client, suite, 4)
+    assert not check["valid"]
+    assert not calls[0] and all(calls[1:]) and len(set(calls[1:])) == 8
+    trials = result["trials"]
+    assert [t["accepted"] for t in trials] == [False] * 5 + [True] * 3
+    assert trials[5]["usage_estimate_usd"] is None
+    assert all(trials[i]["tokens"] is None for i in (5, 6))
+    # Rotation puts both missing counters on the second arm. The other
+    # arm still pays for all three rejected answers and one acceptance.
+    assert result["summary"]["b"]["unknown_usage"] == 2
+    assert result["summary"]["b"]["tokens_per_accepted"] is None
+    assert result["summary"]["a"]["tokens_per_accepted"] == 44
+    assert "private" not in json.dumps(result)
+
+
+def test_replay_rejects_ambiguous_envelopes_before_scoring():
+    case = benchmark["Case"](
+        id="x", request={"messages": [{"role": "user", "content": "test"}]}
+    )
+    arm = benchmark["Arm"](model="pool/x/m")
+
+    def send(request):
+        return httpx.Response(
+            200,
+            content=b'{"choices":[],"choices":[{"message":{"content":"private"},"finish_reason":"stop"}],"usage":{"total_tokens":7}}',
+        )
+
+    with httpx.Client(
+        base_url="https://router.example", transport=httpx.MockTransport(send)
+    ) as client:
+        row = benchmark["trial"](client, arm, case)
+    assert not row["accepted"] and row["tokens"] is None
+    assert "private" not in json.dumps(row)

@@ -90,6 +90,17 @@ export function ModelInsights({
             : [];
         })}
       />
+      {info.reasoning_efforts && (
+        <Facts
+          items={[
+            [
+              "Reasoning levels",
+              (info.reasoning_efforts.join(", ") || "No explicit levels") +
+                (info.stale.includes("Provider") ? " · stale" : ""),
+            ],
+          ]}
+        />
+      )}
       {info.subscription && (
         <p>Subscription usage counts against the account quota.</p>
       )}
@@ -148,6 +159,12 @@ export function ModelInsights({
               [
                 "Structured output validity",
                 display(stats.structured_valid_pct, "%"),
+              ],
+              [
+                "Checked / invalid / unchecked",
+                [stats.checked, stats.invalid, stats.unchecked]
+                  .map((v) => display(v))
+                  .join(" / "),
               ],
               ["Estimated cost", usd(stats.estimate_usd)],
             ]}

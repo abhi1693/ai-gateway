@@ -4,10 +4,12 @@ import asyncio
 import json
 import logging
 import re
+import signal
 import time
 
 import database as db
 import httpx
+import journal
 from model_facts import (
     SyncSettings,
     developer_catalog,
@@ -93,6 +95,8 @@ async def sync(engine, settings, transport=None):
                 conn.execute(select(db.PublicFeed.key, db.PublicFeed.checked)).all()
             )
             conn.commit()
+            if interrupted := await asyncio.to_thread(journal.cleanup, engine, now):
+                LOG.warning("Expired %d unfinished request leases", interrupted)
             if not settings.metadata_public_sync:
                 with engine.begin() as c:
                     c.execute(
@@ -176,10 +180,10 @@ async def sync(engine, settings, transport=None):
             conn.execute(text("SELECT pg_advisory_unlock(47201852)"))
 
 
-async def main():
-    engine = db.engine()
-    db.require_current(engine)
+async def serve(engine):
     settings = SyncSettings()
+    await db.wait_current(engine)
+    LOG.info("Metadata worker ready")
     while True:
         start = time.monotonic()
         try:
@@ -199,5 +203,22 @@ async def main():
         await asyncio.sleep(max(5, 60 - time.monotonic() + start))
 
 
+async def main():
+    engine = db.engine()
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+    try:
+        await serve(engine)
+    except asyncio.CancelledError:
+        LOG.info("Stopping metadata worker")
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        engine.dispose()
+
+
 if __name__ == "__main__":
+    import console
+
+    console.configure()
+    LOG.info("Metadata worker started")
     asyncio.run(main())

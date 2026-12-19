@@ -1,3 +1,4 @@
+from functools import cached_property
 from ipaddress import ip_address, ip_network
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -127,12 +128,108 @@ class DecisionModel(Strict):
     model: str = Field(min_length=1, max_length=256)
 
 
-class Route(Strict):
+Effort = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+Pointer = Annotated[
+    str, Field(max_length=256, pattern=r"^(?:/(?:[^~/\x00-\x1f]|~[01])*)*$")
+]
+
+
+class Step(Strict):
+    model: str = Field(min_length=1, max_length=256)
+    reasoning_effort: Effort | None = None
+
+
+class Check(Strict):
+    path: Pointer
+    operator: Literal[
+        "exists",
+        "equals",
+        "contains",
+        "equals_field",
+        "matches_input",
+        "grounded_in",
+        "subset_of",
+    ]
+    source: Pointer | None = None
+    value: str | int | float | bool | None = None
+
+    @model_validator(mode="after")
+    def valid(self):
+        from math import isfinite
+
+        if (
+            self.operator
+            in {"equals_field", "matches_input", "grounded_in", "subset_of"}
+        ) != (self.source is not None):
+            raise ValueError("Select a source pointer for a comparison")
+        if (
+            isinstance(self.value, str)
+            and len(self.value) > 256
+            or isinstance(self.value, float)
+            and not isfinite(self.value)
+        ):
+            raise ValueError("Invalid comparison value")
+        return self
+
+
+class Evaluator(DecisionModel):
+    criteria: str = Field(min_length=1, max_length=1024)
+
+
+Failure = Literal[
+    "empty_output",
+    "incomplete_output",
+    "invalid_json_object",
+    "schema_mismatch",
+    "search_missing",
+    "check_failed",
+    "evaluation_failed",
+]
+
+
+class RequestLimits(Strict):
+    """Optional call-specific limits can only tighten a saved route."""
+
+    max_calls: int | None = Field(default=None, ge=1, le=7)
+    max_tokens_per_call: int | None = Field(default=None, ge=1, le=10**9)
+    max_searches: int | None = Field(default=None, ge=0, le=1000)
+    max_total_tokens: int | None = Field(default=None, ge=1, le=10**9)
+    max_web_operations: int | None = Field(default=None, ge=0, le=1000)
+    deadline_ms: int | None = Field(default=None, ge=100, le=3600000)
+
+
+class Route(RequestLimits):
+    description: str = Field(default="", max_length=512)
+    trial_percent: int = Field(default=0, ge=0, le=50)
+    reasoning_effort: Effort | None = None
+    steps: list[Step] = Field(default_factory=list, max_length=32)
+    task_only: bool = False
+    streaming: bool = True
+    structured_output: Literal["allow", "require", "deny"] = "allow"
+    web_search: Literal["allow", "enable", "deny"] = "allow"
+    output_schema: dict | None = None
+    send_schema: bool = False
+    checks: list[Check] = Field(default_factory=list, max_length=16)
+    evaluator: Evaluator | None = None
+    escalate_on: list[Failure] | None = Field(default=None, max_length=7)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=131072)
+    quota_reserve_pct: int = Field(default=0, ge=0, le=99)
+    concurrency: int | None = Field(default=None, ge=1, le=256)
+    strict_limits: bool = False
+    task_rules: dict[str, list[str]] = Field(default_factory=dict, max_length=32)
+    decision_cache_seconds: int = Field(default=0, ge=0, le=86400)
+    validate_output: bool = False
+    require_search: bool = False
+    max_attempts: int = Field(default=1, ge=1, le=3)
+    min_quality: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     decision: DecisionModel | None = None
     connections: list[Name] = Field(default_factory=list, max_length=128)
     pools: list[Name] = Field(default_factory=list, max_length=64)
     models: list[str] = Field(default_factory=list, max_length=512)
     strategy: Literal[
+        "strict",
+        "canary",
+        "ordered",
         "intent",
         "balanced",
         "lowest_cost",
@@ -154,8 +251,83 @@ class Route(Strict):
     routine_tiebreak: str | None = Field(default=None, min_length=1, max_length=256)
     fallback_model: str | None = Field(default=None, min_length=1, max_length=256)
 
+    @cached_property
+    def output_validator(self):
+        # Bound to this configuration revision. Never retain caller schemas.
+        from contracts import compile_schema
+
+        return compile_schema(self.output_schema)
+
     @model_validator(mode="after")
     def valid(self):
+        if self.steps:
+            models = list(dict.fromkeys(s.model for s in self.steps))
+            if self.strategy not in ("ordered", "strict", "canary") or (
+                self.models and self.models != models
+            ):
+                raise ValueError("Steps must follow the route's model order")
+            if len(
+                {
+                    (s.model, s.reasoning_effort or self.reasoning_effort)
+                    for s in self.steps
+                }
+            ) != len(self.steps):
+                raise ValueError("Duplicate model and effort")
+            self.models = models
+        if self.strategy == "canary":
+            if len(self.ordered_steps()) < 2 or self.task_rules:
+                raise ValueError(
+                    "Controlled rollout needs control and candidate steps without task overrides"
+                )
+        elif self.trial_percent:
+            raise ValueError("Traffic splitting requires a controlled rollout")
+        if self.strategy in ("ordered", "strict") and not self.models:
+            raise ValueError("Ordered routes require models")
+        if (self.task_only or self.decision_cache_seconds) and not self.decision:
+            raise ValueError("Task classification requires intent")
+        if self.output_schema is not None:
+            _ = self.output_validator
+        if self.send_schema and self.output_schema is None:
+            raise ValueError("Set an output schema before enabling generation")
+        if self.structured_output == "deny" and (
+            self.output_schema is not None or self.checks
+        ):
+            raise ValueError("Allow structured output to enable JSON checks")
+        if (
+            self.web_search == "deny"
+            and self.require_search
+            or (self.max_web_operations == 0 or self.max_searches == 0)
+            and (self.require_search or self.web_search == "enable")
+        ):
+            raise ValueError("Search policy conflict")
+        if self.evaluator and (
+            not self.evaluator.model.isprintable()
+            or not self.evaluator.criteria.strip()
+        ):
+            raise ValueError("Invalid evaluator")
+        for task, order in self.task_rules.items():
+            if (
+                not task.strip()
+                or len(task) > 2048
+                or not 1 <= len(order) <= 32
+                or len(set(order)) != len(order)
+                or any(
+                    not m.isprintable()
+                    or not 1 <= len(m) <= 256
+                    or (self.models and m not in self.models)
+                    for m in order
+                )
+            ):
+                raise ValueError("Invalid task rule or model order")
+        if self.max_attempts > 1 and not (
+            self.validate_output
+            or self.structured_output == "require"
+            or self.require_search
+            or self.output_schema is not None
+            or self.checks
+            or self.evaluator
+        ):
+            raise ValueError("Escalation requires validation")
         if (self.strategy == "intent") != (self.decision is not None):
             raise ValueError("Intent routes require an explicit decision model")
         if self.decision and not self.decision.model.isprintable():
@@ -185,6 +357,42 @@ class Route(Strict):
         if any(not m.isprintable() or not 1 <= len(m) <= 256 for m in self.models):
             raise ValueError("Invalid model")
         return self
+
+    def for_task(self, task):
+        if task not in self.task_rules:
+            return self
+        return self.model_copy(
+            update={
+                "strategy": "ordered",
+                "models": self.task_rules[task],
+                "steps": [],
+                "weights": None,
+                "fallback_model": None,
+                "task_only": False,
+                "decision": None,
+                "routine_tiebreak": None,
+                "task_rules": {},
+                "decision_cache_seconds": 0,
+            }
+        )
+
+    def ordered_steps(self):
+        return self.steps or [Step(model=m) for m in self.models]
+
+    def rollout(self, candidate):
+        if self.strategy != "canary":
+            return self
+        stable, alternate, *fallback = self.ordered_steps()
+        # The candidate is never an implicit fallback in the control arm.
+        steps = ([alternate, stable] if candidate else [stable]) + fallback
+        return self.model_copy(
+            update={
+                "strategy": "ordered",
+                "trial_percent": 0,
+                "steps": steps,
+                "models": list(dict.fromkeys(s.model for s in steps)),
+            }
+        )
 
     def targets(self, groups):
         return [(n, n) for n in self.connections] + [
@@ -254,6 +462,15 @@ class Settings(Strict):
             if len(kinds) != 1:
                 raise ValueError("Pool members must use the same provider")
         for route_name, route in self.routes.items():
+            if route.evaluator:
+                name = route.evaluator.connection
+                provider = self.providers.get(name)
+                if name not in self.accounts and (
+                    not provider
+                    or definition(provider.base_url, provider.provider_id).id
+                    == "typesafe"
+                ):
+                    raise ValueError("Choose a chat model for evaluation")
             if route.decision and route.decision.connection not in {
                 *self.providers,
                 *self.accounts,
@@ -312,5 +529,6 @@ class EncryptionSettings(Environment):
 
 
 class RuntimeSettings(Environment):
+    log_level: Literal["INFO", "WARNING", "ERROR"] = "INFO"
     codex_home: str = "/var/lib/codex"
     rust_log: str = "warn"

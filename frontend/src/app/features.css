@@ -28,7 +28,7 @@
 }
 .catalog,
 .connect-panel,
-.panel:has(> form):not(:has(.token-editor)) {
+.panel:has(> form):not(:has(.token-editor, .route-editor)) {
   max-width: 680px;
 }
 .catalog .lookup {
@@ -155,4 +155,145 @@ main,
 dialog h2,
 .facts dd {
   overflow-wrap: anywhere;
+}
+
+.panel:has(> .route-editor):not(.route-config) {
+  max-width: 980px;
+}
+.route-editor {
+  gap: var(--space-3) var(--space-4);
+}
+.route-editor h3 {
+  margin: var(--space-3) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  font-size: 1rem;
+}
+.route-editor small,
+.route-version small {
+  display: block;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.route-editor fieldset {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: var(--space-3);
+  margin: 0;
+}
+.route-editor legend {
+  font-weight: 600;
+}
+.route-editor .row {
+  padding: var(--space-2) 0;
+  align-items: end;
+}
+.route-checks label,
+.route-steps strong,
+.route-checks small {
+  flex: 1 1 150px;
+}
+.route-steps label {
+  min-width: min(100%, 155px);
+}
+.route-editor .save-bar {
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.route-sections {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--space-4);
+}
+.route-sections .ui-button {
+  background: transparent;
+  border-radius: 0;
+  border: 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  padding-inline: var(--space-3);
+}
+.route-sections .ui-button:hover {
+  background: var(--hover);
+}
+.route-sections .ui-button[aria-current] {
+  color: var(--action);
+  border-bottom-color: var(--action);
+}
+.route-version .row {
+  justify-content: space-between;
+}
+.route-version summary,
+.panel td summary {
+  color: var(--action);
+  cursor: pointer;
+}
+.panel pre,
+.json-input {
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.panel pre {
+  padding: var(--space-3);
+  background: var(--hover);
+  max-height: 380px;
+  overflow: auto;
+}
+@media (max-width: 570px) {
+  .route-sections .ui-button {
+    font-size: 0.8rem;
+    padding-inline: var(--space-2);
+  }
+}
+.route-policy {
+  align-items: start;
+  max-width: 1520px;
+  column-gap: clamp(1rem, 3vw, 3.5rem);
+}
+.route-options,
+.route-fields {
+  min-width: 0;
+}
+.route-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--space-3) var(--space-4);
+}
+.route-options details {
+  border-bottom: 1px solid var(--line);
+}
+.route-options summary {
+  padding-block: var(--space-3);
+  cursor: pointer;
+  font-weight: 650;
+}
+.route-options summary::marker {
+  color: var(--action);
+}
+.route-options .route-fields {
+  padding: var(--space-1) 0 var(--space-4);
+}
+.route-policy .token-grid .check {
+  padding: var(--space-2);
+  min-height: var(--control);
+}
+.route-policy .token-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+@media (max-width: 1150px) {
+  .route-policy {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 820px;
+  }
+}
+@media (max-width: 570px) {
+  .route-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

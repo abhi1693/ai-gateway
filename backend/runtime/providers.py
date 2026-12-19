@@ -1,5 +1,6 @@
 """Provider catalog, endpoint defaults and protocol capabilities."""
 
+import re
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Literal
@@ -26,8 +27,29 @@ class ProviderChoice(Strict):
     local: bool = False
 
 
+def reasoning_levels(row):
+    """Read explicit levels only. Missing metadata is distinct from an empty list."""
+    caps = row.get("capabilities")
+    raw = row.get("supportedReasoningEfforts", row.get("supported_reasoning_efforts"))
+    if raw is None and isinstance(caps, dict):
+        raw = caps.get("reasoning_efforts")
+    if not isinstance(raw, list):
+        return None
+    levels = []
+    for entry in raw:
+        level = entry.get("reasoningEffort") if isinstance(entry, dict) else entry
+        if (
+            isinstance(level, str)
+            and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", level)
+            and level not in levels
+        ):
+            levels.append(level)
+    return tuple(levels) if levels or not raw else None
+
+
 @dataclass(frozen=True)
 class Capabilities:
+    efforts: tuple[str, ...] | None = None
     protocol: Literal["chat", "responses"] = "chat"
     streaming: bool | None = None
     web_search: bool | None = None
@@ -35,6 +57,12 @@ class Capabilities:
     usage: bool | None = None
 
     def unsupported(self, request, budget):
+        if (
+            "reasoning_effort" in request
+            and self.efforts is not None
+            and request["reasoning_effort"] not in self.efforts
+        ):
+            return "unsupported_reasoning_effort"
         if self.web_search is False and "web_search_options" in request:
             return "web_search_not_supported"
         if self.streaming is False and request.get("stream"):
@@ -68,10 +96,12 @@ class Definition:
         params = row.get("supported_parameters")
         if self.id == "openrouter" and isinstance(params, list):
             return Capabilities(
+                efforts=reasoning_levels(row),
                 structured="structured_outputs" in params
                 or "response_format" in params,
             )
         return Capabilities(
+            efforts=reasoning_levels(row),
             streaming=flags.get("streaming"),
             web_search=flags.get("web_search"),
             structured=flags.get("structured_outputs"),

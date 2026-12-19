@@ -1,74 +1,23 @@
 """Private, minute-bucketed inference counters. No payloads or IDs from replies."""
 
-import json
 import time
 
+import contracts
 import database as db
-from jsonschema import Draft202012Validator, SchemaError
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, select, text
 
 WINDOWS = {"5m": 300, "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000}
 
 
-def simple_schema(schema, depth=0):
-    # No remote references, regex evaluation, recursion or combinatorial operators.
-    if (
-        not isinstance(schema, dict)
-        or depth > 12
-        or schema.keys()
-        - {
-            "type",
-            "description",
-            "title",
-            "enum",
-            "const",
-            "properties",
-            "additionalProperties",
-            "items",
-            "required",
-            "minimum",
-            "maximum",
-            "minLength",
-            "maxLength",
-            "minItems",
-            "maxItems",
-            "format",
-        }
-    ):
-        return False
-    props = schema.get("properties", {})
-    return (
-        isinstance(props, dict)
-        and type(schema.get("additionalProperties", True)) is bool
-        and all(simple_schema(v, depth + 1) for v in props.values())
-        and ("items" not in schema or simple_schema(schema["items"], depth + 1))
-    )
-
-
 def validate(content, schema):
-    if schema is not None:
-        if not simple_schema(schema):
-            return None
-        try:
-            if len(str(schema)) > 8192:
-                return None
-            Draft202012Validator.check_schema(schema)
-        except (SchemaError, RecursionError, ValueError, TypeError, ArithmeticError):
-            return None
-    try:
-        value = json.loads(content)
-        if schema is None:
-            return isinstance(value, dict)
-        return Draft202012Validator(schema).is_valid(value)
-    except (ValueError, RecursionError, TypeError, ArithmeticError):
-        return False
+    return contracts.validate(content, schema)
 
 
 class Observation:
     def __init__(self):
         self.start = time.monotonic()
         self.model = None
+        self.reported_model = None
         self.dispatched = None
         self.first = None
         self.status = 0
@@ -77,6 +26,8 @@ class Observation:
         self.valid = None
         self.schema = None
         self.content = None
+        self.fragments = []
+        self.length = 0
         self.finished = None
 
     def dispatch(self):
@@ -86,20 +37,54 @@ class Observation:
         if self.first is None:
             self.first = time.monotonic()
 
+    def fragment(self, content):
+        if self.structured and isinstance(content, str):
+            self.length += len(content)
+            if self.length <= contracts.MAX_OUTPUT:
+                self.fragments.append(content)
+            else:
+                self.fragments.clear()
+
     def completed(self, content=None):
+        if content is None and self.fragments:
+            content = "".join(self.fragments)
+        self.fragments.clear()
         self.success = True
         self.finished = time.monotonic()
-        if self.structured and isinstance(content, str) and len(content) <= 65536:
+        if (
+            self.structured
+            and isinstance(content, str)
+            and len(content) <= contracts.MAX_OUTPUT
+        ):
             self.content = content
 
     def check_output(self):
         if self.content is not None:
-            self.valid = validate(self.content, self.schema)
+            if self.valid is None:
+                self.valid = validate(self.content, self.schema)
             self.content = None
             self.schema = None
 
 
-def record(session, meter):
+def _increment():
+    # PostgreSQL dialect INSERT ... ON CONFLICT statements don't participate
+    # in SQLAlchemy's compilation cache. Compile a fixed shape once. Only
+    # column names from our own mapped table appear in this SQL.
+    table = db.ModelMinute.__table__
+    columns = [c.name for c in table.columns]
+    keys = [c.name for c in table.primary_key.columns]
+    totals = [f"{c} = modelminute.{c} + excluded.{c}" for c in columns if c not in keys]
+    return text(
+        f"INSERT INTO modelminute ({', '.join(columns)}) "
+        f"VALUES ({', '.join(':sample_' + c for c in columns)}) "
+        f"ON CONFLICT ({', '.join(keys)}) DO UPDATE SET {', '.join(totals)}"
+    )
+
+
+INCREMENT = _increment()
+
+
+def sample(meter):
     obs = meter.observation
     if not obs.model or obs.dispatched is None:
         return
@@ -123,20 +108,18 @@ def record(session, meter):
         "valid": int(bool(obs.valid)),
         "checked_schema": int(obs.valid is not None),
     }
-    table = db.ModelMinute.__table__
-    stmt = insert(table).values(
+    values.update(
         owner=meter.owner,
         name=meter.connection,
         model=obs.model,
         minute=int(time.time()) // 60 * 60,
-        **values,
     )
-    session.execute(
-        stmt.on_conflict_do_update(
-            index_elements=list(table.primary_key.columns),
-            set_={k: table.c[k] + v for k, v in values.items()},
-        )
-    )
+    return {"sample_" + key: value for key, value in values.items()}
+
+
+def record(session, meter):
+    if values := sample(meter):
+        session.execute(INCREMENT, values)
 
 
 def summary(session, owner, now, *, targets=None):
@@ -179,6 +162,9 @@ def summary(session, owner, now, *, targets=None):
                 "dispatch_ms": values["queue_ms"] / n,
                 "samples": samples,
                 "structured": values["structured"],
+                "checked": values["checked_schema"],
+                "unchecked": values["structured"] - values["checked_schema"],
+                "invalid": values["checked_schema"] - values["valid"],
             }
             if values["first_count"]:
                 item["first_ms"] = values["first_ms"] / values["first_count"]

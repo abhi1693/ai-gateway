@@ -11,7 +11,9 @@ import database
 from settings import Settings
 
 os.umask(0o077)
-os.environ["CREDENTIAL_ENCRYPTION_KEY"] = database.Fernet.generate_key().decode()
+os.environ.setdefault(
+    "CREDENTIAL_ENCRYPTION_KEY", database.Fernet.generate_key().decode()
+)
 # Seed the disposable fixture with a synthetic owner and project credential.
 engine = database.engine()
 database.bootstrap(engine)
@@ -25,6 +27,21 @@ with database.Session(engine) as s, s.begin():
                 }
             },
             projects={"test": {"providers": ["local"]}},
+            routes={
+                "extract": {
+                    "connections": ["local"],
+                    "models": ["fixture"],
+                    "strategy": "strict",
+                    "output_schema": {
+                        "type": "object",
+                        "properties": {"id": {"$ref": "#/$defs/id"}},
+                        "required": ["id"],
+                        "$defs": {"id": {"type": "string", "pattern": "^[a-z]+$"}},
+                    },
+                    "send_schema": True,
+                    "max_total_tokens": 100,
+                }
+            },
         )
     else:
         config = Settings(

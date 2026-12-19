@@ -1,0 +1,193 @@
+{
+  "description": "Extract listing fields and evidence for the product description.",
+  "pools": [
+    "openai"
+  ],
+  "strategy": "ordered",
+  "models": [
+    "gpt-6-luna",
+    "gpt-6.1-terra"
+  ],
+  "reasoning_effort": "low",
+  "deadline_ms": 30000,
+  "max_attempts": 1,
+  "max_calls": 1,
+  "streaming": false,
+  "web_search": "deny",
+  "structured_output": "require",
+  "validate_output": true,
+  "send_schema": false,
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "description": {
+        "minItems": 1,
+        "maxItems": 12,
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4600
+        }
+      },
+      "descriptionEvidence": {
+        "maxItems": 6,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        }
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500
+      },
+      "tagline": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 90
+      },
+      "logoUrl": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500
+      },
+      "productType": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "saas",
+          "browser_extension",
+          "mobile_app",
+          "desktop_app",
+          "api",
+          "open_source",
+          "other",
+          null
+        ]
+      },
+      "pricingModel": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "free",
+          "freemium",
+          "subscription",
+          "one_time",
+          "custom",
+          null
+        ]
+      },
+      "priceRef": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500
+      },
+      "keywords": {
+        "maxItems": 6,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 60
+        }
+      },
+      "platforms": {
+        "maxItems": 8,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "web",
+            "ios",
+            "android",
+            "mac",
+            "windows",
+            "linux",
+            "chrome_extension",
+            "firefox_extension"
+          ]
+        }
+      },
+      "categoryNames": {
+        "maxItems": 3,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "githubUrl": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500
+      },
+      "twitterUrl": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500
+      },
+      "videoUrl": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500
+      },
+      "contactEmail": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500
+      },
+      "alternativeIds": {
+        "maxItems": 3,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 100
+        }
+      }
+    },
+    "required": [
+      "description",
+      "descriptionEvidence",
+      "name",
+      "tagline",
+      "logoUrl",
+      "productType",
+      "pricingModel",
+      "priceRef",
+      "keywords",
+      "platforms",
+      "categoryNames",
+      "githubUrl",
+      "twitterUrl",
+      "videoUrl",
+      "contactEmail",
+      "alternativeIds"
+    ],
+    "additionalProperties": false
+  }
+}

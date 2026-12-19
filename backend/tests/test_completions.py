@@ -191,7 +191,7 @@ def test_stream_keeps_usage_and_releases_capacity(tmp_path):
             200,
             headers={"content-type": "text/event-stream"},
             content=(
-                b': ping\n\ndata: {"model":"private-model","choices":[{"delta":{"content":"Hi"}}]}\r\n\r\n'
+                b': ping\n\ndata: {"model":"private-model","choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}\r\n\r\n'
                 b'data: {"choices":[],"usage":{"total_tokens":3}}\n\ndata: [DONE]\n\n'
             ),
         )
@@ -213,7 +213,17 @@ async def test_concurrency(tmp_path):
     async def handle(_):
         busy.set()
         await release.wait()
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     api = build(tmp_path, handle, concurrency=1)
     async with httpx.AsyncClient(
@@ -352,6 +362,7 @@ def test_database_settings_reject_token_files():
 @pytest.mark.parametrize(
     "stream,include_usage,count",
     [
+        (False, False, None),
         (False, False, 0),
         (False, False, 2),
         (True, False, 2),
@@ -437,6 +448,18 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
         if count:
             await event("item/completed", item=search)
         await ws.send(json.dumps({"id": 3, "result": {"turn": {"id": "u"}}}))
+        if count is None:
+            await event(
+                "turn/completed",
+                turn={
+                    "id": "u",
+                    "status": "failed",
+                    "error": {
+                        "message": "Unsupported value for reasoning.effort: PRIVATE user data"
+                    },
+                },
+            )
+            return
         item = {"id": "answer", "type": "agentMessage", "phase": "final_answer"}
         await event("item/started", item=item)
         await event("item/agentMessage/delta", itemId="answer", delta="Hello")
@@ -485,6 +508,13 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
                     },
                 },
             )
+            if count is None:
+                assert response.status_code == 400
+                assert (
+                    response.json()["error"]["code"] == "unsupported_reasoning_effort"
+                )
+                assert "PRIVATE" not in response.text and account.active == 0
+                return
             assert "Hidden" not in response.text
             assert response.text.count("Hello") == 1 and " world" in response.text
             assert "private search" not in response.text
@@ -515,7 +545,7 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
             assert denied.status_code == 404
             assert denied.json()["error"]["code"] == "model_not_found"
             assert account.active == 0
-            pool.before_turn.assert_awaited_once_with(account, "a")
+            pool.before_turn.assert_awaited_once_with(account, "a", meter=None)
 
 
 def test_overlapping_models_require_explicit_authorized_provider(tmp_path):
@@ -524,7 +554,17 @@ def test_overlapping_models_require_explicit_authorized_provider(tmp_path):
     def handle(request):
         calls.append(request.url.host)
         assert "x-ai-provider" not in request.headers
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     def catalog(request):
         return httpx.Response(200, json={"data": [{"id": "private-model"}]})
@@ -592,7 +632,17 @@ def test_grok_oauth_routes_by_model_backend(stream):
         body = json.loads(request.content)
         if body["model"] == "chat-model":
             assert request.url.path == CHAT
-            return httpx.Response(200, json={"choices": []})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+            )
         assert request.url.path == "/v1/responses"
         assert body["input"] == DATA["messages"]
         assert body["store"] is False and body["max_output_tokens"] == 32
@@ -714,7 +764,18 @@ def test_provider_catalog_and_chat_contract(name, base):
         assert (
             payload["max_completion_tokens" if name == "groq" else "max_tokens"] == 15
         )
-        return httpx.Response(200, json={"choices": [], "model": payload["model"]})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "model": payload["model"],
+            },
+        )
 
     cfg = Settings(
         providers={
@@ -757,7 +818,17 @@ def test_explicit_pool_and_feature_routing():
         if request.method == "GET":
             return httpx.Response(200, json={"data": [{"id": "private-model"}]})
         sent.append((request.headers["authorization"], json.loads(request.content)))
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     cfg = Settings(
         providers={
@@ -898,7 +969,17 @@ def test_pool_features_all_models_and_direct_requests():
                 200, json={"data": [{"id": "first"}, {"id": "second"}]}
             )
         sent.append(request.headers["authorization"])
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     cfg = Settings(
         providers={
@@ -1001,7 +1082,17 @@ def test_routing_is_required_before_discovery_and_never_forwarded(tmp_path):
         assert body["model"] == model
         assert not {"provider", "pool"} & body.keys()
         requests.append(request.url.host)
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     with TestClient(
         build(tmp_path, handle, catalog, providers=["server", "hosted"])
@@ -1163,3 +1254,92 @@ def test_codex_uri_annotation_is_removed_only_from_schema_nodes():
         output["required"] == schema["required"] and not output["additionalProperties"]
     )
     assert uri["format"] == "uri"
+
+
+def test_codex_reasoning_levels_per_account(ledger):
+    from pool import Account, Pool
+
+    accounts = [Account(n, "ws://test") for n in ("a", "b")]
+    for account, level in zip(accounts, ["low", "high"], strict=True):
+        account.rpc = AsyncMock(
+            return_value={
+                "data": [
+                    {
+                        "model": "m",
+                        "supportedReasoningEfforts": [
+                            {"reasoningEffort": level, "description": "private"}
+                        ],
+                    }
+                ]
+            }
+        )
+    pool = Pool(accounts, ledger, False)
+    pool.acquire = AsyncMock(return_value=None)
+    cfg = Settings(
+        accounts={"a": {}, "b": {}},
+        pools={"team": ["a", "b"]},
+        projects={"app": {"providers": ["codex"]}},
+    )
+    with TestClient(gateway(cfg, {AUTH["Authorization"]: "app"}, pool)) as client:
+        catalog = client.get("/v1/models", headers=AUTH).json()["data"]
+        assert catalog[0]["reasoning_efforts"] == ["low", "high"]
+        options = client.options(
+            CHAT, headers=AUTH, params={"model": "pool/team/m"}
+        ).json()
+        assert options["common_reasoning_efforts"] == []
+        assert {tuple(v["reasoning_efforts"]) for v in options["variants"]} == {
+            ("low",),
+            ("high",),
+        }
+        assert "max_tokens" not in options["common_parameters"]
+        assert "stream" in options["common_parameters"]
+        assert "web_search_options" not in options["common_parameters"]
+        direct = client.options(
+            CHAT, headers=AUTH, params={"model": "provider/a/m"}
+        ).json()
+        assert direct["common_reasoning_efforts"] == ["low"]
+        for model in ("pool/team/m", "provider/a/m"):
+            result = client.post(
+                CHAT,
+                headers=AUTH,
+                json={**DATA, "model": model, "reasoning_effort": "none"},
+            )
+            assert result.status_code == 400
+            assert result.json()["error"]["code"] == "unsupported_reasoning_effort"
+        pool.acquire.assert_not_awaited()
+        client.post(
+            CHAT,
+            headers=AUTH,
+            json={**DATA, "model": "pool/team/m", "reasoning_effort": "high"},
+        )
+        pool.acquire.assert_awaited_once_with("b", "m")
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected", "status"),
+    [
+        (
+            "Unsupported value: none is not supported with this model, reasoning.effort",
+            "unsupported_reasoning_effort",
+            400,
+        ),
+        ("Invalid schema for response_format", "unsupported_output_schema", 400),
+        ("context_length_exceeded", "context_length_exceeded", 400),
+        ("rate_limit_exceeded", "codex_rate_limited", 429),
+        ("internal error", "codex_turn_failed", 502),
+    ],
+)
+async def test_codex_sanitized_error(detail, expected, status):
+    import codex_chat
+
+    error = codex_chat.rejection({"message": detail + " PRIVATE user data"})
+    assert error.code == expected and error.status == status
+
+    async def source():
+        raise error
+        yield
+
+    frames = "".join(
+        [x async for x in codex_chat.stream("answer", source(), {}, {}, False, set())]
+    )
+    assert expected in frames and "PRIVATE" not in frames and "[DONE]" not in frames

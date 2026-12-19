@@ -1,0 +1,85 @@
+{
+  "description": "Research the topic on the web and prepare a sourced brief and interview questions. Escalate a failed check once.",
+  "pools": [
+    "openai"
+  ],
+  "strategy": "ordered",
+  "models": [
+    "gpt-6.1-terra",
+    "gpt-6.3-astra"
+  ],
+  "reasoning_effort": "high",
+  "deadline_ms": 240000,
+  "max_attempts": 2,
+  "max_calls": 2,
+  "streaming": false,
+  "web_search": "allow",
+  "require_search": true,
+  "max_searches": 12,
+  "escalate_on": [
+    "schema_mismatch",
+    "search_missing",
+    "incomplete_output",
+    "empty_output"
+  ],
+  "structured_output": "require",
+  "validate_output": true,
+  "send_schema": false,
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "angle": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "sources": {
+        "minItems": 2,
+        "maxItems": 5,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 500,
+              "format": "uri"
+            },
+            "finding": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 600
+            }
+          },
+          "required": [
+            "title",
+            "url",
+            "finding"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "questions": {
+        "minItems": 3,
+        "maxItems": 5,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        }
+      }
+    },
+    "required": [
+      "angle",
+      "sources",
+      "questions"
+    ],
+    "additionalProperties": false
+  }
+}

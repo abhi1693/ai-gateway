@@ -2,7 +2,9 @@
 
 from typing import Literal
 
+import analytics
 import database as db
+import evaluation
 import httpx
 import insights as model_insights
 import provider_oauth
@@ -10,7 +12,7 @@ import routing
 from auth import Login, auth_routes
 from connection_usage import ProviderUsage, Quota, get_usage
 from endpoints import validate_destination
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from providers import ProviderChoice, catalog, definition
@@ -151,7 +153,11 @@ class Revision(Strict):
 def workspace_app(
     engine, login=None, transport=None, *, pools=None, subscriptions=None, router=None
 ):
+    from console import RequestLog, log
+    from sqlalchemy.exc import SQLAlchemyError
+
     api = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    api.add_middleware(RequestLog)
     login = login or Login.load()
     clients = provider_oauth.Clients()
     entries, choices = catalog(
@@ -160,8 +166,28 @@ def workspace_app(
     require = auth_routes(api, engine, login, transport)
     session = Depends(require)
 
+    @api.exception_handler(SQLAlchemyError)
+    async def unavailable(request, exc):
+        log.warning("Database unavailable (%s)", type(exc).__name__)
+        return JSONResponse(
+            {"detail": "Workspace temporarily unavailable"},
+            status_code=503,
+            headers={"Cache-Control": "no-store", "X-Should-Retry": "false"},
+        )
+
     @api.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        from contracts import Issue
+
+        for error in exc.errors():
+            problem = error.get("ctx", {}).get("error")
+            if isinstance(problem, Issue):
+                reason = problem.detail["code"].replace("_", " ")
+                pointer = problem.detail["pointer"][:160] or "root"
+                return JSONResponse(
+                    {"detail": f"Output schema at {pointer} has an error ({reason})."},
+                    422,
+                )
         return JSONResponse({"detail": "Invalid input"}, 422)
 
     def run(user, action, **kw):
@@ -260,6 +286,32 @@ def workspace_app(
     )
     def delete_route(name: Name, revision: int, user=session):
         return run(user, "delete_route", name=name, revision=revision)
+
+    @api.get(
+        "/api/workspace/routes/{name}/report",
+        operation_id="getRouteReport",
+        response_model=analytics.Report,
+    )
+    def route_report(
+        name: Name, response: Response, days: int = Query(7, ge=1, le=30), user=session
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return analytics.report(engine, user["owner"], name, days)
+
+    @api.post(
+        "/api/workspace/routes/{name}/evaluate",
+        operation_id="evaluateRoute",
+        response_model=evaluation.Result,
+    )
+    async def evaluate_route(
+        name: Name,
+        body: evaluation.Trial,
+        request: Request,
+        response: Response,
+        user=session,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return await evaluation.trial(engine, router, user, name, body, request)
 
     @api.post(
         "/api/workspace/routes/{name}/simulate",

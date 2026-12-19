@@ -130,23 +130,9 @@ def header_quota(headers, model):
     return None
 
 
-def record(session, meter, total):
-    # Serialize with rename/deletion. Never charge a replacement with the same name.
-    revision = session.exec(
-        db.select(db.Workspace.revision)
-        .where(db.Workspace.id == meter.owner)
-        .with_for_update()
-    ).first()
-    if revision != meter.revision:
-        return
-    from measurements import record as measure
-
-    measure(session, meter)
-    row = session.get(db.ConnectionUsage, (meter.owner, meter.connection))
-    if not row:
-        row = db.ConnectionUsage(owner=meter.owner, name=meter.connection)
-        session.add(row)
-    a = dict(row.activity)
+def activity_update(meter, previous, total):
+    """Merge connection counters while settlement holds the workspace lock."""
+    a = dict(previous or {})
     if meter.report and meter.report["checked_at"] >= a.get("quota", {}).get(
         "checked_at", 0
     ):
@@ -164,7 +150,7 @@ def record(session, meter, total):
                 "tokens": old.get("tokens", 0) + total,
                 "unreported": old.get("unreported", 0) + int(not total),
             }
-    row.activity = a
+    return a
 
 
 async def get_usage(engine, pools, owner, name):

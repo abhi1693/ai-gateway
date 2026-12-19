@@ -3,7 +3,6 @@
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import shutil
 import signal
@@ -14,6 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import completions
+import console
 import database
 import httpx
 import uvicorn
@@ -49,14 +49,14 @@ def app():
     return FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
 
-def health(accounts, engine):
+def health(accounts, engine, stopping=None):
     api = app()
     pending = None
 
     async def check():
         try:
-            await asyncio.to_thread(database.check_database, engine)
-        except SQLAlchemyError:
+            await asyncio.to_thread(database.require_current, engine)
+        except (SQLAlchemyError, RuntimeError):
             return False
         if not accounts:
             # Local readiness never makes a billable call or depends on an external model.
@@ -74,13 +74,26 @@ def health(accounts, engine):
             async with asyncio.timeout(2.5):
                 return any(await asyncio.gather(*(probe(a) for a in accounts)))
 
+    @api.get("/livez")
+    async def live():
+        # A transient database or provider outage should not kill active turns.
+        return PlainTextResponse("live\n", headers={"Cache-Control": "no-store"})
+
     @api.get("/readyz")
     async def ready():
         nonlocal pending
+        if stopping is not None and stopping.is_set():
+            return PlainTextResponse(
+                "stopping\n", 503, headers={"Cache-Control": "no-store"}
+            )
         if not pending or pending.done():
             pending = asyncio.create_task(check())
         try:
-            ok = await asyncio.shield(pending)
+            # Bound the HTTP probe without spawning a second database query
+            # while the previous connection is still timing out.
+            ok = await asyncio.wait_for(asyncio.shield(pending), 3)
+            if stopping is not None and stopping.is_set():
+                ok = False
         except OSError:
             ok = False
         return PlainTextResponse(
@@ -171,7 +184,11 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                     and isinstance(params.get("input"), list)
                     and params["input"]
                 ):
-                    await pool.before_turn(account, pin)
+                    await pool.before_turn(
+                        account, pin, meter=client.scope.get("token_meter")
+                    )
+                    if valid and not await valid():
+                        return
             await upstream.send(raw)
 
     async def outbound():
@@ -272,6 +289,7 @@ def gateway(cfg, pool=None, transport=None, *, disabled=None, keys=None):
                 OSError,
                 WebSocketException,
                 WebSocketDisconnect,
+                SQLAlchemyError,
                 ValueError,
                 TypeError,
             ):
@@ -304,7 +322,7 @@ def listener(api, port):
             ws_max_size=MAX_SIZE,
             proxy_headers=False,
             access_log=False,
-            timeout_graceful_shutdown=2,
+            timeout_graceful_shutdown=10,
         )
     )
 
@@ -517,9 +535,9 @@ async def run(stack):
     root = Path(runtime.codex_home)
     engine = database.engine()
     stack.callback(engine.dispose)
-    database.require_current(engine)
-    configs = database.worker_configs(engine)
     if sys.argv[1] == "device-login":
+        database.require_current(engine)
+        configs = database.worker_configs(engine)
         owner, name = sys.argv[2:]
         cfg = configs.get(owner)
         if (
@@ -533,6 +551,7 @@ async def run(stack):
         configure(home)
         os.execve(CLI, [CLI, "login", "--device-auth"], child_env(home))
 
+    configs = await database.wait_current(engine, load=database.worker_configs)
     workers = Workers(root, engine)
     subscriptions = Subscriptions(engine, workers)
     stop = asyncio.Event()
@@ -542,6 +561,7 @@ async def run(stack):
     servers = []
     retention = None
     refresh_task = None
+    router = None
     try:
         await workers.restore(configs, stack)
         router = Router(engine, workers.pools)
@@ -549,9 +569,10 @@ async def run(stack):
             engine, pools=workers.pools, subscriptions=subscriptions, router=router
         )
         api.mount("/", router)
+        console.log.info("Router listening on port 4501")
         servers = [
             listener(api, 4501),
-            listener(health(workers.accounts, engine=engine), 4502),
+            listener(health(workers.accounts, engine=engine, stopping=stop), 4502),
         ]
         if workers.sqlite.parent.is_dir():
             workers.sqlite.mkdir(mode=0o700, exist_ok=True)
@@ -578,6 +599,7 @@ async def run(stack):
         if not stop.is_set():
             raise RuntimeError("Listener or Codex worker stopped")
     finally:
+        console.log.info("Stopping router")
         stop.set()
         if refresh_task:
             refresh_task.cancel()
@@ -587,16 +609,17 @@ async def run(stack):
             await terminate(retention)
         workers.failed.set()
         if tasks:
-            _, pending = await asyncio.wait(tasks, timeout=4)
+            _, pending = await asyncio.wait(tasks, timeout=13)
             for task in pending:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        if router:
+            await router.connections.close()
         await subscriptions.close()
         await workers.close()
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    console.configure()
     with contextlib.ExitStack() as stack:
         asyncio.run(run(stack))

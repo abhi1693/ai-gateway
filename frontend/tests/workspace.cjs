@@ -235,12 +235,119 @@ async function capture(browser, width, height) {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
       return r.fulfill({ status: 409, json: { detail: "Still in use" } });
     }
+    if (s === "/api/workspace/routes/studio/report" && req.method() === "GET") {
+      const metrics = {
+        requests: 10,
+        completed: 9,
+        retries: 1,
+        recovered: 1,
+        timed_out: 1,
+        cancelled: 0,
+        checked: 9,
+        invalid: 1,
+        unchecked: 0,
+        rated: 7,
+        accepted: 6,
+        p50_ms: 144,
+        p95_ms: 630,
+        p99_ms: 709,
+        p95_router_ms: 20,
+        decision_hits: 2,
+        unknown_usage: 0,
+        tokens: 810,
+        cached_input_tokens: 180,
+        reasoning_tokens: 60,
+        classifier_tokens: 44,
+        evaluator_tokens: 0,
+        web_operations: 3,
+        searches: 2,
+        usage_estimate_usd: null,
+        tokens_per_accepted: null,
+        usd_per_accepted: null,
+      };
+      return r.fulfill({
+        json: {
+          policy_id: "c19ca9a0",
+          days: 7,
+          truncated: false,
+          metrics,
+          models: { [id]: metrics },
+          versions: [
+            {
+              revision: 4,
+              policy_id: "c19ca9a0",
+              created: now,
+              route: data.routes.studio,
+            },
+            {
+              revision: 3,
+              policy_id: "e31bd430",
+              created: now - 60,
+              route: { strategy: "balanced", pools: ["openai"] },
+            },
+          ],
+          recent: [
+            {
+              trace_id: "0123456789abcdef0123456789abcdef",
+              created: now,
+              policy_id: "c19ca9a0",
+              outcome: "completed",
+              model: id,
+              effort: "high",
+              latency_ms: 170,
+              tokens: 81,
+              attempts: 1,
+              accepted: true,
+            },
+          ],
+          recommendations: [],
+        },
+      });
+    }
+    if (
+      s === "/api/workspace/routes/studio/evaluate" &&
+      req.method() === "POST"
+    ) {
+      assert.equal(req.headers()["x-csrf-token"], "synthetic");
+      const payload = req.postDataJSON();
+      assert.equal(payload.token_id, "notebook");
+      assert.equal(payload.target, "route/studio");
+      assert.equal(payload.execute, false);
+      return r.fulfill({
+        json: {
+          executed: false,
+          status: 200,
+          accepted: true,
+          elapsed_ms: 8,
+          preflight: { valid: true, eligible_candidates: 2 },
+        },
+      });
+    }
     if (
       s === "/api/workspace/routes/studio/simulate" &&
       req.method() === "POST"
     ) {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
       if (data.routes.studio.strategy === "intent") {
+        if (req.postDataJSON().routing_task) {
+          assert.equal(
+            req.postDataJSON().routing_task,
+            "Extract product fields",
+          );
+          assert.equal(req.postDataJSON().prompt, null);
+          assert.equal(req.postDataJSON().reasoning_effort, "none");
+          return r.fulfill({
+            json: [
+              {
+                model: id,
+                connection: "personal",
+                target: "pool/openai",
+                status: "excluded",
+                reason: "Unsupported reasoning effort",
+              },
+            ],
+          });
+        }
         assert.equal(req.postDataJSON().prompt, "write an email for me");
         assert.equal(req.postDataJSON().token_id, "notebook");
         return r.fulfill({
@@ -325,6 +432,13 @@ async function capture(browser, width, height) {
             connection: "decisions",
             model: "jev-latest",
           });
+        } else if (payload.route.strategy === "canary") {
+          assert.equal(payload.route.trial_percent, 5);
+          assert.deepEqual(payload.route.models, ["gpt-5.4", id]);
+        } else if (payload.route.strategy === "ordered") {
+          assert.deepEqual(payload.route.models, ["gpt-5.4", id]);
+          assert.equal(payload.route.max_attempts, 2);
+          assert.equal(payload.route.validate_output, true);
         } else {
           assert.equal(payload.route.strategy, "custom");
           assert.equal(payload.route.weights.cost, 25);
@@ -597,6 +711,7 @@ async function capture(browser, width, height) {
   await button("Restore all models").click();
   await text("Selected personal / " + id).waitFor();
   await go("/routes/studio/edit");
+  await text("Candidate filters").click();
   await p.locator('input[name="min_context"]').fill("32000");
   await button("Save route").click();
   await text("32000").waitFor();
@@ -614,6 +729,65 @@ async function capture(browser, width, height) {
   await button("Run decision").click();
   await snap("intent-result", text("jev-v1"));
   await p.getByText(/Routine led by 40/).waitFor();
+  await p.getByLabel("Routing task (optional)").fill("Extract product fields");
+  assert.equal(await p.getByLabel("Test prompt").isDisabled(), true);
+  await p.locator('select[name="effort"]').selectOption("none");
+  await button("Run decision").click();
+  await p.getByText(/Choose Model default/).waitFor();
+  await go("/routes/studio/edit");
+  await p.getByLabel("Strategy").selectOption("ordered");
+  await p.getByLabel("Add model in priority order").selectOption("gpt-5.4");
+  await p.getByLabel("Add model in priority order").selectOption(id);
+  await text("Answer validation").click();
+  await p.getByLabel(/Check completion/).check();
+  await p.locator('select[name="attempts"]').selectOption("2");
+  await button("Save route").click();
+  await button("Simulate").waitFor();
+  await button("Evaluate").click();
+  await p.getByLabel("Evaluation token").selectOption("notebook");
+  await button("Check requests").click();
+  await snap("route-evaluate", text("Compatible"));
+  const cases = p.getByLabel("Cases (JSON)");
+  const sample = JSON.parse(await cases.inputValue());
+  sample[0].request.max_total_tokens = 300;
+  await cases.fill(JSON.stringify(sample));
+  const baseline = p.getByLabel("Direct baseline (optional)");
+  await baseline.fill("pool/team/m");
+  await text(
+    "Direct baselines cannot enforce per-request route limits. Remove the baseline to keep these limits.",
+  ).waitFor();
+  assert.equal(await button("Check requests").isDisabled(), true);
+  await baseline.fill("");
+  assert.equal(await button("Check requests").isDisabled(), false);
+  await p
+    .getByRole("combobox", { name: "Mode", exact: true })
+    .selectOption("live");
+  assert.equal(await button("Run comparison").isDisabled(), true);
+  await button("Activity").click();
+  await snap("route-activity", text("Recent executions across versions"));
+  await button("Versions").click();
+  await snap("route-versions", button("Restore revision 3?"));
+  await button("Restore revision 3?").click();
+  await p.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await go("/routes/studio/edit");
+  await p.getByLabel("Strategy").selectOption("canary");
+  const traffic = p.getByLabel("Candidate traffic (%)");
+  await traffic.fill("5");
+  assert(
+    await traffic.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) === el;
+    }),
+    "Candidate percentage must stay visible while editing",
+  );
+  await snap("route-rollout", button("Save route"));
+  await button("Save route").click();
+  await p.getByLabel(/Simulate the candidate/).check();
+  await go("/tokens/add");
+  await p.getByLabel("Limit this token to selected routes").check();
+  assert.equal(await button("Create token").isDisabled(), true);
+  await p.getByLabel("route/studio").check();
+  await snap("token-routes", button("Create token"));
   await go("/routes");
   await snap("route-list", link("studio"));
   await button("Delete route studio?").click();

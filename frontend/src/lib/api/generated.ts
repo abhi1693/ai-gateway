@@ -26,6 +26,8 @@ import type {
 import { request } from './request';
 export type AssessmentProbabilities = {[key: string]: number};
 
+export type AssessmentUsage = {[key: string]: number} | null;
+
 export interface Weights {
   /**
      * @minimum 0
@@ -60,6 +62,7 @@ export interface Assessment {
   model: string;
   probabilities: AssessmentProbabilities;
   task: string;
+  usage?: AssessmentUsage;
   weights: Weights;
 }
 
@@ -84,8 +87,10 @@ export interface Candidate {
   metrics?: CandidateMetrics;
   model: string;
   reason?: string;
+  reasoning_effort?: string | null;
   score?: number | null;
   status?: CandidateStatus;
+  step?: number | null;
   subscription?: boolean;
   target: string;
 }
@@ -109,7 +114,9 @@ export type InsightWindows = {[key: string]: {[key: string]: number}};
 
 export interface Insight {
   endpoints: InsightEndpoints;
+  expires?: number[];
   overrides: Overrides;
+  reasoning_efforts?: string[] | null;
   sources: InsightSources;
   stale: string[];
   subscription: boolean;
@@ -165,6 +172,30 @@ export interface Challenge {
   verification_url: string;
 }
 
+export type CheckOperator = typeof CheckOperator[keyof typeof CheckOperator];
+
+
+export const CheckOperator = {
+  exists: 'exists',
+  equals: 'equals',
+  contains: 'contains',
+  equals_field: 'equals_field',
+  matches_input: 'matches_input',
+  grounded_in: 'grounded_in',
+  subset_of: 'subset_of',
+} as const;
+
+export interface Check {
+  operator: CheckOperator;
+  /**
+     * @maxLength 256
+     * @pattern ^(?:/(?:[^~/\x00-\x1f]|~[01])*)*$
+     */
+  path: string;
+  source?: string | null;
+  value?: string | number | boolean | null;
+}
+
 export interface ConnectionRename {
   /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
   name: string;
@@ -175,6 +206,21 @@ export interface ConnectionRename {
 export interface DecisionModel {
   /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
   connection: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  model: string;
+}
+
+export interface Evaluator {
+  /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
+  connection: string;
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  criteria: string;
   /**
      * @minLength 1
      * @maxLength 256
@@ -221,6 +267,36 @@ export interface HTTPValidationError {
   detail?: ValidationError[];
 }
 
+export interface Metrics {
+  accepted: number;
+  cached_input_tokens: number;
+  cancelled: number;
+  checked: number;
+  classifier_tokens: number;
+  completed: number;
+  decision_hits: number;
+  evaluator_tokens: number;
+  invalid: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  p95_router_ms: number | null;
+  p99_ms: number | null;
+  rated: number;
+  reasoning_tokens: number;
+  recovered: number;
+  requests: number;
+  retries: number;
+  searches: number;
+  timed_out: number;
+  tokens: number;
+  tokens_per_accepted: number | null;
+  unchecked: number;
+  unknown_usage: number;
+  usage_estimate_usd: number | null;
+  usd_per_accepted: number | null;
+  web_operations: number;
+}
+
 export interface OverrideInput {
   /**
      * @minLength 1
@@ -246,6 +322,7 @@ export interface Policy {
   models?: string[] | null;
   paused?: boolean;
   period?: PolicyPeriod;
+  routes?: string[] | null;
   rpm?: number | null;
 }
 
@@ -339,14 +416,41 @@ export interface Registration {
   redirect: string;
 }
 
-export interface Revision {
-  revision: number;
+export type ReportModels = {[key: string]: Metrics};
+
+export type ReportVariants = {[key: string]: Metrics};
+
+export interface Sample {
+  accepted: boolean | null;
+  attempts: number;
+  benchmark?: boolean;
+  created: number;
+  effort: string | null;
+  latency_ms: number;
+  model: string | null;
+  outcome: string;
+  policy_id: string;
+  tokens: number | null;
+  trace_id: string;
+  variant?: string | null;
+}
+
+export interface Step {
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  model: string;
+  reasoning_effort?: string | null;
 }
 
 export type RouteStrategy = typeof RouteStrategy[keyof typeof RouteStrategy];
 
 
 export const RouteStrategy = {
+  strict: 'strict',
+  canary: 'canary',
+  ordered: 'ordered',
   intent: 'intent',
   balanced: 'balanced',
   lowest_cost: 'lowest_cost',
@@ -356,29 +460,144 @@ export const RouteStrategy = {
   custom: 'custom',
 } as const;
 
+export type RouteStructuredOutput = typeof RouteStructuredOutput[keyof typeof RouteStructuredOutput];
+
+
+export const RouteStructuredOutput = {
+  allow: 'allow',
+  require: 'require',
+  deny: 'deny',
+} as const;
+
+export type RouteWebSearch = typeof RouteWebSearch[keyof typeof RouteWebSearch];
+
+
+export const RouteWebSearch = {
+  allow: 'allow',
+  enable: 'enable',
+  deny: 'deny',
+} as const;
+
+export type RouteOutputSchema = { [key: string]: unknown } | null;
+
+export type RouteTaskRules = {[key: string]: string[]};
+
 export interface Route {
+  /** @maxItems 16 */
+  checks?: Check[];
+  concurrency?: number | null;
   /**
      * @maxItems 128
      * @items.pattern ^[a-zA-Z0-9_-]{1,48}$
      */
   connections?: string[];
+  deadline_ms?: number | null;
   decision?: DecisionModel | null;
+  /**
+     * @minimum 0
+     * @maximum 86400
+     */
+  decision_cache_seconds?: number;
+  /** @maxLength 512 */
+  description?: string;
+  escalate_on?: ('empty_output' | 'incomplete_output' | 'invalid_json_object' | 'schema_mismatch' | 'search_missing' | 'check_failed' | 'evaluation_failed')[] | null;
+  evaluator?: Evaluator | null;
   fallback_model?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 3
+     */
+  max_attempts?: number;
+  max_calls?: number | null;
   max_cost_usd?: number | null;
   max_latency_ms?: number | null;
+  max_output_tokens?: number | null;
+  max_searches?: number | null;
+  max_tokens_per_call?: number | null;
+  max_total_tokens?: number | null;
+  max_web_operations?: number | null;
   min_context?: number | null;
+  min_quality?: number | null;
   min_success_pct?: number | null;
   /** @maxItems 512 */
   models?: string[];
+  output_schema?: RouteOutputSchema;
   /**
      * @maxItems 64
      * @items.pattern ^[a-zA-Z0-9_-]{1,48}$
      */
   pools?: string[];
   prefer_subscriptions?: boolean;
+  /**
+     * @minimum 0
+     * @maximum 99
+     */
+  quota_reserve_pct?: number;
+  reasoning_effort?: string | null;
+  require_search?: boolean;
   routine_tiebreak?: string | null;
+  send_schema?: boolean;
+  /** @maxItems 32 */
+  steps?: Step[];
   strategy?: RouteStrategy;
+  streaming?: boolean;
+  strict_limits?: boolean;
+  structured_output?: RouteStructuredOutput;
+  task_only?: boolean;
+  task_rules?: RouteTaskRules;
+  /**
+     * @minimum 0
+     * @maximum 50
+     */
+  trial_percent?: number;
+  validate_output?: boolean;
+  web_search?: RouteWebSearch;
   weights?: Weights | null;
+}
+
+export interface Version {
+  created: number | null;
+  policy_id: string;
+  revision: number;
+  route: Route;
+}
+
+export interface Report {
+  days: number;
+  metrics: Metrics;
+  models: ReportModels;
+  policy_id: string;
+  recent: Sample[];
+  recommendations: string[];
+  truncated: boolean;
+  variants: ReportVariants;
+  versions: Version[];
+}
+
+export type ResultPreflight = { [key: string]: unknown } | null;
+
+export interface Result {
+  accepted: boolean;
+  classifier_tokens?: number | null;
+  elapsed_ms: number;
+  error?: string | null;
+  evaluator_tokens?: number | null;
+  executed: boolean;
+  model?: string | null;
+  policy_id?: string | null;
+  preflight?: ResultPreflight;
+  retries?: number;
+  searches?: number;
+  status: number;
+  tokens?: number | null;
+  trace_id?: string | null;
+  usage_estimate_usd?: number | null;
+  variant?: string | null;
+  web_operations?: number;
+}
+
+export interface Revision {
+  revision: number;
 }
 
 export interface RouteChange {
@@ -395,9 +614,13 @@ export interface Simulation {
   output_tokens?: number | null;
   prompt?: string | null;
   reasoning?: boolean;
+  reasoning_effort?: string | null;
   revision: number;
+  routing_task?: string | null;
+  simulate_candidate?: boolean;
   streaming?: boolean;
   structured?: boolean;
+  task_id?: string | null;
   token_id?: string | null;
   /** @maxItems 512 */
   unavailable_models?: string[];
@@ -461,6 +684,31 @@ export interface TokenStatus {
   paused: boolean;
 }
 
+export type TrialExpectedJson = { [key: string]: unknown } | null;
+
+export type TrialRequest = { [key: string]: unknown };
+
+export interface Trial {
+  bypass_cache?: boolean;
+  /** @maxItems 16 */
+  contains?: string[];
+  execute?: boolean;
+  expected_json?: TrialExpectedJson;
+  request: TrialRequest;
+  require_search?: boolean;
+  revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 320
+     */
+  target: string;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  token_id: string;
+}
+
 export type WorkspaceInfoDisabled = {[key: string]: string[]};
 
 export type WorkspaceInfoFeatures = {[key: string]: FeaturePolicy};
@@ -511,6 +759,14 @@ export type DeleteModelRuleParams = {
 
 export type DeleteRouteParams = {
   revision: number;
+};
+
+export type GetRouteReportParams = {
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  days?: number;
 };
 
 export type RevokeToken200 = {[key: string]: boolean};
@@ -2199,6 +2455,196 @@ export const useUpdateRoute = <TError = HTTPValidationError,
       > => {
       return useMutation(getUpdateRouteMutationOptions(options), queryClient);
     }
+
+export const getEvaluateRouteUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/routes/${name}/evaluate`
+}
+
+/**
+ * @summary Evaluate Route
+ */
+export const evaluateRoute = async (name: string,
+    trial: Trial, options?: Parameters<typeof request>[1]): Promise<Result> => {
+
+  return request<Result>(getEvaluateRouteUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(trial)
+  }
+);}
+
+
+
+
+
+export const getEvaluateRouteMutationKey = () => ['evaluateRoute'] as const;
+
+export const getEvaluateRouteMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof evaluateRoute>>, TError,EvaluateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof evaluateRoute>>, TError,EvaluateRouteMutationVariables, TContext> => {
+
+const mutationKey = getEvaluateRouteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof evaluateRoute>>, EvaluateRouteMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  evaluateRoute(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EvaluateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof evaluateRoute>>>
+    export type EvaluateRouteMutationBody = Trial
+    export type EvaluateRouteMutationError = HTTPValidationError
+    export type EvaluateRouteMutationVariables = {name: string;data: Trial}
+
+    /** @summary Evaluate Route */
+export const useEvaluateRoute = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof evaluateRoute>>, TError,EvaluateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof evaluateRoute>>,
+        TError,
+        EvaluateRouteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getEvaluateRouteMutationOptions(options), queryClient);
+    }
+
+export const getGetRouteReportUrl = (name: string,
+    params?: GetRouteReportParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/routes/${name}/report?${stringifiedParams}` : `/api/workspace/routes/${name}/report`
+}
+
+/**
+ * @summary Route Report
+ */
+export const getRouteReport = async (name: string,
+    params?: GetRouteReportParams, options?: Parameters<typeof request>[1]): Promise<Report> => {
+
+  return request<Report>(getGetRouteReportUrl(name,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetRouteReportQueryKey = (name: string,
+    params?: GetRouteReportParams,) => {
+    const queryKey = [
+    `/api/workspace/routes/${name}/report`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getRouteReport>>, HTTPValidationError>;
+    }
+
+
+export const getGetRouteReportQueryOptions = <TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(name: string,
+    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetRouteReportQueryKey(name,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRouteReport>>> = ({ signal }) => getRouteReport(name,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
+}
+
+export type GetRouteReportQueryResult = NonNullable<Awaited<ReturnType<typeof getRouteReport>>>
+export type GetRouteReportQueryError = HTTPValidationError
+
+
+/** @summary Route Report */
+export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
+ name: string,
+    params: undefined |  GetRouteReportParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRouteReport>>,
+          TError,
+          Awaited<ReturnType<typeof getRouteReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
+/** @summary Route Report */
+export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
+ name: string,
+    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRouteReport>>,
+          TError,
+          Awaited<ReturnType<typeof getRouteReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
+/** @summary Route Report */
+export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
+ name: string,
+    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
+/** @summary Route Report */
+export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
+ name: string,
+    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> } {
+
+  const queryOptions = getGetRouteReportQueryOptions(name,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getSimulateRouteUrl = (name: string,) => {
 

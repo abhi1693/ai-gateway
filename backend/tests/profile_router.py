@@ -1,0 +1,207 @@
+"""Opt-in local ASGI performance check. Run bash scripts/test-postgres.sh --profile."""
+
+import asyncio
+import gc
+import json
+import math
+import os
+import time
+import tracemalloc
+from collections import Counter
+
+import database as db
+import httpx
+from sqlalchemy import event, func, select
+from sqlmodel import Session
+from test_route_execution import (
+    AUTH,
+    CHAT,
+    DATA,
+    DIRECT,
+    PREVIEW,
+    SCHEMA,
+    make,
+    provider,
+)
+from test_routing import seed, update_route
+from token_policy import Policy, describe
+
+
+async def test_profile(storage, monkeypatch):
+    count = int(os.getenv("PROFILE_REQUESTS", "100"))
+    soak = int(os.getenv("PROFILE_SOAK", "0"))
+    assert 1 <= count <= 1000 and 0 <= soak <= 5000
+    public = bool(int(os.getenv("PROFILE_PUBLIC", "0")))
+    monkeypatch.setenv("METADATA_PUBLIC_SYNC", "true")
+    seed(storage, Policy())
+    update_route(storage, strategy="ordered", models=["m", "n"], output_schema=SCHEMA)
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        raw = json.loads(json.dumps(row.config))
+        raw["projects"]["app"].update(requests_per_minute=10000, concurrency=8)
+        if public:
+            for p in raw["providers"].values():
+                p.update(provider_id="openai", base_url="https://api.openai.com/v1")
+        row.config = raw
+        # A large unrelated shared feed should have little impact on a small route.
+        s.add(
+            db.PublicFeed(
+                key="openrouter",
+                checked=int(time.time()),
+                data={
+                    "openai/m": {"intelligence_index": 50},
+                    **{
+                        f"other/{i}": {"context": 8192, "padding": "x" * 160}
+                        for i in range(20000)
+                    },
+                },
+            )
+        )
+    queries = Counter()
+    database_times = []
+    lock_queries = []
+    calls = Counter()
+    seen = []
+    send = provider(seen)
+
+    def upstream(request):
+        calls[request.method] += 1
+        seen.clear()
+        return send(request)
+
+    @event.listens_for(storage, "before_cursor_execute")
+    def statements(conn, cursor, statement, parameters, context, executemany):
+        queries[statement.split(" ", 1)[0]] += 1
+        context.started_at = time.perf_counter()
+
+    @event.listens_for(storage, "after_cursor_execute")
+    def duration(conn, cursor, statement, parameters, context, executemany):
+        if tracing:
+            duration_ms = (time.perf_counter() - context.started_at) * 1000
+            database_times.append(duration_ms)
+            # Includes time spent executing and fetching the locking query.
+            if "FOR UPDATE" in statement and "workspace" in statement:
+                lock_queries.append(duration_ms)
+
+    tracing = True
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make(storage, upstream, logging=True)),
+        base_url="http://test",
+        headers=AUTH,
+    ) as client:
+
+        async def one(path, data):
+            start = time.perf_counter()
+            result = await client.post(path, json=data)
+            elapsed_ms = round((time.perf_counter() - start) * 1000, 3)
+            assert result.status_code == 200, result.text
+            if path == PREVIEW:
+                assert (
+                    result.json()["valid"] and not result.json()["inference_performed"]
+                )
+            else:
+                assert result.json()["usage"]["total_tokens"] == 10
+            return elapsed_ms
+
+        for name, path, body, concurrency in [
+            ("preflight", PREVIEW, DATA, 1),
+            ("pool", CHAT, DIRECT, 1),
+            ("validated", CHAT, DATA, 1),
+            ("validated", CHAT, DATA, 4),
+        ]:
+            cold = await one(path, body)
+            for _ in range(5):
+                await one(path, body)
+            times = []
+            database_times.clear()
+            lock_queries.clear()
+            queries.clear()
+            calls.clear()
+            start = time.perf_counter()
+            for offset in range(0, count, concurrency):
+                times.extend(
+                    await asyncio.gather(
+                        *(
+                            one(path, body)
+                            for _ in range(min(count - offset, concurrency))
+                        )
+                    )
+                )
+            elapsed = time.perf_counter() - start
+            times.sort()
+            assert calls["POST"] == (0 if path == PREVIEW else count)
+            print(
+                json.dumps(
+                    {
+                        "case": name,
+                        "public": public,
+                        "requests": count,
+                        "concurrency": concurrency,
+                        "first_ms": cold,
+                        **{
+                            f"p{p}_ms": times[math.ceil(p * count / 100) - 1]
+                            for p in (50, 95, 99)
+                        },
+                        "requests_per_second": round(count / elapsed, 2),
+                        "sql_per_request": round(queries.total() / count, 2),
+                        "sql_ms_per_request": round(sum(database_times) / count, 3),
+                        "locking_sql_ms_per_request": round(
+                            sum(lock_queries) / count, 3
+                        ),
+                        "statements": dict(queries),
+                        "upstream": dict(calls),
+                    }
+                ),
+                flush=True,
+            )
+
+        if soak:
+            tracing = False
+            calls.clear()
+            tracemalloc.start()
+            try:
+                for index in range(soak + 1):
+                    if index % max(soak // 4, 1) == 0 or index == soak:
+                        gc.collect()
+                        live, peak = tracemalloc.get_traced_memory()
+                        print(
+                            json.dumps(
+                                {
+                                    "case": "soak",
+                                    "requests": index,
+                                    "live_bytes": live,
+                                    "peak_bytes": peak,
+                                }
+                            ),
+                            flush=True,
+                        )
+                    if index < soak:
+                        await one(CHAT, DATA)
+                assert calls["POST"] == soak
+            finally:
+                tracemalloc.stop()
+
+    # Include the first and five warm-up requests for each generation case.
+    expected = 3 * (count + 6) + soak
+    with Session(storage) as s:
+        usage = describe(s.get(db.ApiToken, db.digest("air_test")))
+        assert usage["requests"] == expected and usage["used"] == expected * 10
+        assert not usage["unreported"]
+        assert s.scalar(select(func.count()).select_from(db.RequestLog)) == expected
+        assert not s.scalar(
+            select(func.count())
+            .select_from(db.AdmissionLease)
+            .where(db.AdmissionLease.expires > 0)
+        )
+    print(
+        json.dumps(
+            {
+                "case": "settlement",
+                "admitted": expected,
+                "tokens": usage["used"],
+                "active_leases": 0,
+            }
+        ),
+        flush=True,
+    )

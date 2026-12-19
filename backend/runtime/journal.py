@@ -1,0 +1,367 @@
+"""Payload-free journal and PostgreSQL capacity reservation, shared by replicas."""
+
+import hashlib
+import json
+import time
+from functools import lru_cache
+
+import database as db
+import measurements
+from fastapi import HTTPException
+from sqlalchemy import bindparam, delete, func, insert, or_, select, update
+
+
+# Keep SQL construction outside the workspace lock. These statements store
+# only the shape of the queries. All identity and activity data is bound per call.
+def _authorization(*, read):
+    owner = (
+        db.select(db.Workspace.id, db.Workspace.revision)
+        .where(
+            db.Workspace.id == bindparam("owner_id"),
+            db.Workspace.identity == bindparam("subject"),
+            db.Workspace.registered_at.is_not(None),
+        )
+        .with_for_update(read=read)
+        .cte()
+    )
+    return (
+        db.select(db.ApiToken, owner.c.revision)
+        .join(owner, owner.c.id == db.ApiToken.owner)
+        .where(db.ApiToken.digest == bindparam("credential"))
+        .with_for_update(of=db.ApiToken)
+    )
+
+
+AUTHORIZATION = {read: _authorization(read=read) for read in (False, True)}
+LOCK_OWNER = (
+    select(db.Workspace.revision)
+    .where(db.Workspace.id == bindparam("owner_id"))
+    .with_for_update()
+)
+ACTIVITY = (
+    select(db.ApiToken.activity, db.ConnectionUsage.activity)
+    .outerjoin(
+        db.ConnectionUsage,
+        (db.ConnectionUsage.owner == db.ApiToken.owner)
+        & (db.ConnectionUsage.name == bindparam("provider")),
+    )
+    .where(
+        db.ApiToken.id == bindparam("token_id"),
+        db.ApiToken.owner == bindparam("owner_id"),
+        db.ApiToken.issued_to == bindparam("subject"),
+    )
+    .with_for_update(of=db.ApiToken)
+)
+
+
+def _capacity():
+    table = db.AdmissionLease
+    active = table.expires > bindparam("now")
+    recent = table.created > bindparam("since")
+    local = table.project == bindparam("project_name")
+    # Provider and route limits include other projects in the same workspace.
+    return (
+        select(
+            func.count().filter(local, active),
+            func.count().filter(local, recent),
+            func.min(table.created).filter(local, recent),
+            func.count().filter(active, table.connection == bindparam("provider")),
+            func.count().filter(active, table.route == bindparam("target")),
+        )
+        .select_from(table)
+        .where(table.owner == bindparam("owner_id"), or_(active, recent))
+    )
+
+
+CAPACITY = _capacity()
+
+
+def scope(meter):
+    return hashlib.sha256(
+        json.dumps(
+            [meter.revision, meter.project, meter.policy, meter.digest], sort_keys=True
+        ).encode()
+    ).hexdigest()
+
+
+def hold_candidate(meter, requested, fingerprint):
+    from analytics import regression
+
+    with db.Session(meter.engine) as s:
+        rows = s.exec(
+            db.select(db.RequestLog.data)
+            .where(
+                db.RequestLog.token_id == meter.identifier,
+                db.RequestLog.owner == meter.owner,
+                db.RequestLog.scope == scope(meter),
+                db.RequestLog.requested == requested,
+                db.RequestLog.created >= time.time() - 30 * 86400,
+            )
+            .order_by(db.RequestLog.created.desc())
+            .limit(500)
+        )
+        return regression(r for r in rows if r.get("policy_id") == fingerprint)
+
+
+def duplicate(session, run, now):
+    """Called under the token lock, before charging any rate or usage budget."""
+    previous = session.exec(
+        db.select(db.RequestLog).where(db.RequestLog.dedupe == run.dedupe)
+    ).first()
+    if not previous:
+        return False
+    if previous.created > now - 86400:
+        return True
+    previous.dedupe = None
+    session.flush()
+    return False
+
+
+def _registration():
+    table = db.ApiToken.__table__
+    token = (
+        update(table)
+        .where(
+            table.c.id == bindparam("credential_id"),
+            table.c.owner == bindparam("owner_id"),
+            table.c.issued_to == bindparam("subject"),
+        )
+        .values(activity=bindparam("token_activity"))
+    )
+    lease = (
+        insert(db.AdmissionLease.__table__)
+        .values(
+            trace_id=bindparam("job_id"),
+            owner=bindparam("owner_id"),
+            project=bindparam("project_name"),
+            route=bindparam("target"),
+            created=bindparam("now"),
+            expires=bindparam("lease_end"),
+            connection=bindparam("provider"),
+        )
+        .cte()
+    )
+    entry = (
+        insert(db.RequestLog.__table__)
+        .values(
+            trace_id=bindparam("job_id"),
+            owner=bindparam("owner_id"),
+            token_id=bindparam("credential_id"),
+            scope=bindparam("job_scope"),
+            requested=bindparam("target"),
+            created=bindparam("now"),
+            dedupe=bindparam("key_digest"),
+            data=bindparam("summary"),
+        )
+        .add_cte(lease, token.cte())
+    )
+    return token, entry
+
+
+TOKEN_UPDATE, REGISTER = _registration()
+
+
+def token_values(meter, activity):
+    return {
+        "credential_id": meter.identifier,
+        "owner_id": meter.owner,
+        "subject": meter.identity,
+        "token_activity": activity,
+    }
+
+
+def reserve(session, meter, now, activity):
+    # Meter.begin holds the workspace and token row locks. No network work
+    # occurs inside this transaction. Hold project capacity through delivery.
+    run = meter.run
+    trace = run.report["trace_id"]
+    table = db.AdmissionLease
+    project = run.project
+    route = run.report["requested"]
+    if not run.registered:
+        keys = {
+            "owner_id": meter.owner,
+            "now": now,
+            "project_name": meter.project,
+            "provider": meter.connection,
+            "target": route,
+        }
+        used, rpm, oldest, busy, routed = session.execute(
+            CAPACITY, {**keys, "since": now - 60}
+        ).one()
+        if meter.capacity is not None and busy >= meter.capacity:
+            return "provider_busy"
+        if rpm >= project.requests_per_minute:
+            meter.retry_after = max(1, int(oldest + 61 - now))
+            return "project_limit"
+        if used >= project.concurrency:
+            return "project_limit"
+        if run.route and run.route.concurrency and routed >= run.route.concurrency:
+            return "route_busy"
+        session.execute(
+            REGISTER,
+            {
+                **keys,
+                **token_values(meter, activity),
+                "job_id": trace,
+                "lease_end": now + run.lease_seconds,
+                "job_scope": scope(meter),
+                "key_digest": run.dedupe,
+                "summary": run.summary(),
+            },
+        )
+    else:
+        if meter.capacity is not None:
+            busy = session.scalar(
+                db.select(func.count())
+                .select_from(table)
+                .where(
+                    table.owner == meter.owner,
+                    table.expires > now,
+                    table.connection == meter.connection,
+                    table.trace_id != trace,
+                )
+            )
+            if busy >= meter.capacity:
+                return "provider_busy"
+        lease = session.get(table, trace)
+        record = session.get(db.RequestLog, trace)
+        if (
+            not lease
+            or lease.expires <= now
+            or not record
+            or record.scope != scope(meter)
+        ):
+            return "execution_expired"
+        lease.connection = meter.connection
+        record.data = run.summary()
+        session.execute(TOKEN_UPDATE, token_values(meter, activity))
+    return None
+
+
+def _connection_writes():
+    table = db.ConnectionUsage.__table__
+    owner, name = bindparam("owner_id"), bindparam("connection_name")
+    activity = bindparam("connection_activity")
+    return {
+        "insert": insert(table).values(owner=owner, name=name, activity=activity),
+        "update": update(table)
+        .where(table.c.owner == owner, table.c.name == name)
+        .values(activity=activity),
+    }
+
+
+CONNECTION_WRITES = _connection_writes()
+
+
+@lru_cache(maxsize=24)
+def _settlement(*, final, token, connection, sample):
+    # Only cache the statement shape. All job and counter values are parameters.
+    # A deleted token may have cascaded the log, so never join it to the lease.
+    report = db.RequestLog.__table__
+    leases = db.AdmissionLease.__table__
+    trace = bindparam("job_id")
+    entry = (
+        update(report)
+        .where(report.c.trace_id == trace)
+        .values(data=bindparam("summary"))
+    )
+    release = update(leases).where(leases.c.trace_id == trace).values(connection=None)
+    if final:
+        release = release.values(expires=0)
+    statement = release.add_cte(entry.cte())
+    if token:
+        statement = statement.add_cte(TOKEN_UPDATE.cte())
+    if connection:
+        statement = statement.add_cte(CONNECTION_WRITES[connection].cte())
+    if sample:
+        # A data-modifying CTE needs no result columns. The upsert runs
+        # once in the same statement as the lease and accounting updates.
+        statement = statement.add_cte(
+            measurements.INCREMENT.columns().cte("minute_sample")
+        )
+    return statement
+
+
+def write(
+    session, run, *, final, connection=None, counters=None, sample=None, token=None
+):
+    statement = _settlement(
+        final=final, token=bool(token), connection=connection, sample=bool(sample)
+    )
+    session.execute(
+        statement,
+        {
+            "job_id": run.report["trace_id"],
+            "summary": run.outcome() if final else run.summary(),
+            **(counters or {}),
+            **(sample or {}),
+            **(token or {}),
+        },
+    )
+
+
+def close(run):
+    with db.Session(run.meter.engine) as s, s.begin():
+        write(s, run, final=True)
+
+
+def cleanup(engine, now):
+    """Retire leases and distinguish interrupted work from calls in progress."""
+    with db.Session(engine) as s, s.begin():
+        s.execute(
+            delete(db.AdmissionLease).where(
+                db.AdmissionLease.expires == 0, db.AdmissionLease.created < now - 60
+            )
+        )
+        interrupted = (
+            s.execute(
+                delete(db.AdmissionLease)
+                .where(
+                    db.AdmissionLease.expires > 0, db.AdmissionLease.expires < now - 60
+                )
+                .returning(db.AdmissionLease.trace_id)
+            )
+            .scalars()
+            .all()
+        )
+        if interrupted:
+            for row in s.exec(
+                db.select(db.RequestLog)
+                .where(db.RequestLog.trace_id.in_(interrupted))
+                .with_for_update()
+            ):
+                if row.data.get("outcome") == "pending":
+                    row.data = {
+                        **row.data,
+                        "outcome": "interrupted",
+                        "status": 503,
+                        "total_tokens": None,
+                        "usage_estimate_usd": None,
+                    }
+        s.execute(delete(db.RequestLog).where(db.RequestLog.created < now - 30 * 86400))
+    return len(interrupted)
+
+
+def history(meter, *, feedback=None):
+    with db.Session(meter.engine) as s, s.begin():
+        _, error = meter.authorized(s, read=True)
+        if error:
+            raise HTTPException(409 if error == "workspace_changed" else 401, error)
+        q = db.select(db.RequestLog).where(
+            db.RequestLog.token_id == meter.identifier,
+            db.RequestLog.owner == meter.owner,
+            db.RequestLog.scope == scope(meter),
+            db.RequestLog.created >= time.time() - 30 * 86400,
+        )
+        if not feedback:
+            rows = s.exec(q.order_by(db.RequestLog.created.desc()).limit(50))
+            return [row.data for row in rows]
+        row = s.exec(
+            q.where(db.RequestLog.trace_id == feedback.trace_id).with_for_update()
+        ).first()
+        if not row:
+            raise HTTPException(404, "trace_not_found")
+        if row.data.get("outcome") != "completed":
+            raise HTTPException(409, "trace_not_completed")
+        row.data = {**row.data, "feedback": feedback.model_dump(exclude={"trace_id"})}

@@ -180,3 +180,32 @@ async def test_reset_reservation_is_atomic_across_pools(storage):
     other = database.ResetLedger(storage, "other")
     assert other.recent() == set()
     assert other.reserve("shared", "a")
+
+
+def test_readiness_tracks_restored_schema_and_drain(storage):
+    from sqlalchemy import text
+
+    stopping = asyncio.Event()
+    with TestClient(health([], storage, stopping)) as client:
+        assert client.get("/livez").status_code == 200
+        assert client.get("/readyz").status_code == 200
+        with storage.begin() as conn:
+            head = conn.scalar(text("SELECT version_num FROM alembic_version"))
+            conn.execute(text("UPDATE alembic_version SET version_num='010'"))
+        assert client.get("/livez").status_code == 200
+        assert client.get("/readyz").status_code == 503
+        with storage.begin() as conn:
+            conn.execute(
+                text("UPDATE alembic_version SET version_num=:head"), {"head": head}
+            )
+        assert client.get("/readyz").status_code == 200
+        stopping.set()
+        assert client.get("/livez").status_code == 200
+        assert client.get("/readyz").status_code == 503
+
+
+def test_reset_reservation_rechecks_nearest_window_under_lock(ledger):
+    now = int(time.time())
+    assert not ledger.reserve("account", "late", reset_at=now + 3600)
+    assert not ledger.recent()
+    assert ledger.reserve("account", "eligible", reset_at=now + 7200)

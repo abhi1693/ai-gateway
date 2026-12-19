@@ -12,6 +12,8 @@ from fastapi import HTTPException
 from model_facts import DEV_IDS, PRICES, SyncSettings, identity, public_id, reference_id
 from pydantic import Field
 from settings import Strict
+from sqlalchemy import JSON, String, any_, cast, func, true
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlmodel import Session, select
 
 
@@ -29,9 +31,11 @@ class OverrideInput(Strict):
 
 
 class Insight(Strict):
+    reasoning_efforts: list[str] | None = None
     values: dict[str, float | bool]
     sources: dict[str, str]
     times: dict[str, int]
+    expires: list[int] = Field(default_factory=list)
     stale: list[str]
     overrides: Overrides
     windows: dict[str, dict[str, float]]
@@ -100,11 +104,65 @@ def persist(engine, row, items, facts, now):
                 )
 
 
+def reference_feeds(session, config, snapshots, ranking):
+    """Project only trusted public keys. Never download feeds for private URLs."""
+    providers = set()
+    models = set()
+    for name, snap in snapshots.items():
+        provider, _ = identity(config, name)
+        if not provider or not snap.data["models"]:
+            continue
+        providers.add(DEV_IDS.get(provider, provider))
+        for model in snap.data["models"]:
+            if key := public_id(provider, model):
+                models.add(key)
+    if not providers:
+        return {}
+    # These feeds are large JSON objects. Filter them in PostgreSQL before
+    # transferring or deserializing them. Array binds keep query size bounded.
+    feed = db.PublicFeed
+    entry = func.json_each(feed.data).table_valued("key", "value")
+    query = (
+        select(
+            feed.key,
+            feed.checked,
+            func.json_object_agg(entry.c.key, entry.c.value, type_=JSON).label("data"),
+        )
+        .select_from(feed)
+        .join(entry, true())
+        .where(
+            (
+                (feed.key == "models.dev")
+                & (entry.c.key == any_(cast(sorted(providers), ARRAY(String))))
+            )
+            | (
+                (feed.key == "openrouter")
+                & (entry.c.key == any_(cast(sorted(models), ARRAY(String))))
+            )
+        )
+        .group_by(feed.key, feed.checked)
+    )
+    feeds = {r.key: r for r in session.exec(query)}
+    if not ranking and models:
+        endpoints = ["endpoint/" + key for key in sorted(models)]
+        rows = session.exec(
+            select(feed).where(feed.key == any_(cast(endpoints, ARRAY(String))))
+        )
+        feeds.update((f.key, f) for f in rows)
+    return feeds
+
+
 def enrich(engine, row, items, quotas, settings, *, ranking=False):
     names = {item["source"].split("/", 1)[1] for item in items}
     now = int(time.time())
     with Session(engine) as s:
-        if s.get(db.Workspace, row.id).revision != row.revision:
+        # Ranking has just loaded a revision-checked workspace in snapshot().
+        # Interactive refresh, on the other hand, awaited provider I/O first.
+        if (
+            not ranking
+            and s.scalar(select(db.Workspace.revision).where(db.Workspace.id == row.id))
+            != row.revision
+        ):
             raise HTTPException(409, "Workspace changed. Refresh and retry.")
         snapshots = {
             x.name: x
@@ -135,21 +193,11 @@ def enrich(engine, row, items, quotas, settings, *, ranking=False):
         windows = measurements.summary(
             s, row.id, now, targets=names if ranking else None
         )
-        feeds = {}
-        if settings.metadata_public_sync:
-            keys = {"openrouter", "models.dev"}
-            if not ranking:
-                for name, snap in snapshots.items():
-                    provider, _ = identity(row.config, name)
-                    for model in snap.data["models"]:
-                        if key := public_id(provider, model):
-                            keys.add("endpoint/" + key)
-            feeds = {
-                f.key: f
-                for f in s.exec(
-                    select(db.PublicFeed).where(db.PublicFeed.key.in_(keys))
-                )
-            }
+        feeds = (
+            reference_feeds(s, row.config, snapshots, ranking)
+            if settings.metadata_public_sync
+            else {}
+        )
     for item in items:
         name = item["source"].split("/", 1)[1]
         item["quota"] = quotas.get(name) or usage.get(name)
@@ -202,10 +250,13 @@ def combine(
     sources = {}
     times = {"Provider": snap.checked}
     stale = []
+    expires = []
 
     def add(label, data, checked, ttl):
         if data or label == "Provider":
             times[label] = checked
+            if ttl:
+                expires.append(checked + ttl)
             if ttl and (now >= checked + ttl or (label == "Provider" and failed)):
                 stale.append(label)
             for k, v in data.items():
@@ -239,6 +290,8 @@ def combine(
         times["Endpoints"] = endpoint.checked
         if now >= endpoint.checked + settings.metadata_endpoint_seconds:
             stale.append("Endpoints")
+    native = dict(native)
+    efforts = native.pop("reasoning_efforts", None)
     add("Provider", native, snap.checked, settings.metadata_catalog_seconds)
     over = overrides.get((name, model))
     if over:
@@ -252,9 +305,11 @@ def combine(
                     + metrics["output_tokens"] * facts["output_usd"]
                 ) / 1e6
     return {
+        "reasoning_efforts": efforts,
         "values": facts,
         "sources": sources,
         "times": times,
+        "expires": expires,
         "stale": stale,
         "overrides": over.data if over else {},
         "windows": stats,
@@ -299,8 +354,9 @@ async def background(engine, pools):
                     if not account.api:
                         await read_quota(account)
             if time.monotonic() >= due:
+                registered = await asyncio.to_thread(owners)
                 due = time.monotonic() + settings.metadata_catalog_seconds
-                for owner in await asyncio.to_thread(owners):
+                for owner in registered:
                     try:
                         row = await asyncio.to_thread(load, owner)
                         pool = pools.get(owner)

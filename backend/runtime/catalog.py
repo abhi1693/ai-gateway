@@ -11,7 +11,7 @@ import database
 import httpx
 from endpoints import provider_transport
 from provider_oauth import credential
-from providers import Capabilities, definition
+from providers import Capabilities, definition, reasoning_levels
 from websockets.exceptions import WebSocketException
 
 ERRORS = (
@@ -109,8 +109,10 @@ async def codex_models(account, facts=None):
             for row in result["data"]:
                 name = model_id(row.get("model", row.get("id")))
                 info = native(row, "codex")
-                if isinstance(row.get("supportedReasoningEfforts"), list):
-                    info["reasoning"] = bool(row["supportedReasoningEfforts"])
+                levels = reasoning_levels(row)
+                if levels is not None:
+                    info["reasoning"] = bool(levels)
+                    info["reasoning_efforts"] = list(levels)
                 facts[name] = info
         return result
 
@@ -250,8 +252,16 @@ async def http_models(
                         if backend not in {"chat", "language", "responses"}:
                             continue
                         name = model_id(row.get("id") or row.get("model"))
-                        if backend == "responses":
-                            discovered[name] = Capabilities(protocol="responses")
+                        levels = reasoning_levels(row)
+                        if backend == "responses" or levels is not None:
+                            discovered[name] = Capabilities(
+                                protocol="responses"
+                                if backend == "responses"
+                                else "chat",
+                                efforts=levels,
+                            )
+                        if facts is not None and levels is not None:
+                            facts[name] = {"reasoning_efforts": list(levels)}
                         supported.append({"id": name})
                     data = {
                         **(data if isinstance(data, dict) else {}),
@@ -272,6 +282,8 @@ async def http_models(
                                 from model_facts import native
 
                                 facts[name] = native(row, item.id)
+                                if (levels := reasoning_levels(row)) is not None:
+                                    facts[name]["reasoning_efforts"] = list(levels)
                             if capabilities is not None:
                                 discovered[name] = item.capabilities(row)
                 return data

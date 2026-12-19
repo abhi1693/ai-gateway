@@ -168,3 +168,63 @@ def provider_transport(provider, tls, transport):
     if transport is not None or not provider.provider_id:
         return transport
     return CheckedTransport(provider.base_url, tls)
+
+
+class BorrowedTransport(httpx.AsyncBaseTransport):
+    """Clients own their headers and cookie jar. Only the verified sockets are reused."""
+
+    def __init__(self, transport):
+        self.transport = transport
+
+    async def handle_async_request(self, request):
+        return await self.transport.handle_async_request(request)
+
+
+class Connections:
+    """Reuse only within one owner, policy revision, project and connection."""
+
+    def __init__(self):
+        self.entries = {}
+        self.closing = set()
+
+    def expire(self, key):
+        socket, _, handle = self.entries.pop(key)
+        if handle:
+            handle.cancel()
+        task = asyncio.create_task(socket.aclose())
+        self.closing.add(task)
+        task.add_done_callback(self.closing.discard)
+
+    def release(self, key):
+        transport, count, _ = self.entries[key]
+        count -= 1
+        timer = (
+            None
+            if count
+            else asyncio.get_running_loop().call_later(30, self.expire, key)
+        )
+        self.entries[key] = transport, count, timer
+
+    def borrow(self, stack, key, provider, tls):
+        if key not in self.entries:
+            if len(self.entries) >= 128:
+                idle = next((k for k, (_, n, _) in self.entries.items() if not n), None)
+                if idle is None:
+                    return provider_transport(provider, tls, None)
+                self.expire(idle)
+            transport = provider_transport(provider, tls, None)
+            if transport is None:
+                return None
+            self.entries[key] = transport, 0, None
+        transport, count, timer = self.entries[key]
+        if timer:
+            timer.cancel()
+        self.entries[key] = transport, count + 1, None
+        stack.callback(self.release, key)
+        return BorrowedTransport(transport)
+
+    async def close(self):
+        for key in list(self.entries):
+            self.expire(key)
+        if self.closing:
+            await asyncio.gather(*self.closing, return_exceptions=True)

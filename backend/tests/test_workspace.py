@@ -1091,10 +1091,20 @@ def test_token_scope_rotation_and_metering(storage, stream):
             return httpx.Response(
                 200,
                 headers={**limits, "content-type": "text/event-stream"},
-                content=b'data: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n',
+                content=b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n',
             )
         return httpx.Response(
-            200, headers=limits, json={"choices": [], "usage": {"total_tokens": 10}}
+            200,
+            headers=limits,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"total_tokens": 10},
+            },
         )
 
     api.mount("/", Router(storage, None, httpx.MockTransport(provider)))
@@ -1769,7 +1779,17 @@ async def test_capacity_survives_rebuild(storage, evict, options, expected):
             return httpx.Response(200, json={"data": [{"id": "m"}]})
         entered.set()
         await release.wait()
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     router, client = admission_client(storage, upstream, **options)
     async with client:
@@ -1814,7 +1834,17 @@ async def test_provider_reserved_before_meter_and_released_on_rejection(
     def upstream(request):
         if request.method == "GET":
             return httpx.Response(200, json={"data": [{"id": "m"}]})
-        return httpx.Response(200, json={"choices": []})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
 
     _, client = admission_client(storage, upstream)
     async with client:

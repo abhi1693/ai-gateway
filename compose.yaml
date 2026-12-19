@@ -1,3 +1,19 @@
+# All services using this image must participate in a Watch rebuild.
+# Otherwise Compose can recreate dependencies without starting them.
+x-application: &application
+  image: ${AI_ROUTER_IMAGE:-ai-router:local}
+  build: .
+  develop:
+    watch:
+      - action: rebuild
+        path: ./backend
+        ignore: [".venv/", "tests/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
+      - action: rebuild
+        path: ./frontend
+        ignore: ["node_modules/", ".next/", "out/", "*.tsbuildinfo", "next-env.d.ts"]
+      - action: rebuild
+        path: ./Dockerfile
+
 services:
   postgres:
     image: postgres:18-alpine
@@ -18,7 +34,7 @@ services:
       timeout: 3s
       retries: 15
   migrate:
-    image: ${AI_ROUTER_IMAGE:-ai-router:local}
+    <<: *application
     pull_policy: never
     command: [migrate]
     restart: "no"
@@ -38,7 +54,7 @@ services:
       PGDATABASE: ${PGDATABASE:-ai_router}
       DB_PASSWORD: ${DB_PASSWORD:-}
   worker:
-    image: ${AI_ROUTER_IMAGE:-ai-router:local}
+    <<: *application
     pull_policy: never
     command: [worker]
     restart: unless-stopped
@@ -52,6 +68,7 @@ services:
         condition: service_completed_successfully
     environment: &metadata_environment
       <<: *postgres_environment
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       METADATA_PUBLIC_SYNC: ${METADATA_PUBLIC_SYNC:-true}
       METADATA_CATALOG_SECONDS: ${METADATA_CATALOG_SECONDS:-900}
       METADATA_ENDPOINT_SECONDS: ${METADATA_ENDPOINT_SECONDS:-300}
@@ -79,19 +96,9 @@ services:
       PROVIDER_PRIVATE_HOSTS: ${PROVIDER_PRIVATE_HOSTS:-[]}
       LOCAL_PROVIDER_URLS: ${LOCAL_PROVIDER_URLS:-}
       PROVIDER_ENDPOINT_ALLOWLIST: ${PROVIDER_ENDPOINT_ALLOWLIST:-[]}
-    image: ${AI_ROUTER_IMAGE:-ai-router:local}
-    build: .
-    develop:
-      watch:
-        - action: rebuild
-          path: ./backend
-          ignore: [".venv/", "tests/", ".ruff_cache/", ".pytest_cache/", "**/__pycache__/", "**/*.pyc"]
-        - action: rebuild
-          path: ./frontend
-          ignore: ["node_modules/", ".next/", "out/", "*.tsbuildinfo", "next-env.d.ts"]
-        - action: rebuild
-          path: ./Dockerfile
+    <<: *application
     command: [router]
+    stop_grace_period: 25s
     restart: unless-stopped
     read_only: true
     init: true

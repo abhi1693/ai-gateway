@@ -62,13 +62,26 @@ class Account:
     limits: Limits | None = None
     checked: float = 0
 
+    refresh_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     usage_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     usage_until: float = 0
     usage_report: object | None = None
     cache: catalog.Cache = field(default_factory=catalog.Cache)
 
+    efforts: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    async def load_catalog(self):
+        facts = {}
+        models = await catalog.codex_models(self, facts)
+        self.efforts = {
+            m: tuple(info["reasoning_efforts"])
+            for m, info in facts.items()
+            if "reasoning_efforts" in info
+        }
+        return models
+
     async def visible_models(self):
-        return await self.cache.get(catalog.codex_models, self)
+        return await self.cache.get(self.load_catalog)
 
     async def supports(self, model):
         models = await self.visible_models()
@@ -111,8 +124,16 @@ class Account:
             return await call(2, method, params)
 
     async def refresh(self, force=False):
-        if not force and self.limits and time.monotonic() - self.checked < 20:
-            return
+        async with self.refresh_lock:
+            if (
+                not force
+                and self.checked
+                and time.monotonic() - self.checked < (20 if self.limits else 2)
+            ):
+                return
+            await self._refresh()
+
+    async def _refresh(self):
         try:
             if self.api:
                 result = await self.rpc("account/read", {"refreshToken": False})
@@ -122,7 +143,12 @@ class Account:
                     else None
                 )
             else:
-                self.limits = Limits.parse(await self.rpc(READ))
+                from connection_usage import subscription_quota
+
+                result = await self.rpc(READ)
+                self.limits = Limits.parse(result)
+                self.usage_report = subscription_quota(result)
+                self.usage_until = time.monotonic() + 15
         except (
             OSError,
             WebSocketException,
@@ -148,17 +174,26 @@ class Pool:
         self.ledger = ledger
         self.auto_reset = auto_reset
 
-    async def candidates(self, eligible):
+    def can_reset(self, eligible):
         now = time.time()
-        if not self.auto_reset or not all(
-            not a.api
-            and a.limits
-            and a.limits.exhausted
-            and (a.limits.reset or 0) > now + 3600
-            for a in eligible
-        ):
+        return (
+            self.auto_reset
+            and bool(eligible)
+            and all(
+                not a.api
+                and a.limits
+                and a.limits.exhausted
+                and (a.limits.reset or 0) > now + 3600
+                for a in eligible
+            )
+        )
+
+    async def candidates(self, eligible):
+        if not self.can_reset(eligible):
             return []
         recent = await asyncio.to_thread(self.ledger.recent)
+        if not self.can_reset(eligible):
+            return []
         return [
             a
             for a in eligible
@@ -198,7 +233,7 @@ class Pool:
             account.last = time.monotonic()
             return account
 
-    async def before_turn(self, account, pin):
+    async def before_turn(self, account, pin, *, meter=None):
         if account.api or not self.auto_reset:
             return
         async with self.lock:
@@ -214,7 +249,10 @@ class Pool:
             if not identity:
                 return
             key = str(uuid.uuid4())
-            if not await asyncio.to_thread(self.ledger.reserve, identity, key):
+            reset_at = min(a.limits.reset for a in eligible)
+            if not await asyncio.to_thread(
+                self.ledger.reserve, identity, key, meter=meter, reset_at=reset_at
+            ):
                 return
             outcome = "unknown"
             try:
@@ -229,7 +267,5 @@ class Pool:
             except (OSError, WebSocketException, ValueError, KeyError, AttributeError):
                 pass
             await asyncio.to_thread(self.ledger.finish, key, outcome)
-            logging.getLogger(__name__).info(
-                "Account %s earned reset outcome %s", account.name, outcome
-            )
+            logging.getLogger(__name__).info("Earned reset outcome %s", outcome)
             await account.refresh(True)

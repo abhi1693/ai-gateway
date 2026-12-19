@@ -1,0 +1,18 @@
+{
+  "arms": {
+    "baseline": {"model": "pool/openai/gpt-6.3-astra"},
+    "ordered": {"model": "route/ordered"},
+    "intent": {"model": "route/intent", "send_task": true}
+  },
+  "cases": [
+    {
+      "id": "extract",
+      "task": "Extract product fields",
+      "request": {
+        "messages": [{"role": "user", "content": "Return only a JSON object containing the product name under name. Product: Sparrow. Price: 10."}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "product", "strict": true, "schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"], "additionalProperties": false}}}
+      },
+      "expected_json": {"name": "Sparrow"}
+    }
+  ]
+}

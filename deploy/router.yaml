@@ -80,6 +80,9 @@ spec:
             - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef: {name: ai-router-env, key: DB_PASSWORD, optional: true}
+            - name: LOG_LEVEL
+              valueFrom:
+                secretKeyRef: {name: ai-router-env, key: LOG_LEVEL, optional: true}
             - name: METADATA_PUBLIC_SYNC
               valueFrom:
                 secretKeyRef: {name: ai-router-env, key: METADATA_PUBLIC_SYNC, optional: true}
@@ -110,13 +113,17 @@ spec:
               containerPort: 4501
             - name: health
               containerPort: 4502
+          startupProbe:
+            httpGet: {path: /livez, port: health}
+            timeoutSeconds: 4
+            periodSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet: {path: /readyz, port: health}
             timeoutSeconds: 4
           livenessProbe:
-            httpGet: {path: /readyz, port: health}
+            httpGet: {path: /livez, port: health}
             timeoutSeconds: 4
-            initialDelaySeconds: 60
             periodSeconds: 30
           securityContext:
             readOnlyRootFilesystem: true

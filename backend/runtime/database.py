@@ -1,9 +1,12 @@
 """PostgreSQL configuration. All mutable routing state is owned by a workspace."""
 
+import asyncio
 import hashlib
 import json
+import logging
 import secrets
 import time
+from functools import cache
 from pathlib import Path
 
 import token_policy
@@ -21,6 +24,8 @@ from settings import (
     Settings,
 )
 from sqlalchemy import JSON, URL, Column, create_engine, delete, text, update
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlmodel import Field, Session, SQLModel, select
 
 
@@ -66,14 +71,24 @@ class ResetLedger:
                 )
             )
 
-    def reserve(self, account, key):
+    def reserve(self, account, key, *, meter=None, reset_at=None):
         with Session(self.engine) as session, session.begin():
             # Lock a stable row even for an account's first attempt. Recheck
             # under the lock so competing workers cannot both spend a credit.
-            session.exec(
-                select(Workspace.id).where(Workspace.id == self.owner).with_for_update()
-            ).one()
+            if meter is not None:
+                # Quota refresh may have blocked while the caller's token or
+                # grant changed. Authorization locks the owner before the token.
+                if meter.owner != self.owner or meter.authorized(session)[1]:
+                    return False
+            else:
+                session.exec(
+                    select(Workspace.id)
+                    .where(Workspace.id == self.owner)
+                    .with_for_update()
+                ).one()
             now = int(time.time())
+            if reset_at is not None and reset_at <= now + 3600:
+                return False
             if (
                 session.exec(
                     select(ResetAttempt.key).where(
@@ -160,14 +175,42 @@ def migration_config():
     return migration
 
 
+@cache
+def expected_heads():
+    # The migration files are immutable within the running image.
+    return frozenset(ScriptDirectory.from_config(migration_config()).get_heads())
+
+
 def require_current(db):
-    expected = ScriptDirectory.from_config(migration_config()).get_heads()
+    expected = expected_heads()
     with db.connect() as conn:
         installed = MigrationContext.configure(conn).get_current_heads()
-        if not expected or set(installed) != set(expected):
+        if not expected or set(installed) != expected:
             raise RuntimeError(
                 "Database migrations required. Run the migrate service before the router."
             )
+
+
+async def wait_current(engine, *, load=None):
+    """Retry connection failures with capped backoff. A schema mismatch is fatal."""
+    log = logging.getLogger("database")
+    delay = 1
+    while True:
+        try:
+            await asyncio.to_thread(require_current, engine)
+            result = await asyncio.to_thread(load, engine) if load else None
+        except (OperationalError, PoolTimeout) as exc:
+            log.warning(
+                "Waiting for PostgreSQL error=%s retry_seconds=%s",
+                type(exc).__name__,
+                delay,
+            )
+            await asyncio.sleep(delay)
+            delay = min(30, delay * 2)
+        else:
+            if delay > 1:
+                log.info("PostgreSQL connection restored")
+            return result
 
 
 def bootstrap(db):
@@ -176,11 +219,6 @@ def bootstrap(db):
         conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
         migration.attributes["connection"] = conn
         command.upgrade(migration, "head")
-
-
-def check_database(engine):
-    with engine.connect() as conn:
-        conn.execute(text("SELECT 1"))
 
 
 def worker_configs(engine):
@@ -405,8 +443,49 @@ def mutate(
                 raise ConnectionConflict("Route already exists or no longer available.")
             if action == "delete_route":
                 del routes[name]
+                # A new policy with a recycled name must not inherit token grants.
+                for token in s.exec(
+                    select(ApiToken).where(ApiToken.owner == owner).with_for_update()
+                ):
+                    allowed = token.policy.get("routes")
+                    if allowed and name in allowed:
+                        token.policy = {
+                            **token.policy,
+                            "routes": [key for key in allowed if key != name],
+                        }
+                s.execute(
+                    delete(RouteVersion).where(
+                        RouteVersion.owner == owner, RouteVersion.name == name
+                    )
+                )
             else:
+                versions = s.exec(
+                    select(RouteVersion)
+                    .where(RouteVersion.owner == owner, RouteVersion.name == name)
+                    .order_by(RouteVersion.revision.desc())
+                ).all()
+                if name in routes and (
+                    not versions or versions[0].data != routes[name]
+                ):
+                    s.add(
+                        RouteVersion(
+                            owner=owner,
+                            name=name,
+                            revision=row.revision,
+                            data=routes[name],
+                        )
+                    )
                 routes[name] = route.model_dump()
+                s.add(
+                    RouteVersion(
+                        owner=owner,
+                        name=name,
+                        revision=row.revision + 1,
+                        data=routes[name],
+                    )
+                )
+                for old in versions[18:]:
+                    s.delete(old)
         elif action in ("create_pool", "update_pool", "delete_pool"):
             if revision != row.revision:
                 raise ConnectionConflict("Workspace changed. Reload before saving.")
@@ -530,7 +609,11 @@ class ConnectionConflict(ValueError):
 
 def check_unpooled(raw, name):
     if any(
-        name in r["connections"] or (r.get("decision") or {}).get("connection") == name
+        name in r["connections"]
+        or any(
+            (r.get(role) or {}).get("connection") == name
+            for role in ("decision", "evaluator")
+        )
         for r in raw.get("routes", {}).values()
     ):
         raise ConnectionConflict("Remove this connection from its routes first.")
@@ -587,8 +670,9 @@ def rename_connection(engine, user, name, replacement, revision, subscription):
             rules[replacement] = rules.pop(name)
             row.rules = rules
         for route in raw.get("routes", {}).values():
-            if (route.get("decision") or {}).get("connection") == name:
-                route["decision"]["connection"] = replacement
+            for role in ("decision", "evaluator"):
+                if (route.get(role) or {}).get("connection") == name:
+                    route[role]["connection"] = replacement
             route["connections"] = [
                 replacement if n == name else n for n in route["connections"]
             ]
@@ -713,3 +797,32 @@ class ModelMinute(ScopedMetadata, table=True):
     structured: int
     valid: int
     checked_schema: int
+
+
+class RouteVersion(SQLModel, table=True):
+    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    name: str = Field(primary_key=True)
+    revision: int = Field(primary_key=True)
+    created: int = Field(default_factory=lambda: int(time.time()))
+    data: dict = Field(sa_column=Column(JSON))
+
+
+class RequestLog(SQLModel, table=True):
+    trace_id: str = Field(primary_key=True)
+    owner: str = Field(foreign_key="workspace.id")
+    token_id: str = Field(foreign_key="apitoken.id")
+    scope: str
+    requested: str
+    created: float
+    dedupe: str | None = None
+    data: dict = Field(sa_column=Column(JSON))
+
+
+class AdmissionLease(SQLModel, table=True):
+    trace_id: str = Field(primary_key=True)
+    owner: str = Field(foreign_key="workspace.id")
+    project: str
+    route: str
+    connection: str | None = None
+    created: float
+    expires: float

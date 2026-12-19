@@ -52,3 +52,5 @@ for suite in http router; do
     --mount "type=bind,src=$PWD/scripts/ci,dst=/smoke,readonly" \
     --entrypoint /opt/codex/.venv/bin/python "$image" "/smoke/$suite-smoke.py"
 done
+
+bash scripts/ci/smoke-recovery.sh "$image"

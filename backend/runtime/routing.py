@@ -10,11 +10,14 @@ import codex_chat
 import database as db
 import insights
 import intent
+import policies
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
 from pool import matches
 from pydantic import Field
 from settings import FeaturePolicy, Strict
+from sqlalchemy import bindparam
+from sqlalchemy.orm import load_only
 from token_policy import Policy
 
 BALANCED = {
@@ -34,6 +37,8 @@ METRIC = {
 
 class Candidate(Strict):
     assessment: intent.Assessment | None = None
+    step: int | None = None
+    reasoning_effort: str | None = None
     connection: str
     target: str
     model: str
@@ -45,6 +50,7 @@ class Candidate(Strict):
 
 
 class Simulation(Strict):
+    simulate_candidate: bool = False
     prompt: str | None = Field(default=None, max_length=16000)
     revision: int
     token_id: str | None = None
@@ -55,6 +61,11 @@ class Simulation(Strict):
     web_search: bool = False
     structured: bool = False
     reasoning: bool = False
+    reasoning_effort: str | None = Field(
+        default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$"
+    )
+    task_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,96}$")
+    routing_task: str | None = Field(default=None, min_length=1, max_length=2048)
 
 
 def requested(data):
@@ -77,7 +88,11 @@ def grants(cfg, project):
 
 def snapshot(engine, owner, revision, names, quotas):
     with db.Session(engine) as session:
-        row = session.get(db.Workspace, owner)
+        row = session.get(
+            db.Workspace,
+            owner,
+            options=[load_only(db.Workspace.revision, db.Workspace.config)],
+        )
         if not row or row.revision != revision:
             raise HTTPException(409, "Workspace changed. Reload and retry.")
     items = [{"source": "provider/" + n} for n in sorted(names)]
@@ -86,6 +101,105 @@ def snapshot(engine, owner, revision, names, quotas):
         n: {**item, "subscription": identity(row.config, n)[1]}
         for n, item in zip(sorted(names), enriched, strict=True)
     }
+
+
+QUOTAS = (
+    db.select(
+        db.Workspace.revision,
+        db.ConnectionUsage.name,
+        db.ConnectionUsage.activity["quota"],
+    )
+    .outerjoin(
+        db.ConnectionUsage,
+        (db.ConnectionUsage.owner == db.Workspace.id)
+        & db.ConnectionUsage.name.in_(bindparam("names", expanding=True)),
+    )
+    .where(db.Workspace.id == bindparam("owner_id"))
+)
+
+
+class Snapshots:
+    """Small configuration-local cache. Never cache token grants or quota decisions."""
+
+    def __init__(self):
+        from collections import OrderedDict
+
+        self.cache = OrderedDict()
+        self.locks = [asyncio.Lock() for _ in range(16)]
+
+    @staticmethod
+    def _fresh_quotas(meter, names):
+        with meter.engine.connect() as connection:
+            rows = connection.execute(
+                QUOTAS, {"owner_id": meter.owner, "names": names}
+            ).all()
+        if not rows or rows[0][0] != meter.revision:
+            raise HTTPException(409, "workspace_changed")
+        return {name: quota for _, name, quota in rows if name is not None}
+
+    async def get(self, meter, names, quotas, *, prices_only=False):
+        key = (meter.owner, meter.revision, tuple(sorted(names)))
+        # Only serialize cache fills for the same key. Warm requests still
+        # check the revision and quotas, independently and outside the lock.
+        async with self.locks[hash(key) % len(self.locks)]:
+            item = self.cache.get(key)
+            now = time.time()
+            if not item or item[0] <= now:
+                details = await asyncio.to_thread(
+                    snapshot, meter.engine, meter.owner, meter.revision, names, quotas
+                )
+                deadline = min(
+                    [now + 5]
+                    + [
+                        expiry
+                        for v in details.values()
+                        for info in v.get("insights", {}).values()
+                        for expiry in info.get("expires", [])
+                        if expiry > int(now)
+                    ]
+                )
+                self.cache[key] = (deadline, details)
+                self.cache.move_to_end(key)
+                if len(self.cache) > 8:
+                    self.cache.popitem(last=False)
+                return details
+            details = item[1]
+            self.cache.move_to_end(key)
+        # Direct requests consult these public/model facts only to estimate
+        # cost. Authorization still happens in the admission transaction.
+        if prices_only:
+            return details
+        fresh = await asyncio.to_thread(self._fresh_quotas, meter, names)
+        return {
+            n: {**v, "quota": quotas.get(n) or fresh.get(n)} for n, v in details.items()
+        }
+
+
+def reserve_available(report, model, reserve):
+    if not reserve:
+        return True
+    if (
+        not report
+        or report.get("model") not in (None, model)
+        or time.time() - report["checked_at"] >= 300
+    ):
+        return False
+    windows = report.get("windows", [])
+    if not windows:
+        return False
+    for w in windows:
+        if w.get("resets_at") and w["resets_at"] <= time.time():
+            return False
+        if w.get("used_percent") is not None:
+            if 100 - w["used_percent"] <= reserve:
+                return False
+        elif (
+            not w.get("limit")
+            or w.get("remaining") is None
+            or 100 * w["remaining"] <= reserve * w["limit"]
+        ):
+            return False
+    return True
 
 
 def available_quota(report, model):
@@ -104,18 +218,49 @@ def available_quota(report, model):
     return True
 
 
-def evaluate(c, route, cfg, item, info, data, inputs, outputs, assessment):
+def quota_retry_after(report, model, reserve, reset=None):
+    """Wait for every blocking window on this account. Another account may recover sooner."""
+    now = int(time.time())
+    resets = [reset] if reset and reset > now else []
+    if report and report.get("model") in (None, model):
+        for w in report.get("windows", []):
+            end = w.get("resets_at") or 0
+            if end <= now:
+                continue
+            used = w.get("used_percent")
+            remaining = w.get("remaining")
+            if (used is not None and 100 - used <= reserve) or (
+                remaining is not None
+                and 100 * remaining <= reserve * (w.get("limit") or 0)
+            ):
+                resets.append(end)
+    return max(resets) - now if resets else 20
+
+
+def current_values(info):
+    return {
+        k: v
+        for k, v in info.get("values", {}).items()
+        if info["sources"][k] not in info.get("stale", [])
+    }
+
+
+def evaluate(c, route, cfg, item, info, data, inputs, outputs, assessment, live):
     model = c.model
     if not available_quota(item.get("quota"), model):
         return "Quota exhausted"
+    if not reserve_available(item.get("quota"), model, route.quota_reserve_pct):
+        return "Quota below reserve or unknown"
+    if (
+        (route.max_web_operations or route.max_searches)
+        and "web_search_options" in data
+        and c.connection not in cfg.accounts
+    ):
+        return "Web operations unobservable"
     pool = cfg.pool_features.get(c.target[5:]) if c.target.startswith("pool/") else None
     flags = cfg.features.get(c.connection, FeaturePolicy()).effective(model, pool)
     stale = info.get("stale", [])
-    values = {
-        k: v
-        for k, v in info.get("values", {}).items()
-        if info["sources"][k] not in stale
-    }
+    values = current_values(info)
     for feature, used in requested(data).items():
         if not used:
             continue
@@ -127,7 +272,23 @@ def evaluate(c, route, cfg, item, info, data, inputs, outputs, assessment):
         }.get(feature, feature)
         if values.get(key) is False:
             return key.replace("_", " ").capitalize() + " unsupported"
+    levels = info.get("reasoning_efforts")
+    if (
+        not live
+        and "reasoning_effort" in data
+        and levels is not None
+        and "Provider" not in stale
+        and data["reasoning_effort"] not in levels
+    ):
+        return "Unsupported reasoning effort"
     codex = c.connection in cfg.accounts
+    if route.require_search and (not codex or "web_search_options" not in data):
+        return "Requires a verifiable web search"
+    if (
+        route.min_quality is not None
+        and values.get("intelligence_index", -1) < route.min_quality
+    ):
+        return "Quality unknown or below minimum"
     context = values.get("context")
     if route.min_context and (context is None or context < route.min_context):
         return "Context limit unknown or too small"
@@ -201,11 +362,17 @@ def rank(
     outputs,
     *,
     assessment=None,
+    live=False,
     blocked=None,
     disabled=None,
     policy=None,
+    next_step=0,
+    capacity=None,
+    capabilities=None,
 ):
     rows = []
+    ordered = route.strategy in ("ordered", "strict")
+    steps = route.ordered_steps() if ordered else []
     codex_error = False
     if any(n in cfg.accounts and n in catalogs for n, _ in route.targets(cfg.pools)):
         # Codex option validation is independent of model ID. Avoid repeatedly
@@ -218,8 +385,22 @@ def rank(
         item = details.get(name, {})
         models = catalogs.get(name)
         eligible = set(models or ())
-        for model in sorted(route.models or eligible or {""}):
+        options = (
+            [
+                (i, s.model, s.reasoning_effort or route.reasoning_effort)
+                for i, s in enumerate(steps)
+            ]
+            if ordered
+            else [
+                (None, m, route.reasoning_effort)
+                for m in sorted(route.models or eligible or {""})
+            ]
+        )
+        for index, model, effort in options:
+            options_data = {**data, "reasoning_effort": effort} if effort else data
             c = Candidate(
+                step=index,
+                reasoning_effort=options_data.get("reasoning_effort"),
                 connection=name,
                 target=target,
                 model=model,
@@ -236,6 +417,14 @@ def rank(
                 reason = "Model disabled"
             elif policy and policy.models is not None and model not in policy.models:
                 reason = "Model not granted"
+            elif index is not None and index < next_step:
+                reason = "Already attempted"
+            elif route.strategy == "strict" and index != next_step:
+                reason = "Strict priority"
+            elif effort and data.get("reasoning_effort", effort) != effort:
+                reason = "Unsupported reasoning effort"
+            elif capabilities and (issue := capabilities(name, model, options_data)):
+                reason = issue
             elif codex_error and name in cfg.accounts:
                 reason = "Unsupported Codex request options"
             else:
@@ -245,10 +434,11 @@ def rank(
                     cfg,
                     item,
                     item.get("insights", {}).get(model, {}),
-                    data,
+                    options_data,
                     inputs,
                     outputs,
                     assessment,
+                    live,
                 )
             if reason:
                 c.reason = reason
@@ -278,6 +468,9 @@ def rank(
         if values:
             bounds[k] = (min(values), max(values))
     for c in valid:
+        if ordered:
+            c.reason = f"Policy priority {c.step + 1}"
+            continue
         if use_fallback:
             continue
         score = 0
@@ -298,6 +491,7 @@ def rank(
     def priority(c):
         return (
             c.status == "excluded",
+            c.step or 0,
             route.prefer_subscriptions and not c.subscription,
             -(c.score or 0),
             -c.metrics.get("capability_match", 0),
@@ -308,6 +502,7 @@ def rank(
         key=lambda c: (
             priority(c),
             c.model != preferred,
+            capacity(c.connection) if capacity else 0,
             c.target,
             c.connection,
             c.model,
@@ -365,12 +560,31 @@ async def simulate(engine, owner, name, body, pool, router=None):
                 policy = Policy.model_validate(token.policy)
                 if not policy.active():
                     raise HTTPException(400, "Token is inactive")
+                if not policy.allows_route(name):
+                    raise HTTPException(403, "Route not granted")
                 project = policy.narrow(cfg.projects[token.project], cfg.accounts)
             return cfg, row, token, policy, project
 
     cfg, row, token, policy, project = await asyncio.to_thread(load)
     disabled = row.disabled
-    route = cfg.routes[name]
+    original = cfg.routes[name]
+    if body.routing_task is not None and (
+        not original.decision or not body.routing_task.strip()
+    ):
+        raise HTTPException(400, "Invalid routing task")
+    route = original.for_task(body.task_id or body.routing_task).rollout(
+        body.simulate_candidate
+    )
+    if route.decision and (
+        not token
+        or not router
+        or not (body.routing_task or body.task_id or body.prompt or "").strip()
+    ):
+        raise HTTPException(
+            400, "A token and prompt are required for intent simulation"
+        )
+    if not intent.permitted(original, grants(cfg, project), policy, disabled):
+        raise HTTPException(403, "Decision model not granted")
     names = {n for n, _ in route.targets(cfg.pools)} & grants(cfg, project)
     details = await asyncio.to_thread(
         snapshot, engine, owner, body.revision, names, reports(pool)
@@ -385,17 +599,18 @@ async def simulate(engine, owner, name, body, pool, router=None):
     }
     if body.web_search:
         data["web_search_options"] = {}
-    if body.structured:
+    if body.structured and not route.send_schema:
         data["response_format"] = {
             "type": "json_schema",
             "json_schema": {"schema": {"type": "object"}},
         }
-    if body.reasoning:
-        data["reasoning_effort"] = "high"
+    if body.reasoning or body.reasoning_effort:
+        data["reasoning_effort"] = body.reasoning_effort or "high"
     if body.output_tokens is not None:
         data["max_tokens"] = body.output_tokens
     if body.output_tokens and body.output_tokens > project.max_tokens:
         raise HTTPException(400, "Output limit exceeds project maximum")
+    policies.apply(route, data, project, task=body.routing_task or body.task_id)
     unavailable = set(body.unavailable_models)
 
     def ranked(assessment=None):
@@ -406,7 +621,7 @@ async def simulate(engine, owner, name, body, pool, router=None):
             details,
             data,
             body.input_tokens,
-            body.output_tokens or project.max_tokens,
+            data.get("max_tokens", project.max_tokens),
             assessment=assessment,
             blocked=lambda _, model: (
                 "Simulated unavailable" if model in unavailable else None
@@ -416,16 +631,11 @@ async def simulate(engine, owner, name, body, pool, router=None):
         )
 
     if route.decision:
-        if not token or not router or not body.prompt or not body.prompt.strip():
-            raise HTTPException(
-                400, "A token and prompt are required for intent simulation"
-            )
-        if not intent.permitted(route, grants(cfg, project), policy, disabled):
-            raise HTTPException(403, "Decision model not granted")
+        prompt = body.routing_task or body.task_id or body.prompt
         rows = ranked()
         if not rows or rows[0].status != "selected":
             return rows
-        return ranked(await router.assess(token, row, cfg, route.decision, body.prompt))
+        return ranked(await router.assess(token, row, cfg, route.decision, prompt))
     return ranked()
 
 

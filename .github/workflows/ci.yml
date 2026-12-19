@@ -41,6 +41,11 @@ jobs:
           npm --prefix frontend run generate
           git diff --exit-code -- frontend/openapi.json frontend/src/lib/api/generated.ts
       - run: npm --prefix frontend run build
+      - run: npm --prefix frontend run typecheck
+      - name: Check synthetic workspace flows in Chrome
+        run: npm --prefix frontend run test:workspace
+      - name: Validate the example benchmark without inference
+        run: uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
       - name: Test PostgreSQL migrations, authentication and routing
         env:
           PGHOST: 127.0.0.1
@@ -52,7 +57,19 @@ jobs:
       - run: npm --prefix backend audit --omit=dev --audit-level=high
       - run: npm --prefix backend test
       - run: shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
-      - run: docker compose --env-file .env.example config --quiet
+      - name: Check shared Watch builds and startup order
+        run: |
+          docker compose -f compose.yaml --env-file .env.example config --format json |
+            jq -e '
+              .services as $s |
+              ($s.migrate.depends_on.postgres.condition == "service_healthy") and
+              ($s.router.develop.watch | any(.action == "rebuild")) and
+              ([$s.router, $s.worker, $s.migrate] |
+                all(.image == $s.router.image and .build.context != null and
+                    .develop.watch == $s.router.develop.watch)) and
+              ([$s.router, $s.worker] |
+                all(.depends_on.migrate.condition == "service_completed_successfully"))
+            '
       - run: kubectl kustomize deploy > /dev/null
   images:
     needs: test

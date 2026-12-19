@@ -2,6 +2,12 @@
 # Run the same PostgreSQL-backed suite as CI without touching the app database.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+target=backend/tests
+if [[ ${1:-} == --profile ]]; then
+  shift
+  target=backend/tests/profile_router.py
+  set -- -s -q "$@"
+fi
 export PGHOST=127.0.0.1 PGDATABASE=postgres PGUSER=postgres
 DB_PASSWORD=$(openssl rand -hex 24)
 export DB_PASSWORD
@@ -11,7 +17,7 @@ PGPORT=$(docker port "$container" 5432/tcp | cut -d: -f2)
 export PGPORT
 for _ in {1..30}; do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
-    uv run --project backend --locked pytest backend/tests "$@"
+    uv run --project backend --locked pytest "$target" "$@"
     exit 0
   fi
   sleep 1

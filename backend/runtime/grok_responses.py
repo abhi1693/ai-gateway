@@ -1,15 +1,17 @@
 """Translate Chat Completions for Grok models advertising the Responses backend."""
 
-import asyncio
 import json
 
 import httpx
-from catalog import bounded
-from codex_chat import metadata
+from catalog import model_id
+from chat_output import capture_usage, event_data, metadata, stream_error
+from contracts import unique_object
+
+UNSUPPORTED = {"stop", "seed", "frequency_penalty", "presence_penalty"}
 
 
 def translate(data, token_field):
-    if data.keys() & {"stop", "seed", "frequency_penalty", "presence_penalty"}:
+    if data.keys() & UNSUPPORTED:
         raise ValueError
     items = [
         {"role": msg["role"], "content": msg["content"]} for msg in data["messages"]
@@ -50,51 +52,42 @@ def result(response, model):
         message = {"role": "assistant", "content": "".join(texts) if texts else None}
         reason = "length" if response["status"] == "incomplete" else "stop"
         out = {
-            **metadata(model),
+            **metadata(model_id(response.get("model", model))),
             "object": "chat.completion",
             "choices": [{"index": 0, "message": message, "finish_reason": reason}],
         }
-        usage = response.get("usage")
-        if usage:
-            inp, output = usage["input_tokens"], usage["output_tokens"]
-            out["usage"] = {
-                "prompt_tokens": inp,
-                "completion_tokens": output,
-                "total_tokens": usage.get("total_tokens", inp + output),
-            }
+        if usage := capture_usage(response, None):
+            out["usage"] = usage
         return out
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError from exc
 
 
 async def events(upstream, model, meter):
-    buf = bytearray()
-    async with asyncio.timeout(300):
-        async for chunk in bounded(upstream):
-            buf.extend(chunk)
-            while b"\n" in buf:
-                line, _, buf = buf.partition(b"\n")
-                if not line.startswith(b"data:"):
-                    continue
-                event = json.loads(line[5:])
-                if not isinstance(event, dict) or not event.get("type"):
-                    raise ValueError
-                kind = event.get("type")
-                if kind == "response.output_text.delta":
-                    if not isinstance(event.get("delta"), str):
-                        raise ValueError
-                    if meter and event["delta"]:
-                        meter.observation.token()
-                    yield event["delta"]
-                elif kind in ("response.completed", "response.incomplete"):
-                    final = result(event.get("response"), model)
-                    if meter:
-                        meter.stats.update(final.get("usage", {}))
-                        meter.observation.completed()
-                    yield final
-                    return
-                elif kind in ("error", "response.failed"):
-                    raise ValueError
+    async for raw in event_data(upstream):
+        event = json.loads(raw, object_pairs_hook=unique_object)
+        if not isinstance(event, dict) or not event.get("type"):
+            raise ValueError
+        kind = event["type"]
+        if kind == "response.output_text.delta":
+            if not isinstance(event.get("delta"), str):
+                raise ValueError
+            if meter and event["delta"]:
+                meter.observation.token()
+            yield event["delta"]
+        elif kind in ("response.completed", "response.incomplete"):
+            capture_usage(event.get("response"), meter)
+            final = result(event.get("response"), model)
+            if meter:
+                meter.observation.reported_model = final["model"]
+                meter.observation.completed(
+                    final["choices"][0]["message"].get("content")
+                )
+            yield final
+            return
+        elif kind in ("error", "response.failed"):
+            capture_usage(event.get("response"), meter)
+            raise ValueError
     raise ValueError
 
 
@@ -122,17 +115,21 @@ async def stream(upstream, model, meter, include_usage):
         )
 
     yield chunk({"role": "assistant"})
-    sent = False
+    sent = []
     try:
         async for item in events(upstream, model, meter):
             if isinstance(item, str):
-                sent = True
+                sent.append(item)
                 yield chunk({"content": item})
                 continue
             choice = item["choices"][0]
             message = choice["message"]
-            if not sent and message["content"]:
-                yield chunk({"content": message["content"]})
+            final = message["content"] or ""
+            previous = "".join(sent)
+            if not final.startswith(previous):
+                raise ValueError
+            if len(final) > len(previous):
+                yield chunk({"content": final[len(previous) :]})
             yield chunk({}, choice["finish_reason"])
             if include_usage and "usage" in item:
                 yield (
@@ -144,5 +141,7 @@ async def stream(upstream, model, meter, include_usage):
                 )
             yield "data: [DONE]\n\n"
             return
-    except (ValueError, RecursionError, httpx.HTTPError, TimeoutError):
-        yield 'data: {"error":{"message":"Upstream stream interrupted","type":"upstream_error"}}\n\n'
+    except (TimeoutError, httpx.TimeoutException):
+        yield stream_error(meter, code="provider_timeout", status=504)
+    except (ValueError, RecursionError, httpx.HTTPError):
+        yield stream_error(meter)

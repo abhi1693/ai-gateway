@@ -161,6 +161,7 @@ async def test_refresh_override_revision_and_subscription_pricing(storage):
     account = SimpleNamespace(name="one", rpc=rpc)
     view = await insights.refresh(storage, row, [account])
     assert view[0]["insights"][MODEL]["values"]["reasoning"]
+    assert view[0]["insights"][MODEL]["reasoning_efforts"] == ["low"]
     user = {"owner": "local", "identity": "abc"}
     body = insights.OverrideInput(
         model=MODEL, revision=row.revision, values=insights.Overrides(input_usd=5)
@@ -238,8 +239,8 @@ def test_schema_validation_is_local_and_bounded():
     assert not measurements.validate("invalid", schema)
     for unsafe in [
         {"$ref": "https://example.invalid/schema"},
-        {"pattern": "test"},
-        {"anyOf": [schema]},
+        {"pattern": "(?=test)"},
+        {"anyOf": [schema] * 9},
     ]:
         assert measurements.validate('{"x":1}', unsafe) is None
     assert (
@@ -287,3 +288,37 @@ async def test_google_resource_names_stay_intact():
     assert public_id("gemini", "models/gemini-example") == "google/gemini-example"
     assert reference_id("gemini", "models/gemini-example") == "gemini-example"
     assert reference_id("openai", "models/gemini-example") == "models/gemini-example"
+
+
+def test_postgres_filters_feed_keys_before_returning_reference_data(storage):
+    row = seed(storage)
+    with Session(storage) as session, session.begin():
+        snapshots = {"one": session.get(db.InventorySnapshot, ("local", "one"))}
+        for key, data in (
+            (
+                "openrouter",
+                {KEY: {"intelligence_index": 77}, "other/irrelevant": {"context": 5}},
+            ),
+            ("models.dev", {"openai": {MODEL: {"context": 2000}}, "other": {"x": {}}}),
+            ("endpoint/" + KEY, {"matched": {}}),
+            ("endpoint/other/irrelevant", {"unused": {}}),
+        ):
+            session.add(db.PublicFeed(key=key, checked=100, data=data))
+        session.flush()
+        for ranking in [True, False]:
+            feeds = insights.reference_feeds(session, row.config, snapshots, ranking)
+            assert feeds["openrouter"].checked == 100
+            assert feeds["openrouter"].data == {KEY: {"intelligence_index": 77}}
+            assert feeds["models.dev"].data == {"openai": {MODEL: {"context": 2000}}}
+            assert ("endpoint/" + KEY in feeds) != ranking
+            assert "endpoint/other/irrelevant" not in feeds
+        private = {
+            "accounts": {},
+            "providers": {
+                "one": {
+                    "base_url": "https://private.example/v1",
+                    "provider_id": "openai",
+                }
+            },
+        }
+        assert insights.reference_feeds(session, private, snapshots, True) == {}
