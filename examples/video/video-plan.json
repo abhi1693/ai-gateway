@@ -1,0 +1,92 @@
+{
+  "description": "Propose or revise an editable video brief. Return timed scenes, a script, music direction and a draft render prompt for client approval.",
+  "pools": ["openai"],
+  "strategy": "ordered",
+  "models": ["gpt-6.1-terra", "gpt-6.3-astra"],
+  "reasoning_effort": "medium",
+  "deadline_ms": 120000,
+  "max_attempts": 1,
+  "max_calls": 1,
+  "streaming": false,
+  "web_search": "deny",
+  "structured_output": "require",
+  "validate_output": true,
+  "send_schema": true,
+  "output_schema": {
+    "type": "object",
+    "description": "A proposed short animation. Preserve the client's facts and explicit choices. Flag missing facts and assumptions for review.",
+    "properties": {
+      "video_type": {
+        "type": "string",
+        "description": "The proposed format, such as an animated explainer or a product teaser."
+      },
+      "concept": {
+        "type": "string",
+        "description": "The central idea, intended audience and takeaway in one or two sentences."
+      },
+      "visual_style": {
+        "type": "string",
+        "description": "Art direction, palette, composition and motion."
+      },
+      "video": {
+        "type": "object",
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": ["16:9", "9:16", "1:1"]
+          },
+          "duration": {
+            "type": "integer",
+            "description": "Total clip length in seconds. Prefer a short clip unless the client requests otherwise.",
+            "enum": [3, 4, 5, 6, 8, 10, 12, 15, 20, 30]
+          }
+        },
+        "required": ["aspect_ratio", "duration"],
+        "additionalProperties": false
+      },
+      "scenes": {
+        "type": "array",
+        "description": "Consecutive shots from zero to the full duration. Keep the action achievable within each shot.",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "start_seconds": {"type": "number", "minimum": 0},
+            "end_seconds": {"type": "number", "exclusiveMinimum": 0},
+            "visual": {
+              "type": "string",
+              "description": "What the viewer sees, including action, framing and the transition."
+            },
+            "on_screen_text": {
+              "type": "string",
+              "description": "Exact visible copy. Leave empty for a shot without text."
+            },
+            "script": {
+              "type": "string",
+              "description": "Proposed voiceover or dialogue for this shot. Leave empty for a silent shot."
+            }
+          },
+          "required": ["start_seconds", "end_seconds", "visual", "on_screen_text", "script"],
+          "additionalProperties": false
+        }
+      },
+      "music": {
+        "type": "string",
+        "description": "Suggested mood, tempo and cue points for an original score. Leave empty for silence."
+      },
+      "review_notes": {
+        "type": "array",
+        "description": "Assumptions, missing facts and decisions for the client. Return an empty list if none.",
+        "items": {"type": "string"}
+      },
+      "render_prompt": {
+        "type": "string",
+        "minLength": 1,
+        "description": "A concise, self-contained animation prompt matching this draft. Include timing, motion and exact visible text. Make the scene understandable without audio or external assets. Exclude unverified claims, links and review notes."
+      }
+    },
+    "required": ["video_type", "concept", "visual_style", "video", "scenes", "music", "review_notes", "render_prompt"],
+    "additionalProperties": false
+  }
+}

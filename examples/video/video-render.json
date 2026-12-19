@@ -1,0 +1,12 @@
+{
+  "description": "Render the client-approved prompt as an MP4. Select Video (.mp4) explicitly. OpenAI bills for the model and hosted container.",
+  "connections": ["openai-apikey"],
+  "strategy": "strict",
+  "models": ["gpt-6.3-astra"],
+  "deadline_ms": 900000,
+  "max_attempts": 1,
+  "max_calls": 1,
+  "streaming": false,
+  "web_search": "deny",
+  "structured_output": "deny"
+}
