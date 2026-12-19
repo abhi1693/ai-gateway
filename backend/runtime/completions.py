@@ -16,6 +16,7 @@ import httpx
 import intent
 import jobs
 import journal
+import openai_images
 import policies
 import routing
 import timeline
@@ -364,6 +365,13 @@ def install(
                 )
                 if unsupported == "unsupported_reasoning_effort":
                     return "Unsupported reasoning effort"
+                if "image" in options.get("modalities", ()) and (
+                    policies.requires_text(route) or run.schemas
+                ):
+                    return "image_requires_unstructured_route"
+                if caps.image_only and route.max_cost_usd is not None:
+                    # Token pricing cannot cap the separate image generation fee.
+                    return "Image generation cost unavailable"
                 if caps.video_only and (
                     route.evaluator
                     or route.checks
@@ -1173,6 +1181,10 @@ def install(
                 stream_options={"include_usage": True},
                 audio={**data["audio"], "format": "pcm16"},
             )
+        if support.image_only:
+            url, data = openai_images.translate(
+                original, budget, responses=support.protocol == "openai_responses_image"
+            )
         responses = support.protocol == "responses"
         include_usage = data.get("stream_options") == {"include_usage": True}
         if responses:
@@ -1224,6 +1236,8 @@ def install(
                 decision=decision,
                 responses=responses,
                 video=support.protocol if support.video_only else None,
+                image=support.protocol if support.image_only else None,
+                openai=cfg.providers[source_name].openai_api,
                 include_usage=include_usage,
                 hide_usage=hide_usage,
             )

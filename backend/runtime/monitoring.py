@@ -11,6 +11,7 @@ from analytics import interval
 from chat_protocol import provider_hint
 from connection_usage import Quota
 from fastapi import HTTPException, Query, Response
+from provider_errors import ProviderError
 from pydantic import BaseModel, ConfigDict, Field
 from settings import Name, Strict
 from sqlalchemy import and_, case, cast, func, or_, select, tuple_
@@ -133,6 +134,7 @@ class Job(Strict):
     status: int | None
     http_status: int | None
     provider_status: int | None
+    provider_error: ProviderError | None = None
     sent: bool | None
     streaming: bool | None
     queue_wait_ms: int | None
@@ -418,6 +420,7 @@ def entry(log, label):
         status=data.get("status"),
         http_status=delivery.get("status"),
         provider_status=monitor.get("provider_status") if outcome == "failed" else None,
+        provider_error=monitor.get("provider_error") if outcome == "failed" else None,
         sent=delivery.get("sent"),
         streaming=monitor.get("streaming"),
         queue_wait_ms=monitor.get("queue_wait_ms"),
@@ -503,7 +506,10 @@ def recommend(job):
     if job.outcome == "cancelled":
         return "Check the client's timeout and network. An upstream call may already have incurred usage."
     if job.provider_status is not None:
-        return provider_hint(job.provider_status)
+        return provider_hint(
+            job.provider_status,
+            job.provider_error.model_dump() if job.provider_error else None,
+        )
     if job.error == "codex_image_unavailable":
         return "Check image generation access and the output size. Confirm usage before retrying."
     if job.outcome == "deadline" or job.status == 504:

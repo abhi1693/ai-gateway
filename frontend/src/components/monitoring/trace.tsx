@@ -272,6 +272,12 @@ function TraceBody({ ctx }: { ctx: Context }) {
               {j.request_id && (
                 <CopyField label="Request ID" value={j.request_id} />
               )}
+              {j.provider_error?.request_id && (
+                <CopyField
+                  label="Provider request ID"
+                  value={j.provider_error.request_id}
+                />
+              )}
             </div>
             <div className="monitor-groups">
               <section>
@@ -392,6 +398,22 @@ function TraceBody({ ctx }: { ctx: Context }) {
                       j.validation ? label(j.validation) : "Unchecked",
                     ],
                     ["Error", j.error ?? "—"],
+                    ...(j.provider_error?.code
+                      ? [
+                          ["Provider error", j.provider_error.code] as [
+                            string,
+                            ReactNode,
+                          ],
+                        ]
+                      : []),
+                    ...(j.provider_error?.param
+                      ? [
+                          ["Parameter", j.provider_error.param] as [
+                            string,
+                            ReactNode,
+                          ],
+                        ]
+                      : []),
                   ]}
                 />
               </section>

@@ -1241,6 +1241,16 @@
             ],
             "title": "Policy Id"
           },
+          "provider_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "provider_status": {
             "anyOf": [
               {
@@ -1449,6 +1459,35 @@
             "title": "Audio Formats",
             "type": "array"
           },
+          "image_backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai_images",
+                  "openai_responses_image"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Backend"
+          },
+          "image_qualities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Qualities",
+            "type": "array"
+          },
+          "image_sizes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Sizes",
+            "type": "array"
+          },
           "input_modalities": {
             "anyOf": [
               {
@@ -1514,6 +1553,9 @@
         "required": [
           "input_modalities",
           "output_modalities",
+          "image_sizes",
+          "image_qualities",
+          "image_backend",
           "video_aspect_ratios",
           "video_durations",
           "video_backend",
@@ -2600,6 +2642,97 @@
           "methods"
         ],
         "title": "ProviderChoice",
+        "type": "object"
+      },
+      "ProviderError": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "invalid_value",
+                  "invalid_type",
+                  "unsupported_value",
+                  "unsupported_parameter",
+                  "unknown_parameter",
+                  "model_not_found",
+                  "insufficient_quota",
+                  "rate_limit_exceeded",
+                  "billing_hard_limit_reached",
+                  "content_policy_violation",
+                  "moderation_blocked",
+                  "server_is_overloaded",
+                  "organization_verification_required"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "param": {
+            "anyOf": [
+              {
+                "enum": [
+                  "model",
+                  "size",
+                  "quality",
+                  "n",
+                  "prompt",
+                  "input",
+                  "output_format",
+                  "modalities",
+                  "modalities[0]",
+                  "modalities[1]",
+                  "max_completion_tokens",
+                  "max_output_tokens",
+                  "max_tokens",
+                  "tool_choice",
+                  "tools[0].type",
+                  "tools[0].size",
+                  "tools[0].quality",
+                  "tools[0].model"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "capacity",
+                  "verification"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "pattern": "^req_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          }
+        },
+        "title": "ProviderError",
         "type": "object"
       },
       "ProviderInfo": {
@@ -4679,6 +4812,16 @@
             "title": "Input Available",
             "type": "boolean"
           },
+          "provider_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "provider_hint": {
             "anyOf": [
               {
@@ -5321,6 +5464,16 @@
             "schema": {
               "default": false,
               "title": "Video",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "image",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Image",
               "type": "boolean"
             }
           }

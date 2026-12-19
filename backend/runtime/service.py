@@ -214,6 +214,7 @@ class Router:
                 if role == "evaluator"
                 else "decision_model_unavailable",
                 provider_status=detail.get("provider_status"),
+                provider_error=detail.get("provider_error"),
                 headers=headers,
             )
         return await decode(response.content)

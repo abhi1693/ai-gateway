@@ -279,6 +279,7 @@ class JobRunner:
                                 error=error,
                                 code=status,
                                 provider_status=scope["timeline"].provider_status,
+                                provider_error=scope["timeline"].provider_error,
                                 retry=retry,
                                 delay=delay,
                             )

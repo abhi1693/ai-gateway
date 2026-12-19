@@ -40,6 +40,14 @@ MEDIA = {
 MIME = {**DOCUMENTS, **MEDIA}
 INPUT_MODES = {"image_url": "image", "video_url": "video", "input_audio": "audio"}
 FILE_ERRORS = {
+    "image_request_required": "Choose Image as the output format for this image model.",
+    "image_requires_unstructured_route": "Choose a route without a required text schema, field checks or answer evaluation.",
+    "unsupported_image_options": "Choose a supported image size and quality for this target.",
+    "unsupported_image_request": "This image generator accepts one plain user prompt. Remove attachments, prior messages and chat-only options.",
+    "image_prompt_too_long": "Shorten the image prompt to 32,000 characters or fewer.",
+    "image_size_mismatch": "The image dimensions did not match the requested size.",
+    "image_generation_incomplete": "OpenAI stopped before generating the image. Check the output token limit.",
+    "image_generation_refused": "OpenAI declined to generate this image.",
     "audio_model_required": 'Choose a model with audio output. Request modalities ["text", "audio"] and set audio.voice and audio.format.',
     "unsupported_audio_format": "This provider returns WAV audio. Choose WAV or another audio target.",
     "video_generation_failed": "Video generation failed at the provider. Check the provider’s job history before retrying.",
@@ -237,6 +245,23 @@ def validate(data, wire_size):
         or (len(modes) == 2 and "text" not in modes)
     ):
         raise FileProblem("invalid_modalities")
+    if "image" in data:
+        options = data["image"]
+        if (
+            "image" not in modes
+            or not isinstance(options, dict)
+            or not options
+            or options.keys() - {"size", "quality"}
+            or not all(
+                isinstance(v, str) and 1 <= len(v) <= 16 for v in options.values()
+            )
+            or not re.fullmatch(
+                r"auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3}", options.get("size", "auto")
+            )
+            or options.get("quality", "auto")
+            not in ("auto", "low", "medium", "high", "xhigh", "max")
+        ):
+            raise FileProblem("unsupported_image_options")
     if "video" in data:
         options = data["video"]
         if (

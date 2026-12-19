@@ -13,6 +13,7 @@ from catalog import bounded, model_id
 from contracts import unique_object
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
+from provider_errors import diagnostic
 from sqlalchemy.exc import SQLAlchemyError
 from usage import Usage
 
@@ -34,25 +35,30 @@ def capture_usage(body, meter):
     return stats.chat()
 
 
-async def error_usage(response, meter):
-    """Read only a small JSON error body, never redirect or forward diagnostics."""
+async def error_details(response, meter, *, openai):
+    """Read a bounded error once for usage and allowlisted diagnostics."""
+    body = None
     if (
-        not meter
-        or response.headers.get("content-encoding", "identity") != "identity"
-        or response.headers.get("content-type", "").split(";")[0].strip().lower()
-        != "application/json"
+        (meter or openai)
+        and response.headers.get("content-encoding", "identity") == "identity"
+        and response.headers.get("content-type", "").split(";")[0].strip().lower()
+        == "application/json"
     ):
-        return
-    raw = bytearray()
-    try:
-        async with asyncio.timeout(1):
-            async for chunk in bounded(response):
-                if len(raw) + len(chunk) > 65536:
-                    return
-                raw.extend(chunk)
-            capture_usage(await decode(raw, object_pairs_hook=unique_object), meter)
-    except (TimeoutError, httpx.HTTPError, ValueError, RecursionError):
-        return
+        raw = bytearray()
+        try:
+            async with asyncio.timeout(1):
+                async for chunk in bounded(response):
+                    if len(raw) + len(chunk) > 65536:
+                        break
+                    raw.extend(chunk)
+                else:
+                    body = await decode(raw, object_pairs_hook=unique_object)
+                    capture_usage(body, meter)
+        except (TimeoutError, httpx.HTTPError, ValueError, RecursionError):
+            pass
+    if openai:
+        return diagnostic(response.headers, body, response.status_code)
+    return None
 
 
 def public_result(data, model, *, stream=None, usage=None):

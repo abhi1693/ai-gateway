@@ -11,6 +11,7 @@ import codex_chat
 import content_files
 import grok_responses
 import httpx
+import openai_images
 import openai_video
 import openrouter_audio
 import openrouter_video
@@ -19,7 +20,7 @@ from catalog import bounded
 from chat_output import (
     Stream,
     capture_usage,
-    error_usage,
+    error_details,
     events,
     metadata,
     public_result,
@@ -150,6 +151,8 @@ class ProviderCall:
         include_usage,
         hide_usage,
         video=None,
+        image=None,
+        openai=False,
     ):
         meter, stack = self.meter, self.stack
         try:
@@ -159,7 +162,7 @@ class ProviderCall:
                     verify=tls,
                     trust_env=False,
                     follow_redirects=False,
-                    timeout=httpx.Timeout(90, connect=5),
+                    timeout=httpx.Timeout(300 if image else 90, connect=5),
                 )
             )
             if video:
@@ -212,7 +215,7 @@ class ProviderCall:
                 return await self.result(
                     answer, len(clip["video_url"]["url"]), checked_media=True
                 )
-            async with asyncio.timeout(120):
+            async with asyncio.timeout(310 if image else 120):
                 payload = await compute(
                     json.dumps,
                     data,
@@ -231,7 +234,14 @@ class ProviderCall:
                     )
                 )
                 return await self.receive(
-                    upstream, data, decision, responses, include_usage, hide_usage
+                    upstream,
+                    data,
+                    decision,
+                    responses,
+                    include_usage,
+                    hide_usage,
+                    image,
+                    openai,
                 )
         except (httpx.TimeoutException, TimeoutError):
             if meter:
@@ -243,7 +253,15 @@ class ProviderCall:
             return failure(502, "invalid_provider_response")
 
     async def receive(
-        self, upstream, data, decision, responses, include_usage, hide_usage
+        self,
+        upstream,
+        data,
+        decision,
+        responses,
+        include_usage,
+        hide_usage,
+        image,
+        openai,
     ):
         model, meter, stack = self.model, self.meter, self.stack
         status = upstream.status_code
@@ -257,7 +275,7 @@ class ProviderCall:
         if meter and status in (200, 429):
             meter.report = header_quota(upstream.headers, model)
         if status != 200:
-            await error_usage(upstream, meter)
+            detail = await error_details(upstream, meter, openai=openai)
             if status in (400, 422, 429):
                 delay = upstream.headers.get("retry-after", "")
                 if meter:
@@ -269,8 +287,14 @@ class ProviderCall:
                     if status == 429 and re.fullmatch("[0-9]{1,8}", delay)
                     else None,
                     provider_status=status,
+                    provider_error=detail,
                 )
-            return failure(502, "provider_unavailable", provider_status=status)
+            return failure(
+                502,
+                "provider_unavailable",
+                provider_status=status,
+                provider_error=detail,
+            )
         if meter:
             meter.sent = True
         if upstream.headers.get("content-encoding", "identity") != "identity":
@@ -304,6 +328,37 @@ class ProviderCall:
         raw = b"".join([part async for part in bounded(upstream)])
         body = await decode(raw, object_pairs_hook=unique_object)
         usage = capture_usage(body, meter)
+        if image:
+            via_tool = image == "openai_responses_image"
+            try:
+                picture = await openai_images.checked_image(
+                    body,
+                    responses=via_tool,
+                    options=data["tools"][0] if via_tool else data,
+                )
+            except content_files.FileProblem as exc:
+                if meter:
+                    meter.observation.status = 502
+                    meter.observation.success = False
+                return failure(502, str(exc))
+            answer = {
+                **metadata(model),
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "images": [picture],
+                        },
+                    }
+                ],
+            }
+            if usage:
+                answer["usage"] = usage
+            return await self.result(answer, len(raw), checked_media=True)
         if decision:
             result = decision_result(body, data["questions"])
         else:

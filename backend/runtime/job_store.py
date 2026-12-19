@@ -151,6 +151,8 @@ def describe(job, *, now=None):
         view["error"] = {"code": job.error_code, "status": job.http_status}
         if job.provider_status is not None:
             view["error"]["provider_status"] = job.provider_status
+        if job.provider_error:
+            view["error"]["provider_error"] = job.provider_error
     return view
 
 
@@ -290,6 +292,7 @@ def end(
     error=None,
     code=None,
     provider_status=None,
+    provider_error=None,
     response=None,
     ttl=None,
 ):
@@ -299,6 +302,7 @@ def end(
     job.error_code = error
     job.http_status = code
     job.provider_status = provider_status
+    job.provider_error = provider_error
     job.response = response
     if response is not None:
         job.expires = now + ttl
@@ -423,6 +427,7 @@ async def finish(
     error=None,
     code=None,
     provider_status=None,
+    provider_error=None,
     response=None,
     ttl=None,
     retry=False,
@@ -464,6 +469,7 @@ async def finish(
                 error=error,
                 code=code,
                 provider_status=provider_status,
+                provider_error=provider_error,
                 response=response,
                 ttl=ttl,
             )
@@ -530,6 +536,7 @@ async def cleanup(engine):
                     error_code=error,
                     http_status=code,
                     provider_status=None,
+                    provider_error=None,
                 )
             )
         await session.exec(delete(Job).where(Job.finished <= now - RETENTION_SECONDS))

@@ -1,6 +1,7 @@
 """Read-only descriptions of authorized request shapes, without provider secrets."""
 
 from collections import Counter, defaultdict
+from dataclasses import replace
 
 import codex_chat
 import content_files
@@ -27,6 +28,8 @@ from policies import LIMIT_FIELDS
 from providers import HOSTED_MIN_TOKENS
 from settings import FeaturePolicy
 
+MODEL_PURPOSES = ("chat", "decision", "image", "video")
+
 
 def describe(method, **fields):
     return JSONResponse(
@@ -48,6 +51,14 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
             params.discard("audio")
         if not set(caps.outputs) & {"image", "audio", "video"}:
             params.discard("modalities")
+    if caps.image_only:
+        params.intersection_update(
+            {"model", "messages", "modalities", "include_input", "image"}
+        )
+        if caps.protocol == "openai_responses_image":
+            params.update(("max_tokens", "max_completion_tokens"))
+    else:
+        params.discard("image")
     if caps.video_only:
         params.intersection_update({"model", "messages", "modalities", "include_input"})
         if caps.protocol == "openai_hosted":
@@ -63,7 +74,7 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         params.discard("validation_schema")
     else:
         params.update(LIMIT_FIELDS)
-        if not caps.video_only:
+        if not (caps.video_only or caps.image_only):
             params.add("validation_schema")
         params.add("task_id")
     if route and route.decision:
@@ -94,13 +105,13 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         params.discard("stream_options")
     efforts = caps.efforts if "reasoning_effort" in params else ()
     if route:
-        if caps.video_only and (
+        if (caps.video_only or caps.image_only) and (
             route.evaluator
             or route.validate_output
             and route.output_schema
             or route.checks
             or route.reasoning_effort
-            or (route.max_output_tokens and caps.protocol == "video")
+            or (route.max_output_tokens and caps.protocol in ("video", "openai_images"))
             or (
                 route.max_output_tokens is not None
                 and route.max_output_tokens < HOSTED_MIN_TOKENS
@@ -145,6 +156,9 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         tuple(sorted(unknown)),
         caps.inputs,
         caps.outputs,
+        caps.image_sizes,
+        caps.image_qualities,
+        caps.protocol if caps.image_only else None,
         caps.video_ratios,
         caps.video_durations,
         caps.protocol if caps.video_only else None,
@@ -163,6 +177,9 @@ def summarize(profiles):
         unknown,
         inputs,
         outputs,
+        image_sizes,
+        image_qualities,
+        image_backend,
         ratios,
         durations,
         backend,
@@ -180,6 +197,9 @@ def summarize(profiles):
                 "unconfirmed_features": unknown,
                 "input_modalities": inputs,
                 "output_modalities": outputs,
+                "image_sizes": image_sizes,
+                "image_qualities": image_qualities,
+                "image_backend": image_backend,
                 "video_aspect_ratios": ratios,
                 "video_durations": durations,
                 "video_backend": "openrouter" if backend == "video" else backend,
@@ -239,14 +259,29 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 levels.update(dict.fromkeys(efforts))
         return {"reasoning_efforts": list(levels)} if known else {}
 
-    def candidate_profile(n, mid, path, policy, route, facts, *, video_limit=None):
+    def candidate_profile(
+        n, mid, path, policy, route, facts, *, media=None, limit=None
+    ):
         """Keep filtered discovery and individual OPTIONS checks in sync."""
         caps = support_for(n, mid)
-        if video_limit is not None:
-            if caps.video and video_limit < HOSTED_MIN_TOKENS:
+        if policies.requires_text(route):
+            # Drop only the image variant when chat and images share a model.
+            if media == "image" or caps.image_only:
                 return None
-            caps = caps.video or caps
-            if "video" not in (caps.outputs or ()):
+            if "image" in (caps.outputs or ()):
+                caps = replace(
+                    caps, outputs=tuple(m for m in caps.outputs if m != "image")
+                )
+                if not caps.outputs:
+                    return None
+        if media:
+            caps = caps.for_request({"modalities": [media]})
+            if media not in (caps.outputs or ()):
+                return None
+            if (
+                caps.protocol in ("openai_hosted", "openai_responses_image")
+                and limit < HOSTED_MIN_TOKENS
+            ):
                 return None
         if caps.usage is False and (
             (policy and policy.budget)
@@ -287,14 +322,16 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
     async def model_options(request: Request):
         if request.scope.get("router_project") is None:
             return failure(401, "invalid_api_key")
-        if (policy := request.scope.get("token_policy")) and policy.routes is not None:
-            return describe(
-                "GET", query={"purpose": ["chat", "video"]}, optional_headers=[]
-            )
+        policy = request.scope.get("token_policy")
+        restricted = policy and policy.routes is not None
         return describe(
             "GET",
-            query={"purpose": ["chat", "decision", "video"]},
-            optional_headers=["X-AI-Provider"],
+            query={
+                "purpose": [
+                    p for p in MODEL_PURPOSES if not restricted or p != "decision"
+                ]
+            },
+            optional_headers=[] if restricted else ["X-AI-Provider"],
         )
 
     @api.options("/v1/systemone")
@@ -425,18 +462,24 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                         shape = candidate_profile(n, mid, path, policy, route, facts)
                         if shape is not None:
                             profiles[shape] += 1
-                        if support_for(n, mid).video:
-                            video = candidate_profile(
-                                n,
-                                mid,
-                                path,
-                                policy,
-                                route,
-                                facts,
-                                video_limit=project.max_tokens,
-                            )
-                            if video is not None:
-                                profiles[video] += 1
+                        caps = support_for(n, mid)
+                        for media, variant in (
+                            ("image", caps.image),
+                            ("video", caps.video),
+                        ):
+                            if variant is not None:
+                                shape = candidate_profile(
+                                    n,
+                                    mid,
+                                    path,
+                                    policy,
+                                    route,
+                                    facts,
+                                    media=media,
+                                    limit=project.max_tokens,
+                                )
+                                if shape is not None:
+                                    profiles[shape] += 1
             if not profiles:
                 return failure(404, "model_not_found")
             if route:
@@ -488,7 +531,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         if len(request.query_params.getlist("purpose")) > 1:
             return failure(400, "invalid_model_purpose")
         purpose = request.query_params.get("purpose", "chat")
-        if purpose not in ("chat", "decision", "video"):
+        if purpose not in MODEL_PURPOSES:
             return failure(400, "invalid_model_purpose")
         restricted = policy and policy.routes is not None
         if restricted and (purpose == "decision" or "x-ai-provider" in request.headers):
@@ -519,7 +562,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
 
         def listing():
             def eligible(name, model, path, route=None):
-                if purpose != "video":
+                if purpose not in ("image", "video"):
                     return True
                 return (
                     candidate_profile(
@@ -529,7 +572,8 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                         policy,
                         route,
                         {},
-                        video_limit=project.max_tokens,
+                        media=purpose,
+                        limit=project.max_tokens,
                     )
                     is not None
                 )
@@ -549,7 +593,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                         for source in sources
                         if not restricted
                         and (
-                            purpose != "video"
+                            purpose not in ("image", "video")
                             or any(eligible(n, model, source) for n in sources[source])
                         )
                     ]

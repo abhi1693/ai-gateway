@@ -76,6 +76,7 @@ export function fileSize(size: number) {
 }
 
 export type VideoSettings = { aspect_ratio?: string; duration?: number };
+export type ImageSettings = { size?: string; quality?: string };
 
 export function compatible(
   variants: JobModalities[] | undefined,
@@ -83,23 +84,29 @@ export function compatible(
   output: string,
   search: boolean,
   video?: VideoSettings,
+  image?: ImageSettings,
 ) {
-  if (!variants?.length) return output !== "video";
+  const confirmed = output === "video" || output === "image";
+  if (!variants?.length) return !confirmed;
   return variants.some(
     ({
       input_modalities: inputs,
       output_modalities: outputs,
       web_search,
       audio_formats,
+      image_sizes,
+      image_qualities,
       video_aspect_ratios,
       video_durations,
     }) =>
       (!search || web_search) &&
+      (!image?.size || image_sizes?.includes(image.size)) &&
+      (!image?.quality || image_qualities?.includes(image.quality)) &&
       (!video?.aspect_ratio ||
         video_aspect_ratios?.includes(video.aspect_ratio)) &&
       (!video?.duration || video_durations?.includes(video.duration)) &&
       (mode(output) !== "audio" || audio_formats?.includes(output)) &&
-      (outputs ? outputs.includes(mode(output)) : output !== "video") &&
+      (outputs ? outputs.includes(mode(output)) : !confirmed) &&
       files.every((f) => !inputs || inputs.includes(types[ext(f)] ?? "text")),
   );
 }
@@ -119,7 +126,7 @@ export function supportNote(
     return "This provider returns WAV audio. Select WAV or a model with MP3 output.";
   const unconfirmed = variants.some(
     (v) =>
-      (requested !== "text" && !v.output_modalities) ||
+      (requested === "audio" && !v.output_modalities) ||
       (!v.input_modalities && files.some((f) => types[ext(f)])),
   );
   if (unconfirmed)
@@ -150,6 +157,7 @@ export async function promptBody(
   search: boolean,
   voice: string,
   video?: VideoSettings,
+  image?: ImageSettings,
 ) {
   const content = files.length
     ? [{ type: "text", text }, ...(await Promise.all(files.map(readFile)))]
@@ -162,6 +170,9 @@ export async function promptBody(
     ...(output === "text" ? { modalities: ["text"] } : {}),
     ...(result !== "text"
       ? { modalities: result === "video" ? ["video"] : ["text", result] }
+      : {}),
+    ...(result === "image" && image && Object.keys(image).length
+      ? { image }
       : {}),
     ...(result === "video" && video && Object.keys(video).length
       ? { video }

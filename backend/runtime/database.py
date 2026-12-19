@@ -927,6 +927,9 @@ class InferenceJob(SQLModel, table=True):
     error_code: str | None = None
     http_status: int | None = None
     provider_status: int | None = None
+    provider_error: dict | None = Field(
+        default=None, sa_column=Column(JSONB(none_as_null=True))
+    )
     request: bytes | None = None
     response: bytes | None = None
 

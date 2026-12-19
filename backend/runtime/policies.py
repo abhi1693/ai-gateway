@@ -10,6 +10,18 @@ from settings import RequestLimits
 LIMIT_FIELDS = set(RequestLimits.model_fields)
 
 
+def requires_text(route):
+    return bool(
+        route
+        and (
+            route.output_schema is not None
+            or route.structured_output == "require"
+            or route.checks
+            or route.evaluator
+        )
+    )
+
+
 def tighten(route, data):
     keys = data.keys() & LIMIT_FIELDS
     if not keys:

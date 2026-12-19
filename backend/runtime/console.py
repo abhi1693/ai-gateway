@@ -127,6 +127,7 @@ def annotate(**fields):
         if "error" in fields:
             clock.error = saved["error"]
             # Bind the status to this failure only, including nested calls.
+            clock.provider_error = fields.get("provider_error")
             status = fields.get("provider_status")
             if type(status) is int and 100 <= status <= 599:
                 clock.provider_status = saved["provider_status"] = status

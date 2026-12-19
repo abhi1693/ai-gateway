@@ -324,6 +324,64 @@ export interface DecisionModel {
   model: string;
 }
 
+export type ProviderErrorCode = typeof ProviderErrorCode[keyof typeof ProviderErrorCode] | null;
+
+
+export const ProviderErrorCode = {
+  invalid_value: 'invalid_value',
+  invalid_type: 'invalid_type',
+  unsupported_value: 'unsupported_value',
+  unsupported_parameter: 'unsupported_parameter',
+  unknown_parameter: 'unknown_parameter',
+  model_not_found: 'model_not_found',
+  insufficient_quota: 'insufficient_quota',
+  rate_limit_exceeded: 'rate_limit_exceeded',
+  billing_hard_limit_reached: 'billing_hard_limit_reached',
+  content_policy_violation: 'content_policy_violation',
+  moderation_blocked: 'moderation_blocked',
+  server_is_overloaded: 'server_is_overloaded',
+  organization_verification_required: 'organization_verification_required',
+} as const;
+
+export type ProviderErrorParam = typeof ProviderErrorParam[keyof typeof ProviderErrorParam] | null;
+
+
+export const ProviderErrorParam = {
+  model: 'model',
+  size: 'size',
+  quality: 'quality',
+  n: 'n',
+  prompt: 'prompt',
+  input: 'input',
+  output_format: 'output_format',
+  modalities: 'modalities',
+  'modalities[0]': 'modalities[0]',
+  'modalities[1]': 'modalities[1]',
+  max_completion_tokens: 'max_completion_tokens',
+  max_output_tokens: 'max_output_tokens',
+  max_tokens: 'max_tokens',
+  tool_choice: 'tool_choice',
+  'tools[0]type': 'tools[0].type',
+  'tools[0]size': 'tools[0].size',
+  'tools[0]quality': 'tools[0].quality',
+  'tools[0]model': 'tools[0].model',
+} as const;
+
+export type ProviderErrorReason = typeof ProviderErrorReason[keyof typeof ProviderErrorReason] | null;
+
+
+export const ProviderErrorReason = {
+  capacity: 'capacity',
+  verification: 'verification',
+} as const;
+
+export interface ProviderError {
+  code?: ProviderErrorCode;
+  param?: ProviderErrorParam;
+  reason?: ProviderErrorReason;
+  request_id?: string | null;
+}
+
 export interface Job {
   accepted: boolean | null;
   attempts: number;
@@ -338,6 +396,7 @@ export interface Job {
   model: string | null;
   outcome: string;
   policy_id: string | null;
+  provider_error?: ProviderError | null;
   provider_status: number | null;
   queue_wait_ms: number | null;
   reason: string | null;
@@ -428,6 +487,14 @@ export interface HTTPValidationError {
   detail?: ValidationError[];
 }
 
+export type JobModalitiesImageBackend = typeof JobModalitiesImageBackend[keyof typeof JobModalitiesImageBackend] | null;
+
+
+export const JobModalitiesImageBackend = {
+  openai_images: 'openai_images',
+  openai_responses_image: 'openai_responses_image',
+} as const;
+
 export type JobModalitiesVideoBackend = typeof JobModalitiesVideoBackend[keyof typeof JobModalitiesVideoBackend] | null;
 
 
@@ -438,6 +505,9 @@ export const JobModalitiesVideoBackend = {
 
 export interface JobModalities {
   audio_formats: string[];
+  image_backend: JobModalitiesImageBackend;
+  image_qualities: string[];
+  image_sizes: string[];
   input_modalities: string[] | null;
   output_modalities: string[] | null;
   video_aspect_ratios: string[];
@@ -1076,6 +1146,7 @@ export interface WorkspaceJob {
   http_status: number | null;
   id: string;
   input_available: boolean;
+  provider_error?: ProviderError | null;
   provider_hint: string | null;
   provider_status: number | null;
   restart_of: string | null;
@@ -1133,6 +1204,7 @@ export type ListJobTargetsParams = {
    */
   token_id: string;
   video?: boolean;
+  image?: boolean;
 };
 
 export type GetWorkspaceJobResult200 = { [key: string]: unknown };

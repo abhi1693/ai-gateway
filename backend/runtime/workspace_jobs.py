@@ -12,6 +12,7 @@ from chat_protocol import provider_hint
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Path, Query, Request, Response
 from jobs import PRIVATE
+from provider_errors import ProviderError
 from pydantic import Field
 from router_json import render
 from service import resolve_workspace_token
@@ -55,6 +56,7 @@ class WorkspaceJob(Strict):
     http_status: int | None
     provider_status: int | None
     provider_hint: str | None
+    provider_error: ProviderError | None = None
 
 
 class WorkspaceJobs(Strict):
@@ -75,6 +77,9 @@ class ContinueJob(RestartJob):
 class JobModalities(Strict):
     input_modalities: list[str] | None
     output_modalities: list[str] | None
+    image_sizes: list[str]
+    image_qualities: list[str]
+    image_backend: Literal["openai_images", "openai_responses_image"] | None
     video_aspect_ratios: list[str]
     video_durations: list[int]
     video_backend: Literal["openai_hosted", "openrouter"] | None
@@ -117,9 +122,10 @@ def summary(job, token_name, input_available, now):
         error_code=error.get("code"),
         http_status=error.get("status"),
         provider_status=job.provider_status,
+        provider_error=job.provider_error,
         provider_hint=content_files.FILE_ERRORS.get(error.get("code"))
         or (
-            provider_hint(job.provider_status)
+            provider_hint(job.provider_status, job.provider_error)
             if job.provider_status is not None
             else None
         ),
@@ -169,6 +175,7 @@ async def authorized_call(
     previous=None,
     target=None,
     video=False,
+    image=False,
 ):
     """Use the same discovery and submission handlers as the API without a bearer."""
     if router is None:
@@ -201,8 +208,11 @@ async def authorized_call(
                 "/v1/chat/completions", params={"model": target}
             )
         elif submission is None:
+            if video and image:
+                raise HTTPException(400, "Choose one output format.")
+            purpose = "video" if video else "image" if image else None
             response = await client.get(
-                "/v1/models", params={"purpose": "video"} if video else None
+                "/v1/models", params={"purpose": purpose} if purpose else None
             )
         elif previous is not None:
             response = await client.post(
@@ -331,11 +341,12 @@ def install(api, session, engine, router, require):
         revision: int,
         token_id: str = Query(min_length=1, max_length=80),
         video: bool = False,
+        image: bool = False,
         user=session,
     ):
         response.headers.update(PRIVATE)
         data = await authorized_call(
-            engine, router, user, token_id, revision, video=video
+            engine, router, user, token_id, revision, video=video, image=image
         )
         return [item["id"] for item in data["data"]]
 
@@ -363,6 +374,9 @@ def install(api, session, engine, router, require):
                 JobModalities(
                     input_modalities=v["input_modalities"],
                     output_modalities=v["output_modalities"],
+                    image_sizes=v["image_sizes"],
+                    image_qualities=v["image_qualities"],
+                    image_backend=v["image_backend"],
                     video_aspect_ratios=v["video_aspect_ratios"],
                     video_durations=v["video_durations"],
                     video_backend=v["video_backend"],

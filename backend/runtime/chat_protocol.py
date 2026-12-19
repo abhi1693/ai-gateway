@@ -14,6 +14,7 @@ from catalog import model_id
 from contracts import unique_object
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from provider_errors import explanation
 
 MAX_MESSAGES = 1024
 TASK_LIMIT = 2048
@@ -44,6 +45,7 @@ FIELDS = {
     "web_search_options",
     "include_input",
     "modalities",
+    "image",
     "video",
     "audio",
     "output_file",
@@ -87,13 +89,18 @@ def chat_target(data, headers):
 class ProviderRejection(HTTPException):
     """Carry the provider HTTP code through a nested classifier or evaluator."""
 
-    def __init__(self, status_code, detail, *, provider_status, headers=None):
+    def __init__(
+        self, status_code, detail, *, provider_status, provider_error=None, headers=None
+    ):
         super().__init__(status_code, detail, headers=headers)
         self.provider_status = provider_status
+        self.provider_error = provider_error
 
 
-def provider_hint(status):
+def provider_hint(status, detail=None):
     """Only router-authored explanations may reach an API client or the UI."""
+    if hint := explanation(detail):
+        return hint
     if 300 <= status < 400:
         return "The provider redirected the request. Check the configured endpoint."
     if 500 <= status < 600:
@@ -113,7 +120,9 @@ def provider_hint(status):
     }.get(status, "Check the provider endpoint and account settings.")
 
 
-def failure(status, code, retry_after=None, *, provider_status=None):
+def failure(
+    status, code, retry_after=None, *, provider_status=None, provider_error=None
+):
     # A validation rejection or interrupted transport may already have incurred
     # usage. An SDK retry must never silently replay the entire route.
     headers = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
@@ -125,10 +134,14 @@ def failure(status, code, retry_after=None, *, provider_status=None):
     error = {"message": message, "type": code, "code": code}
     if provider_status is not None:
         error["provider_status"] = provider_status
+        if provider_error:
+            error["provider_error"] = provider_error
         error["message"] = (
-            f"Provider HTTP {provider_status}. {provider_hint(provider_status)}"
+            f"Provider HTTP {provider_status}. {provider_hint(provider_status, provider_error)}"
         )
-    console.annotate(error=code, provider_status=provider_status)
+    console.annotate(
+        error=code, provider_status=provider_status, provider_error=provider_error
+    )
     return JSONResponse({"error": error}, status_code=status, headers=headers)
 
 
@@ -142,6 +155,9 @@ def rejection(exc):
         not in {"duplicate_request", "execution_expired", "trace_not_completed"}
         else exc.detail,
         int(wait) if wait and wait.isdecimal() and len(wait) <= 10 else None,
+        provider_error=exc.provider_error
+        if isinstance(exc, ProviderRejection)
+        else None,
         provider_status=exc.provider_status
         if isinstance(exc, ProviderRejection)
         else None,

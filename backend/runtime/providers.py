@@ -9,6 +9,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import content_files
+import openai_images
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 from settings import OPENAI_BASE, OPENROUTER_BASE, Environment, Provider, Strict
@@ -78,7 +79,14 @@ def modalities(row, kind):
 @dataclass(frozen=True)
 class Capabilities:
     efforts: tuple[str, ...] | None = None
-    protocol: Literal["chat", "responses", "video", "openai_hosted"] = "chat"
+    protocol: Literal[
+        "chat",
+        "responses",
+        "video",
+        "openai_hosted",
+        "openai_images",
+        "openai_responses_image",
+    ] = "chat"
     streaming: bool | None = None
     web_search: bool | None = None
     structured: bool | None = None
@@ -89,14 +97,23 @@ class Capabilities:
     outputs: tuple[str, ...] | None = None
     video_ratios: tuple[str, ...] = ()
     video_durations: tuple[int, ...] = ()
-    # Some chat models have a separate video workflow on the same model ID.
+    image_sizes: tuple[str, ...] = ()
+    image_qualities: tuple[str, ...] = ()
+    # Some chat models have dedicated media workflows under the same model ID.
+    image: Capabilities | None = None
     video: Capabilities | None = None
 
     @property
     def video_only(self):
         return self.protocol in ("video", "openai_hosted")
 
+    @property
+    def image_only(self):
+        return self.protocol in ("openai_images", "openai_responses_image")
+
     def for_request(self, request):
+        if self.image and "image" in request.get("modalities", ()):
+            return self.image
         if self.video and "video" in request.get("modalities", ()):
             return self.video
         return self
@@ -106,9 +123,25 @@ class Capabilities:
         if variant is not self:
             return variant.unsupported(request, budget, max_tokens=max_tokens)
         inputs, outputs = content_files.requirements(request)
-        # Never speculate about a provider's ability to generate video.
-        if "video" in outputs and not self.outputs:
-            return "unsupported_video_output"
+        # Image and video generation require a confirmed delivery path.
+        for media in ("image", "video"):
+            if media in outputs and media not in (self.outputs or ()):
+                return f"unsupported_{media}_output"
+        if self.image_only and "image" not in outputs:
+            return "image_request_required"
+        if "image" in request:
+            options = request["image"]
+            if not self.image_sizes or (
+                options.get("size", "auto") not in ("auto", *self.image_sizes)
+                or options.get("quality", "auto") not in ("auto", *self.image_qualities)
+            ):
+                return "unsupported_image_options"
+        if self.image_only:
+            return openai_images.unsupported(
+                request,
+                responses=self.protocol == "openai_responses_image",
+                max_tokens=max_tokens,
+            )
         for kind, actual, available in (
             ("input", inputs, self.inputs),
             ("output", outputs, self.outputs),
@@ -183,6 +216,25 @@ class Capabilities:
         return None
 
 
+OPENAI_IMAGE = Capabilities(
+    protocol="openai_images",
+    inputs=("text",),
+    outputs=("image",),
+    image_sizes=openai_images.SIZES,
+    image_qualities=openai_images.QUALITIES,
+    streaming=False,
+    web_search=False,
+    structured=False,
+    efforts=(),
+    usage=True,
+)
+OPENAI_IMAGE_TOOL = replace(
+    OPENAI_IMAGE,
+    protocol="openai_responses_image",
+    image_qualities=openai_images.EXTENDED_QUALITIES,
+)
+
+
 HOSTED_VIDEO = Capabilities(
     protocol="openai_hosted",
     inputs=("text",),
@@ -216,24 +268,29 @@ class Definition:
             "inputs": modalities(row, "input"),
             "outputs": modalities(row, "output"),
         }
-        # The OpenAI catalog usually supplies only IDs. A model must be
-        # listed and support Hosted Shell on the official API origin.
-        if (
-            provider
-            and provider.openai_api
-            and (
-                flags.get("hosted_shell") is True
-                or (
-                    flags.get("hosted_shell") is not False
-                    and re.fullmatch(
-                        r"gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?", row["id"]
+        # IDs come from the authenticated catalog. Never apply OpenAI's
+        # endpoint translations to custom base URLs or other providers.
+        if provider and provider.openai_api:
+            name = row["id"]
+            if openai_images.MODELS.fullmatch(name):
+                if name.startswith(("gpt-image-2.5-", "gpt-image-2.6-")):
+                    return replace(
+                        OPENAI_IMAGE, image_qualities=openai_images.EXTENDED_QUALITIES
                     )
-                )
-            )
-        ):
-            modes["inputs"] = modes["inputs"] or ("text", "image")
-            modes["outputs"] = modes["outputs"] or ("text",)
-            if provider.video_generation:
+                return OPENAI_IMAGE
+            astra = bool(re.fullmatch(r"gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?", name))
+            shell = flags.get("hosted_shell", astra) is True
+            # Chat Completions itself cannot return generated images.
+            if modes["outputs"] and "image" in modes["outputs"]:
+                modes["outputs"] = tuple(
+                    m for m in modes["outputs"] if m != "image"
+                ) or ("text",)
+            if shell or astra:
+                modes["inputs"] = modes["inputs"] or ("text", "image")
+                modes["outputs"] = modes["outputs"] or ("text",)
+            if astra and flags.get("image_generation") is not False:
+                modes["image"] = OPENAI_IMAGE_TOOL
+            if shell and provider.video_generation:
                 modes["video"] = HOSTED_VIDEO
         params = row.get("supported_parameters")
         if self.id == "openrouter" and isinstance(params, list):

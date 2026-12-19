@@ -15,6 +15,7 @@ class Timeline:
         self.reset_decisions = []
         self.error = None
         self.provider_status = None
+        self.provider_error = None
         self.streaming = False
         self.queue_wait_ms = None
 
@@ -48,6 +49,8 @@ class Timeline:
             info["queue_wait_ms"] = self.queue_wait_ms
         if self.provider_status is not None:
             info["provider_status"] = self.provider_status
+        if self.provider_error:
+            info["provider_error"] = self.provider_error
         if self.reset_decisions:
             info["reset_decisions"] = list(self.reset_decisions)
         return info

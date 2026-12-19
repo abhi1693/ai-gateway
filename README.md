@@ -289,7 +289,9 @@ Open **Jobs** at `/jobs` to see work submitted in your signed-in workspace, incl
 | --- | --- |
 | Attach files | Supports PDF, Word, Excel, CSV, TSV, text, Markdown, JSON, images, WAV, MP3 and MP4. Documents contribute extracted text. Check native media support for the target. |
 | Export answer as | The router turns the answer into a document or table. Ask for rows or a table for Excel and CSV. |
-| Generate with model | Choose **Video (.mp4)** to list only authorized video generators. Choose a model or route and review any available aspect ratios and clip lengths. The provider must return the requested media. |
+| Generate with model | Choose **Image** or **Video (.mp4)** to list only authorized generators for that format. Choose a model or route and review its options. The provider must return the requested media. |
+
+For a landscape image, open **Jobs → New job**, choose your API token and select **Image** under **Output format**. On a direct OpenAI API key connection, select a listed GPT Image model or GPT-6.3 Astra. Choose **Landscape · 1536 × 864** and **Low** for a draft, then enter one text prompt. Each submission requests one PNG and can incur provider charges. **Reuse prompt** lets you change the settings before another run. Other providers and Codex subscriptions have their own image capabilities. API clients can [discover image targets and supported settings](docs/api-v1.md#image-generation).
 
 For animations, edit a direct OpenAI API key connection, select **Enable OpenAI-hosted video** and save. Refresh the Jobs catalog, choose a listed target such as GPT-6.3 Astra, then select **Video (.mp4)**. Describe one short scene. The model writes and runs animation code in a fresh [OpenAI-hosted container](https://developers.openai.com/api/docs/guides/tools-shell) with outbound networking disabled. Include any facts you want shown in the prompt. The model cannot visit URLs. Jobs shows the available output tokens for reasoning and code. OpenAI bills for model tokens and container use. Ordinary chat keeps using Chat Completions. Codex subscriptions do not expose video generation through this router.
 

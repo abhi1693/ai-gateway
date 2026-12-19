@@ -283,6 +283,8 @@ function Details({ ctx, id }: { ctx: Context; id: string }) {
                   ? "Router HTTP " + job.http_status + " · "
                   : ""}
                 {job.error_code}
+                {job.provider_error?.code && " · " + job.provider_error.code}
+                {job.provider_error?.param && " · " + job.provider_error.param}
               </code>
             )}
           </p>
@@ -305,6 +307,12 @@ function Details({ ctx, id }: { ctx: Context; id: string }) {
           ]}
         />
         <CopyField label="Job ID" value={id} />
+        {job.provider_error?.request_id && (
+          <CopyField
+            label="Provider request ID"
+            value={job.provider_error.request_id}
+          />
+        )}
         {job.restart_of && (
           <small>
             Restarted from{" "}

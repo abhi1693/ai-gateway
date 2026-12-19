@@ -20,10 +20,12 @@ import { Field, Combobox } from "@/ui/molecules/fields";
 import { Workspace, type Context } from "../workspace";
 import { Missing } from "../resources";
 import { JobError, problem, jobTokens, newKey, pending } from "./shared";
+import { ImageOptions } from "./image-options";
 
 import {
   Attachments,
   type VideoSettings,
+  type ImageSettings,
   lastPrompt,
   suggestedOutput,
   documents,
@@ -128,8 +130,10 @@ function JobForm({
   const initialTarget = initialOutput === "video" ? "" : (source?.target ?? "");
   const [target, setTargetValue] = useState(initialTarget);
   const [clip, setClip] = useState<VideoSettings>({});
+  const [picture, setPicture] = useState<ImageSettings>({});
   function setTarget(value: string) {
     setClip({});
+    setPicture({});
     setTargetValue(value);
   }
   const [manual, setManual] = useState(!!initialTarget);
@@ -154,7 +158,12 @@ function JobForm({
   const params = { revision, token_id: token };
   const selected = available.some((t) => t.id === token);
   const video = !json && output === "video";
-  const listing = video ? { ...params, video: true } : params;
+  const image = !json && output === "image";
+  const listing = video
+    ? { ...params, video: true }
+    : image
+      ? { ...params, image: true }
+      : params;
   const catalog = useListJobTargets(listing, {
     query: {
       queryKey: [...getListJobTargetsQueryKey(listing), owner],
@@ -183,14 +192,36 @@ function JobForm({
     probing &&
     ((!ready && (manual || catalog.isFetching)) ||
       (ready && capabilities.isLoading));
-  const noVideo =
-    video &&
+  const emptyCatalog =
+    (video || image) &&
     selected &&
     !manual &&
     !catalog.isFetching &&
     !catalog.isError &&
     catalog.data?.length === 0;
+  const noVideo = video && emptyCatalog;
   const supportsVideo = compatible(variants, [], "video", false);
+  const supportsImage = compatible(variants, [], "image", false);
+  const supportsSearch = compatible(
+    variants,
+    [],
+    image ? "image" : "auto",
+    true,
+    undefined,
+    image ? picture : undefined,
+  );
+  const imageOnly =
+    !!variants?.length &&
+    variants.every(
+      (v) =>
+        v.output_modalities?.length === 1 && v.output_modalities[0] === "image",
+    );
+  const imageModes = image
+    ? (variants?.filter((v) => v.output_modalities?.includes("image")) ?? [])
+    : [];
+  const nativeImages = imageModes.filter((v) => v.image_backend);
+  const onlyNative =
+    imageModes.length > 0 && nativeImages.length === imageModes.length;
   const videoOnly =
     !!variants?.length &&
     variants.every(
@@ -202,6 +233,8 @@ function JobForm({
   const hosted =
     video && videoModes.some((v) => v.video_backend === "openai_hosted");
   const promptOnly =
+    imageOnly ||
+    onlyNative ||
     videoOnly ||
     (video &&
       videoModes.length > 0 &&
@@ -224,9 +257,18 @@ function JobForm({
   const conflict =
     probing &&
     !pendingCheck &&
-    !compatible(variants, files, output, search, video ? clip : undefined);
+    !compatible(
+      variants,
+      files,
+      output,
+      search,
+      video ? clip : undefined,
+      image ? picture : undefined,
+    );
   const suggested =
-    !json && output === "auto" && !videoOnly ? suggestedOutput(prompt) : "";
+    !json && output === "auto" && !videoOnly && !imageOnly
+      ? suggestedOutput(prompt)
+      : "";
   const note = suggested ? null : supportNote(variants, files, output);
   function supportsFormat(value: string) {
     return (
@@ -239,6 +281,7 @@ function JobForm({
   function chooseOutput(value: string) {
     changed();
     setClip({});
+    setPicture({});
     setOutput(value);
   }
   const submit = useSubmitWorkspaceJob({
@@ -252,8 +295,8 @@ function JobForm({
     suggested !== "video" &&
     !pendingCheck &&
     !conflict &&
-    (!video ||
-      (supportsVideo &&
+    (!(video || image) ||
+      ((image ? supportsImage : supportsVideo) &&
         !capabilities.isError &&
         (manual || !catalog.isError))) &&
     (json || mode(output) !== "audio" || !!voice.trim()) &&
@@ -274,7 +317,7 @@ function JobForm({
       setReading(true);
       request = json
         ? requestBody(text)
-        : await promptBody(text, files, output, search, voice, clip);
+        : await promptBody(text, files, output, search, voice, clip, picture);
     } catch (e) {
       setError((e as Error).message);
       return;
@@ -394,7 +437,9 @@ function JobForm({
                         ? "Clear target"
                         : video
                           ? "Choose a video model or route"
-                          : "Choose a model or route",
+                          : image
+                            ? "Choose an image model or route"
+                            : "Choose a model or route",
                     },
                     ...catalog.data.map((id) => ({ value: id, label: id })),
                   ]}
@@ -412,7 +457,9 @@ function JobForm({
                       ? "Looking up models and routes…"
                       : video
                         ? "No video models available"
-                        : "No targets available"
+                        : image
+                          ? "No image models available"
+                          : "No targets available"
                   }
                 />
               )}
@@ -497,10 +544,13 @@ function JobForm({
                 onChange={(e) => chooseOutput(e.target.value)}
               >
                 <option value="auto">Automatic</option>
-                <option value="text" disabled={videoOnly}>
+                <option value="text" disabled={videoOnly || imageOnly}>
                   Text only
                 </option>
-                <optgroup label="Export answer as" disabled={videoOnly}>
+                <optgroup
+                  label="Export answer as"
+                  disabled={videoOnly || imageOnly}
+                >
                   {Object.entries(documents).map(([key, label]) => (
                     <option key={key} value={key}>
                       {label}
@@ -521,6 +571,17 @@ function JobForm({
               </Select>
             )}
           </Field>
+        )}
+        {nativeImages.length > 0 && (
+          <ImageOptions
+            variants={nativeImages}
+            value={picture}
+            disabled={busy}
+            onChange={(value) => {
+              changed();
+              setPicture(value);
+            }}
+          />
         )}
         {ratios.length > 0 && (
           <Field label="Aspect ratio">
@@ -608,7 +669,12 @@ function JobForm({
         )}
         {!json && (
           <div className="job-hints wide" aria-live="polite">
-            {noVideo ? (
+            {image && emptyCatalog ? (
+              <small>
+                No image generator is available to this token. Check model
+                access and enabled connections, then refresh.
+              </small>
+            ) : noVideo ? (
               <VideoAccess ctx={ctx} />
             ) : pendingCheck ? (
               <small>Checking supported formats…</small>
@@ -616,9 +682,24 @@ function JobForm({
               <small>
                 {video
                   ? "Couldn’t confirm video support. Refresh or choose another target."
-                  : "Couldn’t confirm this target’s formats. The provider may reject the request."}
+                  : image
+                    ? "Couldn’t confirm image support. Refresh or choose another target."
+                    : "Couldn’t confirm this target’s formats. The provider may reject the request."}
               </small>
-            ) : hosted ? (
+            ) : image && !target ? (
+              <small>
+                {selected
+                  ? "Only targets with image output are listed."
+                  : "Choose an API token to see its image models."}
+              </small>
+            ) : nativeImages.length > 0 ? (
+              <small>
+                {onlyNative
+                  ? "OpenAI generates one PNG from a single text prompt."
+                  : "Choosing a size or quality limits this route to compatible image generators."}{" "}
+                Larger images and higher quality may cost more.
+              </small>
+            ) : imageOnly ? null : hosted ? (
               <small>
                 {videoModes.every((v) => v.video_backend === "openai_hosted")
                   ? "OpenAI renders this animation in a hosted container."
@@ -730,7 +811,7 @@ function JobForm({
                 )}
               </div>
             )}
-            {((!promptOnly && !noVideo) || files.length > 0) && (
+            {((!promptOnly && !emptyCatalog) || files.length > 0) && (
               <Attachments
                 files={files}
                 disabled={busy}
@@ -741,13 +822,11 @@ function JobForm({
                 error={setError}
               />
             )}
-            {((!promptOnly && !noVideo) || search) && (
+            {((!promptOnly && !emptyCatalog) || search) && (
               <Label className="check wide">
                 <Input
                   type="checkbox"
-                  disabled={
-                    busy || (!search && !compatible(variants, [], "auto", true))
-                  }
+                  disabled={busy || (!search && !supportsSearch)}
                   checked={search}
                   onChange={(e) => {
                     changed();
@@ -755,18 +834,20 @@ function JobForm({
                   }}
                 />
                 Web search
-                {!compatible(variants, [], "auto", true)
-                  ? " · Unavailable for this target"
-                  : ""}
+                {!supportsSearch && " · Unavailable for this target"}
               </Label>
             )}
-            {conflict && !noVideo && (
+            {conflict && !emptyCatalog && (
               <div className="wide" role="alert">
-                {videoOnly && output !== "video"
-                  ? "Select Video (.mp4) under Output format to generate a clip."
-                  : video && !supportsVideo
-                    ? "This target has no confirmed video output. Choose a video model or route."
-                    : "This target can’t handle the selected attachments and output options together. Choose another model or route, or change your selection."}
+                {imageOnly && !image
+                  ? "Select Image under Output format to generate a picture."
+                  : image && !supportsImage
+                    ? "Choose a target with confirmed image output."
+                    : videoOnly && output !== "video"
+                      ? "Select Video (.mp4) under Output format to generate a clip."
+                      : video && !supportsVideo
+                        ? "This target has no confirmed video output. Choose a video model or route."
+                        : "This target can’t handle the selected attachments and output options together. Choose another model or route, or change your selection."}
               </div>
             )}
           </>

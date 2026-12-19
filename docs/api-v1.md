@@ -14,7 +14,7 @@ Every endpoint below requires one `Authorization: Bearer …` header with a work
 | `POST /v1/chat/completions` | One chat response or an SSE stream. A named policy may call more than one upstream. |
 | `GET /v1/traces` | The latest 50 admitted requests for this credential under the current grants and workspace revision. `data` contains summaries, `quality` aggregates caller feedback. |
 | `POST /v1/feedback` | Replace a rating on a completed trace belonging to this credential. Send `trace_id` and boolean `accepted`. Optional `score` is between zero and one. See [feedback reasons](../README.md#traces-and-application-feedback). |
-| `GET /v1/models?purpose=video` | Only permitted targets with advertised video output. The response can be empty. Check model-specific options before dispatch. |
+| `GET /v1/models?purpose=image` or `GET /v1/models?purpose=video` | Only permitted targets with the requested output capability. The response can be empty. Check model-specific options before dispatch. |
 | `GET /v1/models?purpose=decision` and `POST /v1/systemone` | Standalone decisions on permitted decision connections. Use `OPTIONS /v1/systemone` for fields and question types. Route-only tokens cannot call these directly. |
 
 Use `provider/<connection>/<model>`, `pool/<pool>/<model>` or `route/<name>`. A provider model ID may contain slashes. An unqualified provider ID requires exactly one target selector such as `X-AI-Provider`. A route already includes its target. Tokens restricted to named routes must use a granted route. Use the ID as returned by discovery, without parsing the model suffix into segments.
@@ -34,7 +34,7 @@ Jobs and non-streaming Chat Completions share a request format. A prompt such as
 | Provider-generated speech | `"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}` | `audio.data` (base64), `audio.format`, optional `audio.transcript` |
 | Provider-generated footage | `"modalities":["video"]` | `videos[].video_url.url` (MP4 data URLs) |
 
-Use one output at a time. A media modality can appear alone or with `text`. Omit `stream` for explicit file or media delivery. A known incompatibility excludes the candidate. If no compatible target remains, choose a different connection, pool or route. Video generation requires an explicit `video` output declaration. Video input support alone is insufficient. A provider returning plain text for an explicit media request fails with an error such as `video_output_missing`. A failed attempt can still consume quota.
+Use one output at a time. A media modality can appear alone or with `text`. Omit `stream` for explicit file or media delivery. Image and video generation require a confirmed output capability. Input support alone is insufficient. If no compatible target remains, choose a different connection, pool or route. A provider returning plain text for an explicit media request fails with an error such as `image_output_missing`. A failed attempt can still consume quota.
 
 ### Document exports
 
@@ -42,13 +42,35 @@ The router can turn a text answer into PDF, DOCX, XLSX, CSV, TSV, TXT, Markdown 
 
 ### Native media
 
-Request audio or video through `modalities`. The `output_file` field only supports documents and tables. Use the variant’s `input_modalities`, `output_modalities` and `audio_formats` for direct provider support. A voice ID must be valid for the selected model. The OpenRouter chat audio adapter assembles provider PCM16 chunks into a 24 kHz mono WAV. Other compatible chat providers may support MP3 or WAV. Codex supports image generation through its tool.
+Request images, audio or video through `modalities`. The `output_file` field only supports documents and tables. Use the variant’s `input_modalities`, `output_modalities` and `audio_formats` for direct provider support. A voice ID must be valid for the selected model. The OpenRouter chat audio adapter assembles provider PCM16 chunks into a 24 kHz mono WAV. Other compatible chat providers may support MP3 or WAV.
+
+### Image generation
+
+Choose a target from `GET /v1/models?purpose=image`. Inspect `OPTIONS /v1/chat/completions?model=...` for a variant with `image` in `output_modalities`. If you specify `image.size` or `image.quality`, match both against the same variant’s `image_sizes` and `image_qualities`. Omit the entire `image` object for provider defaults, including on [Codex](#generated-images) and other variants without these controls.
+
+Send this body to `POST /v1/jobs` or `POST /v1/chat/completions`, replacing the target with one listed for your token. To check the request without generating an image, first send it to `POST /v1/chat/completions/validate`.
+
+```json
+{
+  "model": "provider/studio/gpt-image-2.5-flare",
+  "messages": [{"role": "user", "content": "Draw a landscape of a lakeside meadow at dawn."}],
+  "modalities": ["image"],
+  "image": {"size": "1536x864", "quality": "low"}
+}
+```
+
+Direct OpenAI API key connections offer two ways to generate a single PNG from one plain user message of up to 32,000 characters.
+
+* `image_backend: "openai_images"` sends a listed GPT Image model to the [Images API](https://developers.openai.com/api/reference/resources/images/methods/generate). Omit chat token limits.
+* `image_backend: "openai_responses_image"` uses GPT-6.3 Astra with one hosted [image generation tool](https://developers.openai.com/api/docs/guides/tools-image-generation) call. The provider selects the underlying image generator. An optional `max_completion_tokens` limits the Responses call. Ordinary Astra chat still uses Chat Completions.
+
+For these variants, omit prior turns, attachments, sampling, reasoning, search and structured-output settings. Use a route without a required text schema, field checks or an evaluator. A request with `["text","image"]` is also accepted. Read the base64 PNG data URL at `choices[0].message.images[0].image_url.url`. Assistant `content` can be null. The router verifies the PNG, the inline size limit and any explicit dimensions before delivery. It never downloads a provider-supplied image URL. Image generation can incur separate charges. Reported token usage does not establish the total price. Inspect the job or trace before restarting a failed generation.
 
 ### Video generation
 
 Choose a target from `GET /v1/models?purpose=video`. Use one user prompt. Omit prior turns, web search, streaming, sampling and reasoning options. Require `"modalities":["video"]` explicitly. The API never starts a hosted container based on prompt wording. The Jobs form can suggest video or ask you to choose an output.
 
-For a direct OpenAI API key, turn on **Enable OpenAI-hosted video** on the connection and refresh. A supported model can offer two separate variants on the same ID. Look for `video_backend: "openai_hosted"` and `video` in that variant’s `output_modalities`. Ordinary chat still uses the chat endpoint. The example assumes a connection named `studio`. Substitute an ID returned for your token.
+For a direct OpenAI API key, turn on **Enable OpenAI-hosted video** on the connection and refresh. A supported model can offer several variants on the same ID. Look for `video_backend: "openai_hosted"` and `video` in that variant’s `output_modalities`. Ordinary chat still uses the chat endpoint. The example assumes a connection named `studio`. Substitute an ID returned for your token.
 
 ```json
 {
@@ -258,6 +280,8 @@ Controlled failures have `{"error":{"code":"…","type":"…","message":"…"}}`
 
 When an HTTP provider rejects a call, `error.provider_status` holds its numeric status. For example, an upgrade request from the provider yields HTTP 502 with `error.code` set to `provider_unavailable` and `error.provider_status` set to `426`. Check the provider integration version before resubmitting. Job status and event responses preserve that number alongside `error.status`, the router status. The field is absent for local errors and when no upstream HTTP response was received. The router supplies the explanation and withholds raw provider errors.
 
+For direct OpenAI calls, `error.provider_error` can include a provider `request_id`, a recognized `code` and `param`, or a router-classified `reason` such as `capacity` or `verification`. A capacity error calls for a later manual retry or a different target. A rejected parameter calls for checking the request against the selected variant. The provider request ID is separate from the router request and trace IDs. Jobs and Monitoring display these details when available. Historical failures retain only the data recorded at the time.
+
 | Status | Examples | Caller action |
 | --- | --- | --- |
 | 400, 413, 415, 422 | `unsupported_reasoning_effort`, `unsupported_validation_schema`, `request_too_large`, `expected_json`, `provider_rejected_request` | Check options, payload and preflight before changing the request. |
@@ -266,7 +290,8 @@ When an HTTP provider rejects a call, `error.provider_status` holds its numeric 
 | 409 | `duplicate_request`, `workspace_changed`, `execution_expired`, `trace_not_completed` | Reconcile the original job or refresh authorization. A previous step may have consumed usage. |
 | 429 | `provider_busy`, `project_limit`, `token_budget_pending`, `quota_unavailable`, `route_call_limit` | Respect `Retry-After` when present. Check whether the limit is temporary, a budget gate or an incompatible request. |
 | 400 | `video_model_required`, `unsupported_video_output`, `unsupported_video_options`, `unsupported_audio_input`, `unsupported_audio_format`, `audio_model_required`, `invalid_file` | Check the formats on a single variant and verify the attachment. |
-| 502 | `audio_output_missing`, `invalid_provider_file`, `video_output_missing` | The file could not be delivered. Check the trace before retrying. |
+| 400 | `image_request_required`, `unsupported_image_output`, `unsupported_image_request`, `unsupported_image_options`, `image_prompt_too_long` | Select image output, check the target and supported settings, and use a single prompt for direct OpenAI generation. |
+| 502 | `audio_output_missing`, `image_output_missing`, `image_size_mismatch`, `image_generation_incomplete`, `image_generation_refused`, `invalid_provider_file`, `video_output_missing` | The file could not be delivered. Check the trace before retrying. |
 | 502 | `codex_image_unavailable`, `output_validation_failed`, `invalid_provider_response`, `provider_unavailable` | Withhold the result. Inspect the failed attempt and usage before deciding whether to start another job. |
 | 503, 504 | `model_catalog_unavailable`, `no_eligible_model`, `configuration_unavailable`, `route_deadline_exceeded`, `provider_timeout` | Inspect readiness, eligibility, traces and upstream health. Treat missing acknowledgement as an unknown outcome. |
 

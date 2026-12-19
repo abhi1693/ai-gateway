@@ -157,13 +157,15 @@ def pdf_text(raw):
     return "\n\n".join(result)
 
 
-def check_image(raw, ext):
+def check_image(raw, ext, *, size=None):
     from PIL import Image
 
     formats = {"png": "PNG", "jpg": "JPEG", "gif": "GIF", "webp": "WEBP"}
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
         if pic.width * pic.height > 32 * 1024**2 or getattr(pic, "n_frames", 1) > 128:
             raise Invalid("file_too_large")
+        if size and size != "auto" and size != f"{pic.width}x{pic.height}":
+            raise Invalid("image_size_mismatch")
         pic.verify()
     # In particular JPEG verify() alone need not read a single scan line.
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
@@ -604,6 +606,12 @@ def main():
                     raise Invalid("document_too_large")
                 parts.append(item)
             response = {"parts": parts}
+        elif request["op"] == "check_image":
+            raw = base64.b64decode(request["data"], validate=True)
+            if not raw or len(raw) > 6 * 1024**2:
+                raise Invalid("invalid_provider_file")
+            check_image(raw, "png", size=request["size"])
+            response = {"ok": True}
         elif request["op"] == "check_video":
             check_video(
                 base64.b64decode(request["data"], validate=True),
