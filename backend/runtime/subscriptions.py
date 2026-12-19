@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 import database as db
+from async_work import decode, file_io
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pool import Account
 from settings import Name, Strict
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from websockets.asyncio.client import connect
 
 
@@ -48,7 +49,7 @@ async def authorize(account, challenge):
 
         async def result(identifier):
             while True:
-                event = json.loads(await ws.recv())
+                event = await decode(await ws.recv())
                 if event.get("id") == identifier and "method" not in event:
                     return event["result"]
 
@@ -73,7 +74,7 @@ async def authorize(account, challenge):
             raise ValueError("Invalid device response")
         challenge.set_result((url, code))
         while True:
-            event = json.loads(await ws.recv())
+            event = await decode(await ws.recv())
             if event.get("method") != "account/login/completed":
                 continue
             status = event["params"]
@@ -84,16 +85,15 @@ async def authorize(account, challenge):
             break
         await send("account/read", {"refreshToken": False}, 3)
         account_info = (await result(3)).get("account") or {}
-        if (
-            account_info.get("type") != "chatgpt"
-            or not (account.home / "auth.json").is_file()
+        if account_info.get("type") != "chatgpt" or not await file_io(
+            (account.home / "auth.json").is_file
         ):
             raise ValueError("Subscription sign-in incomplete")
 
 
-def check_capacity(engine, user, name):
-    with Session(engine) as session:
-        row = session.get(db.Workspace, user["owner"])
+async def check_capacity(engine, user, name):
+    async with AsyncSession(engine) as session:
+        row = await session.get(db.Workspace, user["owner"])
         if not row or row.identity != user["identity"] or row.registered_at is None:
             raise HTTPException(401, "Sign in required")
         if name in row.config["providers"] or name == "codex":
@@ -105,9 +105,9 @@ def check_capacity(engine, user, name):
             raise HTTPException(409, "Workspace account limit reached.")
 
 
-def save(engine, user, name, home_id):
-    with Session(engine) as session, session.begin():
-        row = session.get(db.Workspace, user["owner"], with_for_update=True)
+async def save(engine, user, name, home_id):
+    async with AsyncSession(engine) as session, session.begin():
+        row = await session.get(db.Workspace, user["owner"], with_for_update=True)
         if not row or row.identity != user["identity"] or row.registered_at is None:
             raise HTTPException(401, "Sign in required")
         accounts = dict(row.config["accounts"])
@@ -123,10 +123,10 @@ def save(engine, user, name, home_id):
                 db.check_unpooled(row.config, name)
             except db.ConnectionConflict as exc:
                 raise HTTPException(409, str(exc)) from None
-            db.adjust_grants(session, row.id, "codex/" + name)
+            await db.adjust_grants(session, row.id, "codex/" + name)
             del accounts[name]
         else:
-            db.clear_quota(session, row.id, name)
+            await db.clear_quota(session, row.id, name)
             accounts[name] = {"auth": "chatgpt", "home_id": home_id}
         row.config = {**row.config, "accounts": accounts}
         if home_id is None:
@@ -160,7 +160,7 @@ class Subscriptions:
         pending.login.cancel()
         await asyncio.gather(pending.login, return_exceptions=True)
         await self.workers.stop(pending.account)
-        await asyncio.to_thread(shutil.rmtree, pending.account.home, True)
+        await file_io(shutil.rmtree, pending.account.home, True)
 
     def schedule_expiry(self, owner, attempt):
         task = asyncio.create_task(self.expire(owner, attempt))
@@ -182,7 +182,7 @@ class Subscriptions:
     async def begin(self, user, name):
         owner = user["owner"]
         async with self.lock(owner):
-            await asyncio.to_thread(check_capacity, self.engine, user, name)
+            await check_capacity(self.engine, user, name)
             if owner in self.pending:
                 old = self.pending[owner]
                 if old.session != user["csrf"]:
@@ -221,7 +221,7 @@ class Subscriptions:
                     await asyncio.gather(login, return_exceptions=True)
                 if account:
                     await self.workers.stop(account)
-                    await asyncio.to_thread(shutil.rmtree, account.home, True)
+                    await file_io(shutil.rmtree, account.home, True)
                 if not isinstance(exc, Exception):
                     raise
                 raise HTTPException(
@@ -252,8 +252,8 @@ class Subscriptions:
                     400, "ChatGPT sign-in failed or expired. Start again."
                 )
             try:
-                auto_reset = await asyncio.to_thread(
-                    save, self.engine, user, item.name, item.account.home.name
+                auto_reset = await save(
+                    self.engine, user, item.name, item.account.home.name
                 )
             except HTTPException:
                 await self.discard(self.pending.pop(owner))
@@ -280,8 +280,7 @@ class Subscriptions:
                 )
                 if not account:
                     raise HTTPException(409, "Subscription worker unavailable.")
-            result = await asyncio.to_thread(
-                db.rename_connection,
+            result = await db.rename_connection(
                 self.engine,
                 user,
                 name,
@@ -291,7 +290,7 @@ class Subscriptions:
             )
             if subscription:
                 account.name = replacement
-                self.workers.publish()
+                await self.workers.publish()
             return result
 
     async def disconnect(self, user, name):
@@ -299,7 +298,7 @@ class Subscriptions:
         async with self.lock(owner):
             if owner in self.pending and self.pending[owner].name == name:
                 await self.discard(self.pending.pop(owner))
-            auto_reset = await asyncio.to_thread(save, self.engine, user, name, None)
+            auto_reset = await save(self.engine, user, name, None)
             await self.workers.replace(owner, name, None, auto_reset)
 
 

@@ -1,0 +1,630 @@
+"""Untrusted document processing. Run with python -I, no credentials or file paths.
+
+The router supplies bounded inputs on stdin. Only text, validated media flags or a
+newly constructed document leave the child. Never run macros or external links.
+"""
+
+import base64
+import csv
+import io
+import json
+import re
+import resource
+import sys
+import zipfile
+from xml.sax.saxutils import escape
+
+MAX_TEXT = 512 * 1024
+MAX_CELLS = 50000
+MAX_PAGES = 100
+MAX_ROWS = 10000
+MAX_COLS = 200
+
+
+class Invalid(ValueError):
+    pass
+
+
+def text_limit(text):
+    if len(text.encode()) > MAX_TEXT:
+        raise Invalid("document_too_large")
+    if any(ord(c) < 32 and c not in "\t\n\r" for c in text):
+        raise Invalid("invalid_file")
+    if not text.strip():
+        raise Invalid("document_no_text")
+    return text
+
+
+def check_office(raw):
+    # Check before any office library sees the archive. Never extract its paths.
+    from defusedxml import ElementTree as XML
+
+    seen = set()
+    total = 0
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if len(archive.infolist()) > 1024:
+            raise Invalid("document_too_large")
+        for item in archive.infolist():
+            name = item.filename
+            total += item.file_size
+            if total > 24 * 1024**2 or item.file_size > 12 * 1024**2:
+                raise Invalid("document_too_large")
+            if (
+                name in seen
+                or ".." in name.split("/")
+                or name.startswith("/")
+                or "\\" in name
+                or item.flag_bits & 1
+                or item.compress_type not in (0, 8)
+                or any(
+                    p in name.lower()
+                    for p in (
+                        "vbaproject",
+                        "activex/",
+                        "embeddings/",
+                        "externallinks/",
+                        "macrosheets/",
+                    )
+                )
+            ):
+                raise Invalid("unsafe_document")
+            seen.add(name)
+            if name.endswith((".rels", ".xml")):
+                document = archive.read(item)
+                if name == "[Content_Types].xml" and b"macroEnabled" in document:
+                    raise Invalid("unsafe_document")
+                if name.endswith(".rels"):
+                    # A hyperlink is inert. Do not resolve remote templates, images or sheets.
+                    for link in XML.fromstring(document, forbid_dtd=True):
+                        if link.get("TargetMode") == "External" and not link.get(
+                            "Type", ""
+                        ).endswith("/hyperlink"):
+                            raise Invalid("unsafe_document")
+                elif b"<!DOCTYPE" in document or b"<!ENTITY" in document:
+                    raise Invalid("unsafe_document")
+        if "[Content_Types].xml" not in seen:
+            raise Invalid("invalid_file")
+
+
+def word_text(raw):
+    from defusedxml import ElementTree as XML
+
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        body = XML.fromstring(archive.read("word/document.xml"), forbid_dtd=True)
+    tags = {"t": None, "tab": "\t", "br": "\n", "p": "\n"}
+    lines = []
+    for node in body.iter():
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag in tags:
+            lines.append((node.text or "") if tag == "t" else tags[tag])
+    return "".join(lines).strip()
+
+
+def workbook_text(raw):
+    from openpyxl import load_workbook
+
+    book = load_workbook(
+        io.BytesIO(raw), read_only=True, data_only=True, keep_links=False
+    )
+    output = io.StringIO()
+    writer = csv.writer(output, lineterminator="\n")
+    cells = 0
+    try:
+        if len(book.worksheets) > 32:
+            raise Invalid("document_too_large")
+        for sheet in book.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
+            if (sheet.max_row or 0) > MAX_ROWS or (sheet.max_column or 0) > MAX_COLS:
+                raise Invalid("document_too_large")
+            started = False
+            for index, row in enumerate(sheet.iter_rows(values_only=True)):
+                cells += len(row)
+                if (
+                    cells > MAX_CELLS
+                    or index >= MAX_ROWS
+                    or len(row) > MAX_COLS
+                    or output.tell() > MAX_TEXT
+                ):
+                    raise Invalid("document_too_large")
+                if not any(value is not None for value in row):
+                    continue
+                if not started:
+                    output.write(f"Sheet: {sheet.title}\n")
+                    started = True
+                writer.writerow(row)
+    finally:
+        book.close()
+    return output.getvalue()
+
+
+def pdf_text(raw):
+    from pypdf import PdfReader
+
+    pdf = PdfReader(io.BytesIO(raw), strict=True)
+    if pdf.is_encrypted:
+        raise Invalid("document_encrypted")
+    if len(pdf.pages) > MAX_PAGES:
+        raise Invalid("document_too_large")
+    result = []
+    size = 0
+    for page in pdf.pages:
+        text = page.extract_text()
+        size += len(text)
+        if size > MAX_TEXT:
+            raise Invalid("document_too_large")
+        result.append(text)
+    return "\n\n".join(result)
+
+
+def check_image(raw, ext):
+    from PIL import Image
+
+    formats = {"png": "PNG", "jpg": "JPEG", "gif": "GIF", "webp": "WEBP"}
+    with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
+        if pic.width * pic.height > 32 * 1024**2 or getattr(pic, "n_frames", 1) > 128:
+            raise Invalid("file_too_large")
+        pic.verify()
+    # In particular JPEG verify() alone need not read a single scan line.
+    with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
+        pic.load()
+
+
+def mp4_boxes(raw, offset, end):
+    while offset < end:
+        if offset + 8 > end:
+            raise Invalid("invalid_file")
+        size = int.from_bytes(raw[offset : offset + 4], "big") or end - offset
+        name = raw[offset + 4 : offset + 8]
+        header = 8
+        if size == 1:
+            size = int.from_bytes(raw[offset + 8 : offset + 16], "big")
+            header = 16
+        if size < header or offset + size > end:
+            raise Invalid("invalid_file")
+        yield name, offset + header, offset + size
+        offset += size
+
+
+def check_animation(raw, first, last, options):
+    """Check the unfragmented AVC track requested from the hosted renderer."""
+
+    def box(bounds, tag, skip=0):
+        start, end = bounds
+        for name, a, b in mp4_boxes(raw, start + skip, end):
+            if name == tag:
+                return a, b
+        raise Invalid("invalid_file")
+
+    def number(bounds, offset, length=4):
+        start, end = bounds
+        start += offset
+        if start + length > end:
+            raise Invalid("invalid_file")
+        return int.from_bytes(raw[start : start + length], "big")
+
+    track = (first, last)
+    timing = box(track, b"mdhd")
+    version = number(timing, 0, 1)
+    if version not in (0, 1):
+        raise Invalid("invalid_file")
+    scale = number(timing, 20 if version else 12)
+    ticks = number(timing, 24 if version else 16, 8 if version else 4)
+    samples = box(box(track, b"minf"), b"stbl")
+    sizes = box(samples, b"stsz")
+    fixed = number(sizes, 4)
+    frames = number(sizes, 8)
+    if sizes[1] - sizes[0] != 12 + (0 if fixed else 4 * frames):
+        raise Invalid("invalid_file")
+    codec = box(box(samples, b"stsd"), b"avc1", 8)
+    avc = box(codec, b"avcC", 78)
+    if avc[1] - avc[0] < 7 or number(avc, 0, 1) != 1:
+        raise Invalid("invalid_file")
+    width, height = number(codec, 24, 2), number(codec, 26, 2)
+    if not (scale and ticks and frames >= 2 and 0 < width * height <= 4096 * 4096):
+        raise Invalid("invalid_file")
+    if (seconds := options.get("duration")) and abs(ticks / scale - seconds) > 0.1:
+        raise Invalid("video_format_mismatch")
+    if ratio := options.get("aspect_ratio"):
+        x, y = map(int, ratio.split(":"))
+        if abs(width * y - height * x) > max(x, y):
+            raise Invalid("video_format_mismatch")
+    if fixed:
+        return fixed * frames
+    total = 0
+    for i in range(frames):
+        size = number(sizes, 12 + 4 * i)
+        if size == 0:
+            raise Invalid("invalid_file")
+        total += size
+    return total
+
+
+def check_video(raw, *, animation=None):
+    # Require an inline video track and media payload, not just an ISO file header.
+    ftyp = video = False
+    media = required = 0
+    for box, a, b in mp4_boxes(raw, 0, len(raw)):
+        if box == b"ftyp" and b - a >= 8:
+            ftyp = True
+        elif box == b"mdat" and b > a:
+            media += b - a
+        elif box == b"moov":
+            for tag, start, end in mp4_boxes(raw, a, b):
+                if tag != b"trak":
+                    continue
+                for name, first, last in mp4_boxes(raw, start, end):
+                    if name == b"mdia":
+                        for key, p, q in mp4_boxes(raw, first, last):
+                            if (
+                                key == b"hdlr"
+                                and q >= p + 12
+                                and raw[p + 8 : p + 12] == b"vide"
+                            ):
+                                if animation is not None:
+                                    if video:
+                                        raise Invalid("invalid_file")
+                                    required = check_animation(
+                                        raw, first, last, animation
+                                    )
+                                video = True
+    if not (ftyp and media and video) or required > media:
+        raise Invalid("invalid_file")
+
+
+def check_audio(raw, ext):
+    if ext == "wav":
+        import wave
+
+        with wave.open(io.BytesIO(raw)) as audio:
+            size = audio.getnchannels() * audio.getsampwidth() * audio.getnframes()
+            if (
+                size < 1
+                or size > len(raw)
+                or len(audio.readframes(audio.getnframes())) != size
+            ):
+                raise Invalid("invalid_file")
+    else:
+        # Validate an MPEG audio frame after an optional bounded ID3v2 tag.
+        start = 0
+        if raw.startswith(b"ID3"):
+            if len(raw) < 10 or max(raw[6:10]) >= 128:
+                raise Invalid("invalid_file")
+            start = 10 + sum(n << (7 * i) for i, n in enumerate(reversed(raw[6:10])))
+        head = raw[start : start + 4]
+        if (
+            len(head) != 4
+            or head[0] != 255
+            or head[1] & 0xE6 != 0xE2
+            or head[1] & 0x18 == 8
+            or head[2] & 0xF0 in (0, 240)
+            or head[2] & 12 == 12
+        ):
+            raise Invalid("invalid_file")
+        mpeg1 = head[1] & 24 == 24
+        speeds = (
+            (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+            if mpeg1
+            else (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+        )
+        rate = (44100, 48000, 32000)[(head[2] >> 2) & 3] // {24: 1, 16: 2, 0: 4}[
+            head[1] & 24
+        ]
+        length = (144000 if mpeg1 else 72000) * speeds[head[2] >> 4] // rate + (
+            (head[2] >> 1) & 1
+        )
+        if length + start > len(raw):
+            raise Invalid("invalid_file")
+
+
+def extract(ext, encoded):
+    raw = base64.b64decode(encoded, validate=True)
+    if ext in ("png", "jpg", "gif", "webp"):
+        return check_image(raw, ext)
+    if ext in ("wav", "mp3"):
+        return check_audio(raw, ext)
+    if ext == "mp4":
+        return check_video(raw)
+    if ext in ("docx", "xlsx"):
+        check_office(raw)
+        return text_limit(word_text(raw) if ext == "docx" else workbook_text(raw))
+    if ext == "pdf":
+        return text_limit(pdf_text(raw))
+    value = text_limit(raw.decode("utf-8-sig"))
+    if ext == "json":
+        json.loads(value)
+    return value
+
+
+def unfence(value):
+    clean = value.strip()
+    if clean.startswith("```") and clean.endswith("```") and "\n" in clean:
+        return clean.split("\n", 1)[1][:-3].strip()
+    return clean
+
+
+def table(text):
+    raw = unfence(text)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    rows = []
+    if isinstance(data, dict):
+        if isinstance(data.get("rows"), list):
+            headers = data.get("headers", data.get("columns"))
+            data = data["rows"]
+            if isinstance(headers, list) and all(isinstance(x, list) for x in data):
+                rows.append(headers)
+        else:
+            data = [data]
+    if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
+        keys = list(dict.fromkeys(k for r in data for k in r))
+        if len(keys) > MAX_COLS or len(keys) * (len(data) + 1) > MAX_CELLS:
+            raise Invalid("document_too_large")
+        rows = [keys] + [[r.get(k) for k in keys] for r in data]
+    elif isinstance(data, list) and data and all(isinstance(x, list) for x in data):
+        rows.extend(data)
+    else:
+        lines = raw.splitlines()
+        # A Markdown table may be preceded by prose. Only take the table.
+        for i, line in enumerate(lines[1:], 1):
+            if (
+                "|" in line
+                and re.fullmatch(r"[\s:|\-]+", line)
+                and "-" in line
+                and "|" in lines[i - 1]
+            ):
+                rows.append(
+                    [v.strip() for v in lines[i - 1].strip().strip("|").split("|")]
+                )
+                for entry in lines[i + 1 :]:
+                    if "|" not in entry:
+                        break
+                    rows.append(
+                        [v.strip() for v in entry.strip().strip("|").split("|")]
+                    )
+                break
+        if not rows:
+            try:
+                dialect = csv.Sniffer().sniff(raw[:4096], delimiters=",\t;")
+                rows = list(csv.reader(io.StringIO(raw), dialect, strict=True))
+            except csv.Error:
+                rows = [[line] for line in lines]
+    cols = max(map(len, rows), default=0)
+    if (
+        not cols
+        or len(rows) > MAX_ROWS
+        or cols > MAX_COLS
+        or len(rows) * cols > MAX_CELLS
+    ):
+        raise Invalid("document_too_large")
+    return [
+        [
+            json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else v
+            for v in row
+        ]
+        for row in rows
+    ]
+
+
+def csv_file(rows, delimiter):
+    def safe(value):
+        if isinstance(value, str) and (
+            value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))
+            or value.startswith(("\t", "\r", "\n"))
+        ):
+            return "'" + value
+        return value
+
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, delimiter=delimiter, quoting=csv.QUOTE_ALL)
+    writer.writerows([safe(cell) for cell in row] for row in rows)
+    return out.getvalue().encode("utf-8-sig")
+
+
+def excel_file(rows, out):
+    import xlsxwriter
+
+    # Do not spill plaintext worksheets to a shared temporary directory.
+    with xlsxwriter.Workbook(
+        out, {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False}
+    ) as book:
+        sheet = book.add_worksheet("Results")
+        normal = book.add_format({"text_wrap": True, "valign": "top"})
+        header = book.add_format(
+            {"bold": True, "bg_color": "#096655", "font_color": "white"}
+        )
+        widths = {}
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                if len(str(value)) > 32767:
+                    raise Invalid("document_too_large")
+                style = normal if i else header
+                if isinstance(value, str):
+                    sheet.write_string(i, j, value, style)
+                else:
+                    sheet.write(i, j, value, style)
+                widths[j] = max(widths.get(j, 12), min(64, len(str(value)) + 3))
+        for column, width in widths.items():
+            sheet.set_column(column, column, width)
+        sheet.freeze_panes(1, 0)
+        sheet.autofilter(0, 0, len(rows) - 1, len(widths) - 1)
+        sheet.set_row(0, 22)
+
+
+def blocks(text):
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if heading := re.match(r"^(#{1,6})\s+(.+)", line):
+            yield min(3, len(heading[1])), heading[2]
+        elif bullet := re.match(r"^\s*[-*]\s+(.+)", line):
+            yield -1, bullet[1]
+        else:
+            yield 0, line
+
+
+def inline(text):
+    """Preserve plain strings and bold spans without allowing arbitrary markup."""
+    start = 0
+    for match in re.finditer(r"\*\*([^*\n]+)\*\*", text):
+        if match.start() > start:
+            yield text[start : match.start()], False
+        yield match[1], True
+        start = match.end()
+    if start < len(text):
+        yield text[start:], False
+
+
+def docx_file(text, out):
+    from docx import Document
+
+    doc = Document()
+    doc.core_properties.author = "AI Router"
+    for level, line in blocks(text):
+        paragraph = (
+            doc.add_heading(level=level)
+            if level > 0
+            else doc.add_paragraph(style="List Bullet" if level < 0 else "Normal")
+        )
+        for value, strong in inline(line):
+            run = paragraph.add_run(value)
+            if strong:
+                run.bold = True
+    doc.save(out)
+
+
+def pdf_file(text, out):
+    from pathlib import Path
+
+    import reportlab
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import Paragraph, SimpleDocTemplate
+
+    for name, system, bundled in (
+        ("Body", "DejaVuSans.ttf", "Vera.ttf"),
+        ("Heading", "DejaVuSans-Bold.ttf", "VeraBd.ttf"),
+    ):
+        font = next(
+            (
+                p
+                for p in [
+                    Path("/usr/share/fonts/dejavu") / system,
+                    Path("/usr/share/fonts/truetype/dejavu") / system,
+                ]
+                if p.exists()
+            ),
+            Path(reportlab.__file__).parent / "fonts" / bundled,
+        )
+        pdfmetrics.registerFont(TTFont(name, str(font)))
+    styles = {
+        i: ParagraphStyle(
+            str(i),
+            fontName="Heading" if i > 0 else "Body",
+            fontSize=sz,
+            leading=sz * 1.46,
+            spaceBefore=8 if i > 0 else 0,
+            spaceAfter=6,
+            leftIndent=10 if i < 0 else 0,
+            textColor="#124C43" if i > 0 else "#1C2827",
+        )
+        for i, sz in [(-1, 11), (0, 11), (1, 20), (2, 16), (3, 13)]
+    }
+    pdfmetrics.registerFontFamily("Body", normal="Body", bold="Heading")
+    pdfmetrics.registerFontFamily("Heading", normal="Heading", bold="Heading")
+    items = []
+    for level, line in blocks(text):
+        markup = "".join(
+            f"<b>{escape(v)}</b>" if strong else escape(v) for v, strong in inline(line)
+        )
+        items.append(Paragraph(("• " if level < 0 else "") + markup, styles[level]))
+
+    def footer(canvas, doc):
+        if doc.page > MAX_PAGES:
+            raise Invalid("document_too_large")
+        canvas.setFont("Body", 9)
+        canvas.drawRightString(A4[0] - 52, 32, str(doc.page))
+
+    doc = SimpleDocTemplate(
+        out,
+        pagesize=A4,
+        topMargin=52,
+        bottomMargin=52,
+        leftMargin=52,
+        rightMargin=52,
+        author="AI Router",
+        title="Response",
+    )
+    doc.build(items, onFirstPage=footer, onLaterPages=footer)
+
+
+def export(ext, text):
+    text = text_limit(text)
+    if ext in ("txt", "md"):
+        return text.encode()
+    if ext == "json":
+        try:
+            return json.dumps(
+                json.loads(unfence(text)), ensure_ascii=False, indent=2, allow_nan=False
+            ).encode()
+        except ValueError:
+            raise Invalid("invalid_json_output") from None
+    if ext in ("csv", "tsv"):
+        return csv_file(table(text), "," if ext == "csv" else "\t")
+    out = io.BytesIO()
+    if ext == "xlsx":
+        excel_file(table(text), out)
+    elif ext == "pdf":
+        pdf_file(text, out)
+    elif ext == "docx":
+        docx_file(text, out)
+    else:
+        raise Invalid("unsupported_output_format")
+    return out.getvalue()
+
+
+def main():
+    resource.setrlimit(resource.RLIMIT_CPU, (10, 11))
+    resource.setrlimit(resource.RLIMIT_AS, (384 * 1024**2, 384 * 1024**2))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    try:
+        request = json.load(sys.stdin)
+        if request["op"] == "extract":
+            parts = []
+            size = 0
+            for ext, content in request["files"]:
+                item = extract(ext, content)
+                size += len((item or "").encode())
+                if size > MAX_TEXT:
+                    raise Invalid("document_too_large")
+                parts.append(item)
+            response = {"parts": parts}
+        elif request["op"] == "check_video":
+            check_video(
+                base64.b64decode(request["data"], validate=True),
+                animation=request["options"],
+            )
+            response = {"ok": True}
+        elif request["op"] == "export":
+            value = export(request["format"], request["text"])
+            if len(value) > 5 * 1024**2:
+                raise Invalid("document_too_large")
+            response = {"data": base64.b64encode(value).decode("ascii")}
+        else:
+            raise Invalid("invalid_file")
+    except Invalid as e:
+        response = {"error": str(e)}
+    except MemoryError:
+        response = {"error": "document_too_large"}
+    except Exception:  # noqa: BLE001 - never return parser exceptions or document content
+        response = {"error": "invalid_file"}
+    json.dump(response, sys.stdout, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()

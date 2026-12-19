@@ -295,6 +295,15 @@ function Capacity({ data, ctx }: { data: Overview; ctx: Context }) {
         Latest observations across all traffic. Quotas older than five minutes
         are marked stale. Unknown capacity can still be limited.
       </p>
+      <p className="monitor-help">
+        <Link href="/jobs">Background jobs</Link> · {number(data.queue.queued)}{" "}
+        queued · {number(data.queue.running)} running ·{" "}
+        {number(data.queue.cancelling)} cancelling
+        {data.queue.queued > 0 && (
+          <> · Oldest wait {ms(data.queue.oldest_seconds * 1000)}</>
+        )}
+        {data.queue.overdue > 0 && <> · {number(data.queue.overdue)} overdue</>}
+      </p>
       <Table
         label="capacity"
         rows={data.capacity}

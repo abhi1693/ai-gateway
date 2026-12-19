@@ -3,7 +3,6 @@
 import asyncio
 import json
 import secrets
-import subprocess
 from pathlib import Path
 
 from websockets.asyncio.client import connect
@@ -12,12 +11,11 @@ from websockets.exceptions import InvalidStatus
 root = Path("/tmp")
 token = "air_" + secrets.token_hex(32)
 (root / "token").write_text(token)
-server = subprocess.Popen(["/opt/codex/.venv/bin/python", "/smoke/fixture-router.py"])
 
 
-async def check():
+async def check(server):
     for i in range(60):
-        assert server.poll() is None
+        assert server.returncode is None
         try:
             async with connect(
                 "ws://localhost:4501",
@@ -71,8 +69,16 @@ async def check():
     raise RuntimeError("Router failed to accept account")
 
 
-try:
-    asyncio.run(asyncio.wait_for(check(), 30))
-finally:
-    server.terminate()
-    server.wait(timeout=10)
+async def main():
+    server = await asyncio.create_subprocess_exec(
+        "/opt/codex/.venv/bin/python", "/smoke/fixture-router.py"
+    )
+    try:
+        await asyncio.wait_for(check(server), 30)
+    finally:
+        if server.returncode is None:
+            server.terminate()
+        await asyncio.wait_for(server.wait(), 10)
+
+
+asyncio.run(main())

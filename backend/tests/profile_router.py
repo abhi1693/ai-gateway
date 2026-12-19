@@ -17,7 +17,7 @@ import monitoring
 import telemetry
 from settings import MonitoringSettings
 from sqlalchemy import event, func, select, text
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from test_route_execution import (
     AUTH,
     CHAT,
@@ -105,10 +105,12 @@ async def test_profile(storage, monkeypatch):
     public = bool(int(os.getenv("PROFILE_PUBLIC", "0")))
     mode = os.getenv("PROFILE_TELEMETRY", "local")
     monkeypatch.setenv("METADATA_PUBLIC_SYNC", "true")
-    seed(storage, Policy())
-    update_route(storage, strategy="ordered", models=["m", "n"], output_schema=SCHEMA)
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+    await seed(storage, Policy())
+    await update_route(
+        storage, strategy="ordered", models=["m", "n"], output_schema=SCHEMA
+    )
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         raw = json.loads(json.dumps(row.config))
         raw["projects"]["app"].update(requests_per_minute=10000, concurrency=8)
         if public:
@@ -141,12 +143,12 @@ async def test_profile(storage, monkeypatch):
         seen.clear()
         return send(request)
 
-    @event.listens_for(storage, "before_cursor_execute")
+    @event.listens_for(storage.sync_engine, "before_cursor_execute")
     def statements(conn, cursor, statement, parameters, context, executemany):
         queries[statement.split(" ", 1)[0]] += 1
         context.started_at = time.perf_counter()
 
-    @event.listens_for(storage, "after_cursor_execute")
+    @event.listens_for(storage.sync_engine, "after_cursor_execute")
     def duration(conn, cursor, statement, parameters, context, executemany):
         if tracing:
             duration_ms = (time.perf_counter() - context.started_at) * 1000
@@ -261,20 +263,22 @@ async def test_profile(storage, monkeypatch):
 
     # Include the first and five warm-up requests for each generation case.
     expected = 3 * (count + 6) + soak
-    with Session(storage) as s:
-        usage = describe(s.get(db.ApiToken, db.digest("air_test")))
+    async with AsyncSession(storage) as s:
+        usage = describe(await s.get(db.ApiToken, db.digest("air_test")))
         assert usage["requests"] == expected and usage["used"] == expected * 10
         assert not usage["unreported"]
-        assert s.scalar(select(func.count()).select_from(db.RequestLog)) == expected
         assert (
-            s.scalar(
+            await s.scalar(select(func.count()).select_from(db.RequestLog)) == expected
+        )
+        assert (
+            await s.scalar(
                 select(func.count())
                 .select_from(db.RequestLog)
                 .where(db.RequestLog.delivery.is_not(None))
             )
             == expected
         )
-        assert not s.scalar(
+        assert not await s.scalar(
             select(func.count())
             .select_from(db.AdmissionLease)
             .where(db.AdmissionLease.expires > 0)
@@ -291,14 +295,14 @@ async def test_profile(storage, monkeypatch):
         flush=True,
     )
     # Check the cross-route ordering independently of the named-route index.
-    with storage.begin() as conn:
-        conn.execute(text("ANALYZE requestlog"))
+    async with storage.begin() as conn:
+        await conn.execute(text("ANALYZE requestlog"))
         listing = monitoring.page_query("local", monitoring.QueryFields(), time.time())
         sql = listing.compile(
             dialect=storage.dialect, compile_kwargs={"literal_binds": True}
         )
-        plan = conn.exec_driver_sql(
-            "EXPLAIN (ANALYZE, FORMAT JSON) " + str(sql)
+        plan = (
+            await conn.exec_driver_sql("EXPLAIN (ANALYZE, FORMAT JSON) " + str(sql))
         ).scalar_one()[0]
 
         def indexes(node):

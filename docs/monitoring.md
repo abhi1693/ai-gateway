@@ -11,6 +11,8 @@ Open [Monitoring](http://localhost:4501/monitoring) in a signed-in workspace. It
 
 Response status, terminal outcome, router delivery and caller acceptance are distinct. A stream can begin with HTTP 200 and fail before its terminal event. A router write confirms the final ASGI send, including the completion marker for a successful stream. The router cannot confirm the client received those bytes. Application feedback can reject a structurally valid answer.
 
+For each HTTP call, compare `provider_status` with the router's `status`. A provider can return 200 with unusable data, or require a client upgrade with 426. Both cases can result in a router 502. The recorded provider status comes from HTTP response headers. It can be absent on older traces, on connection failures and for Codex WebSocket turns. The router keeps raw provider error messages out of traces and logs. For Codex, `generated_images` reports how many images a turn returned when available.
+
 For example, suppose a classifier reports 120 tokens. A first model uses 1,400 tokens but violates the requested schema. A second model passes with 2,100 tokens. The details page shows three calls, two attempts, one recovery and 3,620 reported tokens. The answer's own usage is 2,100. The app can still reject the answer for missing evidence. The timeline and reason codes are sufficient to investigate without retaining the response.
 
 ## Read the numbers
@@ -34,6 +36,10 @@ The overview refreshes every 30 seconds and shows the snapshot time. Previous-pe
 
 An exhausted pool warning needs fresh evidence from every member. Acceptance warnings require at least 20 ratings and 80% feedback coverage in both windows. Schema warnings require at least 20 checked attempts in both windows. A warning requires non-overlapping confidence intervals in the adverse direction. Follow the filtered links and compare like policies, versions and traffic before acting. Alerts never change routes.
 
+### Background jobs
+
+**Current capacity** shows pending work for the signed-in workspace across all its tokens. Queued jobs have no inference trace until admission. The request list shows queue wait separately from execution duration. On a background trace, **Saved** means the router committed a response for retrieval. It does not establish that the caller downloaded or accepted the answer. Use application feedback for that decision. Queued, cancelled before admission and expired before admission jobs do not contribute to the execution success rate.
+
 ## History and privacy
 
 The browser reads three owner-scoped endpoints using a verified workspace session.
@@ -45,6 +51,8 @@ The browser reads three owner-scoped endpoints using a verified workspace sessio
 | `/api/workspace/monitoring/requests/{trace_id}` | One execution with timings and calls |
 
 The server derives ownership from the session. API tokens cannot access these endpoints. `GET /v1/traces` continues to expose the latest 50 traces within the current credential and permission scope. Session pages use fixed static exports, no-store responses and a no-referrer policy. Share IDs only with people authorized to see the request.
+
+The [background jobs API](api-v1.md#background-inference) stores temporary encrypted content separately from monitoring. Monitoring endpoints and operator metrics never expose that content. Opening a successful job in the signed-in workspace automatically loads the saved result, including the visible conversation and generated files, until expiry or erasure. The Jobs table and status events contain metadata only. A follow-up creates a separately retained job and copies conversation context into its encrypted input. Migration 018 retains encrypted job inputs for manual restart through the 24-hour history window. Each restarted job gets its own trace when admitted. Migration 017 adds a nullable provider HTTP status to failed job records. Previous failures retain their original router status only. Treat PostgreSQL backups and the encryption key accordingly.
 
 Migration 012 adds private timing and delivery columns, an owner/time/ID index, hourly summaries and worker progress. Existing rows can lack timings, a request ID, connection or delivery evidence. The worker backfills from retained rows. It summarizes closed hours only, skipping hours with pending jobs. Feedback, settlement, recovery and deletion invalidate affected summaries transactionally. A consistent PostgreSQL snapshot reads each hour from one source. Missing or invalidated summaries and partial hours come from the journal. The five-minute trend reads raw rows. Summaries expire inside the same 30-day boundary. A deleted token removes its journal rows and invalidates their summaries. No extra copy of prompts, answers, schemas, request headers, OAuth data or decision text is needed for monitoring.
 
@@ -98,9 +106,23 @@ Check worker connectivity, upstream response status, the configured feed schedul
 
 Compare in-use and idle connections, checkout time, admission and settlement query durations, and PostgreSQL wait evidence. High checkout time with little query time suggests pool pressure. Check replica counts and PostgreSQL capacity before increasing connection limits. Keep owner and token locks in place.
 
+The router reserves a separate pool of up to four PostgreSQL connections for delivery batches, inventory, queue claims, heartbeat and metrics. Live and queued inference use the primary pool of up to 15 connections. Budget separately for the metadata worker, migrations and any other services. Compare `ai_router_database_connections` and `ai_router_background_database_connections` by state. Timings for `authorization_query` and `settlement_query` include the query and any lock wait.
+
+### Event loop delay
+
+A monotonic probe wakes every 100 ms while private metrics are enabled. The alert checks p95 scheduling delay over five minutes and fires after five sustained minutes above 10 ms. Check host CPU saturation alongside `ai_router_offload_tasks` for CPU, JSON and file slots in use or waiting. Compare these with the `oauth_refresh`, `quota_refresh`, `pool_selection`, `ranking` and `validation` phases. Several phases can overlap. A slow remote service can produce a long phase even with a responsive event loop.
+
+### Inference queue
+
+* `ai_router_queue_jobs` and `ai_router_queue_oldest_seconds` describe PostgreSQL state across workspaces. When multiple processes share a database, take the maximum across their samples. An overdue job is also counted under running or cancelling.
+* `ai_router_queue_slots` is process-local. `ai_router_queue_wait_seconds` measures submission to claim, including time waiting for a safe capacity retry. A job can be claimed more than once before admission. Use `ai_router_queue_events_total` to distinguish claims, reschedules, submissions, duplicate submissions and worker outcomes. Use the execution journal for accounting.
+* A stale `ai_router_queue_poll_timestamp_seconds` or an overdue heartbeat calls for checking PostgreSQL connectivity, background pool pressure and router logs. If polling is healthy but oldest wait exceeds two minutes, compare slots in use, project capacity and provider limits. Raising worker concurrency cannot override a token or project limit.
+* A job without a heartbeat for 45 seconds becomes interrupted during cleanup. The router will not replay it. Reconcile the token-scoped status and trace before deciding on another generation. Use `ai_router_background_errors_total` to locate the failing task.
+* HTTP metrics distinguish the resource requests (`queue`) from internal dispatch (`job_execution`). Count admitted executions once via `ai_router_jobs_total`. A GET poll or status stream never counts as a generation.
+
 ### Missing observations
 
-Check `ai_router_telemetry_dropped_total` by sink. Delivery drops leave final write state unknown. OTLP drops or rejected spans point to collector reachability, endpoint, response format or backpressure. Lower the trace fraction or disable the endpoint during a prolonged outage. Check the journal for charged work before considering a retry.
+Check `ai_router_telemetry_dropped_total` by sink. Console drops indicate a blocked log sink. The bounded logger discards excess records to keep inference responsive. Delivery drops leave final write state unknown. OTLP drops or rejected spans point to collector reachability, endpoint, response format or backpressure. Lower the trace fraction or disable the endpoint during a prolonged outage. Check the journal for charged work before considering a retry.
 
 ### Reset decisions
 

@@ -7,7 +7,7 @@ import {
   type ComponentProps,
 } from "react";
 import { Copy, Search, ChevronDown, Check } from "lucide-react";
-import { Button, Icon, Input, Label } from "../atoms";
+import { Button, Icon, Input, Label, Textarea } from "../atoms";
 
 export function Field({
   label,
@@ -55,11 +55,15 @@ export function SearchField({
 type Choice = { value: string; label: string; icon?: ReactNode };
 export function Combobox({
   label,
+  inputId,
+  disabled = false,
   value,
   choices,
   onChange,
 }: {
   label: string;
+  inputId?: string;
+  disabled?: boolean;
   value: string;
   choices: Choice[];
   onChange: (v: string) => void;
@@ -72,7 +76,7 @@ export function Combobox({
   const options = choices.filter((c) =>
     c.label.toLowerCase().includes((query ?? "").toLowerCase()),
   );
-  const open = query !== null;
+  const open = !disabled && query !== null;
   function close() {
     search(null);
     highlight(0);
@@ -91,7 +95,7 @@ export function Combobox({
       className="combo"
       onBlur={close}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (!disabled && e.target === e.currentTarget) {
           input.current?.focus();
           if (open) close();
           else search("");
@@ -101,6 +105,8 @@ export function Combobox({
       {selected?.icon}
       <Input
         ref={input}
+        id={inputId}
+        disabled={disabled}
         aria-label={label}
         role="combobox"
         aria-controls={open ? id : undefined}
@@ -174,16 +180,19 @@ export function CopyField({
   value,
   children,
   autoFocus = false,
+  multiline = false,
 }: {
   label: string;
   value: string;
   children?: ReactNode;
   autoFocus?: boolean;
+  multiline?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const [feedback, setFeedback] = useState("");
   async function copy() {
-    const field = input.current;
+    const field = multiline ? textarea.current : input.current;
     if (!field) return;
     try {
       await navigator.clipboard.writeText(value);
@@ -205,16 +214,26 @@ export function CopyField({
   }
   return (
     <div>
-      <div className="secret">
+      <div className={multiline ? "secret multiline" : "secret"}>
         <Label>
           {label}
-          <Input
-            ref={input}
-            autoFocus={autoFocus}
-            readOnly
-            value={value}
-            onFocus={(e) => e.target.select()}
-          />
+          {multiline ? (
+            <Textarea
+              ref={textarea}
+              readOnly
+              value={value}
+              rows={12}
+              spellCheck={false}
+            />
+          ) : (
+            <Input
+              ref={input}
+              autoFocus={autoFocus}
+              readOnly
+              value={value}
+              onFocus={(e) => e.target.select()}
+            />
+          )}
         </Label>
         <Button type="button" onClick={copy}>
           <Icon icon={Copy} />

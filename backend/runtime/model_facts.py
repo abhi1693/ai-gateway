@@ -1,14 +1,30 @@
 """Normalize only documented public fields. These hints never grant model access."""
 
 import math
+import re
 from decimal import Decimal, InvalidOperation
 
 from providers import definition
+from providers import modalities as advertised_modes
 from pydantic import Field
 from settings import Environment
 
+# Grok Build's stable channel is a plain version string. Accept no other
+# header content, even from a previously stored public feed.
+GROK_FEED = "grok-client"
+GROK_STABLE = "https://x.ai/cli/stable"
+GROK_BASELINE = "1.0.116"
+VERSION = r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}"
+
+
+def grok_version(value):
+    if not isinstance(value, str) or not re.fullmatch(VERSION, value):
+        raise ValueError("Invalid Grok release")
+    return {"version": value}
+
 
 class SyncSettings(Environment):
+    grok_client_version: str = Field(default="", pattern=rf"^({VERSION})?$")
     metadata_public_sync: bool = True
     metadata_catalog_seconds: int = Field(default=900, ge=300, le=86400)
     metadata_endpoint_seconds: int = Field(default=300, ge=60, le=86400)
@@ -53,15 +69,15 @@ def modalities(source):
     if not isinstance(source, dict):
         return {}
     return {
-        kind + "_" + mode: mode in source[kind]
+        kind + "_" + mode: mode in modes
         for kind in ("input", "output")
-        if isinstance(source.get(kind), list)
+        if (modes := advertised_modes(source, kind)) is not None
         for mode in ("text", "image", "audio", "video", "file")
     }
 
 
 def native(row, provider):
-    info = modalities(row.get("architecture"))
+    info = modalities(row)
     for key, fields in {
         "context": (
             "context_length",

@@ -4,11 +4,12 @@
 import argparse
 import asyncio
 import json
-import ssl
 from pathlib import Path
 
 import database
 import httpx
+import openrouter_video
+from async_work import TLS, compute, decode, file_io
 from endpoints import provider_transport
 from provider_oauth import credential
 from providers import Capabilities, definition, reasoning_levels
@@ -38,12 +39,12 @@ def connection(provider, key=None):
     if key is not None and not provider.base_url.startswith("https://"):
         raise ValueError("Provider credentials require HTTPS")
     if callable(key):
-        return key, ssl.create_default_context()
+        return key, TLS
     if key is not None:
         if not key or not key.isascii() or not key.isprintable() or " " in key:
             raise ValueError("Invalid provider secret")
         headers["Authorization"] = "Bearer " + key
-    return headers, ssl.create_default_context()
+    return headers, TLS
 
 
 async def bounded(response):
@@ -66,6 +67,18 @@ def model_id(value):
 
 
 async def pages(fetch, codex):
+    def index(rows):
+        batch = {}
+        for row in rows:
+            name = model_id(row.get("model", row.get("id")) if codex else row["id"])
+            status = "listed"
+            if codex and row.get("hidden"):
+                status = "hidden"
+            elif codex and row.get("isDefault") is True:
+                status = "default"
+            batch[name] = status
+        return batch
+
     models = {}
     cursor = None
     seen = set()
@@ -74,14 +87,7 @@ async def pages(fetch, codex):
         rows = page["data"]
         if not isinstance(rows, list):
             raise TypeError
-        for row in rows:
-            name = model_id(row.get("model", row.get("id")) if codex else row["id"])
-            status = "listed"
-            if codex and row.get("hidden"):
-                status = "hidden"
-            elif codex and row.get("isDefault") is True:
-                status = "default"
-            models[name] = status
+        models.update(await compute(index, rows))
         if codex:
             cursor = page.get("nextCursor")
         elif page.get("has_more"):
@@ -122,7 +128,7 @@ async def codex_models(account, facts=None):
 
 async def resolve_headers(headers):
     if callable(headers):
-        return await asyncio.to_thread(headers)
+        return await headers()
     return headers
 
 
@@ -138,7 +144,7 @@ async def check_access(response, provider):
         response.raise_for_status()
         return
     # Never forward upstream messages or metadata, which may contain identifiers.
-    body = json.loads(b"".join([part async for part in bounded(response)]))
+    body = await decode(b"".join([part async for part in bounded(response)]))
     reasons = {
         item.get("reason")
         for item in body.get("error", {}).get("details", [])
@@ -177,7 +183,7 @@ async def google_limits(client, provider, models, facts):
             response = await client.send(request, stream=True)
             try:
                 response.raise_for_status()
-                body = json.loads(b"".join([c async for c in bounded(response)]))
+                body = await decode(b"".join([c async for c in bounded(response)]))
             finally:
                 await response.aclose()
             for row in body["models"]:
@@ -220,75 +226,136 @@ async def http_models(
                 params={"after": cursor} if cursor else {},
             ) as response:
                 await check_access(response, provider)
-                data = json.loads(b"".join([part async for part in bounded(response)]))
-                if item.id == "typesafe":
-                    rows = data["models"]
-                    if not isinstance(rows, list):
-                        raise TypeError
-                    if facts is not None:
-                        facts.update(
-                            {
-                                model_id(row["name"]): {"streaming": False}
-                                for row in rows
-                            }
-                        )
-                    return {"data": [{"id": row["name"]} for row in rows]}
-                if item.id in ("together", "fireworks") and isinstance(data, list):
-                    data = {"data": data}
-                if provider.oauth == "xai":
-                    rows = (
-                        data
-                        if isinstance(data, list)
-                        else data.get("models", data.get("data"))
-                    )
-                    supported = []
-                    for row in rows:
-                        backend = (
-                            row.get("api_backend")
-                            or row.get("apiBackend")
-                            or row.get("backend")
-                            or "chat"
-                        ).lower()
-                        if backend not in {"chat", "language", "responses"}:
-                            continue
-                        name = model_id(row.get("id") or row.get("model"))
-                        levels = reasoning_levels(row)
-                        if backend == "responses" or levels is not None:
-                            discovered[name] = Capabilities(
-                                protocol="responses"
-                                if backend == "responses"
-                                else "chat",
-                                efforts=levels,
-                            )
-                        if facts is not None and levels is not None:
-                            facts[name] = {"reasoning_efforts": list(levels)}
-                        supported.append({"id": name})
-                    data = {
-                        **(data if isinstance(data, dict) else {}),
-                        "data": supported,
-                    }
-                else:
-                    rows = data["data"]
-                    if not isinstance(rows, list):
-                        raise TypeError
-                    if rows and data.get("has_more") and not data.get("last_id"):
-                        data["last_id"] = rows[-1]["id"]
-                    data["data"] = []
-                    for row in rows:
-                        if item.supports_chat(row):
-                            name = model_id(row["id"])
-                            data["data"].append({"id": name})
-                            if facts is not None:
-                                from model_facts import native
+                data = await decode(
+                    b"".join([part async for part in bounded(response)])
+                )
+            return await compute(parse_page, data)
 
-                                facts[name] = native(row, item.id)
-                                if (levels := reasoning_levels(row)) is not None:
-                                    facts[name]["reasoning_efforts"] = list(levels)
-                            if capabilities is not None:
-                                discovered[name] = item.capabilities(row)
-                return data
+        def parse_page(data):
+            if item.id == "typesafe":
+                rows = data["models"]
+                if not isinstance(rows, list):
+                    raise TypeError
+                if facts is not None:
+                    facts.update(
+                        {model_id(row["name"]): {"streaming": False} for row in rows}
+                    )
+                return {"data": [{"id": row["name"]} for row in rows]}
+            if item.id in ("together", "fireworks") and isinstance(data, list):
+                data = {"data": data}
+            if provider.oauth == "xai":
+                rows = (
+                    data
+                    if isinstance(data, list)
+                    else data.get("models", data.get("data"))
+                )
+                supported = []
+                for row in rows:
+                    backend = (
+                        row.get("api_backend")
+                        or row.get("apiBackend")
+                        or row.get("backend")
+                        or "chat"
+                    ).lower()
+                    if backend not in {"chat", "language", "responses"}:
+                        continue
+                    name = model_id(row.get("id") or row.get("model"))
+                    levels = reasoning_levels(row)
+                    caps = item.capabilities(row)
+                    if backend == "responses":
+                        caps = Capabilities(
+                            protocol="responses",
+                            efforts=levels,
+                            inputs=tuple(
+                                m
+                                for m in ("text", "image")
+                                if caps.inputs is None or m in caps.inputs
+                            ),
+                            outputs=("text",),
+                        )
+                    if caps != Capabilities():
+                        discovered[name] = caps
+                    if facts is not None and levels is not None:
+                        facts[name] = {"reasoning_efforts": list(levels)}
+                    supported.append({"id": name})
+                data = {
+                    **(data if isinstance(data, dict) else {}),
+                    "data": supported,
+                }
+            else:
+                rows = data["data"]
+                if not isinstance(rows, list):
+                    raise TypeError
+                if rows and data.get("has_more") and not data.get("last_id"):
+                    data["last_id"] = rows[-1]["id"]
+                data["data"] = []
+                for row in rows:
+                    if item.supports_chat(row):
+                        name = model_id(row["id"])
+                        data["data"].append({"id": name})
+                        if facts is not None:
+                            from model_facts import native
+
+                            facts[name] = native(row, item.id)
+                            if (levels := reasoning_levels(row)) is not None:
+                                facts[name]["reasoning_efforts"] = list(levels)
+                        if capabilities is not None or provider.openai_api:
+                            discovered[name] = item.capabilities(row, provider=provider)
+                            if facts is not None and discovered[name].video:
+                                facts[name]["output_video"] = True
+            return data
 
         models = await pages(fetch, False)
+        if (
+            provider.video_generation
+            and item.id == "openrouter"
+            and provider.video_available
+        ):
+            # A dedicated catalog failure must not break regular chat or expand grants.
+            try:
+                async with (
+                    asyncio.timeout(4),
+                    client.stream(
+                        "GET", openrouter_video.VIDEOS + "/models"
+                    ) as response,
+                ):
+                    await check_access(response, provider)
+                    rows = await decode(
+                        b"".join([part async for part in bounded(response)])
+                    )
+                names = await compute(
+                    lambda: [
+                        (model_id(row["id"]), openrouter_video.controls(row))
+                        for row in openrouter_video.eligible(rows["data"])
+                    ]
+                )
+            except ERRORS:
+                names = []
+            for name, controls in names:
+                if name in models:
+                    continue
+                models[name] = "listed"
+                discovered[name] = Capabilities(
+                    protocol="video",
+                    **controls,
+                    inputs=("text",),
+                    outputs=("video",),
+                    streaming=False,
+                    web_search=False,
+                    structured=False,
+                    efforts=(),
+                    usage=False,
+                )
+                if facts is not None:
+                    facts[name] = {
+                        "input_text": True,
+                        "output_text": False,
+                        "output_video": True,
+                        "streaming": False,
+                        "structured_outputs": False,
+                        "web_search": False,
+                        "reasoning": False,
+                    }
         if (
             facts is not None
             and item.id == "gemini"
@@ -332,29 +399,36 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
     def details(name):
         return facts.setdefault(name, {}) if facts is not None else None
 
+    def describe(name, models):
+        defaults = [model for model, status in models.items() if status == "default"]
+        if row:
+            blocked = row.disabled.get(name.split("/", 1)[1], [])
+            for model in blocked:
+                if model in models:
+                    models[model] = "disabled"
+        return {"source": name, "models": models, "defaults": defaults}
+
     async def check(name, lookup):
         try:
-            models = await lookup
-            defaults = [
-                model for model, status in models.items() if status == "default"
-            ]
-            if row:
-                blocked = row.disabled.get(name.split("/", 1)[1], [])
-                for model in blocked:
-                    if model in models:
-                        models[model] = "disabled"
-            return {"source": name, "models": models, "defaults": defaults}
+            return await compute(describe, name, await lookup)
         except CatalogError as exc:
             return {"source": name, "error": str(exc)}
         except ERRORS:
             return {"source": name, "error": "catalog unavailable"}
 
+    def connections():
+        return {
+            name: connection(p, credential(engine, row, name))
+            for name, p in cfg.providers.items()
+        }
+
+    keys = await compute(connections) if row else {}
     jobs = [
         check(
             "provider/" + name,
             http_models(
                 p,
-                credentials=connection(p, credential(engine, row, name)),
+                credentials=keys[name],
                 facts=details(name),
             )
             if row
@@ -376,7 +450,7 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
     return results
 
 
-def main():
+async def main():
     from pool import Account
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -388,17 +462,23 @@ def main():
     parser.add_argument("--workspace", required=True)
     args = parser.parse_args()
     engine = database.engine()
-    with database.Session(engine) as session:
-        row = session.get(database.Workspace, args.workspace)
+    try:
+        return await listing(engine, args, parser, Account)
+    finally:
+        await engine.dispose()
+
+
+async def listing(engine, args, parser, Account):
+    async with database.AsyncSession(engine) as session:
+        row = await session.get(database.Workspace, args.workspace)
         if not row or not row.identity or row.registered_at is None:
             parser.error("Unknown workspace")
-        registry = json.loads(WORKERS.read_text()) if WORKERS.exists() else {}
-        accounts = [
-            Account(name, url) for name, url in registry.get(row.id, {}).items()
-        ]
-        results = asyncio.run(
-            inventory(database.configuration(row), row, accounts, engine)
-        )
+    try:
+        registry = await decode(await file_io(WORKERS.read_bytes))
+    except FileNotFoundError:
+        registry = {}
+    accounts = [Account(name, url) for name, url in registry.get(row.id, {}).items()]
+    results = await inventory(database.configuration(row), row, accounts, engine)
     print(json.dumps(results, indent=2))
     return int(
         args.check
@@ -413,4 +493,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))

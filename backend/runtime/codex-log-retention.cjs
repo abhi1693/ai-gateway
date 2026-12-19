@@ -1,14 +1,17 @@
 // Codex SQLite diagnostics are independent of ephemeral analysis threads.
 // Operate only on log databases; never open authentication or thread state.
-const fs = require("node:fs");
+const fs = require("node:fs/promises");
 const path = require("node:path");
-const { DatabaseSync } = require("node:sqlite");
+const { isMainThread, parentPort, workerData, Worker } = require("node:worker_threads");
 
 const MAX_ROWS = 2000;
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_AGE_SECONDS = 24 * 60 * 60;
 
-function retain(filename, now = Math.floor(Date.now() / 1000)) {
+// Node's built-in SQLite binding is synchronous. Only the isolated worker
+// touches it, so a busy log file cannot pause the maintenance scheduler.
+function trim(filename, now) {
+  const { DatabaseSync } = require("node:sqlite");
   const db = new DatabaseSync(filename);
   try {
     db.exec("PRAGMA busy_timeout = 1000");
@@ -47,41 +50,62 @@ function retain(filename, now = Math.floor(Date.now() / 1000)) {
       db.exec("VACUUM");
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     }
-    return {
-      rows: db.prepare("SELECT COUNT(*) AS count FROM logs").get().count,
-      bytes: fs.statSync(filename).size,
-      walBytes: fs.existsSync(`${filename}-wal`) ? fs.statSync(`${filename}-wal`).size : 0,
-    };
+    return { rows: db.prepare("SELECT COUNT(*) AS count FROM logs").get().count };
   } finally {
     db.close();
   }
 }
 
-function maintain(directory) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+async function retain(filename, now = Math.floor(Date.now() / 1000)) {
+  const result = await new Promise((resolve, reject) => {
+    const worker = new Worker(__filename, { workerData: { filename, now } });
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", (code) => {
+      if (code !== 0) reject(new Error("Log worker exited unexpectedly"));
+    });
+  });
+  if (result.initializing) return result;
+  const { size: bytes } = await fs.stat(filename);
+  let walBytes = 0;
+  try {
+    walBytes = (await fs.stat(`${filename}-wal`)).size;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return { ...result, bytes, walBytes };
+}
+
+async function maintain(directory) {
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
     if (!entry.isFile() || !/^logs_\d+\.sqlite$/.test(entry.name)) continue;
-    const result = retain(path.join(directory, entry.name));
+    const result = await retain(path.join(directory, entry.name));
     console.log(JSON.stringify({ event: "codex_log_retention", database: entry.name, ...result }));
   }
 }
 
-if (require.main === module) {
+async function run(directory) {
+  const entries = (await fs.readdir(directory, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory() && /^\d+$/.test(entry.name));
+  async function next() {
+    for (let entry; (entry = entries.pop());) {
+      try {
+        await maintain(path.join(directory, entry.name));
+      } catch (error) {
+        console.error(JSON.stringify({ event: "codex_log_retention_failed", code: error.code || "unknown" }));
+      }
+    }
+  }
+  await Promise.all([next(), next()]);
+  setTimeout(() => run(directory), 30000);
+}
+
+if (!isMainThread) {
+  parentPort.postMessage(trim(workerData.filename, workerData.now));
+} else if (require.main === module) {
   const directory = process.argv[2];
   if (!directory || !path.isAbsolute(directory)) throw new Error("An absolute worker directory is required");
-  const runOne = (directory) => {
-    try {
-      maintain(directory);
-    } catch (error) {
-      console.error(JSON.stringify({ event: "codex_log_retention_failed", code: error.code || "unknown" }));
-    }
-  };
-  const run = () => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (entry.isDirectory() && /^\d+$/.test(entry.name)) runOne(path.join(directory, entry.name));
-    }
-  };
-  run();
-  setInterval(run, 30000);
+  run(directory);
 }
 
 module.exports = { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };

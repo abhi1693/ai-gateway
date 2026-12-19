@@ -158,15 +158,15 @@ def sample(row):
     )
 
 
-def report(engine, owner, name, days):
-    with db.Session(engine) as s:
-        workspace = s.get(db.Workspace, owner)
+async def report(engine, owner, name, days):
+    async with db.AsyncSession(engine) as s:
+        workspace = await s.get(db.Workspace, owner)
         route = db.configuration(workspace).routes.get(name)
         if not route:
             raise HTTPException(404, "Unknown route")
         fingerprint = policy_id(route)
         versions = []
-        for row in s.exec(
+        for row in await s.exec(
             db.select(db.RouteVersion)
             .where(db.RouteVersion.owner == owner, db.RouteVersion.name == name)
             .order_by(db.RouteVersion.revision.desc())
@@ -209,7 +209,7 @@ def report(engine, owner, name, days):
             .order_by(record.created.desc(), record.trace_id.desc())
             .execution_options(yield_per=250)
         )
-        for row, monitor, delivery in s.execute(query):
+        async for row, monitor, delivery in await s.stream(query):
             outcome = terminal(row, delivery)
             if len(recent) < 30:
                 recent.append(

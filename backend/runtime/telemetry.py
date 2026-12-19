@@ -8,8 +8,11 @@ import logging
 import secrets
 import time
 
+import console
 import database as db
 import httpx
+import job_store
+from async_work import TLS, compute, limits
 from fastapi import Request, Response
 from model_facts import SyncSettings
 from prometheus_client import (
@@ -49,6 +52,9 @@ PHASES = frozenset(
         "authorization",
         "database_checkout",
         "authorization_query",
+        "oauth_refresh",
+        "quota_refresh",
+        "pool_selection",
         "admission",
         "discovery",
         "metadata",
@@ -144,6 +150,60 @@ class Signals:
             **kw,
         )
         self.active = Gauge("active_requests", "In-flight requests", ["protocol"], **kw)
+        self.loop_lag = Histogram(
+            "event_loop_lag_seconds",
+            "Delay of a 100 ms event loop probe",
+            buckets=(
+                0.0001,
+                0.00025,
+                0.0005,
+                0.001,
+                0.0025,
+                0.005,
+                0.01,
+                0.025,
+                0.05,
+                0.1,
+                0.25,
+                0.5,
+                1,
+                5,
+            ),
+            **kw,
+        )
+        self.offload = Gauge(
+            "offload_tasks", "Bounded CPU, JSON and file work", ["kind", "state"], **kw
+        )
+        self.queue_depth = Gauge(
+            "queue_jobs", "Pending inference jobs in PostgreSQL", ["state"], **kw
+        )
+        self.queue_age = Gauge(
+            "queue_oldest_seconds", "Age of the oldest waiting inference job", **kw
+        )
+        self.queue_progress = Gauge(
+            "queue_poll_timestamp_seconds", "Last successful inference queue poll", **kw
+        )
+        self.queue_events = Counter(
+            "queue_events", "Local inference queue transitions", ["event"], **kw
+        )
+        self.queue_wait = Histogram(
+            "queue_wait_seconds",
+            "Time from submission to a claim including admission retries",
+            buckets=BUCKETS,
+            **kw,
+        )
+        self.queue_slots = Gauge(
+            "queue_slots", "Local inference queue worker slots", ["state"], **kw
+        )
+        self.background_errors = Counter(
+            "background_errors", "Background operations that failed", ["task"], **kw
+        )
+        self.background_db = Gauge(
+            "background_database_connections",
+            "Background pool connections",
+            ["state"],
+            **kw,
+        )
         self.sessions = Gauge(
             "websocket_sessions", "Accepted native WebSocket sessions", **kw
         )
@@ -176,7 +236,22 @@ class Signals:
             "interrupted_jobs", "Cumulative abandoned jobs retired by the worker", **kw
         )
         # Seed error series used by increase() so the first event is visible.
-        for sink in ("observer", "delivery", "otlp"):
+        for task in ("queue", "job", "settlement", "inventory", "quota", "sampler"):
+            self.background_errors.labels(task)
+        for event in (
+            "submitted",
+            "replayed",
+            "full",
+            "started",
+            "requeued",
+            "cancelled",
+            "failed",
+            "interrupted",
+            "succeeded",
+            "claim_lost",
+        ):
+            self.queue_events.labels(event)
+        for sink in ("observer", "delivery", "otlp", "console"):
             self.dropped.labels(sink)
         for result in ("unknown", "noCredit"):
             self.resets.labels(result)
@@ -225,9 +300,10 @@ DELIVERIES = text("""
 """)
 
 
-def save_deliveries(engine, batch):
-    with engine.begin() as conn:
-        conn.execute(DELIVERIES, {"batch": json.dumps(batch, allow_nan=False)})
+async def save_deliveries(engine, batch):
+    payload = await compute(json.dumps, batch, allow_nan=False)
+    async with engine.begin() as conn:
+        await conn.execute(DELIVERIES, {"batch": payload})
 
 
 def otlp_spans_v1(timeline, report, elapsed, outcome):
@@ -296,12 +372,16 @@ def otlp_spans_v1(timeline, report, elapsed, outcome):
 
 
 class Observer:
-    def __init__(self, engine, settings=None):
+    def __init__(self, engine, settings=None, *, background_engine=None):
+        self.background_engine = (
+            background_engine if background_engine is not None else engine
+        )
         self.engine = engine
         self.settings = settings or MonitoringSettings()
         self.started = time.time()
         self.signals = Signals()
         self.running = False
+        self.logged_drops = 0
         self._queues()
 
     def _queues(self):
@@ -318,11 +398,15 @@ class Observer:
             "/v1/feedback": "feedback",
             "/v1/traces": "traces",
         }.get(scope["path"], "workspace")
+        if scope.get("job_claim"):
+            operation = "job_execution"
+        elif scope["path"] == "/v1/jobs" or scope["path"].startswith("/v1/jobs/"):
+            operation = "queue"
         self.signals.requests.labels(operation, f"{status // 100}xx").inc()
         if error == "configuration_unavailable":
             self.signals.db_errors.inc()
         if not job or not job.registered:
-            if status >= 400 and operation in ("chat", "decision"):
+            if status >= 400 and operation in ("chat", "decision", "job_execution"):
                 self.signals.rejected.labels(error_family(status, error)).inc()
             return
         clock = job.timeline
@@ -391,7 +475,7 @@ class Observer:
                     queue.task_done()
 
     async def _save(self, batch):
-        await asyncio.to_thread(save_deliveries, self.engine, batch)
+        await save_deliveries(self.background_engine, batch)
 
     async def _export(self, batch):
         payload = {
@@ -419,8 +503,11 @@ class Observer:
             self.client.stream(
                 "POST",
                 self.settings.otel_exporter_otlp_traces_endpoint,
-                json=payload,
-                headers={"Accept-Encoding": "identity"},
+                content=await compute(json.dumps, payload, allow_nan=False),
+                headers={
+                    "Accept-Encoding": "identity",
+                    "Content-Type": "application/json",
+                },
             ) as response,
         ):
             response.raise_for_status()
@@ -448,13 +535,14 @@ class Observer:
         ]
         if self.settings.otel_exporter_otlp_traces_endpoint:
             self.client = httpx.AsyncClient(
-                trust_env=False, follow_redirects=False, timeout=2
+                trust_env=False, verify=TLS, follow_redirects=False, timeout=2
             )
             tasks.append(
                 asyncio.create_task(self._drain(self.traces, "otlp", self._export))
             )
         if self.settings.metrics_token.get_secret_value():
             tasks.append(asyncio.create_task(self._sample()))
+            tasks.append(asyncio.create_task(self._loop_probe()))
         try:
             yield
         finally:
@@ -469,7 +557,25 @@ class Observer:
             if self.settings.otel_exporter_otlp_traces_endpoint:
                 await self.client.aclose()
 
-    def sample(self, config):
+    async def _loop_probe(self):
+        # No database work on this cadence. Even an unavailable database
+        # should leave loop and executor saturation visible to operators.
+        loop = asyncio.get_running_loop()
+        while True:
+            expected = loop.time() + 0.1
+            await asyncio.sleep(0.1)
+            self.signals.loop_lag.observe(max(0, loop.time() - expected))
+            for kind, limiter in limits().items():
+                stats = limiter.statistics()
+                self.signals.offload.labels(kind, "in_use").set(stats.borrowed_tokens)
+                self.signals.offload.labels(kind, "waiting").set(stats.tasks_waiting)
+                self.signals.offload.labels(kind, "limit").set(stats.total_tokens)
+            if console.LogQueue.dropped > self.logged_drops:
+                total = console.LogQueue.dropped
+                self.signals.dropped.labels("console").inc(total - self.logged_drops)
+                self.logged_drops = total
+
+    async def sample(self, config):
         now = time.time()
         signals = self.signals
         pool = self.engine.pool
@@ -477,20 +583,33 @@ class Observer:
             signals.busy.labels("in_use").set(pool.checkedout())
             signals.busy.labels("idle").set(pool.checkedin())
             signals.busy.labels("limit").set(db.POOL_SIZE + db.POOL_OVERFLOW)
-        with self.engine.connect() as conn:
-            stats = conn.execute(
-                text("""
+        background = self.background_engine.pool
+        if background is not pool and hasattr(background, "checkedout"):
+            signals.background_db.labels("in_use").set(background.checkedout())
+            signals.background_db.labels("idle").set(background.checkedin())
+            signals.background_db.labels("limit").set(db.BACKGROUND_CONNECTIONS)
+        async with self.background_engine.connect() as conn:
+            pending = await job_store.stats(conn, now)
+            for state in ("queued", "running", "cancelling", "overdue"):
+                signals.queue_depth.labels(state).set(pending[state])
+            signals.queue_age.set(pending["oldest_seconds"])
+            stats = (
+                await conn.execute(
+                    text("""
                 SELECT count(*) FILTER (WHERE expires > :now),
                        count(*) FILTER (WHERE expires > 0 AND expires < :expired)
                 FROM admissionlease
             """),
-                {"now": now, "expired": now - 60},
+                    {"now": now, "expired": now - 60},
+                )
             ).one()
             signals.leases.labels("active").set(stats[0])
             signals.leases.labels("overdue").set(stats[1])
-            worker = conn.execute(
-                text(
-                    "SELECT heartbeat, cleanup, interrupted FROM workerstatus WHERE name='metadata'"
+            worker = (
+                await conn.execute(
+                    text(
+                        "SELECT heartbeat, cleanup, interrupted FROM workerstatus WHERE name='metadata'"
+                    )
                 )
             ).first()
             signals.worker.labels("heartbeat").set(worker[0] if worker else 0)
@@ -498,9 +617,11 @@ class Observer:
             signals.recovered.set(worker[2] if worker else 0)
             if config.metadata_public_sync:
                 times = dict(
-                    conn.execute(
-                        text(
-                            "SELECT key, checked FROM publicfeed WHERE key IN ('openrouter','models.dev')"
+                    (
+                        await conn.execute(
+                            text(
+                                "SELECT key, checked FROM publicfeed WHERE key IN ('openrouter','models.dev')"
+                            )
                         )
                     ).all()
                 )
@@ -519,9 +640,10 @@ class Observer:
         config = SyncSettings()
         while True:
             try:
-                await asyncio.to_thread(self.sample, config)
+                await self.sample(config)
             except (SQLAlchemyError, OSError, TimeoutError):
                 self.signals.database.set(0)
+                self.signals.background_errors.labels("sampler").inc()
             await asyncio.sleep(15)
 
     def mount(self, api):
@@ -530,7 +652,7 @@ class Observer:
             return
 
         @api.get("/metrics", include_in_schema=False)
-        def metrics(request: Request):
+        async def metrics(request: Request):
             auth = request.headers.getlist("authorization")
             headers = {"Cache-Control": "no-store"}
             if len(auth) != 1 or not hmac.compare_digest(
@@ -540,6 +662,6 @@ class Observer:
                     status_code=401, headers={**headers, "WWW-Authenticate": "Bearer"}
                 )
             return Response(
-                generate_latest(self.signals.registry),
+                await compute(generate_latest, self.signals.registry),
                 headers={**headers, "Content-Type": CONTENT_TYPE_LATEST},
             )

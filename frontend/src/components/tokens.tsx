@@ -478,7 +478,9 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             }, "Token revoked.")
           }
         >
-          Applications using this token will permanently lose access.
+          Applications using this token will permanently lose access. Pending
+          jobs will be cancelled. Saved results stay in Jobs until they expire
+          or you erase them.
         </Confirm>
       </div>
     );

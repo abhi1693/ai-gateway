@@ -105,7 +105,7 @@ def approved_hosts(base_url, config):
     return hosts
 
 
-def validate_destination(value):
+async def validate_destination(value):
     config = Destinations()
     url = validate_url(value, config)
     try:
@@ -115,11 +115,12 @@ def validate_destination(value):
         if url.host in approved or url.netloc.decode() in approved:
             # Explicitly configured servers may be offline during setup.
             return
-        records = socket.getaddrinfo(
-            url.host,
-            url.port or (443 if url.scheme == "https" else 80),
-            type=socket.SOCK_STREAM,
-        )
+        async with asyncio.timeout(5):
+            records = await asyncio.get_running_loop().getaddrinfo(
+                url.host,
+                url.port or (443 if url.scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
         if not records:
             raise ValueError
         for record in records:

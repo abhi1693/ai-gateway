@@ -11,20 +11,21 @@ import metadata_worker as worker
 import pytest
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity, native, number
-from sqlmodel import Session, select
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 CONFIG = SyncSettings(metadata_public_sync=True)
 MODEL = "gpt-sample"
 KEY = "openai/" + MODEL
 
 
-def load(engine):
-    with Session(engine) as s:
-        return s.get(db.Workspace, "local")
+async def load(engine):
+    async with AsyncSession(engine) as s:
+        return await s.get(db.Workspace, "local")
 
 
-def seed(engine):
-    row = load(engine)
+async def seed(engine):
+    row = await load(engine)
     items = [
         {
             "source": "codex/one",
@@ -32,14 +33,14 @@ def seed(engine):
             "defaults": [],
         }
     ]
-    insights.persist(
+    await insights.persist(
         engine, row, items, {"one": {MODEL: {"context": 12000}}}, int(time.time())
     )
     return row
 
 
 async def test_sync_lock_refresh_and_private_ids(storage):
-    row = seed(storage)
+    row = await seed(storage)
     calls = []
 
     def send(request):
@@ -95,8 +96,8 @@ async def test_sync_lock_refresh_and_private_ids(storage):
     await worker.sync(storage, CONFIG, transport)
     assert len(calls) == 3
     assert not any("private-name" in url for url in calls)
-    with Session(storage) as s, s.begin():
-        feed = s.get(db.PublicFeed, "openrouter")
+    async with AsyncSession(storage) as s, s.begin():
+        feed = await s.get(db.PublicFeed, "openrouter")
         assert feed.data[KEY]["input_usd"] == 1
         feed.checked = 1
     await worker.sync(
@@ -104,12 +105,14 @@ async def test_sync_lock_refresh_and_private_ids(storage):
         CONFIG,
         httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []})),
     )
-    result = insights.enrich(
-        storage,
-        row,
-        [{"source": "codex/one", "error": "catalog unavailable"}],
-        {},
-        CONFIG,
+    result = (
+        await insights.enrich(
+            storage,
+            row,
+            [{"source": "codex/one", "error": "catalog unavailable"}],
+            {},
+            CONFIG,
+        )
     )[0]
     assert "hidden" not in result["models"]
     detail = result["insights"][MODEL]
@@ -123,8 +126,8 @@ async def test_sync_lock_refresh_and_private_ids(storage):
         SyncSettings(metadata_public_sync=False),
         httpx.MockTransport(lambda _: pytest.fail("disabled")),
     )
-    with Session(storage) as s:
-        assert s.get(db.PublicFeed, "openrouter").checked == 1
+    async with AsyncSession(storage) as s:
+        assert (await s.get(db.PublicFeed, "openrouter")).checked == 1
 
 
 def test_custom_urls_cannot_inherit_prices():
@@ -150,11 +153,11 @@ def test_custom_urls_cannot_inherit_prices():
 
 
 async def test_refresh_override_revision_and_subscription_pricing(storage):
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         row.identity = "abc"
         row.registered_at = 1
-    row = load(storage)
+    row = await load(storage)
     rpc = AsyncMock(
         return_value={"data": [{"id": MODEL, "supportedReasoningEfforts": ["low"]}]}
     )
@@ -167,30 +170,30 @@ async def test_refresh_override_revision_and_subscription_pricing(storage):
         model=MODEL, revision=row.revision, values=insights.Overrides(input_usd=5)
     )
     with pytest.raises(HTTPException) as exc:
-        insights.save_override(storage, user, "one", body)
+        await insights.save_override(storage, user, "one", body)
     assert exc.value.status_code == 400
     body.values = insights.Overrides(context=999)
-    insights.save_override(storage, user, "one", body)
+    await insights.save_override(storage, user, "one", body)
     with pytest.raises(HTTPException) as exc:
-        insights.save_override(storage, user, "one", body)
+        await insights.save_override(storage, user, "one", body)
     assert exc.value.status_code == 409
     rpc.side_effect = TimeoutError
-    result = await insights.refresh(storage, load(storage), [account])
+    result = await insights.refresh(storage, await load(storage), [account])
     assert result[0]["insights"][MODEL]["values"]["context"] == 999
-    with Session(storage) as s, s.begin():
-        db.adjust_grants(s, "local", "codex/one", "codex/new")
-    with Session(storage) as s, s.begin():
-        assert s.get(db.ModelOverride, ("local", "new", MODEL))
-        db.adjust_grants(s, "local", "codex/new")
-    with Session(storage) as s:
-        assert not s.exec(select(db.ModelOverride)).all()
-        assert not s.exec(select(db.InventorySnapshot)).all()
+    async with AsyncSession(storage) as s, s.begin():
+        await db.adjust_grants(s, "local", "codex/one", "codex/new")
+    async with AsyncSession(storage) as s, s.begin():
+        assert await s.get(db.ModelOverride, ("local", "new", MODEL))
+        await db.adjust_grants(s, "local", "codex/new")
+    async with AsyncSession(storage) as s:
+        assert not (await s.exec(select(db.ModelOverride))).all()
+        assert not (await s.exec(select(db.InventorySnapshot))).all()
 
 
-def test_telemetry_windows_isolation_and_retention(storage):
-    with Session(storage) as s, s.begin():
-        s.add(db.Workspace(id="second", config=load(storage).config))
-        s.flush()
+async def test_telemetry_windows_isolation_and_retention(storage):
+    async with AsyncSession(storage) as s, s.begin():
+        s.add(db.Workspace(id="second", config=(await load(storage)).config))
+        await s.flush()
         for owner, status in [("local", 200), ("local", 429), ("second", 504)]:
             obs = measurements.Observation()
             obs.model = MODEL
@@ -201,7 +204,7 @@ def test_telemetry_windows_isolation_and_retention(storage):
                 obs.completed('{"sensitive":true}')
             obs.check_output()
             obs.status = status
-            measurements.record(
+            await measurements.record(
                 s,
                 SimpleNamespace(
                     owner=owner,
@@ -213,19 +216,22 @@ def test_telemetry_windows_isolation_and_retention(storage):
                 ),
             )
     now = int(time.time())
-    with Session(storage) as s:
-        windows = measurements.summary(s, "local", now)["one", MODEL]
+    async with AsyncSession(storage) as s:
+        windows = (await measurements.summary(s, "local", now))["one", MODEL]
         assert set(windows) == set(measurements.WINDOWS)
         item = windows["5m"]
         assert item["requests"] == 2 and item["limited"] == 1
         assert item["success_pct"] == 50 and item["timeouts"] == 0
         assert item["structured_valid_pct"] == 100 and item["output_tokens"] == 4
-        assert "sensitive" not in str(s.exec(select(db.ModelMinute)).all())
-        assert "5m" not in measurements.summary(s, "local", now + 400)["one", MODEL]
-        assert not measurements.summary(s, "local", now + 31 * 86400)
-    worker.pending(storage, now + 31 * 86400, CONFIG)
-    with Session(storage) as s:
-        assert not s.exec(select(db.ModelMinute)).all()
+        assert "sensitive" not in str((await s.exec(select(db.ModelMinute))).all())
+        assert (
+            "5m"
+            not in (await measurements.summary(s, "local", now + 400))["one", MODEL]
+        )
+        assert not await measurements.summary(s, "local", now + 31 * 86400)
+    await worker.pending(storage, now + 31 * 86400, CONFIG)
+    async with AsyncSession(storage) as s:
+        assert not (await s.exec(select(db.ModelMinute))).all()
 
 
 def test_schema_validation_is_local_and_bounded():
@@ -290,10 +296,10 @@ async def test_google_resource_names_stay_intact():
     assert reference_id("openai", "models/gemini-example") == "models/gemini-example"
 
 
-def test_postgres_filters_feed_keys_before_returning_reference_data(storage):
-    row = seed(storage)
-    with Session(storage) as session, session.begin():
-        snapshots = {"one": session.get(db.InventorySnapshot, ("local", "one"))}
+async def test_postgres_filters_feed_keys_before_returning_reference_data(storage):
+    row = await seed(storage)
+    async with AsyncSession(storage) as session, session.begin():
+        snapshots = {"one": await session.get(db.InventorySnapshot, ("local", "one"))}
         for key, data in (
             (
                 "openrouter",
@@ -304,9 +310,11 @@ def test_postgres_filters_feed_keys_before_returning_reference_data(storage):
             ("endpoint/other/irrelevant", {"unused": {}}),
         ):
             session.add(db.PublicFeed(key=key, checked=100, data=data))
-        session.flush()
+        await session.flush()
         for ranking in [True, False]:
-            feeds = insights.reference_feeds(session, row.config, snapshots, ranking)
+            feeds = await insights.reference_feeds(
+                session, row.config, snapshots, ranking
+            )
             assert feeds["openrouter"].checked == 100
             assert feeds["openrouter"].data == {KEY: {"intelligence_index": 77}}
             assert feeds["models.dev"].data == {"openai": {MODEL: {"context": 2000}}}
@@ -321,4 +329,4 @@ def test_postgres_filters_feed_keys_before_returning_reference_data(storage):
                 }
             },
         }
-        assert insights.reference_feeds(session, private, snapshots, True) == {}
+        assert await insights.reference_feeds(session, private, snapshots, True) == {}

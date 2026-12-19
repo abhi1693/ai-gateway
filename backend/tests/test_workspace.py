@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -12,7 +13,8 @@ from fastapi.testclient import TestClient
 from providers import definition
 from service import Router
 from settings import Settings
-from sqlmodel import Session, select
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 from workspace import workspace_app
 
 ORIGIN = "https://router.test"
@@ -109,14 +111,14 @@ def app(storage, idp):
     return TestClient(api, base_url=ORIGIN, follow_redirects=False)
 
 
-def test_workspace_accounts_are_database_bound(storage):
+async def test_workspace_accounts_are_database_bound(storage):
     from gateway import workspace_root
 
-    with Session(storage) as session, session.begin():
-        owner = db.workspace_for_login(
+    async with AsyncSession(storage) as session, session.begin():
+        owner = await db.workspace_for_login(
             session, db.identity(ISSUER, "subscriber"), register=True
         )
-        other = db.workspace_for_login(
+        other = await db.workspace_for_login(
             session, db.identity(ISSUER, "second"), register=True
         )
         assert not owner.config["accounts"] and not owner.config["providers"]
@@ -125,7 +127,7 @@ def test_workspace_accounts_are_database_bound(storage):
         assert "synthetic-key" not in json.dumps(owner.config)
         first_id, second_id = owner.id, other.id
 
-    workers = db.worker_configs(storage)
+    workers = await db.worker_configs(storage)
     assert set(workers) == {first_id}
     profile = workers[first_id].accounts["primary"]
     assert (
@@ -173,7 +175,9 @@ def test_public_home_and_private_workspace(storage):
         assert client.get("/api/workspace").status_code == 401
 
 
-def test_browser_session_survives_recreation_and_respects_identity_boundary(storage):
+async def test_browser_session_survives_recreation_and_respects_identity_boundary(
+    storage,
+):
     idp = IdP()
     cfg = Login(
         issuer=ISSUER,
@@ -190,16 +194,16 @@ def test_browser_session_survives_recreation_and_respects_identity_boundary(stor
         idp.login(client, "member", register=True)
         sid = client.cookies.get(COOKIE)
         expected = client.get("/api/workspace").json()
-    with Session(storage) as session, session.begin():
-        row = session.get(db.Browser, db.digest(sid))
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Browser, db.digest(sid))
         expires = row.expires
         row.data = {**row.data, "policy": db.digest(cfg.model_dump_json())}
     with start(cfg) as upgraded:
         upgraded.cookies.set(COOKIE, sid)
         assert upgraded.get("/api/workspace").json() == expected
-    db.bootstrap(storage)
-    with Session(storage) as session:
-        assert session.get(db.Browser, db.digest(sid)).expires == expires
+    await db.bootstrap(storage)
+    async with AsyncSession(storage) as session:
+        assert (await session.get(db.Browser, db.digest(sid))).expires == expires
     for change in (
         {"issuer": "https://other.test"},
         {"client_id": "different"},
@@ -223,7 +227,7 @@ def test_browser_session_survives_recreation_and_respects_identity_boundary(stor
         assert again.get("/api/workspace").status_code == 401
 
 
-def test_signup_and_returning_user_keep_one_private_workspace(storage):
+async def test_signup_and_returning_user_keep_one_private_workspace(storage):
     idp = IdP()
     with app(storage, idp) as client:
         assert idp.login(client, "first", register=True).status_code == 303
@@ -247,10 +251,10 @@ def test_signup_and_returning_user_keep_one_private_workspace(storage):
         again = client.get("/api/workspace").json()
         assert again["owner"] == first["owner"]
         assert set(again["providers"]) == {"hosted", "second"}
-        assert db.worker_configs(storage) == {}
+        assert await db.worker_configs(storage) == {}
 
 
-def test_sign_in_cannot_register_or_grant_access(storage):
+async def test_sign_in_cannot_register_or_grant_access(storage):
     idp = IdP()
     with app(storage, idp) as client:
         for headers in ({}, {"origin": "https://other.test"}):
@@ -263,14 +267,13 @@ def test_sign_in_cannot_register_or_grant_access(storage):
             client.post("/api/workspace/tokens", json={"name": "invalid"}).status_code
             == 401
         )
-        with Session(storage) as session:
+        async with AsyncSession(storage) as session:
             assert (
-                session.exec(
+                await session.exec(
                     select(db.Workspace).where(db.Workspace.identity.is_not(None))
-                ).first()
-                is None
-            )
-            assert session.exec(select(db.Browser)).first() is None
+                )
+            ).first() is None
+            assert (await session.exec(select(db.Browser))).first() is None
 
 
 @pytest.mark.parametrize("age", [None, 3600, -60])
@@ -319,7 +322,7 @@ def test_registration_prompt_override_is_separate_from_login(storage):
         assert parse_qs(urlsplit(url).query)["prompt"] == ["login"]
 
 
-def test_catalog_constrains_auth_and_credential_destination(storage, monkeypatch):
+async def test_catalog_constrains_auth_and_credential_destination(storage, monkeypatch):
     monkeypatch.setenv("GEMINI_OAUTH_CLIENT_ID", "")
     idp = IdP()
     cfg = Login(
@@ -373,8 +376,8 @@ def test_catalog_constrains_auth_and_credential_destination(storage, monkeypatch
             info["base_url"]
             == "https://generativelanguage.googleapis.com/v1beta/openai"
         )
-        with Session(storage) as session:
-            row = session.get(db.Workspace, config["owner"])
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, config["owner"])
             assert (
                 row.config["providers"]["myaccount"]["base_url"]
                 == "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -437,7 +440,7 @@ def test_login_denials(storage):
         assert c.get("/auth/login").status_code == 503
 
 
-def test_per_user_crud_and_revocation(storage):
+async def test_per_user_crud_and_revocation(storage):
     idp = IdP()
     with app(storage, idp) as client:
 
@@ -527,12 +530,12 @@ def test_per_user_crud_and_revocation(storage):
         assert not models()
         assert client.delete(revoke, headers=alice).status_code == 200
         assert client.get("/v1/models", headers=auth).status_code == 401
-        with Session(storage) as s:
-            for row in s.exec(select(db.Workspace)):
+        async with AsyncSession(storage) as s:
+            for row in await s.exec(select(db.Workspace)):
                 assert "user-secret" not in repr(row)
 
 
-def test_local_workspace_tokens_and_restart(storage):
+async def test_local_workspace_tokens_and_restart(storage):
     from unittest.mock import AsyncMock
 
     pool = AsyncMock()
@@ -550,10 +553,10 @@ def test_local_workspace_tokens_and_restart(storage):
         api.mount("/", Router(storage, {"local": pool}))
         return api
 
-    with Session(storage) as session, session.begin():
-        row = session.get(db.Workspace, "local")
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Workspace, "local")
         assert not row.identity
-        assert session.exec(select(db.ApiToken)).first() is None
+        assert (await session.exec(select(db.ApiToken))).first() is None
         row.identity = db.identity(ISSUER, "alice")
     idp = IdP()
     with app(storage, idp) as client:
@@ -583,20 +586,20 @@ def test_local_workspace_tokens_and_restart(storage):
             "/api/workspace/tokens", headers=headers, json={"name": "test"}
         ).json()["token"]
     assert models(project) == models(person) == {"provider/one/m", "provider/one/other"}
-    db.mutate(storage, "local", "disable", name="one", model="m")
-    db.bootstrap(storage)
+    await db.mutate(storage, "local", "disable", name="one", model="m")
+    await db.bootstrap(storage)
     assert models(project) == models(person) == {"provider/one/other"}
-    db.mutate(storage, "local", "enable", name="one", model="m")
+    await db.mutate(storage, "local", "enable", name="one", model="m")
     assert "provider/one/m" in models(person)
-    with Session(storage) as s:
-        assert s.get(db.ApiToken, person) is None
-        assert s.get(db.ApiToken, db.digest(person)).owner == "local"
+    async with AsyncSession(storage) as s:
+        assert await s.get(db.ApiToken, person) is None
+        assert (await s.get(db.ApiToken, db.digest(person))).owner == "local"
 
 
-def test_provider_update_never_moves_credentials(storage):
+async def test_provider_update_never_moves_credentials(storage):
     from settings import Provider
 
-    db.mutate(
+    await db.mutate(
         storage,
         "local",
         "add",
@@ -605,22 +608,22 @@ def test_provider_update_never_moves_credentials(storage):
         key="sensitive",
         projects=["app"],
     )
-    with Session(storage) as s:
-        row = s.get(db.Workspace, "local")
+    async with AsyncSession(storage) as s:
+        row = await s.get(db.Workspace, "local")
         assert db.read_key(row, "private") == "sensitive"
         assert "sensitive" not in repr(row)
-    db.mutate(
+    await db.mutate(
         storage,
         "local",
         "update",
         name="private",
         provider=Provider(base_url="https://other.test/v1"),
     )
-    with Session(storage) as s:
-        assert db.read_key(s.get(db.Workspace, "local"), "private") is None
-    db.mutate(storage, "local", "remove", name="private")
-    with Session(storage) as session:
-        assert db.configuration(session.get(db.Workspace, "local")).projects[
+    async with AsyncSession(storage) as s:
+        assert db.read_key(await s.get(db.Workspace, "local"), "private") is None
+    await db.mutate(storage, "local", "remove", name="private")
+    async with AsyncSession(storage) as session:
+        assert db.configuration(await session.get(db.Workspace, "local")).projects[
             "app"
         ].providers == ["codex"]
 
@@ -679,12 +682,12 @@ def test_http_without_server_certificate(storage):
         assert client.get("/api/workspace").status_code == 401
 
 
-def test_matching_unregistered_identity_still_requires_registration(storage):
+async def test_matching_unregistered_identity_still_requires_registration(storage):
     from starlette.websockets import WebSocketDisconnect
 
     identity = db.identity(ISSUER, "unregistered")
-    with Session(storage) as session, session.begin():
-        row = session.get(db.Workspace, "local")
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Workspace, "local")
         row.identity = identity
         session.add(
             db.ApiToken(
@@ -695,9 +698,9 @@ def test_matching_unregistered_identity_still_requires_registration(storage):
                 project="app",
             )
         )
-    assert db.worker_configs(storage) == {}
+    assert await db.worker_configs(storage) == {}
     with pytest.raises(ValueError):
-        db.issue(storage, {"owner": "local", "identity": identity}, "new", "app")
+        await db.issue(storage, {"owner": "local", "identity": identity}, "new", "app")
     with app(storage, IdP()) as client:
         headers = {"Authorization": "Bearer air_unregistered"}
         assert client.get("/v1/models", headers=headers).status_code == 401
@@ -708,11 +711,11 @@ def test_matching_unregistered_identity_still_requires_registration(storage):
             pytest.fail("An unregistered workspace must not open a socket")
 
 
-def test_no_credential_before_verified_ownership(storage):
+async def test_no_credential_before_verified_ownership(storage):
     from starlette.websockets import WebSocketDisconnect
 
-    with Session(storage) as session, session.begin():
-        assert not session.exec(select(db.ApiToken)).first()
+    async with AsyncSession(storage) as session, session.begin():
+        assert not (await session.exec(select(db.ApiToken))).first()
         session.add(
             db.ApiToken(
                 owner="local",
@@ -723,7 +726,7 @@ def test_no_credential_before_verified_ownership(storage):
             )
         )
     with pytest.raises(ValueError):
-        db.issue(storage, {"owner": "local", "identity": "wrong"}, "token", "app")
+        await db.issue(storage, {"owner": "local", "identity": "wrong"}, "token", "app")
     with app(storage, IdP()) as client:
         for value in ("a" * 32, "air_test"):
             headers = {"Authorization": "Bearer " + value}
@@ -745,13 +748,14 @@ def test_no_credential_before_verified_ownership(storage):
                 client.websocket_connect("/", headers=headers),
             ):
                 pytest.fail()
-        with Session(storage) as session, session.begin():
-            session.get(db.Workspace, "local").identity = db.identity(ISSUER, "alice")
+        async with AsyncSession(storage) as session, session.begin():
+            (await session.get(db.Workspace, "local")).identity = db.identity(
+                ISSUER, "alice"
+            )
         assert client.get("/v1/models", headers=headers).status_code == 401
 
 
-def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
-    import asyncio
+async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
 
     import gateway
     import subscriptions
@@ -817,11 +821,11 @@ def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
         assert config()["subscriptions"] == ["personal"]
         assert "FAKE-1234" not in str(config())
         assert workers.pools[owner].accounts[0].home == created[1]
-        profile = db.worker_configs(storage)[owner].accounts["personal"]
+        profile = (await db.worker_configs(storage))[owner].accounts["personal"]
         assert gateway.account_home(tmp_path, owner, "personal", profile) == created[1]
         account = workers.pools[owner].accounts[0]
-        with Session(storage) as session, session.begin():
-            row = session.get(db.Workspace, owner)
+        async with AsyncSession(storage) as session, session.begin():
+            row = await session.get(db.Workspace, owner)
             row.config = {
                 **row.config,
                 "projects": {
@@ -844,13 +848,15 @@ def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
         assert rename("personal", "primary").is_success
         assert config()["subscriptions"] == ["primary"]
         assert account.name == "primary" and account.home == created[1]
-        assert db.worker_configs(storage)[owner].projects["demo"].pin == "primary"
+        assert (await db.worker_configs(storage))[owner].projects[
+            "demo"
+        ].pin == "primary"
         assert json.loads(gateway.WORKERS.read_text())[owner] == {
             "primary": account.url
         }
         assert rename("primary", "personal").is_success
-        with Session(storage) as session, session.begin():
-            row = session.get(db.Workspace, owner)
+        async with AsyncSession(storage) as session, session.begin():
+            row = await session.get(db.Workspace, owner)
             row.config = {**row.config, "projects": {}}
         again = begin("personal")
         assert created[1].exists()
@@ -877,7 +883,7 @@ def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["gemini", "xai"])
-def test_delegated_provider(storage, monkeypatch, kind):
+async def test_delegated_provider(storage, monkeypatch, kind):
     from types import SimpleNamespace
 
     import provider_oauth as oauth
@@ -975,21 +981,23 @@ def test_delegated_provider(storage, monkeypatch, kind):
         info = client.get("/api/workspace")
         assert "secret" not in info.text
         assert info.json()["providers"]["my"]["oauth"] == kind
-        with Session(storage) as session:
-            row = session.get(db.Workspace, config["owner"])
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, config["owner"])
             if kind == "xai":
                 assert row.config["providers"]["my"]["base_url"] == GROK_PROXY
             assert "secret" not in json.dumps([row.config, row.credentials])
             resolve = oauth.credential(storage, row, "my")
-        assert resolve()["Authorization"] == "Bearer access-secret"
+        assert (await resolve())["Authorization"] == "Bearer access-secret"
         now[0] += 70
-        fresh = resolve(transport=transport)
+        fresh = await resolve(transport=transport)
         assert fresh["Authorization"] == "Bearer replacement"
         if kind == "gemini":
             assert fresh["X-Goog-User-Project"] == "cloud-project"
-        with Session(storage) as session:
+        async with AsyncSession(storage) as session:
             assert (
-                db.read_key(session.get(db.Workspace, config["owner"]), "my")["refresh"]
+                db.read_key(await session.get(db.Workspace, config["owner"]), "my")[
+                    "refresh"
+                ]
                 == "rotated"
             )
         target = "/api/workspace/providers/my"
@@ -1010,21 +1018,20 @@ def test_delegated_provider(storage, monkeypatch, kind):
         assert client.patch(path, json=body).status_code == 403
         assert client.patch(path, headers=headers, json=body).is_success
         assert client.patch(path, headers=headers, json=body).status_code == 409
-        with Session(storage) as session:
-            row = session.get(db.Workspace, config["owner"])
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, config["owner"])
             assert "my" not in row.credentials
-            assert (
-                oauth.credential(storage, row, "renamed")()["Authorization"]
-                == "Bearer replacement"
-            )
+            assert (await oauth.credential(storage, row, "renamed")())[
+                "Authorization"
+            ] == "Bearer replacement"
         assert client.delete(
             "/api/workspace/providers/renamed", headers=headers
         ).is_success
         with pytest.raises(ValueError):
-            resolve()
+            (await resolve())
 
 
-def test_rename_provider_grants_and_rules(storage):
+async def test_rename_provider_grants_and_rules(storage):
     idp = IdP()
     cfg = Login(
         issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
@@ -1040,8 +1047,8 @@ def test_rename_provider_grants_and_rules(storage):
                 headers=headers,
                 json={**PROVIDER, "api_key": "test-key"},
             ).is_success
-        with Session(storage) as session, session.begin():
-            row = session.get(db.Workspace, data["owner"])
+        async with AsyncSession(storage) as session, session.begin():
+            row = await session.get(db.Workspace, data["owner"])
             row.config = {
                 **row.config,
                 "projects": {"app": {"providers": ["old"], "codex": False}},
@@ -1056,8 +1063,8 @@ def test_rename_provider_grants_and_rules(storage):
             == 409
         )
         assert client.patch(path, headers=headers, json=body).is_success
-        with Session(storage) as session:
-            row = session.get(db.Workspace, data["owner"])
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, data["owner"])
             assert db.read_key(row, "new") == "test-key"
             assert db.read_key(row, "old") is None
             assert row.disabled == {"new": ["hidden"]}
@@ -1249,7 +1256,7 @@ def test_token_account_selection_respects_project_pin():
     assert p.narrow(project, accounts).providers == []
 
 
-def test_provider_choices_and_url_defaults(storage, monkeypatch):
+async def test_provider_choices_and_url_defaults(storage, monkeypatch):
     monkeypatch.setenv(
         "LOCAL_PROVIDER_URLS", '{"vllm":"https://inference.internal/v1"}'
     )
@@ -1305,8 +1312,8 @@ def test_provider_choices_and_url_defaults(storage, monkeypatch):
         assert choices["vllm"]["methods"] == ["api_key", "keyless"]
         saved = c.get("/api/workspace").json()["providers"]
         assert all(saved[n]["provider_id"] == n for n in hosted + local)
-        with Session(storage) as session:
-            row = session.get(db.Workspace, info["owner"])
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, info["owner"])
             assert (
                 row.config["providers"]["vllm"]["base_url"]
                 == "https://inference.internal/v1"
@@ -1314,7 +1321,7 @@ def test_provider_choices_and_url_defaults(storage, monkeypatch):
             assert "synthetic" not in json.dumps(row.credentials)
 
 
-def test_openrouter_authorization(storage):
+async def test_openrouter_authorization(storage):
     import provider_oauth
 
     idp = IdP()
@@ -1360,10 +1367,10 @@ def test_openrouter_authorization(storage):
         response = c.get("/api/workspace")
         assert "synthetic-secret" not in response.text
         assert response.json()["providers"]["work"]["oauth"] == "openrouter"
-        with Session(storage) as session:
-            row = session.get(db.Workspace, info["owner"])
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, info["owner"])
             assert "synthetic-secret" not in row.credentials["work"]
-            headers = provider_oauth.credential(storage, row, "work")()
+            headers = await provider_oauth.credential(storage, row, "work")()
             assert headers == {
                 "Authorization": "Bearer synthetic-secret",
                 "Accept-Encoding": "identity",
@@ -1480,7 +1487,7 @@ def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
         )
 
 
-def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
+async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
     monkeypatch.setenv(
         "PROVIDER_PRIVATE_HOSTS", '["192.168.23.0/24","inference.lan:8080"]'
     )
@@ -1548,8 +1555,8 @@ def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
         )
         cloud["base_url"] = "https://192.168.23.11/v1"
         assert c.put(path + "cloud", headers=headers, json=cloud).status_code == 409
-        with Session(storage) as session:
-            row = session.get(db.Workspace, info["owner"])
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, info["owner"])
             assert db.read_key(row, "cloud") == "first-key"
             assert (
                 row.config["providers"]["cloud"]["base_url"]
@@ -1566,7 +1573,7 @@ def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
         assert "second-key" not in str(saved)
 
 
-def test_provider_usage_scope_and_read_only_limits(storage):
+async def test_provider_usage_scope_and_read_only_limits(storage):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -1581,8 +1588,8 @@ def test_provider_usage_scope_and_read_only_limits(storage):
         assert c.get(path).status_code == 401
         idp.login(c, "owner", register=True)
         owner = c.get("/api/workspace").json()["owner"]
-        with Session(storage) as s, s.begin():
-            db.set_account(s.get(db.Workspace, owner), "personal")
+        async with AsyncSession(storage) as s, s.begin():
+            db.set_account(await s.get(db.Workspace, owner), "personal")
         assert c.get(path).json()["quota"] is None
         account = Account("personal", "ws://unused")
         pools[owner] = SimpleNamespace(accounts=[account])
@@ -1700,9 +1707,11 @@ CHAT_BODY = {
 }
 
 
-def admission_client(storage, handler, *, project_limit=4, provider_limit=1, rpm=60):
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+async def admission_client(
+    storage, handler, *, project_limit=4, provider_limit=1, rpm=60
+):
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         row.identity = "owner"
         row.registered_at = int(time.time())
         row.config = Settings(
@@ -1732,23 +1741,23 @@ def admission_client(storage, handler, *, project_limit=4, provider_limit=1, rpm
     )
 
 
-def revise(storage):
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+async def revise(storage):
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         row.revision += 1
         row.rules = {"test": {"unrelated": False}}
 
 
 async def test_changed_permission_during_discovery_rejects_before_metering(storage):
-    def upstream(request):
+    async def upstream(request):
         assert request.method == "GET"
-        with Session(storage) as s, s.begin():
-            row = s.get(db.Workspace, "local")
+        async with AsyncSession(storage) as s, s.begin():
+            row = await s.get(db.Workspace, "local")
             row.rules = {"test": {"m": False}}
             row.revision += 1
         return httpx.Response(200, json={"data": [{"id": "m"}]})
 
-    _, client = admission_client(storage, upstream)
+    _, client = await admission_client(storage, upstream)
     async with client:
         result = await client.post(CHAT_PATH, json=CHAT_BODY)
         assert (
@@ -1756,8 +1765,8 @@ async def test_changed_permission_during_discovery_rejects_before_metering(stora
             and result.json()["error"]["code"] == "workspace_changed"
         )
         assert (await client.post(CHAT_PATH, json=CHAT_BODY)).status_code == 404
-    with Session(storage) as s:
-        assert s.get(db.ApiToken, db.digest("air_test")).activity == {}
+    async with AsyncSession(storage) as s:
+        assert (await s.get(db.ApiToken, db.digest("air_test"))).activity == {}
 
 
 @pytest.mark.parametrize("evict", [False, True])
@@ -1770,7 +1779,6 @@ async def test_changed_permission_during_discovery_rejects_before_metering(stora
     ],
 )
 async def test_capacity_survives_rebuild(storage, evict, options, expected):
-    import asyncio
 
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -1791,7 +1799,7 @@ async def test_capacity_survives_rebuild(storage, evict, options, expected):
             },
         )
 
-    router, client = admission_client(storage, upstream, **options)
+    router, client = await admission_client(storage, upstream, **options)
     async with client:
         task = asyncio.create_task(client.post(CHAT_PATH, json=CHAT_BODY))
         try:
@@ -1799,7 +1807,7 @@ async def test_capacity_survives_rebuild(storage, evict, options, expected):
             if evict:
                 router.apps.clear()
             else:
-                revise(storage)
+                await revise(storage)
             result = await asyncio.wait_for(client.post(CHAT_PATH, json=CHAT_BODY), 3)
             assert (
                 result.status_code == 429 and result.json()["error"]["code"] == expected
@@ -1814,20 +1822,18 @@ async def test_capacity_survives_rebuild(storage, evict, options, expected):
 async def test_provider_reserved_before_meter_and_released_on_rejection(
     storage, monkeypatch
 ):
-    import asyncio
-    import threading
 
     from token_policy import Meter
 
-    entered, release = threading.Event(), threading.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
     begin = Meter.begin
 
-    def paused(meter):
+    async def paused(meter):
         if not entered.is_set():
             entered.set()
-            assert release.wait(5)
+            assert await asyncio.wait_for(release.wait(), 5)
             return "token_rate_limit"
-        return begin(meter)
+        return await begin(meter)
 
     monkeypatch.setattr(Meter, "begin", paused)
 
@@ -1846,35 +1852,39 @@ async def test_provider_reserved_before_meter_and_released_on_rejection(
             },
         )
 
-    _, client = admission_client(storage, upstream)
+    _, client = await admission_client(storage, upstream)
     async with client:
         task = asyncio.create_task(client.post(CHAT_PATH, json=CHAT_BODY))
         try:
-            assert await asyncio.to_thread(entered.wait, 3)
+            assert await asyncio.wait_for(entered.wait(), 3)
             result = await asyncio.wait_for(client.post(CHAT_PATH, json=CHAT_BODY), 2)
             assert (
                 result.status_code == 429
                 and result.json()["error"]["code"] == "provider_busy"
             )
-            with Session(storage) as s:
-                assert s.get(db.ApiToken, db.digest("air_test")).activity == {}
+            async with AsyncSession(storage) as s:
+                assert (await s.get(db.ApiToken, db.digest("air_test"))).activity == {}
         finally:
             release.set()
             assert (await task).status_code == 429
         assert (await client.post(CHAT_PATH, json=CHAT_BODY)).is_success
 
 
-def test_upgrade_preserves_account_rules_and_reset_history(empty_database):
+async def test_upgrade_preserves_account_rules_and_reset_history(empty_database):
     from alembic import command
 
     engine = empty_database
     migration = db.migration_config()
-    with engine.begin() as conn:
+
+    def upgrade(conn):
         migration.attributes["connection"] = conn
         command.upgrade(migration, "008")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(upgrade)
     with pytest.raises(RuntimeError):
-        db.require_current(engine)
-    with Session(engine) as s, s.begin():
+        await db.require_current(engine)
+    async with AsyncSession(engine) as s, s.begin():
         s.add(
             db.Workspace(
                 id="workspace",
@@ -1886,7 +1896,7 @@ def test_upgrade_preserves_account_rules_and_reset_history(empty_database):
                 rules={"codex": {"m": False}, "a": {"m": True}},
             )
         )
-        s.flush()
+        await s.flush()
         s.add(
             db.ResetAttempt(
                 owner="workspace",
@@ -1896,13 +1906,13 @@ def test_upgrade_preserves_account_rules_and_reset_history(empty_database):
                 outcome="unknown",
             )
         )
-    db.bootstrap(engine)
-    db.require_current(engine)
-    with Session(engine) as s:
-        row = s.get(db.Workspace, "workspace")
+    await db.bootstrap(engine)
+    await db.require_current(engine)
+    async with AsyncSession(engine) as s:
+        row = await s.get(db.Workspace, "workspace")
         assert row.rules == {"a": {"m": True}, "b": {"m": False}}
         assert row.config["providers"]["http"]["provider_id"] == definition(URL).id
-    assert not db.ResetLedger(engine, "workspace").reserve("shared", "retry")
+    assert not await db.ResetLedger(engine, "workspace").reserve("shared", "retry")
 
 
 def test_typesafe_decisions_are_explicit_scoped_and_metered(storage, monkeypatch):

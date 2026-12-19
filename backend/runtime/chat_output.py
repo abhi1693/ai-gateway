@@ -8,6 +8,7 @@ import uuid
 import console
 import execution
 import httpx
+from async_work import decode, encode
 from catalog import bounded, model_id
 from contracts import unique_object
 from fastapi import HTTPException
@@ -49,7 +50,7 @@ async def error_usage(response, meter):
                 if len(raw) + len(chunk) > 65536:
                     return
                 raw.extend(chunk)
-            capture_usage(json.loads(raw, object_pairs_hook=unique_object), meter)
+            capture_usage(await decode(raw, object_pairs_hook=unique_object), meter)
     except (TimeoutError, httpx.HTTPError, ValueError, RecursionError):
         return
 
@@ -111,8 +112,12 @@ def public_result(data, model, *, stream=None, usage=None):
             if k in part
         }
         if not streaming:
+            for key in ("images", "videos", "audio"):
+                if part.get(key) is not None and part[key] != []:
+                    message[key] = part[key]
             if (
                 part.get("content") is None
+                and not any(message.get(key) for key in ("images", "videos", "audio"))
                 and not part.get("refusal")
                 and finish not in ("length", "content_filter")
             ):
@@ -174,7 +179,7 @@ async def events(response, model, meter=None, hide_usage=False):
                     meter.observation.completed()
                 yield "data: [DONE]\n\n"
                 return
-            data = json.loads(raw, object_pairs_hook=unique_object)
+            data = await decode(raw, object_pairs_hook=unique_object)
             usage = capture_usage(data, meter)
             obj = public_result(data, model, stream=meta, usage=usage)
             if not seen:
@@ -196,7 +201,7 @@ async def events(response, model, meter=None, hide_usage=False):
                 obj.pop("usage", None)
                 if not obj["choices"]:
                     continue
-            yield "data: " + json.dumps(obj, allow_nan=False) + "\n\n"
+            yield "data: " + await encode(obj, len(raw), allow_nan=False) + "\n\n"
     except (TimeoutError, httpx.TimeoutException):
         yield stream_error(meter, code="provider_timeout", status=504)
         return

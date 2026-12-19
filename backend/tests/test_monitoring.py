@@ -22,7 +22,7 @@ from model_facts import SyncSettings
 from service import Router
 from settings import MonitoringSettings
 from sqlalchemy import delete, insert, select
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from test_route_execution import SCHEMA, VALID, provider
 from test_routing import (
     AUTH,
@@ -53,11 +53,11 @@ def observed(storage, send, settings=None):
     return observer, TestClient(api)
 
 
-def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
+async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
     monkeypatch.setenv("METADATA_PUBLIC_SYNC", "false")
-    seed(storage, Policy())
+    await seed(storage, Policy())
     calls = []
-    update_route(
+    await update_route(
         storage,
         strategy="ordered",
         models=["m", "n"],
@@ -89,7 +89,7 @@ def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
         ).is_success
         token_history = c.get("/v1/traces", headers=AUTH).text
         assert "request_id" not in token_history and "delivery" not in token_history
-    item = monitoring.details(storage, "local", trace)
+    item = await monitoring.details(storage, "local", trace)
     assert item.job.request_id == reply.headers["x-request-id"]
     assert item.job.outcome == "completed" and item.job.sent
     assert (
@@ -121,17 +121,17 @@ def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
         {"outcome": "completed"},
         {"min_ms": 0},
     ]:
-        entries = monitoring.requests(
+        entries = await monitoring.requests(
             storage, "local", monitoring.QueryFields(**filters)
         )
         assert [x.trace_id for x in entries.items] == [trace], filters
-    overview = monitoring.overview(storage, "local")
+    overview = await monitoring.overview(storage, "local")
     m = overview.current
     assert (m.requests, m.completed, m.retries, m.recovered, m.calls) == (1, 1, 1, 1, 2)
     assert (m.rated, m.accepted, m.final_valid, m.sent) == (1, 0, 1, 1)
     assert m.usd_per_accepted is None and m.tokens_per_accepted is None
     assert sum(x.requests for x in overview.trend) == 1
-    observer.sample(SyncSettings(metadata_public_sync=False))
+    await observer.sample(SyncSettings(metadata_public_sync=False))
     with TestClient(health([], storage, observer=observer)) as private:
         assert private.get("/metrics").status_code == 401
         assert private.get("/metrics", headers=AUTH).status_code == 401
@@ -251,41 +251,45 @@ def test_browser_scope_and_no_api_token_access(storage):
         assert c.get(JOBS, params={"cursor": trace}).status_code == 400
 
 
-def test_upgrade_backfills_existing_requests_without_inventing_delivery(storage):
+async def test_upgrade_backfills_existing_requests_without_inventing_delivery(storage):
     from alembic import command
     from sqlalchemy import update
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     _, client = observed(storage, provider([]))
     with client as c:
         result = c.post(CHAT, headers=AUTH, json={**DATA, "model": "provider/a/m"})
         assert result.is_success, result.text
     trace = result.headers["x-ai-trace-id"]
     now = int(time.time())
-    with storage.begin() as conn:
+    async with storage.begin() as conn:
         migration = db.migration_config()
-        migration.attributes["connection"] = conn
-        command.downgrade(migration, "011")
-        conn.execute(update(db.RequestLog).values(created=now - 7200))
-    db.bootstrap(storage)
-    db.bootstrap(storage)
-    rollups.refresh(storage, now)
-    summary = monitoring.overview(storage, "local", now=now)
+
+        def downgrade(connection):
+            migration.attributes["connection"] = connection
+            command.downgrade(migration, "011")
+
+        await conn.run_sync(downgrade)
+        await conn.execute(update(db.RequestLog).values(created=now - 7200))
+    await db.bootstrap(storage)
+    await db.bootstrap(storage)
+    await rollups.refresh(storage, now)
+    summary = await monitoring.overview(storage, "local", now=now)
     assert summary.summarized_hours == 1
     assert (summary.current.completed, summary.current.tokens) == (1, 10)
     assert summary.current.sent == 0 and summary.current.unobserved_writes == 1
-    detail = monitoring.details(storage, "local", trace)
+    detail = await monitoring.details(storage, "local", trace)
     assert detail.job.outcome == "completed" and detail.job.sent is None
     assert detail.job.request_id is None and detail.job.http_status is None
     assert detail.first_output_ms is None and detail.calls[0].connection is None
     assert detail.calls[0].tokens == 10
 
 
-def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storage):
-    seed(storage, Policy())
+async def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storage):
+    await seed(storage, Policy())
     now = int(time.time())
     bucket = now // 3600 * 3600 - 3 * 3600
-    policy = analytics.report(storage, "local", "test", 7).policy_id
+    policy = (await analytics.report(storage, "local", "test", 7)).policy_id
 
     def job(i):
         trace = f"{i:032x}"
@@ -324,52 +328,53 @@ def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storage):
             "data": data,
         }
 
-    with storage.begin() as conn:
-        conn.execute(insert(db.RequestLog.__table__), [job(i) for i in range(2003)])
+    async with storage.begin() as conn:
+        await conn.execute(
+            insert(db.RequestLog.__table__), [job(i) for i in range(2003)]
+        )
 
-    def read():
-        return monitoring.overview(storage, "local", now=now)
+    async def read():
+        return await monitoring.overview(storage, "local", now=now)
 
-    before = read()
+    before = await read()
     assert before.summarized_hours == 0 and before.current.requests == 2002
-    assert analytics.report(storage, "local", "test", 1).metrics.requests == 2001
-    rollups.refresh(storage, now)
-    rollups.refresh(storage, now)
-    after = read()
+    assert (
+        await analytics.report(storage, "local", "test", 1)
+    ).metrics.requests == 2001
+    await rollups.refresh(storage, now)
+    await rollups.refresh(storage, now)
+    after = await read()
     assert after.summarized_hours == 1 and after.current == before.current
     assert after.current.tokens == 8008 and after.current.tokens_per_accepted == 4
     assert after.current.p95_ms == pytest.approx(1903, rel=0.02)
     assert (
-        monitoring.overview(
-            storage, "local", mode="evaluation", now=now
-        ).current.requests
-        == 1
-    )
-    first = monitoring.requests(storage, "local", monitoring.QueryFields(limit=2))
-    second = monitoring.requests(
+        await monitoring.overview(storage, "local", mode="evaluation", now=now)
+    ).current.requests == 1
+    first = await monitoring.requests(storage, "local", monitoring.QueryFields(limit=2))
+    second = await monitoring.requests(
         storage, "local", monitoring.QueryFields(limit=2, cursor=first.next_cursor)
     )
     assert len({x.trace_id for x in first.items + second.items}) == 4
-    with Session(storage) as s, s.begin():
-        row = s.get(db.RequestLog, "0" * 32)
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.RequestLog, "0" * 32)
         row.data = {**row.data, "feedback": {"accepted": False}}
-    assert read().summarized_hours == 0
-    rollups.refresh(storage, now)
-    assert read().current.accepted == 2001
-    with storage.begin() as conn:
-        conn.execute(delete(db.ApiToken).where(db.ApiToken.id == "test"))
-    assert read().current.requests == 0
-    rollups.refresh(storage, now)
-    assert read().current.requests == 0
-    journal.cleanup(storage, now + 31 * 86400)
-    rollups.refresh(storage, now + 31 * 86400)
-    with Session(storage) as s:
-        assert s.scalar(select(db.MonitorHour)) is None
+    assert (await read()).summarized_hours == 0
+    await rollups.refresh(storage, now)
+    assert (await read()).current.accepted == 2001
+    async with storage.begin() as conn:
+        await conn.execute(delete(db.ApiToken).where(db.ApiToken.id == "test"))
+    assert (await read()).current.requests == 0
+    await rollups.refresh(storage, now)
+    assert (await read()).current.requests == 0
+    await journal.cleanup(storage, now + 31 * 86400)
+    await rollups.refresh(storage, now + 31 * 86400)
+    async with AsyncSession(storage) as s:
+        assert await s.scalar(select(db.MonitorHour)) is None
 
 
-def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
-    seed_intent(storage, Policy())
-    update_route(
+async def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
+    await seed_intent(storage, Policy())
+    await update_route(
         storage,
         models=["m", "n"],
         output_schema=SCHEMA,
@@ -393,13 +398,13 @@ def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
         assert result.status_code == 200, result.text
         trace = result.headers["x-ai-trace-id"]
         assert result.json()["usage"]["total_tokens"] == 10
-    detail = monitoring.details(storage, "local", trace)
+    detail = await monitoring.details(storage, "local", trace)
     assert [x.role for x in detail.calls] == ["classifier", "answer", "answer"]
     assert [x.tokens for x in detail.calls] == [12, 10, 10]
     assert detail.job.tokens == 32 and len(answers) == 2 and len(decisions) == 1
     assert detail.calls[0].connection == "judge"
     for model, expected in [("jev-latest", 1), ("m", 0)]:
-        matches = monitoring.requests(
+        matches = await monitoring.requests(
             storage, "local", monitoring.QueryFields(connection="judge", model=model)
         )
         assert len(matches.items) == expected
@@ -407,7 +412,7 @@ def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
     assert {"classification", "ranking", "validation"} <= {
         s.name for s in detail.phases
     }
-    overview = monitoring.overview(storage, "local")
+    overview = await monitoring.overview(storage, "local")
     m = overview.current
     assert (m.requests, m.completed, m.calls, m.retries, m.recovered) == (1, 1, 3, 1, 1)
     assert (m.checked, m.invalid, m.final_valid, m.lookup_count) == (2, 1, 1, 1)
@@ -417,12 +422,12 @@ def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
         ("completed", [trace]),
         ("failed", []),
     ]:
-        jobs = monitoring.requests(
+        jobs = await monitoring.requests(
             storage, "local", monitoring.QueryFields(outcome=outcome)
         )
         assert [x.trace_id for x in jobs.items] == expected
     for opt in ("valid", "invalid"):
-        page = monitoring.requests(
+        page = await monitoring.requests(
             storage, "local", monitoring.QueryFields(validation=opt)
         )
         assert [x.trace_id for x in page.items] == [trace]
@@ -431,8 +436,10 @@ def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
 @pytest.mark.parametrize(
     "complete,output", [(True, True), (False, True), (False, False)]
 )
-def test_http_success_and_stream_completion_are_independent(storage, complete, output):
-    seed(storage, Policy())
+async def test_http_success_and_stream_completion_are_independent(
+    storage, complete, output
+):
+    await seed(storage, Policy())
     final = (
         'data: {"choices":[],"usage":{"total_tokens":7}}\n\n'
         if complete
@@ -456,14 +463,14 @@ def test_http_success_and_stream_completion_are_independent(storage, complete, o
         )
         assert reply.status_code == 200, reply.text
         assert ("[DONE]" in reply.text) == complete
-    trace = monitoring.details(storage, "local", reply.headers["x-ai-trace-id"])
+    trace = await monitoring.details(storage, "local", reply.headers["x-ai-trace-id"])
     assert trace.job.sent is complete
     assert trace.job.streaming and trace.job.http_status == 200
     assert trace.job.status == (200 if complete else 502)
     assert trace.job.outcome == ("completed" if complete else "failed")
     assert (trace.first_output_ms is not None) == output
     assert "private-" not in trace.model_dump_json()
-    m = monitoring.overview(storage, "local").current
+    m = (await monitoring.overview(storage, "local")).current
     assert (m.requests, m.sent, m.completed, m.failed) == (
         1,
         int(complete),
@@ -535,7 +542,7 @@ def test_exception_logs_and_unexpected_responses_exclude_sensitive_inputs(
         assert "private-" not in log.getvalue() + reply.text
 
 
-def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog):
+async def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
 
@@ -553,7 +560,7 @@ def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog):
             self.end_headers()
             self.wfile.write(b"private-collector-error")
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     caplog.set_level(logging.INFO, logger="router")
     server = ThreadingHTTPServer(("127.0.0.1", 0), Collector)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -599,7 +606,7 @@ def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog):
         )
         == 1
     )
-    monitoring_data = monitoring.details(storage, "local", trace)
+    monitoring_data = await monitoring.details(storage, "local", trace)
     assert monitoring_data.job.tokens == 10 and monitoring_data.job.sent
     logs = [
         json.loads(console.JsonFormatter().format(r))
@@ -637,7 +644,7 @@ async def test_collector_stopping_during_traffic_preserves_accounting(storage):
             writer.close()
             await writer.wait_closed()
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     server = await asyncio.start_server(collect, "127.0.0.1", 0)
     async with server:
         observer = telemetry.Observer(
@@ -669,14 +676,14 @@ async def test_collector_stopping_during_traffic_preserves_accounting(storage):
     assert sample("ai_router_otlp_rejected_spans_total") == 1
     assert sample("ai_router_telemetry_dropped_total", {"sink": "otlp"}) == 8
     assert observer.deliveries.empty() and observer.traces.empty()
-    totals = monitoring.overview(storage, "local").current
+    totals = (await monitoring.overview(storage, "local")).current
     assert (totals.requests, totals.sent, totals.calls, totals.tokens) == (9, 9, 9, 90)
 
 
-def test_database_unavailable_keeps_private_scrapes_local(storage, monkeypatch):
+async def test_database_unavailable_keeps_private_scrapes_local(storage, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     calls = []
     observer, client = observed(storage, provider(calls))
     check = health([], storage, observer=observer)
@@ -684,7 +691,7 @@ def test_database_unavailable_keeps_private_scrapes_local(storage, monkeypatch):
     def offline(*args, **kwargs):
         raise OperationalError("private-database", None, RuntimeError("private-sql"))
 
-    monkeypatch.setattr(storage, "connect", offline)
+    monkeypatch.setattr(storage.sync_engine, "connect", offline)
     with client as c, TestClient(check) as health_client:
         assert health_client.get("/livez").status_code == 200
         assert health_client.get("/readyz").status_code == 503
@@ -709,13 +716,13 @@ def test_database_unavailable_keeps_private_scrapes_local(storage, monkeypatch):
         assert c.get("/metrics").status_code == 404
 
 
-def test_post_delivery_failure_preserves_settlement(storage, monkeypatch):
+async def test_post_delivery_failure_preserves_settlement(storage, monkeypatch):
     from sqlalchemy.exc import SQLAlchemyError
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     observer, client = observed(storage, provider([]))
 
-    def unavailable(*args):
+    async def unavailable(*args):
         raise SQLAlchemyError("private-sql")
 
     monkeypatch.setattr(telemetry, "save_deliveries", unavailable)
@@ -728,10 +735,12 @@ def test_post_delivery_failure_preserves_settlement(storage, monkeypatch):
         )
         == 1
     )
-    m = monitoring.overview(storage, "local").current
+    m = (await monitoring.overview(storage, "local")).current
     assert m.unobserved_writes == 1 and m.completed == 1 and m.tokens == 10
-    with Session(storage) as s:
-        assert s.get(db.ApiToken, db.digest("air_test")).activity["requests"] == 1
+    async with AsyncSession(storage) as s:
+        assert (await s.get(db.ApiToken, db.digest("air_test"))).activity[
+            "requests"
+        ] == 1
 
 
 @pytest.mark.parametrize(
@@ -884,8 +893,8 @@ def test_outcome_warnings_need_evidence_and_coverage():
     assert len(monitoring.warnings(drop, baseline)) == 2
 
 
-def test_quota_requires_fresh_evidence_across_whole_pool(storage):
-    seed(storage, Policy())
+async def test_quota_requires_fresh_evidence_across_whole_pool(storage):
+    await seed(storage, Policy())
     now = int(time.time())
     quota = {
         "checked_at": now,
@@ -893,37 +902,37 @@ def test_quota_requires_fresh_evidence_across_whole_pool(storage):
         "windows": [{"label": "Requests", "remaining": 0, "resets_at": now + 400}],
     }
 
-    def store(name, value):
-        with Session(storage) as s, s.begin():
-            s.merge(
+    async def store(name, value):
+        async with AsyncSession(storage) as s, s.begin():
+            await s.merge(
                 db.ConnectionUsage(owner="local", name=name, activity={"quota": value})
             )
 
-    def inspect():
-        return monitoring.overview(storage, "local", now=now)
+    async def inspect():
+        return await monitoring.overview(storage, "local", now=now)
 
-    store("a", quota)
-    assert not inspect().exhausted_pools
-    store("b", {**quota, "checked_at": now - 301})
-    assert not inspect().exhausted_pools
-    store("b", quota)
-    assert inspect().exhausted_pools == ["pair"]
-    store("b", {**quota, "model": "one-only"})
-    assert not inspect().exhausted_pools
-    store(
+    await store("a", quota)
+    assert not (await inspect()).exhausted_pools
+    await store("b", {**quota, "checked_at": now - 301})
+    assert not (await inspect()).exhausted_pools
+    await store("b", quota)
+    assert (await inspect()).exhausted_pools == ["pair"]
+    await store("b", {**quota, "model": "one-only"})
+    assert not (await inspect()).exhausted_pools
+    await store(
         "b",
         {
             **quota,
             "windows": [{"label": "Tokens", "remaining": 0, "resets_at": now - 1}],
         },
     )
-    assert not inspect().exhausted_pools
+    assert not (await inspect()).exhausted_pools
 
 
-def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
-    seed(storage, Policy())
+async def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
+    await seed(storage, Policy())
     start = (int(time.time()) // 3600 - 2) * 3600
-    with Session(storage) as s, s.begin():
+    async with AsyncSession(storage) as s, s.begin():
         for i in (0, 6, 11):
             s.add(
                 db.RequestLog(
@@ -936,8 +945,8 @@ def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
                     data={"outcome": "completed", "elapsed_ms": 1},
                 )
             )
-    rollups.refresh(storage, start + 3600)
-    hour = monitoring.overview(storage, "local", period="1h", now=start + 3600)
+    await rollups.refresh(storage, start + 3600)
+    hour = await monitoring.overview(storage, "local", period="1h", now=start + 3600)
     assert [i for i, v in enumerate(hour.trend) if v.completed] == [0, 6, 11]
     assert len(hour.trend) == 12
 
@@ -945,7 +954,7 @@ def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
 def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_path):
     import web
 
-    monkeypatch.setattr(web, "__file__", str(tmp_path / "web.py"))
+    monkeypatch.setattr(web, "ROOT", tmp_path / "web")
     root = tmp_path / "web"
     (root / "monitoring" / "requests").mkdir(parents=True)
     for slug in ("monitoring", "monitoring/requests", "monitoring/requests/record"):
@@ -984,14 +993,14 @@ def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_pa
         ("route", "route_busy"),
     ],
 )
-def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected_call(
+async def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected_call(
     storage, mode, expected
 ):
     """Simulate a competing replica without touching the process semaphores."""
-    seed(storage, Policy(budget=100, rpm=10))
+    await seed(storage, Policy(budget=100, rpm=10))
     now = time.time()
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         cfg = json.loads(json.dumps(row.config))
         cfg["projects"]["app"].update(
             concurrency=1 if mode == "concurrency" else 4,
@@ -1022,12 +1031,14 @@ def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected_call(
         assert "x-ai-trace-id" not in reply.headers and not calls
         if mode == "rpm":
             assert int(reply.headers["retry-after"]) > 1
-        with Session(storage) as s, s.begin():
-            assert s.get(db.ApiToken, db.digest("air_test")).activity == {}
-            assert s.scalar(select(db.RequestLog)) is None
-            assert s.scalar(select(db.MonitorHour)) is None
-            assert s.exec(db.select(db.AdmissionLease)).one().trace_id == "f" * 32
-            s.execute(delete(db.AdmissionLease))
+        async with AsyncSession(storage) as s, s.begin():
+            assert (await s.get(db.ApiToken, db.digest("air_test"))).activity == {}
+            assert await s.scalar(select(db.RequestLog)) is None
+            assert await s.scalar(select(db.MonitorHour)) is None
+            assert (
+                await s.exec(db.select(db.AdmissionLease))
+            ).one().trace_id == "f" * 32
+            await s.exec(delete(db.AdmissionLease))
         # The early, process-local flood guard counts attempted requests,
         # including rejections. Check durable admission with a fresh replica.
         if mode == "rpm":
@@ -1035,17 +1046,21 @@ def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected_call(
     _, replica = observed(storage, provider(calls))
     with replica as c:
         assert c.post(CHAT, json=payload, headers=AUTH).is_success
-    with Session(storage) as s:
-        assert s.get(db.ApiToken, db.digest("air_test")).activity["requests"] == 1
-        assert s.exec(db.select(db.RequestLog)).one().data["outcome"] == "completed"
+    async with AsyncSession(storage) as s:
+        assert (await s.get(db.ApiToken, db.digest("air_test"))).activity[
+            "requests"
+        ] == 1
+        assert (await s.exec(db.select(db.RequestLog))).one().data[
+            "outcome"
+        ] == "completed"
         assert len(calls) == 1
 
 
-def test_interruption_replaces_pending_with_late_delivery_evidence_once(storage):
-    seed(storage, Policy())
+async def test_interruption_replaces_pending_with_late_delivery_evidence_once(storage):
+    await seed(storage, Policy())
     now = int(time.time())
     trace = "e" * 32
-    with Session(storage) as s, s.begin():
+    async with AsyncSession(storage) as s, s.begin():
         data = {"outcome": "pending", "attempts": []}
         s.add(
             db.RequestLog(
@@ -1069,19 +1084,21 @@ def test_interruption_replaces_pending_with_late_delivery_evidence_once(storage)
                 expires=now - 300,
             )
         )
-    rollups.refresh(storage, now)
-    assert monitoring.overview(storage, "local").current.pending == 1
-    assert journal.cleanup(storage, now) == 1
-    assert journal.cleanup(storage, now) == 0
-    rollups.refresh(storage, now, 1)
-    result = monitoring.overview(storage, "local")
+    await rollups.refresh(storage, now)
+    assert (await monitoring.overview(storage, "local")).current.pending == 1
+    assert await journal.cleanup(storage, now) == 1
+    assert await journal.cleanup(storage, now) == 0
+    await rollups.refresh(storage, now, 1)
+    result = await monitoring.overview(storage, "local")
     assert (
         result.summarized_hours == 1
         and result.current.interrupted == 1
         and result.current.failed == 0
     )
-    assert monitoring.details(storage, "local", trace).job.outcome == "interrupted"
-    page = monitoring.requests(
+    assert (
+        await monitoring.details(storage, "local", trace)
+    ).job.outcome == "interrupted"
+    page = await monitoring.requests(
         storage, "local", monitoring.QueryFields(outcome="interrupted")
     )
     assert [x.trace_id for x in page.items] == [trace]

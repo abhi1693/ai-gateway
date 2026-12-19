@@ -14,13 +14,170 @@ Every endpoint below requires one `Authorization: Bearer …` header with a work
 | `POST /v1/chat/completions` | One chat response or an SSE stream. A named policy may call more than one upstream. |
 | `GET /v1/traces` | The latest 50 admitted requests for this credential under the current grants and workspace revision. `data` contains summaries, `quality` aggregates caller feedback. |
 | `POST /v1/feedback` | Replace a rating on a completed trace belonging to this credential. Send `trace_id` and boolean `accepted`. Optional `score` is between zero and one. See [feedback reasons](../README.md#traces-and-application-feedback). |
+| `GET /v1/models?purpose=video` | Only permitted targets with advertised video output. The response can be empty. Check model-specific options before dispatch. |
 | `GET /v1/models?purpose=decision` and `POST /v1/systemone` | Standalone decisions on permitted decision connections. Use `OPTIONS /v1/systemone` for fields and question types. Route-only tokens cannot call these directly. |
 
 Use `provider/<connection>/<model>`, `pool/<pool>/<model>` or `route/<name>`. A provider model ID may contain slashes. An unqualified provider ID requires exactly one target selector such as `X-AI-Provider`. A route already includes its target. Tokens restricted to named routes must use a granted route. Use the ID as returned by discovery, without parsing the model suffix into segments.
 
-Chat accepts up to 1 MiB of JSON and 1,024 text messages with role `system`, `developer`, `user` or `assistant`. Tools and multipart content are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
+Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Tool calls and multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Files and conversation history
+
+Jobs and non-streaming Chat Completions share a request format. A prompt such as “make a video” alone can succeed with a text answer. Require a file explicitly. Check `OPTIONS /v1/chat/completions?model=...` using the selected token and the full target ID. Match all features on **one** variant. Use `POST /v1/chat/completions/validate` to check the actual payload before a paid call.
+
+| Desired result | Request fields | Where to read it under `choices[0].message` |
+| --- | --- | --- |
+| Downloadable document | `"output_file":{"format":"pdf","filename":"brief.pdf"}` | `files[0].file.filename` and `files[0].file.file_data` (data URL) |
+| Provider-generated image | `"modalities":["text","image"]` | `images[].image_url.url` (data URLs) |
+| Provider-generated speech | `"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}` | `audio.data` (base64), `audio.format`, optional `audio.transcript` |
+| Provider-generated footage | `"modalities":["video"]` | `videos[].video_url.url` (MP4 data URLs) |
+
+Use one output at a time. A media modality can appear alone or with `text`. Omit `stream` for explicit file or media delivery. A known incompatibility excludes the candidate. If no compatible target remains, choose a different connection, pool or route. Video generation requires an explicit `video` output declaration. Video input support alone is insufficient. A provider returning plain text for an explicit media request fails with an error such as `video_output_missing`. A failed attempt can still consume quota.
+
+### Document exports
+
+The router can turn a text answer into PDF, DOCX, XLSX, CSV, TSV, TXT, Markdown or JSON. Set `output_file.format` to the lowercase extension. A document filename is optional and must use the same extension. For a spreadsheet, request a JSON array of records or a Markdown table. Plain prose can become a single column. Formulas in untrusted table strings stay inert. JSON export requires valid JSON.
+
+### Native media
+
+Request audio or video through `modalities`. The `output_file` field only supports documents and tables. Use the variant’s `input_modalities`, `output_modalities` and `audio_formats` for direct provider support. A voice ID must be valid for the selected model. The OpenRouter chat audio adapter assembles provider PCM16 chunks into a 24 kHz mono WAV. Other compatible chat providers may support MP3 or WAV. Codex supports image generation through its tool.
+
+### Video generation
+
+Choose a target from `GET /v1/models?purpose=video`. Use one user prompt. Omit prior turns, web search, streaming, sampling and reasoning options. Require `"modalities":["video"]` explicitly. The API never starts a hosted container based on prompt wording. The Jobs form can suggest video or ask you to choose an output.
+
+For a direct OpenAI API key, turn on **Enable OpenAI-hosted video** on the connection and refresh. A supported model can offer two separate variants on the same ID. Look for `video_backend: "openai_hosted"` and `video` in that variant’s `output_modalities`. Ordinary chat still uses the chat endpoint. The example assumes a connection named `studio`. Substitute an ID returned for your token.
+
+```json
+{
+  "model": "provider/studio/gpt-6.3-astra",
+  "messages": [{"role": "user", "content": "Animate a comet arcing over a moonlit lake with a fading trail and reflections."}],
+  "modalities": ["video"],
+  "video": {"aspect_ratio": "16:9", "duration": 3},
+  "max_completion_tokens": 4096
+}
+```
+
+The router submits one [Responses API hosted shell](https://developers.openai.com/api/docs/guides/tools-shell) request with `store: false` in a new 1 GB container with outbound networking disabled. The animation runs at OpenAI. The router retrieves the generated file from that container, checks the H.264 track, dimensions and requested duration, and requests container deletion on completion, cancellation or failure. Idle containers expire after 20 minutes. Text alone cannot satisfy a video request. A missing, oversized or mismatched file fails the job.
+
+OpenAI reports token counts in `usage`. The token budget covers reported tokens. [Container usage is billed separately](https://developers.openai.com/api/docs/pricing#built-in-tools). Reasoning and code generation share the output token limit. Jobs shows the lower of the project and route ceilings. Use a short scene and include all necessary details in the prompt. The container cannot inspect a website. Use a dedicated video provider for photographic footage.
+
+If OpenAI hits the token limit while writing its final message, the router checks for a finished MP4 only after a successful shell command. The same file validation applies. Refusals and content filtering stop delivery. A missing result at the token limit returns `hosted_video_token_limit`. The adapter never submits another render automatically. Check the trace before restarting a paid job.
+
+For the [OpenRouter video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation), turn on **Enable text-to-video models** on the connection and refresh the catalog. The variant shows `video_backend: "openrouter"`.
+
+```json
+{
+  "model": "provider/studio/google/veo-3.1-fast",
+  "messages": [{"role": "user", "content": "A raindrop lands on a lake at dawn. Follow the expanding ripples."}],
+  "modalities": ["video"],
+  "video": {"aspect_ratio": "9:16", "duration": 4}
+}
+```
+
+Omit `video` to use the provider’s defaults. Optional `aspect_ratio` and `duration` (seconds) must appear in `video_aspect_ratios` and `video_durations` on one variant from `OPTIONS /v1/chat/completions?model=...`. A chat provider advertising video with no such controls accepts only the modality. `output_file.format` does not accept MP4. Reuse a saved prompt and select an authorized video target to request a new clip.
+
+OpenRouter video jobs incur media charges and cannot satisfy token usage budgets. Neither video integration can enforce a token-based dollar ceiling. Both have a 15-minute execution timeout and accept MP4s up to 12 MiB. The router polls OpenRouter and fetches the first output through the same authenticated API. The provider may continue processing and charging after cancellation or disconnection. Check provider history before resubmitting.
+
+### Attachments
+
+Send a JSON array of content parts on a `user` message. Supply the whole file inline. External URLs, server paths and provider file IDs are unsupported. The small example contains a two-column CSV.
+
+```json
+{
+  "model": "route/reports",
+  "messages": [{
+    "role": "user",
+    "content": [
+      {"type": "text", "text": "Summarize the attached values."},
+      {"type": "file", "file": {"filename": "sample.csv", "file_data": "bmFtZSx2YWx1ZQpBLDEK"}}
+    ]
+  }],
+  "output_file": {"format": "docx"}
+}
+```
+
+* `file_data` takes standard base64 or a base64 data URL with a matching media type. Give the file a simple name of up to 120 characters.
+* Document text and visible worksheet values are extracted locally. Encrypted or textless PDFs, scanned pages without text, legacy Office binaries, macros and embedded objects are unsupported. There is no OCR. The router treats the extracted reference as untrusted user data.
+* PNG, JPEG, GIF, WebP, WAV, MP3 and MP4 use native media inputs. The chat part forms `image_url`, `video_url` (data URLs only) and `input_audio` (base64 `data` and `format`) also work. Select a model accepting **every** input type. Video input and video generation are separate capabilities.
+* Send up to 6 files per conversation, 5 MiB combined before base64, 32 parts per user message, 512 KiB of extracted document text and 8 MiB for the whole JSON request. The 1 MiB text limit excludes encoded attachment bytes. PDF processing stops at 100 pages. Workbook bounds include 32 sheets, 10,000 rows per sheet, 200 columns and 50,000 cells overall.
+* Native media pricing may depend on pixels or duration. The router uses a context estimate and cannot certify a token-based cost ceiling for unpriced media. Keep sensitive attachments on connections authorized to process them.
+
+### Playback and follow-ups
+
+Successful non-streaming responses normally include `input_messages` in order. Each item has a user or assistant `role`, `content` and an optional `name`. Attachments appear as `attachments` with `filename`, `mime_type` and `bytes`. Append the current `choices[0].message` for playback. The response excludes system and developer messages and raw input files. This projection is for display. A model can still quote material from its input in the answer. Treat the response as sensitive and scrub application logs.
+
+Set `"include_input":false` to suppress this projection. SSE streams, job listings, submission receipts, status events, errors and traces omit the conversation. Job results with retained input also include `job_id` and `requested_output` (`auto` if unspecified). Historical jobs without saved inputs can only return their saved answer.
+
+Send `POST /v1/jobs/{id}/continue` with `{"content":"Shorten the second paragraph."}` under the original authorization and a fresh idempotency key. The router creates a **new job** with the original messages, files and settings, followed by the last assistant text or audio transcript and the new user turn. The original result must still be available. Image-only and video-only answers without text have no assistant turn to continue. All limits and permissions are rechecked. Each child job retains its own encrypted copy of the conversation. Erasing a parent result leaves those copies and the parent's encrypted restart input under their own retention rules.
+
+**Reuse prompt** opens an editable draft with only the latest user text and the prior target and token when available. Review the format, web search and files before queuing. **Restart job** instead replays the saved request. Both actions can incur normal provider charges when submitted.
+
+## Background inference
+
+Use `POST /v1/jobs` for work that must continue after the submitting connection closes. Send the same JSON as Chat Completions, with streaming omitted or false. The router checks the request shape, target and grants at submission. Model discovery, capability checks, budgets, validation and provider calls run at execution time. A 202 acknowledges a durable submission. The eventual answer can still fail validation.
+
+| Operation | Result |
+| --- | --- |
+| `OPTIONS /v1/jobs` | Input and file limits, restart and follow-up support, queue lifetime, result lifetime and retention in seconds |
+| `POST /v1/jobs` | Job metadata and a relative `Location`. A pending job returns 202. Replaying a finished submission returns 200. |
+| `POST /v1/jobs/{id}/restart` | Submit a finished job’s saved input as a new job. Returns its metadata and relative `Location`. |
+| `POST /v1/jobs/{id}/continue` | [Append a user turn](#playback-and-follow-ups) to a successful job and submit the conversation as a new job. |
+| `GET /v1/jobs` | Newest 50 jobs visible to this token |
+| `GET /v1/jobs/{id}` | Current status, Unix timestamps, trace ID once admitted and any controlled error code |
+| `GET /v1/jobs/{id}/events` | SSE `status` events with the latest metadata. Reconnecting gives the current state. Fast transitions can be coalesced. No generated tokens appear here. |
+| `GET /v1/jobs/{id}/result` | Chat Completions JSON with the available visible turns and a trace header on success. A pending job returns 409 with `Retry-After`. An expired result returns 410. Failed jobs expose the controlled error. |
+| `DELETE /v1/jobs/{id}` | Cancel a queued job, request interruption of a running job, or erase a successful result early. Retains the duplicate marker and metadata. |
+
+Save a distinct `Idempotency-Key` **before** submission. Use the same key, token, body and router headers to recover a lost submission response. A changed request under the same key returns 409 `idempotency_conflict`. Without a key, each submission creates a new job. Queued and live calls share admission duplicate protection. Avoid submitting the same work through both interfaces.
+
+```python
+import asyncio
+import os
+
+import httpx
+
+
+async def run_job(payload, saved_key):
+    headers = {"Authorization": "Bearer " + os.environ["API_TOKEN"]}
+    async with httpx.AsyncClient(
+        base_url=os.environ["AI_BASE_URL"].rstrip("/") + "/",  # Include /v1
+        headers=headers, timeout=30,
+    ) as api:
+        submitted = await api.post(
+            "jobs", json=payload,
+            headers={"Idempotency-Key": saved_key, "X-AI-Trace": "true"},
+        )
+        submitted.raise_for_status()
+        job = submitted.json()
+        path = "jobs/" + job["id"]
+        while job["status"] in {"queued", "running", "cancelling"}:
+            await asyncio.sleep(2)
+            current = await api.get(path)
+            current.raise_for_status()
+            job = current.json()
+        if job["status"] != "succeeded":
+            raise RuntimeError(job["status"], job.get("error"), job.get("trace_id"))
+        result = await api.get(path + "/result")
+        result.raise_for_status()
+        return result.headers["X-AI-Trace-ID"], result.json()
+```
+
+Every job belongs to the authenticated workspace. The signed-in owner can use **Jobs** to read retained results, cancel pending work and erase results across all tokens in that workspace. The detail page displays successful results automatically. The jobs list fetches metadata only. The owner can restart a finished job using an active workspace token. The original token is selected by default when available. Revoking a token cancels outstanding work under that credential. Previously completed results remain available to the workspace until expiry or erasure.
+
+**Manual restart.** Send an empty POST to the job’s `/restart` path. Use a new `Idempotency-Key` for each intentional run and reuse it to recover a lost response. The saved request includes the target, messages and supported router headers. The endpoint rejects a body or overrides to those headers. A new job has a fresh queue deadline and uses the current routing configuration, access rules, budgets and rate limits. Its execution can incur another charge. The original job, result and trace remain unchanged.
+
+Restart is available for `succeeded`, `failed`, `cancelled`, `interrupted` and `expired` jobs within history. A `queued`, `running` or `cancelling` job returns 409 `job_active`. Wait for the worker to finish stopping before restarting. If the previous worker discarded the input before migration 018, restart returns 410 `job_input_unavailable`. Submit the request again through `POST /v1/jobs`. A missing or inaccessible job returns 404 `job_not_found`.
+
+For clients using `/v1/jobs`, the submitting token, its grants and workspace revision define visibility. A different token, a rotated credential or a revised workspace cannot use a job ID to fetch an earlier result or restart that job. The worker reauthorizes before dispatch and publication. Job metadata, status events and logs exclude messages, answers and bearer tokens.
+
+An idle worker claims a job from PostgreSQL. A token with a usage budget can have only one outstanding charge. Its jobs wait while a live request holds that reservation, and workers can serve other tokens. An internal retry after a capacity rejection **before admission** keeps the original queue deadline and releases its temporary project rate reservation. Once admitted, the queue never retries a paid operation. The selected route retains its own configured escalation policy.
+
+`cancelled` stops local delivery and requests upstream cancellation when possible. `interrupted` means the worker could not establish a final result. Reconcile the trace and possible usage before deciding whether to submit new work. A full workspace queue returns 429 `job_queue_full`.
+
+Submitting a job opts into temporary storage of encrypted content. A job’s encrypted input and metadata are retained until 24 hours after the job finishes. Successful results expire after one hour by default. Erasing a result removes the saved answer immediately and leaves the encrypted input available for restart. While a result is available the API returns the [visible conversation](#playback-and-follow-ups) by default. The raw encrypted request is never downloadable. Physical cleanup runs periodically while the services are available. Backups can retain ciphertext longer. See [deployment settings](../README.md#background-inference).
 
 ## An example client
 
@@ -29,14 +186,14 @@ Use a job ID created and saved **before** calling the router. Reuse it across wo
 ```python
 import os
 import httpx
-from openai import OpenAI
+from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict
 
 class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     label: str
 
-def classify(job_id, text, accept):
+async def classify(job_id, text, accept):
     base = os.environ["AI_BASE_URL"].rstrip("/")  # Include /v1
     token = os.environ["API_TOKEN"]
     model = os.environ["AI_ROUTE"]  # e.g. route/classify
@@ -50,16 +207,16 @@ def classify(job_id, text, accept):
             "json_schema": {"name": "answer", "strict": True, "schema": schema},
         },
     }
-    with httpx.Client(base_url=base, headers=headers, timeout=30) as api:
-        options = api.options("chat/completions", params={"model": model})
+    async with httpx.AsyncClient(base_url=base, headers=headers, timeout=30) as api:
+        options = await api.options("chat/completions", params={"model": model})
         options.raise_for_status()
-        preview = api.post("chat/completions/validate",
+        preview = await api.post("chat/completions/validate",
                            json={**payload, "validation_schema": schema})
         preview.raise_for_status()
         if not preview.json()["valid"]:
             raise ValueError(preview.json()["error"])
-        with OpenAI(api_key=token, base_url=base, max_retries=0, timeout=120) as client:
-            reply = client.chat.completions.create(
+        async with AsyncOpenAI(api_key=token, base_url=base, max_retries=0, timeout=120) as client:
+            reply = await client.chat.completions.create(
                 **payload, extra_body={"validation_schema": schema},
                 extra_headers={"Idempotency-Key": job_id, "X-AI-Trace": "true"},
             )
@@ -83,6 +240,14 @@ Persist the outcome before acknowledging the job. Submit feedback independently 
 * Request `stream: true` for SSE. Use `stream_options: {"include_usage": true}` for usage when supported. Parse `data:` frames, join deltas by choice index, check the finish reason and require the final `[DONE]`. An in-band `error` or early EOF means delivery failed even after HTTP 200. Discard partial results. Validated routes buffer until checks pass. For streaming, use the trace header and history for full accounting.
 * A saved policy can escalate a failed local check within its attempt and call limits. Refusals, validation work exhaustion, ambiguous transport errors and provider failures do not trigger implicit answer retries. Each dispatched call can consume quota. Cancellation stops local work and requests upstream interruption where possible. A provider may already have billed the request.
 
+### Generated images
+
+A Codex model with image generation available can return one or more images. The Codex adapter accepts text and supported image inputs. Image generation depends on the model, account and request.
+
+* Read `choices[0].message.images` in the JSON response or saved job result. Each element is an object with `type` set to `image_url` and a self-contained `image_url.url` data URL. The media type is `image/png` or `image/gif` and the payload is base64. The assistant's `content` stays a string and can be empty for an image-only answer.
+* For SSE, collect `choices[i].delta.images` by choice index, including chunks without text. Require the usual finish marker and successful completion before using the result.
+* Images and text share the existing 8 MiB output budget, including base64 expansion. Treat images as sensitive answer content. An unusable generation can return `codex_image_unavailable`. Stored results follow normal job permissions, expiry and erasure. A trace contains the image count when available. Older text-only results cannot be reconstructed from traces.
+
 ## Correlating requests
 
 Keep the response header `X-Request-ID` for operational diagnosis. It is a router-generated 16-character hexadecimal value, including on controlled rejections. An admitted generation also returns `X-AI-Trace-ID`, a 32-character hexadecimal ID. Use the trace ID for feedback and [workspace monitoring](monitoring.md). Neither ID grants access or provides idempotency. An HTTP 200 stream can still fail in-band. Wait for the completion marker and run your own output checks before reporting acceptance.
@@ -91,6 +256,8 @@ Keep the response header `X-Request-ID` for operational diagnosis. It is a route
 
 Controlled failures have `{"error":{"code":"…","type":"…","message":"…"}}`. Use `error.code` for decisions. Human-readable messages may change. `X-Should-Retry: false` prevents automatic replay in clients that honor it. Disable transparent retries on model calls in the SDK, HTTP proxy and job runner.
 
+When an HTTP provider rejects a call, `error.provider_status` holds its numeric status. For example, an upgrade request from the provider yields HTTP 502 with `error.code` set to `provider_unavailable` and `error.provider_status` set to `426`. Check the provider integration version before resubmitting. Job status and event responses preserve that number alongside `error.status`, the router status. The field is absent for local errors and when no upstream HTTP response was received. The router supplies the explanation and withholds raw provider errors.
+
 | Status | Examples | Caller action |
 | --- | --- | --- |
 | 400, 413, 415, 422 | `unsupported_reasoning_effort`, `unsupported_validation_schema`, `request_too_large`, `expected_json`, `provider_rejected_request` | Check options, payload and preflight before changing the request. |
@@ -98,7 +265,9 @@ Controlled failures have `{"error":{"code":"…","type":"…","message":"…"}}`
 | 404, 405 | `route_not_found`, `model_not_found`, `endpoint_not_found`, `method_not_allowed` | Refresh discovery under the same credential and check the path or method. |
 | 409 | `duplicate_request`, `workspace_changed`, `execution_expired`, `trace_not_completed` | Reconcile the original job or refresh authorization. A previous step may have consumed usage. |
 | 429 | `provider_busy`, `project_limit`, `token_budget_pending`, `quota_unavailable`, `route_call_limit` | Respect `Retry-After` when present. Check whether the limit is temporary, a budget gate or an incompatible request. |
-| 502 | `output_validation_failed`, `invalid_provider_response`, `provider_unavailable` | Withhold the result. Inspect the failed attempt and usage before deciding whether to start another job. |
+| 400 | `video_model_required`, `unsupported_video_output`, `unsupported_video_options`, `unsupported_audio_input`, `unsupported_audio_format`, `audio_model_required`, `invalid_file` | Check the formats on a single variant and verify the attachment. |
+| 502 | `audio_output_missing`, `invalid_provider_file`, `video_output_missing` | The file could not be delivered. Check the trace before retrying. |
+| 502 | `codex_image_unavailable`, `output_validation_failed`, `invalid_provider_response`, `provider_unavailable` | Withhold the result. Inspect the failed attempt and usage before deciding whether to start another job. |
 | 503, 504 | `model_catalog_unavailable`, `no_eligible_model`, `configuration_unavailable`, `route_deadline_exceeded`, `provider_timeout` | Inspect readiness, eligibility, traces and upstream health. Treat missing acknowledgement as an unknown outcome. |
 
-Use one nonblank printable ASCII `Idempotency-Key` of at most 128 characters per logical generation. Admission records a keyed digest in PostgreSQL for 24-hour duplicate protection on the **same credential**, even across restarts. A repeated key returns `409 duplicate_request` once it reaches duplicate checking. Earlier auth, capacity or policy checks can reject it first. No answer is stored for replay. Rotation, a different credential, expiry or restoring an earlier database snapshot can remove this protection. Do not rotate tokens or create new keys to resolve an ambiguous timeout. This mechanism cannot guarantee exactly-once provider delivery.
+Use one nonblank printable ASCII `Idempotency-Key` of at most 128 characters per logical generation. Admission records a keyed digest in PostgreSQL for 24-hour duplicate protection on the **same credential**, even across restarts. A repeated live Chat Completions key returns `409 duplicate_request` once it reaches duplicate checking. Earlier auth, capacity or policy checks can reject it first. Live Chat Completions never saves the answer for replay. The [jobs API](#background-inference) returns the original job and retains a successful result for a bounded time. Rotation, a different credential, expiry or restoring an earlier database snapshot can remove this protection. Do not rotate tokens or create new keys to resolve an ambiguous timeout. This mechanism cannot guarantee exactly-once provider delivery.

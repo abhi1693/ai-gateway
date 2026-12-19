@@ -12,6 +12,7 @@ export function Confirm({
   icon = <Trash2 />,
   compact = false,
   danger = true,
+  dismiss = "Cancel",
 }: {
   label: string;
   title: string;
@@ -21,6 +22,7 @@ export function Confirm({
   icon?: ReactNode;
   compact?: boolean;
   danger?: boolean;
+  dismiss?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -67,7 +69,7 @@ export function Confirm({
             disabled={pending}
             onClick={() => dialog.current?.close()}
           >
-            Cancel
+            {dismiss}
           </Button>
           <Button
             type="button"

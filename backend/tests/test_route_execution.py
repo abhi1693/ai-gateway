@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from service import Router
 from settings import Route
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from test_routing import (
     AUTH,
     CHAT,
@@ -153,15 +153,15 @@ def test_schema_safety(schema):
     assert contracts.validate("{}", schema) is None
 
 
-def test_validation_work_limit_does_not_report_a_mismatch_or_retry(storage):
+async def test_validation_work_limit_does_not_report_a_mismatch_or_retry(storage):
     values = {"type": "array", "items": {"enum": list(range(100))}}
     assert contracts.validate("[1,2]", values)
     assert contracts.validate("[100]", values) is False
     oversized = json.dumps([1] * 2000)
     assert contracts.validate(oversized, values) is None
     assert contracts.validate('"' + "ø" * 33000 + '"', {"type": "string"}) is None
-    seed(storage, Policy())
-    update_route(
+    await seed(storage, Policy())
+    await update_route(
         storage,
         strategy="ordered",
         models=["m", "n"],
@@ -179,15 +179,17 @@ def test_validation_work_limit_does_not_report_a_mismatch_or_retry(storage):
         )
 
 
-def test_preflight_is_scoped_does_not_spend_and_points_at_unsupported_keywords(storage):
-    seed_intent(storage, Policy(rpm=1, budget=50))
-    update_route(storage, validate_output=True)
+async def test_preflight_is_scoped_does_not_spend_and_points_at_unsupported_keywords(
+    storage,
+):
+    await seed_intent(storage, Policy(rpm=1, budget=50))
+    await update_route(storage, validate_output=True)
     calls = []
     judge = classifier(calls)
 
-    def transport(request):
+    async def transport(request):
         if request.url.host == "api.typesafe.ai":
-            return judge.handler(request)
+            return await judge.handler(request)
         if request.method == "GET":
             return httpx.Response(200, json={"data": [{"id": "m"}]})
         return provider(calls)(request)
@@ -220,17 +222,17 @@ def test_preflight_is_scoped_does_not_spend_and_points_at_unsupported_keywords(s
         assert not r.json()["valid"] and "sensitive" not in r.text
         assert r.json()["validation"]["issue"]["pointer"] == "/properties/a~1b~0/$ref"
         assert c.post(CHAT, headers=AUTH, json=request).status_code == 400
-        with Session(storage) as s:
-            assert not s.get(db.ApiToken, db.digest("air_test")).activity
-            assert s.exec(db.select(db.RequestLog)).first() is None
+        async with AsyncSession(storage) as s:
+            assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
+            assert (await s.exec(db.select(db.RequestLog))).first() is None
         assert not calls
         assert c.post(CHAT, headers=AUTH, json=DATA).status_code == 200
         assert len(calls) == 2
 
 
-def test_steps_same_model_effort_and_local_contract(storage):
-    seed(storage, Policy(budget=100, rpm=1))
-    update_route(
+async def test_steps_same_model_effort_and_local_contract(storage):
+    await seed(storage, Policy(budget=100, rpm=1))
+    await update_route(
         storage,
         strategy="ordered",
         steps=[
@@ -273,7 +275,7 @@ def test_steps_same_model_effort_and_local_contract(storage):
             headers=AUTH,
             json={"trace_id": r.headers["x-ai-trace-id"], "accepted": True},
         ).is_success
-        report = analytics.report(storage, "local", "test", 7)
+        report = await analytics.report(storage, "local", "test", 7)
         m = report.metrics
         assert (
             m.requests,
@@ -289,9 +291,9 @@ def test_steps_same_model_effort_and_local_contract(storage):
         assert m.usd_per_accepted == pytest.approx(20 / 1e6)
 
 
-def test_task_id_hybrid_and_private_classifier(storage):
-    seed_intent(storage, Policy())
-    update_route(
+async def test_task_id_hybrid_and_private_classifier(storage):
+    await seed_intent(storage, Policy())
+    await update_route(
         storage, task_only=True, task_rules={"extract": ["m"]}, reasoning_effort="low"
     )
     calls = []
@@ -328,9 +330,9 @@ def test_task_id_hybrid_and_private_classifier(storage):
         ({"quota_reserve_pct": 5}, 429),
     ],
 )
-def test_run_policy_limits(storage, case, expected):
-    seed(storage, Policy())
-    update_route(storage, **case)
+async def test_run_policy_limits(storage, case, expected):
+    await seed(storage, Policy())
+    await update_route(storage, **case)
     request = DATA.copy()
     for k, v in [
         ("streaming", {"stream": True}),
@@ -348,8 +350,8 @@ def test_run_policy_limits(storage, case, expected):
         assert "en-us" not in result.text
 
 
-def test_direct_trace_feedback_idempotency_and_logs(storage, caplog):
-    seed(storage, Policy())
+async def test_direct_trace_feedback_idempotency_and_logs(storage, caplog):
+    await seed(storage, Policy())
     calls = []
     caplog.set_level(logging.INFO, logger="router")
     with TestClient(make(storage, provider(calls), logging=True)) as c:
@@ -398,8 +400,8 @@ def test_direct_trace_feedback_idempotency_and_logs(storage, caplog):
         assert len(calls) == 1
 
 
-def test_declined_and_unknown_dispatch_usage(storage):
-    seed(storage, Policy(budget=100))
+async def test_declined_and_unknown_dispatch_usage(storage):
+    await seed(storage, Policy(budget=100))
     calls = []
     with TestClient(
         make(
@@ -431,12 +433,12 @@ def test_retry_after_uses_utc_calendar_boundaries():
         assert until_reset("month", now) == 1 + (days - 1) * 86400
 
 
-def test_route_retry_after_waits_for_earliest_recovered_connection(storage):
+async def test_route_retry_after_waits_for_earliest_recovered_connection(storage):
     import time
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     now = int(time.time())
-    with Session(storage) as s, s.begin():
+    async with AsyncSession(storage) as s, s.begin():
         for name, seconds in (("a", 900), ("b", 300)):
             s.add(
                 db.ConnectionUsage(
@@ -487,12 +489,12 @@ def test_monotonic():
 
 
 @pytest.mark.parametrize("allow", [True, False])
-def test_optional_evaluation_charged_and_scoped(storage, allow):
-    seed(
+async def test_optional_evaluation_charged_and_scoped(storage, allow):
+    await seed(
         storage,
         Policy(rpm=1, budget=100, connections=None if allow else ["provider/a"]),
     )
-    update_route(
+    await update_route(
         storage,
         strategy="ordered",
         models=["m", "n"],
@@ -519,13 +521,13 @@ def test_optional_evaluation_charged_and_scoped(storage, allow):
         )
         assert "No speculation." not in json.dumps(trace) and len(calls) == 4
         assert (
-            analytics.report(storage, "local", "test", 7).metrics.evaluator_tokens == 20
-        )
+            await analytics.report(storage, "local", "test", 7)
+        ).metrics.evaluator_tokens == 20
 
 
 async def test_shared_lease_and_release_across_replicas(storage):
-    seed(storage, Policy())
-    update_route(storage, concurrency=1)
+    await seed(storage, Policy())
+    await update_route(storage, concurrency=1)
     started = asyncio.Event()
     resume = asyncio.Event()
     handler = provider([])
@@ -556,8 +558,8 @@ async def test_shared_lease_and_release_across_replicas(storage):
 
 
 async def test_deadline_cancels_and_accounts_before_output(storage):
-    seed(storage, Policy(budget=100))
-    update_route(storage, deadline_ms=350)
+    await seed(storage, Policy(budget=100))
+    await update_route(storage, deadline_ms=350)
     stopped = asyncio.Event()
 
     async def upstream(req):
@@ -579,17 +581,17 @@ async def test_deadline_cancels_and_accounts_before_output(storage):
         assert (await c.get("/v1/traces")).json()["data"][0]["outcome"] == "deadline"
 
 
-def test_revisions_do_not_replace_grants(storage):
-    rev = seed(storage, Policy())
-    original = analytics.report(storage, "local", "test", 7).versions[0]
+async def test_revisions_do_not_replace_grants(storage):
+    rev = await seed(storage, Policy())
+    original = (await analytics.report(storage, "local", "test", 7)).versions[0]
     updated = Route(connections=["a"], strategy="strict", models=["n"])
-    db.mutate(
+    await db.mutate(
         storage, "local", "update_route", name="test", revision=rev, route=updated
     )
-    versions = analytics.report(storage, "local", "test", 7).versions
+    versions = (await analytics.report(storage, "local", "test", 7)).versions
     assert len(versions) == 2 and versions[1].route == original.route
     with pytest.raises(db.ConnectionConflict):
-        db.mutate(
+        await db.mutate(
             storage,
             "local",
             "update_route",
@@ -597,7 +599,7 @@ def test_revisions_do_not_replace_grants(storage):
             revision=rev,
             route=original.route,
         )
-    db.mutate(
+    await db.mutate(
         storage,
         "local",
         "update_route",
@@ -605,12 +607,16 @@ def test_revisions_do_not_replace_grants(storage):
         revision=rev + 1,
         route=original.route,
     )
-    assert analytics.report(storage, "local", "test", 7).policy_id == original.policy_id
+    assert (
+        await analytics.report(storage, "local", "test", 7)
+    ).policy_id == original.policy_id
 
 
-def test_capabilities_apply_route_denials_and_preflight_buffering(storage):
-    seed(storage, Policy())
-    update_route(storage, streaming=False, web_search="deny", structured_output="deny")
+async def test_capabilities_apply_route_denials_and_preflight_buffering(storage):
+    await seed(storage, Policy())
+    await update_route(
+        storage, streaming=False, web_search="deny", structured_output="deny"
+    )
     with TestClient(make(storage, provider([]))) as c:
         result = c.options(CHAT, headers=AUTH, params={"model": "route/test"}).json()
         for variant in result["variants"]:
@@ -620,15 +626,15 @@ def test_capabilities_apply_route_denials_and_preflight_buffering(storage):
                 "response_format",
                 "web_search_options",
             }
-        update_route(
+        await update_route(
             storage, streaming=True, connections=["a"], pools=[], max_total_tokens=30
         )
         body = c.post(PREVIEW, headers=AUTH, json={**DATA, "stream": True}).json()
         assert body["valid"] and body["delivery"] == "buffered"
 
 
-def test_circuit_breaker_does_not_block_another_member(storage):
-    seed(storage, Policy())
+async def test_circuit_breaker_does_not_block_another_member(storage):
+    await seed(storage, Policy())
     calls = []
     responses = provider(calls, *([httpx.Response(503)] * 3), VALID)
     hosts = []
@@ -680,41 +686,45 @@ async def test_shared_connections_isolate_owner_revision_and_cookies(monkeypatch
     assert not sockets.entries
 
 
-def test_preview_apply_export_and_conflict(storage, monkeypatch, capsys):
+async def test_preview_apply_export_and_conflict(storage, monkeypatch, capsys):
     import io
     import sys
 
     import manage
 
-    rev = seed(storage, Policy())
+    rev = await seed(storage, Policy())
     monkeypatch.setattr(db, "engine", lambda: storage)
 
-    def command(cmd, *args, body=""):
+    async def command(cmd, *args, body=""):
         monkeypatch.setattr(
             sys, "argv", ["manage", "--workspace", "local", cmd, "test", *args]
         )
         monkeypatch.setattr(sys, "stdin", io.StringIO(body))
-        manage.main()
+        await manage.main()
         return json.loads(capsys.readouterr().out)
 
-    original = command("export-route")
+    original = await command("export-route")
     assert original["pools"] == ["pair"] and "credentials" not in original
     proposed = json.dumps({**original, "description": "A revised route"})
     opts = ["--revision", str(rev)]
-    preview = command("apply-route", *opts, body=proposed)
+    preview = await command("apply-route", *opts, body=proposed)
     assert preview["change"] == "update" and not preview["applied"]
-    assert command("export-route") == original
+    assert await command("export-route") == original
     with pytest.raises(SystemExit):
-        command("apply-route", *opts, "--apply", body='{"connections":["missing"]}')
-    saved = command("apply-route", *opts, "--apply", body=proposed)
+        await command(
+            "apply-route", *opts, "--apply", body='{"connections":["missing"]}'
+        )
+    saved = await command("apply-route", *opts, "--apply", body=proposed)
     assert saved["applied"] and saved["revision"] == rev + 1
     with pytest.raises(SystemExit):
-        command("apply-route", *opts, "--apply", body=proposed)
-    repeated = command(
+        await command("apply-route", *opts, "--apply", body=proposed)
+    repeated = await command(
         "apply-route", "--revision", str(rev + 1), "--apply", body=proposed
     )
     assert repeated["change"] == "unchanged" and not repeated["applied"]
-    assert analytics.report(storage, "local", "test", 7).policy_id == saved["policy_id"]
+    assert (await analytics.report(storage, "local", "test", 7)).policy_id == saved[
+        "policy_id"
+    ]
 
 
 def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(storage):
@@ -842,7 +852,7 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
         assert len(calls) == 2
 
 
-def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reused_name(
+async def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reused_name(
     storage,
 ):
     from test_routing import config
@@ -858,7 +868,7 @@ def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reused_nam
     ):
         with pytest.raises(ValueError):
             invalid.validate_access(cfg, "app")
-    rev = seed(storage, p)
+    rev = await seed(storage, p)
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         assert [m["id"] for m in c.get("/v1/models", headers=AUTH).json()["data"]] == [
@@ -883,8 +893,8 @@ def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reused_nam
                 )
         assert not calls
         assert c.post(CHAT, json=DATA, headers=AUTH).is_success
-        db.mutate(storage, "local", "delete_route", name="test", revision=rev)
-        db.mutate(
+        await db.mutate(storage, "local", "delete_route", name="test", revision=rev)
+        await db.mutate(
             storage,
             "local",
             "create_route",
@@ -897,9 +907,9 @@ def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reused_nam
         assert len(calls) == 1
 
 
-def test_route_only_token_permits_internal_classifier_and_evaluator(storage):
-    seed_intent(storage, Policy(routes=["test"]))
-    update_route(
+async def test_route_only_token_permits_internal_classifier_and_evaluator(storage):
+    await seed_intent(storage, Policy(routes=["test"]))
+    await update_route(
         storage,
         evaluator={"model": "m", "connection": "b", "criteria": "Must be clear"},
     )
@@ -908,9 +918,9 @@ def test_route_only_token_permits_internal_classifier_and_evaluator(storage):
     answers = []
     respond = provider(answers, VALID, '{"accepted":true}')
 
-    def transport(request):
+    async def transport(request):
         return (
-            judge.handler(request)
+            await judge.handler(request)
             if request.url.host == "api.typesafe.ai"
             else respond(request)
         )
@@ -931,9 +941,9 @@ async def test_concurrent_snapshot_refresh_coalesces_and_reads_current_quota(
     import routing
     from token_policy import Meter
 
-    rev = seed(storage, Policy())
-    with Session(storage) as s:
-        meter = Meter(storage, s.get(db.ApiToken, db.digest("air_test")), rev)
+    rev = await seed(storage, Policy())
+    async with AsyncSession(storage) as s:
+        meter = Meter(storage, await s.get(db.ApiToken, db.digest("air_test")), rev)
     loads = []
     original = routing.snapshot
 
@@ -944,7 +954,7 @@ async def test_concurrent_snapshot_refresh_coalesces_and_reads_current_quota(
     monkeypatch.setattr(routing, "snapshot", load)
     cache = routing.Snapshots()
     await asyncio.gather(*[cache.get(meter, ["a"], {}) for _ in range(6)])
-    with Session(storage) as s, s.begin():
+    async with AsyncSession(storage) as s, s.begin():
         s.add(
             db.ConnectionUsage(
                 owner="local",
@@ -954,7 +964,7 @@ async def test_concurrent_snapshot_refresh_coalesces_and_reads_current_quota(
         )
     assert (await cache.get(meter, ["a"], {}))["a"]["quota"]["model"] == "m"
     assert len(loads) == 1
-    update_route(storage, description="New revision")
+    await update_route(storage, description="New revision")
     with pytest.raises(routing.HTTPException) as stale:
         await cache.get(meter, ["a"], {})
     assert stale.value.status_code == 409
@@ -970,7 +980,7 @@ async def test_concurrent_snapshot_refresh_coalesces_and_reads_current_quota(
         (5, 1, 2, False, "search_limit"),
     ],
 )
-def test_codex_operation_budget_is_shared_across_attempts(
+async def test_codex_operation_budget_is_shared_across_attempts(
     storage, monkeypatch, limit, searches, observed, interrupt, code
 ):
     import time
@@ -979,7 +989,7 @@ def test_codex_operation_budget_is_shared_across_attempts(
     from pool import Account, Limits, Pool
     from settings import Settings
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     config = Settings(
         accounts={"sub": {}},
         projects={"app": {"providers": ["codex"]}},
@@ -997,8 +1007,8 @@ def test_codex_operation_budget_is_shared_across_attempts(
             }
         },
     )
-    with Session(storage) as s, s.begin():
-        s.get(db.Workspace, "local").config = config.model_dump()
+    async with AsyncSession(storage) as s, s.begin():
+        (await s.get(db.Workspace, "local")).config = config.model_dump()
     sub = Account("sub", "ws://local", limits=Limits(False), checked=time.monotonic())
     sub.cache.models = {"m", "n"}
     sub.cache.until = time.monotonic() + 60
@@ -1086,11 +1096,11 @@ def test_codex_operation_budget_is_shared_across_attempts(
         assert not sub.active
 
 
-def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
+async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
     import time
 
-    seed(storage, Policy())
-    update_route(storage, strategy="canary", trial_percent=50, models=["m", "n"])
+    await seed(storage, Policy())
+    await update_route(storage, strategy="canary", trial_percent=50, models=["m", "n"])
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         examples = {}
@@ -1111,14 +1121,14 @@ def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
                 assert result.json()["routing"]["variant"] == which
                 assert result.json()["model"] == ("n" if which == "candidate" else "m")
         assert len(calls) == 4
-        report = analytics.report(storage, "local", "test", 7)
+        report = await analytics.report(storage, "local", "test", 7)
         assert (
             report.variants["control"].requests
             == report.variants["candidate"].requests
             == 2
         )
-        with Session(storage) as s, s.begin():
-            source = s.exec(db.select(db.RequestLog)).first()
+        async with AsyncSession(storage) as s, s.begin():
+            source = (await s.exec(db.select(db.RequestLog))).first()
             for i in range(40):
                 control = i % 2 == 0
                 data = {
@@ -1140,7 +1150,7 @@ def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
         result = c.post(CHAT, headers=TRACE, json=examples["candidate"])
         assert result.is_success and result.json()["model"] == "m", result.text
         assert result.json()["routing"]["variant"] == "held"
-        update_route(storage, trial_percent=0)
+        await update_route(storage, trial_percent=0)
         assert (
             c.post(PREVIEW, headers=AUTH, json=examples["candidate"]).json()["variant"]
             == "control"
@@ -1172,9 +1182,9 @@ def test_sparse_or_evaluation_feedback_does_not_move_production_traffic():
     )
 
 
-def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storage):
-    seed(storage, Policy())
-    update_route(
+async def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storage):
+    await seed(storage, Policy())
+    await update_route(
         storage,
         strategy="ordered",
         models=["m", "n"],
@@ -1213,7 +1223,7 @@ def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storage):
         )
         assert (
             answer.json()["routing"]["policy_id"]
-            == analytics.report(storage, "local", "test", 7).policy_id
+            == (await analytics.report(storage, "local", "test", 7)).policy_id
         )
         answer = client.post(
             CHAT, headers=TRACE, json={**DATA, "max_tokens_per_call": 9}
@@ -1241,9 +1251,9 @@ def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storage):
         assert len(calls) == 2
 
 
-def test_call_cap_counts_decision_and_review_and_saves_no_prompt(storage):
-    seed_intent(storage, Policy())
-    update_route(
+async def test_call_cap_counts_decision_and_review_and_saves_no_prompt(storage):
+    await seed_intent(storage, Policy())
+    await update_route(
         storage, evaluator={"model": "m", "connection": "b", "criteria": "Be brief"}
     )
     calls = []
@@ -1251,9 +1261,9 @@ def test_call_cap_counts_decision_and_review_and_saves_no_prompt(storage):
     answers = []
     respond = provider(answers, VALID, '{"accepted":true}')
 
-    def transport(request):
+    async def transport(request):
         return (
-            judge.handler(request)
+            await judge.handler(request)
             if request.url.host == "api.typesafe.ai"
             else respond(request)
         )
@@ -1269,9 +1279,11 @@ def test_call_cap_counts_decision_and_review_and_saves_no_prompt(storage):
         assert len(answers) == 2 and len(calls) == 1
 
 
-def test_preflight_and_dispatch_reserve_cache_misses_and_mandatory_review(storage):
-    seed_intent(storage, Policy())
-    update_route(storage, decision_cache_seconds=60)
+async def test_preflight_and_dispatch_reserve_cache_misses_and_mandatory_review(
+    storage,
+):
+    await seed_intent(storage, Policy())
+    await update_route(storage, decision_cache_seconds=60)
     calls = []
     body = {**DATA, "routing_task": "hi", "max_calls": 1}
     with TestClient(make(storage, classifier(calls))) as c:
@@ -1291,9 +1303,9 @@ def test_preflight_and_dispatch_reserve_cache_misses_and_mandatory_review(storag
         assert calls == ["api.typesafe.ai", "a.example", "a.example"]
 
 
-def test_escalation_cannot_spend_the_last_call_without_review(storage):
-    seed(storage, Policy())
-    update_route(
+async def test_escalation_cannot_spend_the_last_call_without_review(storage):
+    await seed(storage, Policy())
+    await update_route(
         storage,
         strategy="ordered",
         models=["m", "n"],
@@ -1308,9 +1320,9 @@ def test_escalation_cannot_spend_the_last_call_without_review(storage):
         assert len(calls) == 2
 
 
-def test_unpriced_classifier_blocks_preflight_and_dispatch(storage):
-    seed_intent(storage, Policy())
-    update_route(storage, max_cost_usd=1)
+async def test_unpriced_classifier_blocks_preflight_and_dispatch(storage):
+    await seed_intent(storage, Policy())
+    await update_route(storage, max_cost_usd=1)
     calls = []
     with TestClient(make(storage, classifier(calls))) as c:
         plan = c.post(PREVIEW, headers=AUTH, json=DATA).json()
@@ -1322,9 +1334,9 @@ def test_unpriced_classifier_blocks_preflight_and_dispatch(storage):
         assert not calls
 
 
-def test_review_cost_is_reserved_before_sending_answer(storage):
-    seed(storage, Policy())
-    update_route(
+async def test_review_cost_is_reserved_before_sending_answer(storage):
+    await seed(storage, Policy())
+    await update_route(
         storage,
         evaluator={"model": "m", "connection": "b", "criteria": "Be brief"},
         max_cost_usd=0.011,
@@ -1336,7 +1348,7 @@ def test_review_cost_is_reserved_before_sending_answer(storage):
         assert not plan["valid"] and not plan["eligible_candidates"]
         assert c.post(CHAT, headers=AUTH, json=DATA).status_code == 503
         assert not calls
-        update_route(storage, max_cost_usd=0.03)
+        await update_route(storage, max_cost_usd=0.03)
         assert c.post(PREVIEW, headers=AUTH, json=DATA).json()["valid"]
         answer = c.post(CHAT, headers=TRACE, json=DATA)
         assert answer.is_success, answer.text
@@ -1344,8 +1356,8 @@ def test_review_cost_is_reserved_before_sending_answer(storage):
         assert len(calls) == 2
 
 
-def test_duplicate_request_fields_rejected_before_dispatch(storage):
-    seed(storage, Policy())
+async def test_duplicate_request_fields_rejected_before_dispatch(storage):
+    await seed(storage, Policy())
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         raw = json.dumps(DATA)[:-1] + ',"model":"route/test"}'
@@ -1355,19 +1367,19 @@ def test_duplicate_request_fields_rejected_before_dispatch(storage):
         assert r.status_code == 400 and not calls
 
 
-def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage):
+async def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage):
     import time
 
     import journal
 
     now = time.time()
-    seed(storage, Policy())
+    await seed(storage, Policy())
     with TestClient(make(storage, provider([]))) as client:
         assert client.post(CHAT, headers=AUTH, json=DATA).is_success
-    with Session(storage) as s, s.begin():
-        log = s.exec(db.select(db.RequestLog)).one()
+    async with AsyncSession(storage) as s, s.begin():
+        log = (await s.exec(db.select(db.RequestLog))).one()
         assert log.data["outcome"] == "completed"
-        assert s.get(db.AdmissionLease, log.trace_id).expires == 0
+        assert (await s.get(db.AdmissionLease, log.trace_id)).expires == 0
         s.add(
             db.AdmissionLease(
                 trace_id="a" * 32,
@@ -1389,20 +1401,20 @@ def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage):
                 data={**log.data, "trace_id": "a" * 32, "outcome": "pending"},
             )
         )
-    assert journal.cleanup(storage, now) == 1
-    with Session(storage) as s:
-        row = s.get(db.RequestLog, "a" * 32)
+    assert await journal.cleanup(storage, now) == 1
+    async with AsyncSession(storage) as s:
+        row = await s.get(db.RequestLog, "a" * 32)
         assert row.data["outcome"] == "interrupted" and row.data["total_tokens"] is None
-        assert len(s.exec(db.select(db.AdmissionLease)).all()) == 1
-    assert journal.cleanup(storage, now + 31 * 86400) == 0
-    with Session(storage) as s:
+        assert len((await s.exec(db.select(db.AdmissionLease))).all()) == 1
+    assert await journal.cleanup(storage, now + 31 * 86400) == 0
+    async with AsyncSession(storage) as s:
         assert (
-            not s.exec(db.select(db.RequestLog)).all()
-            and not s.exec(db.select(db.AdmissionLease)).all()
+            not (await s.exec(db.select(db.RequestLog))).all()
+            and not (await s.exec(db.select(db.AdmissionLease))).all()
         )
 
 
-def test_readme_policy_and_example(storage):
+async def test_readme_policy_and_example(storage):
     from pathlib import Path
 
     doc = (
@@ -1412,9 +1424,9 @@ def test_readme_policy_and_example(storage):
     )
     policy = Route.model_validate_json(doc.split("```json\n")[1].split("```")[0])
     body = json.loads(doc.split("-d '")[1].split("'")[0])
-    seed(storage, Policy())
-    with Session(storage) as s, s.begin():
-        ws = s.get(db.Workspace, "local")
+    await seed(storage, Policy())
+    async with AsyncSession(storage) as s, s.begin():
+        ws = await s.get(db.Workspace, "local")
         ws.config = {
             **ws.config,
             "routes": {"extract": policy.model_dump()},

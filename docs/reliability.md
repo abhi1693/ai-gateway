@@ -67,7 +67,23 @@ The [profiler](../backend/tests/profile_router.py) uses the real ASGI applicatio
 
 The default `local` run includes in-app monitoring and final-delivery writes. The `collector` and `outage` modes exercise the private sampler and 100% trace export to a temporary loopback receiver or a closed port. The test checks delivery rows, token settlement and reservation release in each mode. Check the telemetry line for accepted and dropped traces.
 
-### Monitoring overhead
+### Async request path
+
+Three runs per mode used a fresh PostgreSQL 18 instance per run and 200 timed requests per case. The table shows the median of the three run-level p95 measurements for the validated route. This measures inline requests. Background jobs also wait for queue capacity.
+
+| Mode | One caller p95 | Four callers p95 | Four callers range of p95 |
+| --- | ---: | ---: | ---: |
+| In-app monitoring | 18.11 ms | 40.91 ms | 39.30–48.82 ms |
+| Monitoring and 100% trace export | 17.97 ms | 45.10 ms | 42.27–46.31 ms |
+| Monitoring with collector offline | 17.82 ms | 41.08 ms | 40.89–41.56 ms |
+
+All nine runs stayed below 25 ms at one caller and 50 ms at four. Each reconciled 618 admissions, 6,180 reported tokens and zero active leases. These measurements describe this synthetic workload on the development host. The historical runs below used a different database lifecycle. Repeat the profile on the target hardware before setting production limits.
+
+A separate run with 120 timed requests per case and a 1,000-request soak reconciled 1,378 admissions, 13,780 reported tokens and zero outstanding leases. Traced Python allocations ended at 199,992 bytes and peaked at 1,005,551 bytes. These numbers exclude native memory, child processes and the database. The request list returned 26 rows, including the lookahead row, in 0.36 ms.
+
+With the synthetic public catalog enabled, 250 timed requests per case measured validated p95/p99 of 21.64/26.02 ms for one caller and 47.12/74.48 ms for four callers. This run exercised reference lookups against a 20,000-entry background catalog with a mocked provider.
+
+### Earlier monitoring measurements
 
 On 19 December 2026 we interleaved four runs of each mode against the same disposable PostgreSQL 18 instance. Each run had 200 timed requests per case. The table shows the median of the four run-level p95 measurements for the validated route. The reference is the previous build at `972db47`. All three monitoring modes include the admission and database round-trip changes, so the difference from the reference measures the combined change.
 
@@ -98,6 +114,18 @@ SQL counts are SQLAlchemy cursor executions per timed request, excluding transac
 The 1,000-request soak plus timed generations and warmups reconciled 1,378 journal entries and 13,780 reported tokens with zero active leases. Traced live Python allocations rose from 138,204 bytes at 250 requests to 174,315 at 1,000. Peak traced allocations were 1,041,911 bytes. These readings include bounded rolling request histories. They exclude native allocations, model workers and the database. Use a longer steady-state test and process RSS before drawing conclusions about memory limits.
 
 With the synthetic public catalog enabled, 250 timed requests per case produced validated p95/p99 of 26.01/28.84 ms for one caller and 74.89/92.13 ms for four. Four callers again missed the p95 target. The p99 result is sensitive to contention. Earlier runs before preparing the authorization and quota reads reached 112.20 ms and, before combining the last accounting writes, 156.89 ms. The public catalog run with 3,000 additional requests reconciled 3,768 journal entries, 37,680 tokens and zero active leases. Traced live allocations reached 189,325 bytes with a peak of 1,119,624. Both profiles used immediate synthetic responses. No model-quality or production latency conclusions follow from these timings.
+
+## Async execution and recovery
+
+The runtime uses [SQLAlchemy asyncio](https://docs.sqlalchemy.org/en/21/orm/extensions/asyncio.html) with the PostgreSQL psycopg driver and one async session per transaction. Alembic runs its migration callbacks through the async connection. Inference does not retain a SQL transaction during provider calls, credential refreshes or waits for client input. The separate metadata process uses a session-level advisory lock on an autocommit connection. Its tables remain available while it fetches public feeds.
+
+Credential rotation claims the connection for 30 seconds, releases the transaction, then verifies ownership and the saved credential before publishing the replacement. Identical classifier cache misses coalesce. Independent keys and workspace builds can proceed in parallel. Quota refreshes share an account lock. Only the reset-credit decision needs the pool's reset lock. Local file operations and CPU-heavy transforms use separate bounded workers. Codex's diagnostic SQLite maintenance runs in isolated Node worker threads.
+
+Large provider responses use two additional JSON slots. At 2 MiB and above the codec runs in [separate interpreters](https://docs.python.org/3/library/concurrent.futures.html#interpreterpoolexecutor) on Python 3.14, including the container image. Python 3.12 and 3.13 use AnyIO worker processes. Isolation adds serialization time and memory overhead to large responses so that ordinary traffic can continue. Provider JSON decoding limits nesting to 128 containers.
+
+For [background inference](api-v1.md#background-inference), a committed row is the queue entry. The runner uses bounded consumers in the same supervisor as live requests. A 45-second lease is renewed every five seconds. Cancellation and delivery use the same row lock and a per-claim ticket. If a worker dies after claiming a job, cleanup marks abandoned work interrupted and never resubmits it automatically. An explicit restart queues a separate job under the current permissions. Cleanup erases expired responses and removes encrypted inputs with job history. The request journal retains its own admission deadlines and usage rules. Interruption cannot establish that a provider did no billable work.
+
+Two synthetic burst checks submitted 80 requests with 40 distinct keys to a workspace limited to 40 pending jobs. In each run, two consumers sharing PostgreSQL returned 40 distinct validated results from exactly 40 upstream calls. The budgeted token serialized dispatch. With the budget removed, jobs could run concurrently. An independent container restart check interrupted one in-flight provider call. The waiting job resumed, the interrupted claim expired, and four jobs produced exactly four upstream calls across the restart.
 
 ## Upgrading a self-hosted installation
 

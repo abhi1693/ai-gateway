@@ -6,6 +6,7 @@ import json
 import logging
 import secrets
 import time
+from datetime import datetime
 from functools import cache
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from async_work import file_io
 from cryptography.fernet import Fernet
 from pydantic import SecretStr, TypeAdapter
 from settings import (
@@ -23,11 +25,22 @@ from settings import (
     Provider,
     Settings,
 )
-from sqlalchemy import JSON, URL, Column, create_engine, delete, text, update
+from sqlalchemy import (
+    JSON,
+    URL,
+    Column,
+    DateTime,
+    delete,
+    func,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
-from sqlmodel import Field, Session, SQLModel, select
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlmodel import Field, SQLModel, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 
 class Workspace(SQLModel, table=True):
@@ -48,6 +61,13 @@ class Workspace(SQLModel, table=True):
     credentials: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
 
+class OAuthRefresh(SQLModel, table=True):
+    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    name: str = Field(primary_key=True)
+    ticket: str
+    expires: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
 class ResetAttempt(SQLModel, table=True):
     owner: str = Field(foreign_key="workspace.id", primary_key=True)
     key: str = Field(primary_key=True)
@@ -61,10 +81,10 @@ class ResetLedger:
         self.engine = engine
         self.owner = owner
 
-    def recent(self):
-        with Session(self.engine) as session:
+    async def recent(self):
+        async with AsyncSession(self.engine) as session:
             return set(
-                session.exec(
+                await session.exec(
                     select(ResetAttempt.account).where(
                         ResetAttempt.owner == self.owner,
                         ResetAttempt.at > time.time() - 86400,
@@ -72,34 +92,35 @@ class ResetLedger:
                 )
             )
 
-    def reserve(self, account, key, *, meter=None, reset_at=None):
-        with Session(self.engine) as session, session.begin():
+    async def reserve(self, account, key, *, meter=None, reset_at=None):
+        async with AsyncSession(self.engine) as session, session.begin():
             # Lock a stable row even for an account's first attempt. Recheck
             # under the lock so competing workers cannot both spend a credit.
             if meter is not None:
                 # Quota refresh may have blocked while the caller's token or
                 # grant changed. Authorization locks the owner before the token.
-                if meter.owner != self.owner or meter.authorized(session)[1]:
+                if meter.owner != self.owner or (await meter.authorized(session))[1]:
                     return False
             else:
-                session.exec(
-                    select(Workspace.id)
-                    .where(Workspace.id == self.owner)
-                    .with_for_update()
+                (
+                    await session.exec(
+                        select(Workspace.id)
+                        .where(Workspace.id == self.owner)
+                        .with_for_update()
+                    )
                 ).one()
             now = int(time.time())
             if reset_at is not None and reset_at <= now + 3600:
                 return False
             if (
-                session.exec(
+                await session.exec(
                     select(ResetAttempt.key).where(
                         ResetAttempt.owner == self.owner,
                         ResetAttempt.account == account,
                         ResetAttempt.at > now - 86400,
                     )
-                ).first()
-                is not None
-            ):
+                )
+            ).first() is not None:
                 return False
             session.add(
                 ResetAttempt(
@@ -112,9 +133,9 @@ class ResetLedger:
             )
         return True
 
-    def finish(self, key, outcome):
-        with Session(self.engine) as session, session.begin():
-            attempt = session.get(ResetAttempt, (self.owner, key))
+    async def finish(self, key, outcome):
+        async with AsyncSession(self.engine) as session, session.begin():
+            attempt = await session.get(ResetAttempt, (self.owner, key))
             attempt.outcome = outcome
 
 
@@ -152,11 +173,12 @@ def identity(issuer, subject):
 
 POOL_SIZE = 5
 POOL_OVERFLOW = 10
+BACKGROUND_CONNECTIONS = 4
 
 
-def engine():
+def engine(*, pool_size=POOL_SIZE, max_overflow=POOL_OVERFLOW):
     env = DatabaseSettings()
-    return create_engine(
+    return create_async_engine(
         URL.create(
             "postgresql+psycopg",
             password=env.db_password.get_secret_value(),
@@ -166,8 +188,8 @@ def engine():
             database=env.pgdatabase,
         ),
         pool_pre_ping=True,
-        pool_size=POOL_SIZE,
-        max_overflow=POOL_OVERFLOW,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
         pool_timeout=4,
         hide_parameters=True,
         connect_args={"connect_timeout": 4, "options": "-c statement_timeout=5000"},
@@ -188,10 +210,14 @@ def expected_heads():
     return frozenset(ScriptDirectory.from_config(migration_config()).get_heads())
 
 
-def require_current(db):
-    expected = expected_heads()
-    with db.connect() as conn:
-        installed = MigrationContext.configure(conn).get_current_heads()
+async def require_current(db):
+    expected = await file_io(expected_heads)
+    async with db.connect() as conn:
+        installed = await conn.run_sync(
+            lambda connection: MigrationContext.configure(
+                connection
+            ).get_current_heads()
+        )
         if not expected or set(installed) != expected:
             raise RuntimeError(
                 "Database migrations required. Run the migrate service before the router."
@@ -204,8 +230,8 @@ async def wait_current(engine, *, load=None):
     delay = 1
     while True:
         try:
-            await asyncio.to_thread(require_current, engine)
-            result = await asyncio.to_thread(load, engine) if load else None
+            await require_current(engine)
+            result = await load(engine) if load else None
         except (OperationalError, PoolTimeout) as exc:
             log.warning(
                 "Waiting for PostgreSQL error=%s retry_seconds=%s",
@@ -220,17 +246,20 @@ async def wait_current(engine, *, load=None):
             return result
 
 
-def bootstrap(db):
-    migration = migration_config()
-    with db.begin() as conn:
-        conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
-        migration.attributes["connection"] = conn
+async def bootstrap(db):
+    def upgrade(connection):
+        migration = migration_config()
+        migration.attributes["connection"] = connection
         command.upgrade(migration, "head")
 
+    async with db.begin() as conn:
+        await conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
+        await conn.run_sync(upgrade)
 
-def worker_configs(engine):
-    with Session(engine) as session:
-        rows = session.exec(
+
+async def worker_configs(engine):
+    async with AsyncSession(engine) as session:
+        rows = await session.exec(
             select(Workspace)
             .where(
                 Workspace.identity.is_not(None), Workspace.registered_at.is_not(None)
@@ -255,10 +284,14 @@ def configuration(row):
     return Settings.model_validate(raw)
 
 
-def workspace_for_login(s, who, *, register: bool):
+async def workspace_for_login(s, who, *, register: bool):
     # Serialize simultaneous first callbacks for this identity across API processes.
-    s.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(who[:15], 16)})
-    row = s.exec(select(Workspace).where(Workspace.identity == who)).one_or_none()
+    await s.exec(
+        text("SELECT pg_advisory_xact_lock(:key)"), params={"key": int(who[:15], 16)}
+    )
+    row = (
+        await s.exec(select(Workspace).where(Workspace.identity == who))
+    ).one_or_none()
     if not register:
         return row if row and row.registered_at is not None else None
     if not row:
@@ -275,7 +308,7 @@ def workspace_for_login(s, who, *, register: bool):
         s.add(row)
     if row.registered_at is None:
         row.registered_at = int(time.time())
-        s.flush()
+        await s.flush()
     return row
 
 
@@ -324,7 +357,7 @@ def read_key(row, name):
     return None
 
 
-def describe(s, row):
+async def describe(s, row):
     return {
         "owner": row.id,
         "revision": row.revision,
@@ -332,6 +365,9 @@ def describe(s, row):
             name: {
                 "base_url": provider["base_url"],
                 "provider_id": provider.get("provider_id"),
+                "video_generation": provider.get("video_generation", False)
+                if Provider.model_validate(provider).video_available
+                else None,
                 "concurrency": provider["concurrency"],
                 "token_field": provider["token_field"],
                 "has_key": name in row.credentials and not provider.get("oauth"),
@@ -365,15 +401,15 @@ def describe(s, row):
         ],
         "tokens": [
             token_policy.describe(t)
-            for t in s.exec(select(ApiToken).where(ApiToken.owner == row.id))
+            for t in await s.exec(select(ApiToken).where(ApiToken.owner == row.id))
         ],
     }
 
 
-def issue(db, user, label, project, policy=None):
+async def issue(db, user, label, project, policy=None):
     """Only a session established by the OIDC callback can mint credentials."""
-    with Session(db) as s, s.begin():
-        row = s.get(Workspace, user["owner"], with_for_update=True)
+    async with AsyncSession(db) as s, s.begin():
+        row = await s.get(Workspace, user["owner"], with_for_update=True)
         if (
             not row
             or row.registered_at is None
@@ -400,7 +436,7 @@ def issue(db, user, label, project, policy=None):
         return {"token": value, "id": token.id}
 
 
-def mutate(
+async def mutate(
     db,
     owner,
     action,
@@ -420,17 +456,21 @@ def mutate(
 ):
     from catalog import model_id
 
-    with Session(db) as s, s.begin():
-        row = s.exec(
-            select(Workspace).where(Workspace.id == owner).with_for_update()
+    async with AsyncSession(db) as s, s.begin():
+        row = (
+            await s.exec(
+                select(Workspace).where(Workspace.id == owner).with_for_update()
+            )
         ).one()
         raw = json.loads(json.dumps(row.config))
         providers = raw["providers"]
         if action == "show":
-            return describe(s, row)
+            return await describe(s, row)
         if action in ("rename", "revoke"):
-            t = s.exec(
-                select(ApiToken).where(ApiToken.owner == owner, ApiToken.id == name)
+            t = (
+                await s.exec(
+                    select(ApiToken).where(ApiToken.owner == owner, ApiToken.id == name)
+                )
             ).first()
             if not t:
                 raise ValueError("Token not found")
@@ -439,7 +479,10 @@ def mutate(
                     raise ValueError("Invalid token name")
                 t.label = label.strip()
                 return {"id": t.id}
-            s.delete(t)
+            from job_store import cancel_pending
+
+            await cancel_pending(s, owner, t.id)
+            await s.delete(t)
             return {"revoked": True}
         TypeAdapter(Name).validate_python(name)
         if action in ("create_route", "update_route", "delete_route"):
@@ -451,7 +494,7 @@ def mutate(
             if action == "delete_route":
                 del routes[name]
                 # A new policy with a recycled name must not inherit token grants.
-                for token in s.exec(
+                for token in await s.exec(
                     select(ApiToken).where(ApiToken.owner == owner).with_for_update()
                 ):
                     allowed = token.policy.get("routes")
@@ -460,16 +503,18 @@ def mutate(
                             **token.policy,
                             "routes": [key for key in allowed if key != name],
                         }
-                s.execute(
+                await s.exec(
                     delete(RouteVersion).where(
                         RouteVersion.owner == owner, RouteVersion.name == name
                     )
                 )
             else:
-                versions = s.exec(
-                    select(RouteVersion)
-                    .where(RouteVersion.owner == owner, RouteVersion.name == name)
-                    .order_by(RouteVersion.revision.desc())
+                versions = (
+                    await s.exec(
+                        select(RouteVersion)
+                        .where(RouteVersion.owner == owner, RouteVersion.name == name)
+                        .order_by(RouteVersion.revision.desc())
+                    )
                 ).all()
                 if name in routes and (
                     not versions or versions[0].data != routes[name]
@@ -492,7 +537,7 @@ def mutate(
                     )
                 )
                 for old in versions[18:]:
-                    s.delete(old)
+                    await s.delete(old)
         elif action in ("create_pool", "update_pool", "delete_pool"):
             if revision != row.revision:
                 raise ConnectionConflict("Workspace changed. Reload before saving.")
@@ -535,6 +580,15 @@ def mutate(
                 policy.pop("models", None)
             if not policy:
                 features.pop(name)
+        elif action in ("enable_video", "disable_video"):
+            if revision != row.revision:
+                raise ConnectionConflict("Workspace changed. Reload before saving.")
+            if (
+                name not in providers
+                or not Provider.model_validate(providers[name]).video_available
+            ):
+                raise ValueError("Video unavailable for this connection")
+            providers[name]["video_generation"] = action == "enable_video"
         elif action in ("enable", "disable", "reset"):
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")
@@ -554,7 +608,7 @@ def mutate(
             creds = dict(row.credentials)
             if action == "remove":
                 check_unpooled(raw, name)
-                adjust_grants(s, owner, "provider/" + name)
+                await adjust_grants(s, owner, "provider/" + name)
                 del providers[name]
                 raw.get("features", {}).pop(name, None)
                 creds.pop(name, None)
@@ -581,7 +635,7 @@ def mutate(
                     item.token_field = old["token_field"]
                 if item.base_url != old.get("base_url") or key is not None:
                     creds.pop(name, None)
-                    clear_quota(s, owner, name)
+                    await clear_quota(s, owner, name)
                 if key:
                     if (
                         not item.base_url.startswith("https://")
@@ -591,6 +645,8 @@ def mutate(
                     ):
                         raise ValueError("Invalid provider credential")
                     creds[name] = seal(owner, name, item.base_url, key)
+                if item.video_available and old.get("base_url") == item.base_url:
+                    item.video_generation = old.get("video_generation", False)
                 providers[name] = item.model_dump()
             row.credentials = creds
             if projects is not None:
@@ -628,10 +684,10 @@ def check_unpooled(raw, name):
         raise ConnectionConflict("Remove this connection from its pool first.")
 
 
-def rename_connection(engine, user, name, replacement, revision, subscription):
+async def rename_connection(engine, user, name, replacement, revision, subscription):
     """Change a routing name and every workspace reference in one transaction."""
-    with Session(engine) as session, session.begin():
-        row = session.get(Workspace, user["owner"], with_for_update=True)
+    async with AsyncSession(engine) as session, session.begin():
+        row = await session.get(Workspace, user["owner"], with_for_update=True)
         if not row or row.identity != user["identity"] or not row.registered_at:
             raise ConnectionConflict("Sign in again.")
         if row.revision != revision:
@@ -656,6 +712,16 @@ def rename_connection(engine, user, name, replacement, revision, subscription):
         else:
             if name not in providers:
                 raise ConnectionConflict("Connection no longer exists.")
+            if providers[name].get("oauth") and await session.scalar(
+                select(OAuthRefresh.name).where(
+                    OAuthRefresh.owner == row.id,
+                    OAuthRefresh.name == name,
+                    OAuthRefresh.expires > func.clock_timestamp(),
+                )
+            ):
+                raise ConnectionConflict(
+                    "Provider credentials are refreshing. Try again."
+                )
             if name in row.credentials:
                 key = read_key(row, name)
                 creds = dict(row.credentials)
@@ -687,37 +753,37 @@ def rename_connection(engine, user, name, replacement, revision, subscription):
             if name in group:
                 group[group.index(name)] = replacement
         prefix = "codex/" if subscription else "provider/"
-        adjust_grants(session, row.id, prefix + name, prefix + replacement)
+        await adjust_grants(session, row.id, prefix + name, prefix + replacement)
         row.config = raw
         configuration(row)
         row.revision += 1
         return row.revision
 
 
-def clear_quota(session, owner, name):
-    snapshot = session.get(InventorySnapshot, (owner, name))
+async def clear_quota(session, owner, name):
+    snapshot = await session.get(InventorySnapshot, (owner, name))
     if snapshot:
-        session.delete(snapshot)
-    record = session.get(ConnectionUsage, (owner, name))
+        await session.delete(snapshot)
+    record = await session.get(ConnectionUsage, (owner, name))
     if record and "quota" in record.activity:
         record.activity = {k: v for k, v in record.activity.items() if k != "quota"}
 
 
-def adjust_grants(session, owner, old, new=None):
+async def adjust_grants(session, owner, old, new=None):
     for table in (InventorySnapshot, ModelOverride, ModelMinute):
         action = (
             update(table).values(name=new.split("/", 1)[1]) if new else delete(table)
         )
-        session.execute(
+        await session.exec(
             action.where(table.owner == owner, table.name == old.split("/", 1)[1])
         )
-    record = session.get(ConnectionUsage, (owner, old.split("/", 1)[1]))
+    record = await session.get(ConnectionUsage, (owner, old.split("/", 1)[1]))
     if record:
         if new:
             record.name = new.split("/", 1)[1]
         else:
-            session.delete(record)
-    for token in session.exec(
+            await session.delete(record)
+    for token in await session.exec(
         select(ApiToken).where(ApiToken.owner == owner).with_for_update()
     ):
         grants = token.policy.get("connections")
@@ -730,19 +796,21 @@ def adjust_grants(session, owner, old, new=None):
             }
 
 
-def manage_token(engine, user, identifier, body=None, *, paused=None):
-    with Session(engine) as s, s.begin():
-        row = s.get(Workspace, user["owner"], with_for_update=True)
+async def manage_token(engine, user, identifier, body=None, *, paused=None):
+    async with AsyncSession(engine) as s, s.begin():
+        row = await s.get(Workspace, user["owner"], with_for_update=True)
         if not row or row.identity != user["identity"] or not row.registered_at:
             raise ValueError
-        token = s.exec(
-            select(ApiToken)
-            .where(
-                ApiToken.owner == row.id,
-                ApiToken.id == identifier,
-                ApiToken.issued_to == row.identity,
+        token = (
+            await s.exec(
+                select(ApiToken)
+                .where(
+                    ApiToken.owner == row.id,
+                    ApiToken.id == identifier,
+                    ApiToken.issued_to == row.identity,
+                )
+                .with_for_update()
             )
-            .with_for_update()
         ).one_or_none()
         if not token:
             raise ValueError
@@ -830,6 +898,37 @@ class RequestLog(SQLModel, table=True):
     delivery: dict | None = Field(
         default=None, sa_column=Column(JSONB(none_as_null=True))
     )
+
+
+class InferenceJob(SQLModel, table=True):
+    """Only the queue stores encrypted content. The request journal stays payload-free."""
+
+    id: str = Field(primary_key=True)
+    owner: str = Field(foreign_key="workspace.id")
+    # Immutable provenance and part of the encrypted payload binding. Revoking
+    # the credential cancels pending work and leaves workspace history intact.
+    token_id: str
+    target: str | None = None
+    # The original can age out of history before an explicitly restarted job.
+    restart_of: str | None = None
+    scope: str
+    dedupe: str = Field(unique=True)
+    fingerprint: str
+    status: str
+    created: float
+    deadline: float
+    available: float
+    started: float | None = None
+    finished: float | None = None
+    ticket: str | None = None
+    lease_until: float | None = None
+    expires: float | None = None
+    trace_id: str | None = None
+    error_code: str | None = None
+    http_status: int | None = None
+    provider_status: int | None = None
+    request: bytes | None = None
+    response: bytes | None = None
 
 
 class MonitorHour(SQLModel, table=True):

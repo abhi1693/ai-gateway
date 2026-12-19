@@ -143,6 +143,17 @@
             ],
             "title": "First Token Ms"
           },
+          "generated_images": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated Images"
+          },
           "input_tokens": {
             "anyOf": [
               {
@@ -168,6 +179,17 @@
               }
             ],
             "title": "Output Tokens"
+          },
+          "provider_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Status"
           },
           "reasoning_tokens": {
             "anyOf": [
@@ -293,6 +315,7 @@
           "dispatched",
           "success",
           "status",
+          "provider_status",
           "effort",
           "validation",
           "schema_valid",
@@ -300,6 +323,7 @@
           "estimated_usd",
           "searches",
           "web_operations",
+          "generated_images",
           "input_tokens",
           "output_tokens",
           "reasoning_tokens",
@@ -696,6 +720,40 @@
           "subscription"
         ],
         "title": "ConnectionRename",
+        "type": "object"
+      },
+      "ContinueJob": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "maxLength": 1048576,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "token_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Token Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "token_id",
+          "idempotency_key",
+          "content"
+        ],
+        "title": "ContinueJob",
         "type": "object"
       },
       "DecisionModel": {
@@ -1183,6 +1241,28 @@
             ],
             "title": "Policy Id"
           },
+          "provider_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Status"
+          },
+          "queue_wait_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Wait Ms"
+          },
           "reason": {
             "anyOf": [
               {
@@ -1317,8 +1397,10 @@
           "outcome",
           "status",
           "http_status",
+          "provider_status",
           "sent",
           "streaming",
+          "queue_wait_ms",
           "model",
           "connection",
           "effort",
@@ -1333,6 +1415,112 @@
           "error"
         ],
         "title": "Job",
+        "type": "object"
+      },
+      "JobCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "max_output_tokens": {
+            "title": "Max Output Tokens",
+            "type": "integer"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/JobModalities"
+            },
+            "title": "Variants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "variants",
+          "max_output_tokens"
+        ],
+        "title": "JobCapabilities",
+        "type": "object"
+      },
+      "JobModalities": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Audio Formats",
+            "type": "array"
+          },
+          "input_modalities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Modalities"
+          },
+          "output_modalities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Modalities"
+          },
+          "video_aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Video Aspect Ratios",
+            "type": "array"
+          },
+          "video_backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai_hosted",
+                  "openrouter"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Backend"
+          },
+          "video_durations": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Video Durations",
+            "type": "array"
+          },
+          "web_search": {
+            "title": "Web Search",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "input_modalities",
+          "output_modalities",
+          "video_aspect_ratios",
+          "video_durations",
+          "video_backend",
+          "audio_formats",
+          "web_search"
+        ],
+        "title": "JobModalities",
         "type": "object"
       },
       "Jobs": {
@@ -2108,6 +2296,9 @@
             "title": "Projects",
             "type": "object"
           },
+          "queue": {
+            "$ref": "#/components/schemas/QueueStatus"
+          },
           "resets": {
             "items": {
               "$ref": "#/components/schemas/Reset"
@@ -2156,7 +2347,8 @@
           "exhausted_pools",
           "resets",
           "projects",
-          "project_limits"
+          "project_limits",
+          "queue"
         ],
         "title": "Overview",
         "type": "object"
@@ -2444,9 +2636,21 @@
           "provider_name": {
             "title": "Provider Name",
             "type": "string"
+          },
+          "video_generation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Generation"
           }
         },
         "required": [
+          "video_generation",
           "base_url",
           "provider_id",
           "concurrency",
@@ -2572,6 +2776,40 @@
           "quota"
         ],
         "title": "ProviderUsage",
+        "type": "object"
+      },
+      "QueueStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelling": {
+            "title": "Cancelling",
+            "type": "integer"
+          },
+          "oldest_seconds": {
+            "title": "Oldest Seconds",
+            "type": "integer"
+          },
+          "overdue": {
+            "title": "Overdue",
+            "type": "integer"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "running",
+          "cancelling",
+          "oldest_seconds",
+          "overdue"
+        ],
+        "title": "QueueStatus",
         "type": "object"
       },
       "Quota": {
@@ -2748,6 +2986,33 @@
           "outcome"
         ],
         "title": "Reset",
+        "type": "object"
+      },
+      "RestartJob": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "token_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Token Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "token_id",
+          "idempotency_key"
+        ],
+        "title": "RestartJob",
         "type": "object"
       },
       "Result": {
@@ -3658,6 +3923,60 @@
         "title": "Step",
         "type": "object"
       },
+      "SubmitJob": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "request": {
+            "additionalProperties": true,
+            "title": "Request",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "target": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          },
+          "token_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Token Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "token_id",
+          "idempotency_key",
+          "target",
+          "request"
+        ],
+        "title": "SubmitJob",
+        "type": "object"
+      },
+      "SubmittedJob": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SubmittedJob",
+        "type": "object"
+      },
       "Switch": {
         "additionalProperties": false,
         "properties": {
@@ -4077,6 +4396,25 @@
         "title": "Version",
         "type": "object"
       },
+      "VideoSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "enabled"
+        ],
+        "title": "VideoSetting",
+        "type": "object"
+      },
       "Weights": {
         "additionalProperties": false,
         "properties": {
@@ -4276,6 +4614,217 @@
           "provider_catalog"
         ],
         "title": "WorkspaceInfo",
+        "type": "object"
+      },
+      "WorkspaceJob": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "number"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_available": {
+            "title": "Input Available",
+            "type": "boolean"
+          },
+          "provider_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Hint"
+          },
+          "provider_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Status"
+          },
+          "restart_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restart Of"
+          },
+          "start_by": {
+            "title": "Start By",
+            "type": "number"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "expired",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "string"
+          },
+          "token_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Name"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "token_id",
+          "token_name",
+          "input_available",
+          "restart_of",
+          "status",
+          "as_of",
+          "created_at",
+          "start_by",
+          "started_at",
+          "finished_at",
+          "expires_at",
+          "trace_id",
+          "error_code",
+          "http_status",
+          "provider_status",
+          "provider_hint"
+        ],
+        "title": "WorkspaceJob",
+        "type": "object"
+      },
+      "WorkspaceJobs": {
+        "additionalProperties": false,
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceJob"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "counts"
+        ],
+        "title": "WorkspaceJobs",
         "type": "object"
       }
     }
@@ -4523,6 +5072,546 @@
           }
         },
         "summary": "Google"
+      }
+    },
+    "/api/workspace/jobs": {
+      "get": {
+        "operationId": "listWorkspaceJobs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "queued",
+                    "running",
+                    "cancelling",
+                    "succeeded",
+                    "failed",
+                    "cancelled",
+                    "expired",
+                    "interrupted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "active",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 320,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceJobs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Listing"
+      },
+      "post": {
+        "operationId": "submitWorkspaceJob",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmittedJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit"
+      }
+    },
+    "/api/workspace/jobs/capabilities": {
+      "get": {
+        "operationId": "getJobCapabilities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "maxLength": 320,
+              "minLength": 1,
+              "title": "Target",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCapabilities"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capabilities"
+      }
+    },
+    "/api/workspace/jobs/targets": {
+      "get": {
+        "operationId": "listJobTargets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "video",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Video",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Listjobtargets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Targets"
+      }
+    },
+    "/api/workspace/jobs/{job_id}": {
+      "get": {
+        "operationId": "getWorkspaceJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Detail"
+      }
+    },
+    "/api/workspace/jobs/{job_id}/cancel": {
+      "post": {
+        "operationId": "cancelWorkspaceJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel"
+      }
+    },
+    "/api/workspace/jobs/{job_id}/continue": {
+      "post": {
+        "operationId": "continueWorkspaceJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmittedJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow Up"
+      }
+    },
+    "/api/workspace/jobs/{job_id}/restart": {
+      "post": {
+        "operationId": "restartWorkspaceJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmittedJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restart"
+      }
+    },
+    "/api/workspace/jobs/{job_id}/result": {
+      "delete": {
+        "operationId": "eraseWorkspaceJobResult",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Erase"
+      },
+      "get": {
+        "operationId": "getWorkspaceJobResult",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getworkspacejobresult",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Result"
       }
     },
     "/api/workspace/models": {
@@ -5536,6 +6625,56 @@
           }
         },
         "summary": "Provider Usage"
+      }
+    },
+    "/api/workspace/providers/{name}/video": {
+      "put": {
+        "operationId": "setVideoGeneration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Video"
       }
     },
     "/api/workspace/routes/{name}": {

@@ -28,7 +28,7 @@ def _authorization(*, read):
         db.select(db.ApiToken, owner.c.revision)
         .join(owner, owner.c.id == db.ApiToken.owner)
         .where(db.ApiToken.digest == bindparam("credential"))
-        .with_for_update(of=db.ApiToken)
+        .with_for_update(of=db.ApiToken, read=read)
     )
 
 
@@ -92,11 +92,11 @@ def scope(meter):
     ).hexdigest()
 
 
-def hold_candidate(meter, requested, fingerprint):
+async def hold_candidate(meter, requested, fingerprint):
     from analytics import regression
 
-    with db.Session(meter.engine) as s:
-        rows = s.exec(
+    async with db.AsyncSession(meter.engine) as s:
+        rows = await s.exec(
             db.select(db.RequestLog.data)
             .where(
                 db.RequestLog.token_id == meter.identifier,
@@ -111,17 +111,19 @@ def hold_candidate(meter, requested, fingerprint):
         return regression(r for r in rows if r.get("policy_id") == fingerprint)
 
 
-def duplicate(session, run, now):
+async def duplicate(session, run, now):
     """Called under the token lock, before charging any rate or usage budget."""
-    previous = session.exec(
-        db.select(db.RequestLog).where(db.RequestLog.dedupe == run.dedupe)
+    previous = (
+        await session.exec(
+            db.select(db.RequestLog).where(db.RequestLog.dedupe == run.dedupe)
+        )
     ).first()
     if not previous:
         return False
     if previous.created > now - 86400:
         return True
     previous.dedupe = None
-    session.flush()
+    await session.flush()
     return False
 
 
@@ -191,7 +193,7 @@ def token_values(meter, activity):
     }
 
 
-def reserve(session, meter, now, activity):
+async def reserve(session, meter, now, activity):
     # Meter.begin holds the workspace and token row locks. No network work
     # occurs inside this transaction. Hold project capacity through delivery.
     run = meter.run
@@ -207,32 +209,47 @@ def reserve(session, meter, now, activity):
             "provider": meter.connection,
             "target": route,
         }
-        error, oldest = session.execute(
-            REGISTER,
-            {
-                **keys,
-                "since": now - 60,
-                "provider_limit": meter.capacity,
-                "rpm_limit": project.requests_per_minute,
-                "project_limit": project.concurrency,
-                "route_limit": run.route.concurrency if run.route else None,
-                **token_values(meter, activity),
-                "job_id": trace,
-                "lease_end": now + run.lease_seconds,
-                "job_scope": scope(meter),
-                "key_digest": run.dedupe,
-                "summary": run.summary(),
-                "monitoring": run.timeline.snapshot(),
-            },
+        error, oldest = (
+            await session.exec(
+                REGISTER,
+                params={
+                    **keys,
+                    "since": now - 60,
+                    "provider_limit": meter.capacity,
+                    "rpm_limit": project.requests_per_minute,
+                    "project_limit": project.concurrency,
+                    "route_limit": run.route.concurrency if run.route else None,
+                    **token_values(meter, activity),
+                    "job_id": trace,
+                    "lease_end": now + run.lease_seconds,
+                    "job_scope": scope(meter),
+                    "key_digest": run.dedupe,
+                    "summary": run.summary(),
+                    "monitoring": run.timeline.snapshot(),
+                },
+            )
         ).one()
         if error == "project_rpm":
             meter.retry_after = max(1, int(oldest + 61 - now))
             return "project_limit"
         if error:
             return error
+        if meter.claim:
+            # The job was locked by authorized() in this same transaction.
+            await session.exec(
+                update(db.InferenceJob)
+                .where(
+                    db.InferenceJob.id == meter.claim.id,
+                    db.InferenceJob.owner == meter.owner,
+                    db.InferenceJob.token_id == meter.identifier,
+                )
+                .values(
+                    trace_id=trace, target=func.coalesce(db.InferenceJob.target, route)
+                )
+            )
     else:
         if meter.capacity is not None:
-            busy = session.scalar(
+            busy = await session.scalar(
                 db.select(func.count())
                 .select_from(table)
                 .where(
@@ -244,8 +261,8 @@ def reserve(session, meter, now, activity):
             )
             if busy >= meter.capacity:
                 return "provider_busy"
-        lease = session.get(table, trace)
-        record = session.get(db.RequestLog, trace)
+        lease = await session.get(table, trace)
+        record = await session.get(db.RequestLog, trace)
         if (
             not lease
             or lease.expires <= now
@@ -256,7 +273,7 @@ def reserve(session, meter, now, activity):
         lease.connection = meter.connection
         record.data = run.summary()
         record.monitor = run.timeline.snapshot()
-        session.execute(TOKEN_UPDATE, token_values(meter, activity))
+        await session.exec(TOKEN_UPDATE, params=token_values(meter, activity))
     return None
 
 
@@ -304,15 +321,15 @@ def _settlement(*, final, token, connection, sample):
     return statement
 
 
-def write(
+async def write(
     session, run, *, final, connection=None, counters=None, sample=None, token=None
 ):
     statement = _settlement(
         final=final, token=bool(token), connection=connection, sample=bool(sample)
     )
-    session.execute(
+    await session.exec(
         statement,
-        {
+        params={
             "job_id": run.report["trace_id"],
             "summary": run.outcome() if final else run.summary(),
             "monitoring": run.timeline.snapshot(),
@@ -323,32 +340,40 @@ def write(
     )
 
 
-def close(run):
-    with db.Session(run.meter.engine) as s, s.begin():
-        write(s, run, final=True)
+async def close(run):
+    async with db.AsyncSession(run.meter.engine) as s, s.begin():
+        await write(s, run, final=True)
 
 
-def cleanup(engine, now):
+async def cleanup(engine, now):
     """Retire leases and distinguish interrupted work from calls in progress."""
-    with db.Session(engine) as s, s.begin():
-        s.execute(
+    async with db.AsyncSession(engine) as s, s.begin():
+        await s.exec(
+            delete(db.OAuthRefresh).where(
+                db.OAuthRefresh.expires <= func.clock_timestamp()
+            )
+        )
+        await s.exec(
             delete(db.AdmissionLease).where(
                 db.AdmissionLease.expires == 0, db.AdmissionLease.created < now - 60
             )
         )
         interrupted = (
-            s.execute(
-                delete(db.AdmissionLease)
-                .where(
-                    db.AdmissionLease.expires > 0, db.AdmissionLease.expires < now - 60
+            (
+                await s.exec(
+                    delete(db.AdmissionLease)
+                    .where(
+                        db.AdmissionLease.expires > 0,
+                        db.AdmissionLease.expires < now - 60,
+                    )
+                    .returning(db.AdmissionLease.trace_id)
                 )
-                .returning(db.AdmissionLease.trace_id)
             )
             .scalars()
             .all()
         )
         if interrupted:
-            for row in s.exec(
+            for row in await s.exec(
                 db.select(db.RequestLog)
                 .where(db.RequestLog.trace_id.in_(interrupted))
                 .with_for_update()
@@ -361,13 +386,15 @@ def cleanup(engine, now):
                         "total_tokens": None,
                         "usage_estimate_usd": None,
                     }
-        s.execute(delete(db.RequestLog).where(db.RequestLog.created < now - 30 * 86400))
+        await s.exec(
+            delete(db.RequestLog).where(db.RequestLog.created < now - 30 * 86400)
+        )
     return len(interrupted)
 
 
-def history(meter, *, feedback=None):
-    with db.Session(meter.engine) as s, s.begin():
-        _, error = meter.authorized(s, read=True)
+async def history(meter, *, feedback=None):
+    async with db.AsyncSession(meter.engine) as s, s.begin():
+        _, error = await meter.authorized(s, read=True)
         if error:
             raise HTTPException(409 if error == "workspace_changed" else 401, error)
         q = db.select(db.RequestLog).where(
@@ -377,10 +404,12 @@ def history(meter, *, feedback=None):
             db.RequestLog.created >= time.time() - 30 * 86400,
         )
         if not feedback:
-            rows = s.exec(q.order_by(db.RequestLog.created.desc()).limit(50))
+            rows = await s.exec(q.order_by(db.RequestLog.created.desc()).limit(50))
             return [row.data for row in rows]
-        row = s.exec(
-            q.where(db.RequestLog.trace_id == feedback.trace_id).with_for_update()
+        row = (
+            await s.exec(
+                q.where(db.RequestLog.trace_id == feedback.trace_id).with_for_update()
+            )
         ).first()
         if not row:
             raise HTTPException(404, "trace_not_found")

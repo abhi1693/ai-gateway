@@ -17,7 +17,7 @@ RUN npm run build
 FROM alpine:3.24@sha256:71e9b7bae160ba167fa17414401b94cbcdaf3c32feeab9298bd794a2a0614c35
 ARG APP_VERSION=dev
 LABEL org.opencontainers.image.version=$APP_VERSION
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates libpq libatomic libstdc++ bubblewrap python3 git curl jq ripgrep tini tzdata \
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates font-dejavu libpq libatomic libstdc++ bubblewrap python3 git curl jq ripgrep tini tzdata \
     && ln -s /usr/bin/python3 /usr/local/bin/python \
     && addgroup -S -g 10001 codex \
     && adduser -S -D -H -u 10001 -G codex codex \

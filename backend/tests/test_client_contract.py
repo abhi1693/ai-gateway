@@ -9,7 +9,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI, InternalServerError
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from test_reliability import SINGLE, TRACES, activity
 from test_route_execution import (
     AUTH,
@@ -28,8 +28,8 @@ from token_policy import Policy
 
 
 async def test_default_sdk_does_not_repeat_a_rejected_generation(storage):
-    seed(storage, Policy())
-    update_route(storage, output_schema=SCHEMA, max_attempts=1)
+    await seed(storage, Policy())
+    await update_route(storage, output_schema=SCHEMA, max_attempts=1)
     calls = []
     api = make(storage, provider(calls, "private rejected answer"))
     async with AsyncOpenAI(
@@ -43,7 +43,7 @@ async def test_default_sdk_does_not_repeat_a_rejected_generation(storage):
     assert exc.value.code == "output_validation_failed"
     assert "private rejected answer" not in str(exc.value)
     assert exc.value.response.headers["x-should-retry"] == "false"
-    assert activity(storage)["used"] == 10
+    assert (await activity(storage))["used"] == 10
 
 
 @pytest.mark.parametrize(
@@ -62,8 +62,8 @@ async def test_default_sdk_does_not_repeat_a_rejected_generation(storage):
         (500, {"error": {"message": "private"}}),
     ],
 )
-def test_unusable_response_keeps_valid_usage_private(storage, status, body):
-    seed(storage, Policy(budget=100))
+async def test_unusable_response_keeps_valid_usage_private(storage, status, body):
+    await seed(storage, Policy(budget=100))
     calls = []
     raw = {
         **body,
@@ -82,7 +82,9 @@ def test_unusable_response_keeps_valid_usage_private(storage, status, body):
         assert result.json()["routing"]["total_tokens"] == 12
         row = c.get(TRACES, headers=AUTH).json()["data"][0]
         assert row["outcome"] == "failed" and row["total_tokens"] == 12
-        assert activity(storage)["used"] == 12 and activity(storage)["unreported"] == 0
+        assert (await activity(storage))["used"] == 12 and (await activity(storage))[
+            "unreported"
+        ] == 0
         assert len(calls) == 1
 
 
@@ -97,8 +99,8 @@ def test_unusable_response_keeps_valid_usage_private(storage, status, body):
         ],
     ],
 )
-def test_incomplete_stream_is_an_in_band_failure(storage, contents):
-    seed(storage, Policy())
+async def test_incomplete_stream_is_an_in_band_failure(storage, contents):
+    await seed(storage, Policy())
     encoded = "".join(f"data: {json.dumps(event)}\r\n\r\n" for event in contents)
     stream = httpx.Response(
         200,
@@ -131,10 +133,12 @@ def test_distinct_json_constraints_and_saved_validator_lifetime():
     assert route == Route(**raw)
 
 
-def test_route_options_permit_only_efforts_accepted_by_preflight(storage):
-    seed(storage, Policy(routes=["test"]))
+async def test_route_options_permit_only_efforts_accepted_by_preflight(storage):
+    await seed(storage, Policy(routes=["test"]))
     calls = []
-    update_route(storage, strategy="ordered", models=["m"], reasoning_effort="low")
+    await update_route(
+        storage, strategy="ordered", models=["m"], reasoning_effort="low"
+    )
     with TestClient(make(storage, provider(calls)), headers=AUTH) as client:
 
         def options():
@@ -157,7 +161,7 @@ def test_route_options_permit_only_efforts_accepted_by_preflight(storage):
         assert not calls
         assert client.post(CHAT, json=DATA).is_success
         assert calls[0]["reasoning_effort"] == "low"
-        update_route(
+        await update_route(
             storage,
             reasoning_effort=None,
             steps=[{"model": "m", "reasoning_effort": "high"}],
@@ -177,14 +181,14 @@ def test_route_options_permit_only_efforts_accepted_by_preflight(storage):
         ("effort", "unsupported_reasoning_effort"),
     ],
 )
-def test_named_failure_reason_matches_preflight(storage, issue, expected):
+async def test_named_failure_reason_matches_preflight(storage, issue, expected):
     import time
 
-    seed(storage, Policy())
-    update_route(storage, strategy="ordered", models=["m"])
+    await seed(storage, Policy())
+    await update_route(storage, strategy="ordered", models=["m"])
     if issue == "quota":
         now = int(time.time())
-        with Session(storage) as s, s.begin():
+        async with AsyncSession(storage) as s, s.begin():
             for n in ("a", "b"):
                 s.add(
                     db.ConnectionUsage(
@@ -216,11 +220,11 @@ def test_named_failure_reason_matches_preflight(storage, issue, expected):
         assert res.status_code == {"catalog": 503, "quota": 429, "effort": 400}[issue]
         assert res.json()["error"]["code"] == expected
         assert res.headers["x-should-retry"] == "false"
-        assert not calls and activity(storage)["requests"] == 0
+        assert not calls and (await activity(storage))["requests"] == 0
 
 
-def test_fixed_shape_conformance_and_unknown_usage(storage):
-    seed(storage, Policy())
+async def test_fixed_shape_conformance_and_unknown_usage(storage):
+    await seed(storage, Policy())
     calls = []
     no_usage = httpx.Response(
         200,
@@ -250,7 +254,7 @@ def test_fixed_shape_conformance_and_unknown_usage(storage):
             }
         ]
         assert "usage" not in body and body["routing"]["total_tokens"] is None
-        assert activity(storage)["unreported"] == 1
+        assert (await activity(storage))["unreported"] == 1
 
 
 async def test_sdk_models_typed_answer_and_usage_stream(storage):
@@ -261,7 +265,7 @@ async def test_sdk_models_typed_answer_and_usage_stream(storage):
         locale: str
         credit: int | None
 
-    seed(storage, Policy())
+    await seed(storage, Policy())
     calls = []
     frames = [
         {"choices": [{"delta": {"role": "assistant", "content": "hello"}}]},
@@ -308,14 +312,14 @@ async def test_sdk_models_typed_answer_and_usage_stream(storage):
         )
         assert chunks[-2].choices[0].finish_reason == "stop"
         assert chunks[-1].usage.total_tokens == 5
-    assert len(calls) == 2 and activity(storage)["used"] == 15
+    assert len(calls) == 2 and (await activity(storage))["used"] == 15
 
 
-def test_replay_preflight_then_direct_vs_validated_escalation(storage):
+async def test_replay_preflight_then_direct_vs_validated_escalation(storage):
     from test_benchmark import benchmark
 
-    seed(storage, Policy())
-    update_route(
+    await seed(storage, Policy())
+    await update_route(
         storage,
         strategy="ordered",
         models=["m", "n"],
@@ -342,25 +346,32 @@ def test_replay_preflight_then_direct_vs_validated_escalation(storage):
             ],
         }
     )
-    with TestClient(
-        make(storage, provider(calls, VALID, bad, VALID)), headers=AUTH
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(
+            app=make(storage, provider(calls, VALID, bad, VALID))
+        ),
+        base_url="http://test",
+        headers=AUTH,
     ) as c:
         for arm in suite.arms.values():
-            plan = benchmark["trial"](c, arm, suite.cases[0], preflight=True)
+            plan = await benchmark["trial"](c, arm, suite.cases[0], preflight=True)
             assert plan["valid"], plan
-        assert not calls and c.get(TRACES).json()["data"] == []
-        report = benchmark["replay"](c, suite, 1)
+        assert not calls and (await c.get(TRACES)).json()["data"] == []
+        report = await benchmark["replay"](c, suite, 1)
         assert [d["model"] for d in calls] == ["m", "m", "n"], report
-        assert "private_rejected_answer" not in json.dumps(report) + c.get(TRACES).text
+        assert (
+            "private_rejected_answer"
+            not in json.dumps(report) + (await c.get(TRACES)).text
+        )
         fixed, routed = report["summary"].values()
         assert fixed["accepted"] == routed["accepted"] == 1
         assert fixed["tokens_per_accepted"] == 10 and fixed["retries"] == 0
         assert routed["tokens_per_accepted"] == 20 and routed["retries"] == 1
-        assert activity(storage)["used"] == 30
+        assert (await activity(storage))["used"] == 30
 
 
-def test_versioned_http_errors_do_not_echo_paths_or_enable_retry(storage):
-    seed(storage, Policy())
+async def test_versioned_http_errors_do_not_echo_paths_or_enable_retry(storage):
+    await seed(storage, Policy())
     calls = []
     with TestClient(make(storage, provider(calls)), headers=AUTH) as c:
         for response, status, code in [
@@ -393,13 +404,14 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
     code = (
         (Path(__file__).resolve().parents[2] / "docs/api-v1.md")
         .read_text()
+        .split("## An example client", 1)[1]
         .split("```python\n", 1)[1]
         .split("```", 1)[0]
     )
     sample = tmp_path / "client.py"
     sample.write_text(code)
     example = runpy.run_path(str(sample))
-    seed(storage, Policy())
+    await seed(storage, Policy())
     calls = []
     application = make(storage, provider(calls, '{"label":"ok"}'))
     server = uvicorn.Server(
@@ -430,7 +442,7 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
                         task.result()
                         pytest.fail("Loopback server exited before startup")
                     await asyncio.sleep(0.01)
-                trace_id, model, result, accepted = await asyncio.to_thread(submit)
+                trace_id, model, result, accepted = await submit()
                 assert (
                     len(trace_id) == 32
                     and model == "m"
@@ -438,9 +450,9 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
                     and accepted
                 )
                 with pytest.raises(ConflictError) as err:
-                    await asyncio.to_thread(submit)
+                    await submit()
                 assert err.value.code == "duplicate_request"
-                assert len(calls) == 1 and activity(storage)["used"] == 10
+                assert len(calls) == 1 and (await activity(storage))["used"] == 10
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 5)
@@ -449,14 +461,14 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("sse", "stream"), [(False, False), (True, False), (True, True)]
 )
-def test_responses_adapter_measures_original_chat_schema(
+async def test_responses_adapter_measures_original_chat_schema(
     storage, monkeypatch, sse, stream
 ):
     from providers import GROK_PROXY
 
-    seed(storage, Policy())
-    with Session(storage) as session, session.begin():
-        row = session.get(db.Workspace, "local")
+    await seed(storage, Policy())
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Workspace, "local")
         row.config = {
             **row.config,
             "providers": {
@@ -507,8 +519,8 @@ def test_responses_adapter_measures_original_chat_schema(
             assert attempt["structured"] and attempt["schema_valid"] is True, attempt
 
 
-def test_streamed_usage_combines_cumulative_aliases(storage):
-    seed(storage, Policy())
+async def test_streamed_usage_combines_cumulative_aliases(storage):
+    await seed(storage, Policy())
     events = [
         {
             "choices": [{"delta": {"content": "ok"}}],
@@ -535,4 +547,4 @@ def test_streamed_usage_combines_cumulative_aliases(storage):
             "completion_tokens": 3,
             "total_tokens": 10,
         }
-        assert activity(storage)["used"] == 10
+        assert (await activity(storage))["used"] == 10

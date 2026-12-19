@@ -8,9 +8,11 @@ import secrets
 import time
 from collections import Counter, OrderedDict
 from typing import Literal
+from weakref import WeakValueDictionary
 
 import console
 import policies
+from async_work import complete, compute, json_response, unpack
 from contracts import ValidationLimit, document
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
@@ -18,7 +20,6 @@ from journal import close, hold_candidate
 from pydantic import Field
 from settings import Strict
 from timeline import Timeline
-from token_policy import settle
 
 
 class Feedback(Strict):
@@ -76,7 +77,7 @@ class DecisionCache:
 
     def __init__(self):
         self.items = OrderedDict()
-        self.locks = [asyncio.Lock() for _ in range(32)]
+        self.locks = WeakValueDictionary()
 
     def lookup(self, digest):
         entry = self.items.get(digest)
@@ -87,7 +88,7 @@ class DecisionCache:
     async def get(self, digest, ttl, classify):
         if not ttl:
             return await classify(), "off"
-        async with self.locks[digest[0] % len(self.locks)]:
+        async with self.locks.setdefault(digest, asyncio.Lock()):
             if result := self.lookup(digest):
                 self.items.move_to_end(digest)
                 return result, "hit"
@@ -118,6 +119,10 @@ def invalid(result, schemas, require_search, json_object, checks=(), messages=()
             return "incomplete_output"
         content = (choice.get("message") or {}).get("content")
         if not isinstance(content, str) or not content.strip():
+            if not (json_object or schemas or checks) and any(
+                choice["message"].get(k) for k in ("audio", "images", "videos")
+            ):
+                continue
             return "empty_output"
         if json_object or schemas:
             try:
@@ -137,6 +142,21 @@ def invalid(result, schemas, require_search, json_object, checks=(), messages=()
     return None
 
 
+def dedupe_key(meter, headers):
+    keys = headers.getlist("idempotency-key")
+    if not keys:
+        return None
+    if (
+        len(keys) != 1
+        or not 1 <= len(keys[0]) <= 128
+        or not keys[0].isascii()
+        or not keys[0].isprintable()
+        or not keys[0].strip()
+    ):
+        raise HTTPException(400, "invalid_idempotency_key")
+    return hmac.digest(meter.digest.encode(), keys[0].encode(), "sha256").hex()
+
+
 class Execution:
     def __init__(
         self, request, route, data, task, schema, *, project=None, task_id=None
@@ -146,25 +166,16 @@ class Execution:
         self.timeline.streaming = data.get("stream") is True
         self.project = project
         self.task = task or task_id
+        self.messages = request.scope.get("chat_history", data.get("messages", []))
         self.route = route.for_task(task_id or task) if route else None
         self.trace = request.headers.get("x-ai-trace", "").lower() == "true"
         self.meter = request.scope["token_meter"]
         self.registered = False
         self.settled = False
         self.answer_prices = {}
-        self.dedupe = None
-        if keys := request.headers.getlist("idempotency-key"):
-            if (
-                len(keys) != 1
-                or not 1 <= len(keys[0]) <= 128
-                or not keys[0].isascii()
-                or not keys[0].isprintable()
-                or not keys[0].strip()
-            ):
-                raise HTTPException(400, "invalid_idempotency_key")
-            self.dedupe = hmac.digest(
-                self.meter.digest.encode(), keys[0].encode(), "sha256"
-            ).hex()
+        self.dedupe = request.scope.get("job_dedupe") or dedupe_key(
+            self.meter, request.headers
+        )
         self.cache = (
             route.decision_cache_seconds
             if route
@@ -231,7 +242,9 @@ class Execution:
             return
         # Sticky for identical input within this policy and credential. Never
         # persist the input or use a caller-supplied flag to choose a variant.
-        key = policies.canonical([data["model"], self.task, data["messages"]])
+        key = await compute(
+            policies.canonical, [data["model"], self.task, data["messages"]]
+        )
         bucket = (
             int.from_bytes(
                 hmac.digest(self.meter.digest.encode(), key.encode(), "sha256")[:8],
@@ -241,8 +254,8 @@ class Execution:
         )
         variant = "control"
         if bucket < self.route.trial_percent:
-            held = await asyncio.to_thread(
-                hold_candidate, self.meter, data["model"], self.report["policy_id"]
+            held = await hold_candidate(
+                self.meter, data["model"], self.report["policy_id"]
             )
             variant = "held" if held else "candidate"
         self.route = self.route.rollout(variant == "candidate")
@@ -364,12 +377,16 @@ class Execution:
         )
         if not item.get("subscription"):
             item["usage_estimate_usd"] = usage_cost(meter.prices, meter.stats)
+        if obs.images:
+            item["generated_images"] = obs.images
         if obs.reported_model:
             item["reported_model"] = obs.reported_model
         if obs.dispatched:
             item["dispatch_ms"] = round(1000 * (obs.dispatched - meter.call_start))
         if obs.first:
             item["first_ms"] = round(1000 * (obs.first - meter.call_start))
+        if obs.provider_status is not None:
+            item["provider_status"] = obs.provider_status
         if obs.status and not item.get("status"):
             item["status"] = obs.status
 
@@ -445,10 +462,10 @@ class Execution:
         if not self.settled:
             start = time.monotonic()
             try:
-                await settle(close, self)
+                await complete(close(self))
             except asyncio.CancelledError:
                 self.cancel()
-                await settle(close, self)
+                await complete(close(self))
                 raise
             finally:
                 self.timeline.mark("settlement", start)
@@ -458,10 +475,10 @@ class Execution:
             tokens=self.report["total_tokens"] or "unknown",
         )
 
-    def decorate(self, response):
+    async def decorate(self, response):
         self.status = response.status_code
         if self.trace and isinstance(response, JSONResponse):
-            result = json.loads(response.body)
+            result = await unpack(response)
             if (
                 self.report["attempts"]
                 and self.meter.started
@@ -475,8 +492,9 @@ class Execution:
                 "outcome": self.abort
                 or ("completed" if self.status == 200 else "failed"),
             }
-            response = JSONResponse(
+            response = await json_response(
                 result,
+                size=len(response.body),
                 status_code=self.status,
                 headers={
                     k: v for k, v in response.headers.items() if k != "content-length"
@@ -524,7 +542,7 @@ async def buffered(result, include_usage):
         }
         for i, c in enumerate(result["choices"])
     ]
-    yield "data: " + json.dumps(chunk) + "\n\n"
+    yield "data: " + await compute(json.dumps, chunk) + "\n\n"
     if include_usage and result.get("usage"):
         yield (
             "data: "

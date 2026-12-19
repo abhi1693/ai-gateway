@@ -21,6 +21,8 @@ class Observation:
         self.dispatched = None
         self.first = None
         self.status = 0
+        self.provider_status = None
+        self.images = 0
         self.success = False
         self.structured = False
         self.valid = None
@@ -117,12 +119,12 @@ def sample(meter):
     return {"sample_" + key: value for key, value in values.items()}
 
 
-def record(session, meter):
+async def record(session, meter):
     if values := sample(meter):
-        session.execute(INCREMENT, values)
+        await session.exec(INCREMENT, params=values)
 
 
-def summary(session, owner, now, *, targets=None):
+async def summary(session, owner, now, *, targets=None):
     periods = WINDOWS if targets is None else {"24h": WINDOWS["24h"]}
     table = db.ModelMinute.__table__
     cols = table.c
@@ -140,7 +142,7 @@ def summary(session, owner, now, *, targets=None):
     )
     if targets is not None:
         query = query.where(cols.name.in_(targets))
-    for row in session.execute(query).mappings():
+    for row in (await session.exec(query)).mappings():
         windows = {}
         for window in periods:
             values = {

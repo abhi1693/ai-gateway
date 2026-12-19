@@ -14,7 +14,9 @@ class Timeline:
         self.calls = []
         self.reset_decisions = []
         self.error = None
+        self.provider_status = None
         self.streaming = False
+        self.queue_wait_ms = None
 
     def offset(self, at=None):
         return max(
@@ -42,6 +44,10 @@ class Timeline:
             "calls": list(self.calls),
             "error": self.error,
         }
+        if self.queue_wait_ms is not None:
+            info["queue_wait_ms"] = self.queue_wait_ms
+        if self.provider_status is not None:
+            info["provider_status"] = self.provider_status
         if self.reset_decisions:
             info["reset_decisions"] = list(self.reset_decisions)
         return info

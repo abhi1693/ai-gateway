@@ -2,18 +2,20 @@
 """Manage a verified user workspace via container operator access."""
 
 import argparse
+import asyncio
 import json
 import os
 import sys
 
 import database as db
+from async_work import file_io
 from providers import definition
 from pydantic import TypeAdapter
 from settings import Name, Project, Provider, Route
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 
-def route_command(engine, row, args):
+async def route_command(engine, row, args):
     """Run the normal workspace validators for both preview and apply."""
     from contracts import unique_object
     from execution import policy_id
@@ -28,7 +30,7 @@ def route_command(engine, row, args):
         raise db.ConnectionConflict(
             "Workspace changed. Refresh the revision and retry."
         )
-    raw = sys.stdin.read(262145)
+    raw = await file_io(sys.stdin.read, 262145)
     if len(raw) > 262144:
         raise ValueError("Route too large")
     route = Route.model_validate(json.loads(raw, object_pairs_hook=unique_object))
@@ -45,7 +47,7 @@ def route_command(engine, row, args):
         "applied": False,
     }
     if args.apply and change != "unchanged":
-        saved = db.mutate(
+        saved = await db.mutate(
             engine,
             row.id,
             change + "_route",
@@ -57,7 +59,7 @@ def route_command(engine, row, args):
     return result
 
 
-def main():
+async def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True)
@@ -98,23 +100,35 @@ def main():
             sub.add_argument("--concurrency", type=int, default=8)
     args = parser.parse_args()
     engine = db.engine()
-    with Session(engine) as session:
-        target = session.get(db.Workspace, args.workspace)
+    try:
+        await execute(engine, args, parser)
+    finally:
+        await engine.dispose()
+
+
+async def execute(engine, args, parser):
+    async with AsyncSession(engine) as session:
+        target = await session.get(db.Workspace, args.workspace)
         if not target or not target.identity or target.registered_at is None:
             parser.error("Unknown workspace")
     if args.action in ("export-route", "apply-route"):
         try:
-            result = route_command(engine, target, args)
+            result = await route_command(engine, target, args)
         except db.ConnectionConflict as exc:
             parser.error(str(exc))
         except (ValueError, TypeError, RecursionError, ArithmeticError):
             parser.error("Invalid route or unavailable workspace reference")
         print(json.dumps(result, indent=2))
         return
+    secret = (
+        (await file_io(sys.stdin.readline)).strip()
+        if getattr(args, "key_stdin", False)
+        else None
+    )
     if args.action in ("set-account", "remove-account", "auto-reset", "set-project"):
         try:
-            with Session(engine) as s, s.begin():
-                row = s.get(db.Workspace, args.workspace, with_for_update=True)
+            async with AsyncSession(engine) as s, s.begin():
+                row = await s.get(db.Workspace, args.workspace, with_for_update=True)
                 if args.action in ("set-account", "remove-account") and row.config[
                     "accounts"
                 ].get(args.name, {}).get("home_id"):
@@ -123,14 +137,14 @@ def main():
                     db.set_account(
                         row,
                         args.name,
-                        sys.stdin.readline().strip() if args.key_stdin else None,
+                        secret,
                     )
                 elif args.action == "remove-account":
                     accounts = dict(row.config["accounts"])
                     if args.name not in accounts:
                         parser.error("Unknown account")
                     db.check_unpooled(row.config, args.name)
-                    db.adjust_grants(s, row.id, "codex/" + args.name)
+                    await db.adjust_grants(s, row.id, "codex/" + args.name)
                     row.rules = {k: v for k, v in row.rules.items() if k != args.name}
                     del accounts[args.name]
                     row.config = {**row.config, "accounts": accounts}
@@ -167,9 +181,9 @@ def main():
         )
         kw["projects"] = args.projects
         if args.key_stdin:
-            kw["key"] = sys.stdin.readline().strip()
+            kw["key"] = secret
     try:
-        result = db.mutate(
+        result = await db.mutate(
             engine,
             args.workspace,
             args.action,
@@ -183,4 +197,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

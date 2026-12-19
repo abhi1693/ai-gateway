@@ -11,6 +11,7 @@ from pathlib import Path
 
 import catalog
 import console
+from async_work import decode, file_io
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
@@ -71,9 +72,18 @@ class Account:
 
     efforts: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
+    input_modes: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
     async def load_catalog(self):
         facts = {}
         models = await catalog.codex_models(self, facts)
+        self.input_modes = {
+            name: tuple(
+                mode for mode in ("text", "image") if facts[name].get("input_" + mode)
+            )
+            for name in facts
+            if "input_image" in facts[name]
+        }
         self.efforts = {
             m: tuple(info["reasoning_efforts"])
             for m, info in facts.items()
@@ -111,7 +121,7 @@ class Account:
             async def call(i, name, data):
                 await ws.send(json.dumps({"id": i, "method": name, "params": data}))
                 async for frame in ws:
-                    msg = json.loads(frame)
+                    msg = await decode(frame)
                     if msg.get("id") == i and "method" not in msg:
                         return msg["result"]
                 raise OSError("Connection closed")
@@ -132,7 +142,8 @@ class Account:
                 and time.monotonic() - self.checked < (20 if self.limits else 2)
             ):
                 return
-            await self._refresh()
+            with console.phase("quota_refresh"):
+                await self._refresh()
 
     async def _refresh(self):
         try:
@@ -171,7 +182,7 @@ def matches(name, pin):
 class Pool:
     def __init__(self, accounts, ledger, auto_reset):
         self.accounts = accounts
-        self.lock = asyncio.Lock()
+        self.reset_lock = asyncio.Lock()
         self.ledger = ledger
         self.auto_reset = auto_reset
 
@@ -192,15 +203,16 @@ class Pool:
     async def candidates(self, eligible):
         if not self.can_reset(eligible):
             return []
-        recent = await asyncio.to_thread(self.ledger.recent)
+        recent, *identities = await asyncio.gather(
+            self.ledger.recent(),
+            *(file_io(a.budget_id) for a in eligible),
+        )
         if not self.can_reset(eligible):
             return []
         return [
             a
-            for a in eligible
-            if a.limits.credits >= 2
-            and (identity := a.budget_id())
-            and identity not in recent
+            for a, identity in zip(eligible, identities)
+            if a.limits.credits >= 2 and identity and identity not in recent
         ]
 
     async def visible_models(self, pin):
@@ -211,6 +223,10 @@ class Pool:
         return set().union(*available) if available else None
 
     async def acquire(self, pin, model=None):
+        with console.phase("pool_selection"):
+            return await self._acquire(pin, model)
+
+    async def _acquire(self, pin, model):
         eligible = [a for a in self.accounts if matches(a.name, pin)]
         if model is not None:
             supported = await asyncio.gather(*(a.supports(model) for a in eligible))
@@ -219,41 +235,54 @@ class Pool:
                     return None
                 raise ModelMissing
             eligible = [a for a, ok in zip(eligible, supported) if ok]
-        async with self.lock:
-            await asyncio.gather(*(a.refresh() for a in eligible))
-            available = [a for a in eligible if a.limits and not a.limits.exhausted]
-            choices = (
-                available
-                or await self.candidates(eligible)
-                or [a for a in eligible if a.limits]
-            )
-            if not choices:
-                return None
-            account = min(choices, key=lambda a: (a.active, a.last))
-            account.active += 1
-            account.last = time.monotonic()
-            return account
+        # Each account coalesces its own refresh. No pool-wide lock spans I/O.
+        await asyncio.gather(*(a.refresh() for a in eligible))
+        resettable = await self.candidates(eligible)
+        # From this check through reservation there is no suspension point.
+        current = [
+            a
+            for a in eligible
+            if a in self.accounts and matches(a.name, pin) and a.limits
+        ]
+        choices = (
+            [a for a in current if not a.limits.exhausted]
+            or [a for a in current if a in resettable]
+            or current
+        )
+        if not choices:
+            return None
+        account = min(choices, key=lambda a: (a.active, a.last))
+        account.active += 1
+        account.last = time.monotonic()
+        return account
 
     async def before_turn(self, account, pin, *, meter=None):
         if account.api or not self.auto_reset:
             return
-        async with self.lock:
-            await account.refresh()
-            if not account.limits or not account.limits.exhausted:
-                return
+        await account.refresh()
+        if not account.limits or not account.limits.exhausted:
+            return
+        # Only credit decisions must be serialized. Healthy accounts never
+        # queue behind a credit consumption or a forced quota refresh.
+        async with self.reset_lock:
             eligible = [a for a in self.accounts if matches(a.name, pin)]
             await asyncio.gather(*(a.refresh(True) for a in eligible))
             if account not in await self.candidates(eligible):
                 console.signal("reset", "gate_denied")
                 return
             # Commit before the RPC. An ambiguous timeout consumes the day's budget.
-            identity = account.budget_id()
-            if not identity:
+            identity = await file_io(account.budget_id)
+            if (
+                not identity
+                or not self.can_reset(eligible)
+                or account.limits.credits < 2
+                or eligible != [a for a in self.accounts if matches(a.name, pin)]
+            ):
                 return
             key = str(uuid.uuid4())
             reset_at = min(a.limits.reset for a in eligible)
-            if not await asyncio.to_thread(
-                self.ledger.reserve, identity, key, meter=meter, reset_at=reset_at
+            if not await self.ledger.reserve(
+                identity, key, meter=meter, reset_at=reset_at
             ):
                 console.signal("reset", "reservation_denied")
                 return
@@ -269,7 +298,7 @@ class Pool:
                     outcome = reply["outcome"]
             except (OSError, WebSocketException, ValueError, KeyError, AttributeError):
                 pass
-            await asyncio.to_thread(self.ledger.finish, key, outcome)
+            await self.ledger.finish(key, outcome)
             console.signal("reset", outcome)
             logging.getLogger(__name__).info("Earned reset outcome %s", outcome)
             await account.refresh(True)

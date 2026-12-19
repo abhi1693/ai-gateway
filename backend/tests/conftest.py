@@ -3,34 +3,44 @@ import os
 import database as db
 import pytest
 from settings import Settings
-from sqlalchemy import create_engine, text
-from sqlmodel import Session, select
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 
 @pytest.fixture
-def empty_database(monkeypatch):
+async def empty_database(monkeypatch, request):
     monkeypatch.setenv("CREDENTIAL_ENCRYPTION_KEY", db.Fernet.generate_key().decode())
     engine = db.engine()
     schema = "test_" + os.urandom(8).hex()
-    with engine.begin() as conn:
-        conn.execute(text(f"CREATE SCHEMA {schema}"))
-    test = create_engine(
-        engine.url, connect_args={"options": f"-c search_path={schema}"}
+    async with engine.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA {schema}"))
+    # TestClient starts separate event loops. Never share pooled connections
+    # between loops. The ASGI load profile runs on a single loop.
+    options = (
+        {}
+        if request.module.__name__.endswith("profile_router")
+        else {"poolclass": NullPool}
+    )
+    test = create_async_engine(
+        engine.url, connect_args={"options": f"-c search_path={schema}"}, **options
     )
     try:
         yield test
     finally:
-        test.dispose()
-        with engine.begin() as conn:
-            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
-        engine.dispose()
+        await test.dispose()
+        async with engine.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        await engine.dispose()
 
 
 @pytest.fixture
-def storage(empty_database):
-    db.bootstrap(empty_database)
-    with Session(empty_database) as session, session.begin():
-        assert session.exec(select(db.Workspace)).all() == []
+async def storage(empty_database):
+    await db.bootstrap(empty_database)
+    async with AsyncSession(empty_database) as session, session.begin():
+        assert (await session.exec(select(db.Workspace))).all() == []
         session.add(
             db.Workspace(
                 id="local",
@@ -39,7 +49,7 @@ def storage(empty_database):
                 ).model_dump(),
             )
         )
-    db.bootstrap(empty_database)
+    await db.bootstrap(empty_database)
     return empty_database
 
 

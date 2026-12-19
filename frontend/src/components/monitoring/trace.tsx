@@ -152,7 +152,18 @@ function CallDetail({
               : c.success
                 ? "Succeeded"
                 : "Failed"}
-          <small>{c.status && "Status " + c.status}</small>
+          {c.generated_images != null && c.generated_images > 0 && (
+            <small>
+              {number(c.generated_images)}{" "}
+              {c.generated_images === 1 ? "image" : "images"} generated
+            </small>
+          )}
+          {c.provider_status != null && (
+            <small>Provider HTTP {c.provider_status}</small>
+          )}
+          {c.status != null && c.status !== c.provider_status && (
+            <small>Router status {c.status}</small>
+          )}
         </div>
         <div>
           {c.role === "answer" ? check : "—"}
@@ -335,20 +346,45 @@ function TraceBody({ ctx }: { ctx: Context }) {
                   rows={[
                     [
                       "Response",
-                      j.streaming == null
-                        ? "Unknown"
-                        : j.streaming
-                          ? "Streaming"
-                          : "Buffered",
+                      j.queue_wait_ms != null
+                        ? "Background job"
+                        : j.streaming == null
+                          ? "Unknown"
+                          : j.streaming
+                            ? "Streaming"
+                            : "Buffered",
                     ],
-                    ["HTTP status", j.http_status],
+                    ...(j.queue_wait_ms != null
+                      ? [
+                          ["Queue wait", ms(j.queue_wait_ms)] as [
+                            string,
+                            ReactNode,
+                          ],
+                        ]
+                      : []),
+                    [
+                      j.queue_wait_ms != null
+                        ? "Worker response"
+                        : "HTTP status",
+                      j.http_status,
+                    ],
                     ["Execution status", j.status],
+                    ...(j.provider_status != null
+                      ? [
+                          ["Provider HTTP status", j.provider_status] as [
+                            string,
+                            ReactNode,
+                          ],
+                        ]
+                      : []),
                     [
                       "Final router write",
                       j.sent == null
                         ? "Unknown"
                         : j.sent
-                          ? "Sent"
+                          ? j.queue_wait_ms != null
+                            ? "Saved"
+                            : "Sent"
                           : "Incomplete",
                     ],
                     [

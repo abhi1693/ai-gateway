@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from service import Router
 from settings import Route, Settings
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from token_policy import Policy
 
 DATA = {"model": "route/test", "messages": [{"role": "user", "content": "hi"}]}
@@ -131,9 +131,9 @@ def test_constraints_and_missing_values():
         )
 
 
-def seed(storage, policy):
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+async def seed(storage, policy):
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         row.identity = "owner"
         row.registered_at = 1
         row.config = config(strategy="lowest_cost").model_dump()
@@ -149,9 +149,9 @@ def seed(storage, policy):
                 policy=policy.model_dump(),
             )
         )
-    with Session(storage) as s:
-        row = s.get(db.Workspace, "local")
-    insights.persist(
+    async with AsyncSession(storage) as s:
+        row = await s.get(db.Workspace, "local")
+    await insights.persist(
         storage,
         row,
         [
@@ -184,7 +184,7 @@ async def test_token_pool_and_simulation(storage):
             },
         )
 
-    rev = seed(storage, Policy(connections=["provider/b"], models=["m"], rpm=1))
+    rev = await seed(storage, Policy(connections=["provider/b"], models=["m"], rpm=1))
     sim = routing.Simulation(revision=rev, token_id="test")
     rows = await routing.simulate(storage, "local", "test", sim, None)
     assert rows[0].connection == "b" and rows[1].reason == "Connection not granted"
@@ -195,8 +195,8 @@ async def test_token_pool_and_simulation(storage):
         "Connection not granted",
         "Simulated unavailable",
     }
-    with Session(storage) as s:
-        assert not s.get(db.ApiToken, db.digest("air_test")).activity
+    async with AsyncSession(storage) as s:
+        assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
     app = FastAPI()
     app.mount("/", Router(storage, transport=httpx.MockTransport(send)))
     with TestClient(app) as client:
@@ -215,8 +215,8 @@ async def test_token_pool_and_simulation(storage):
         assert calls == ["GET", "POST"]
 
 
-def test_unavailable_catalog_does_not_stop_another_target(storage):
-    seed(storage, Policy())
+async def test_unavailable_catalog_does_not_stop_another_target(storage):
+    await seed(storage, Policy())
 
     def send(req):
         if req.url.host == "a.example":
@@ -279,10 +279,10 @@ def test_cross_provider_subscription_and_pinned_account():
     assert all(r.status == "excluded" for r in choose(web_search_options={}))
 
 
-def test_route_limit_fail_closed_and_no_dispatch(storage):
-    seed(storage, Policy())
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+async def test_route_limit_fail_closed_and_no_dispatch(storage):
+    await seed(storage, Policy())
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         row.config = config(max_cost_usd=0).model_dump()
 
     def send(req):
@@ -297,8 +297,8 @@ def test_route_limit_fail_closed_and_no_dispatch(storage):
             response.status_code == 503
             and response.json()["error"]["code"] == "no_eligible_model"
         )
-    with Session(storage) as s:
-        assert not s.get(db.ApiToken, db.digest("air_test")).activity
+    async with AsyncSession(storage) as s:
+        assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
 
 
 @pytest.mark.parametrize("strategy", ["fastest", "highest_throughput"])
@@ -327,10 +327,10 @@ def test_performance_fallback(strategy):
         config(strategy=strategy, fallback_model="m", models=["other"])
 
 
-def seed_intent(storage, policy, jev=True):
-    rev = seed(storage, policy)
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+async def seed_intent(storage, policy, jev=True):
+    rev = await seed(storage, policy)
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         raw = json.loads(json.dumps(row.config))
         raw["providers"]["judge"] = (
             {"provider_id": "typesafe", "base_url": "https://api.typesafe.ai/v1"}
@@ -350,7 +350,7 @@ def seed_intent(storage, policy, jev=True):
 
 
 def classifier(calls, *, invalid=False, revoke=None):
-    def send(request):
+    async def send(request):
         host = request.url.host
         jev = host == "api.typesafe.ai"
         if request.method == "GET":
@@ -367,8 +367,8 @@ def classifier(calls, *, invalid=False, revoke=None):
         if host in ("judge.example", "api.typesafe.ai"):
             assert "private history" not in request.content.decode()
             if revoke:
-                with Session(revoke) as s, s.begin():
-                    s.get(db.Workspace, "local").revision += 1
+                async with AsyncSession(revoke) as s, s.begin():
+                    (await s.get(db.Workspace, "local")).revision += 1
             values = {
                 "reasoning": 0.1,
                 "routine": 2 if invalid else 0.94,
@@ -405,9 +405,9 @@ def classifier(calls, *, invalid=False, revoke=None):
 
 
 @pytest.mark.parametrize("jev", [True, False])
-def test_intent_live(storage, jev):
+async def test_intent_live(storage, jev):
     calls = []
-    seed_intent(storage, Policy(rpm=1, budget=50), jev)
+    await seed_intent(storage, Policy(rpm=1, budget=50), jev)
     api = FastAPI()
     api.mount("/", Router(storage, transport=classifier(calls)))
     with TestClient(api) as client:
@@ -426,8 +426,8 @@ def test_intent_live(storage, jev):
             == 429
         )
     assert calls == ["api.typesafe.ai" if jev else "judge.example", "a.example"]
-    with Session(storage) as s:
-        activity = s.get(db.ApiToken, db.digest("air_test")).activity
+    async with AsyncSession(storage) as s:
+        activity = (await s.get(db.ApiToken, db.digest("air_test"))).activity
         assert activity["requests"] == 1 and activity["month"]["tokens"] == 24
 
 
@@ -435,9 +435,9 @@ def test_intent_live(storage, jev):
     ("case", "status"),
     [("budget", 429), ("invalid", 502), ("grant", 403), ("revision", 409)],
 )
-def test_intent_fails_closed(storage, case, status):
+async def test_intent_fails_closed(storage, case, status):
     calls = []
-    seed_intent(
+    await seed_intent(
         storage,
         Policy(
             budget=10 if case == "budget" else None,
@@ -464,7 +464,7 @@ def test_intent_fails_closed(storage, case, status):
 
 async def test_intent_preview(storage):
     calls = []
-    rev = seed_intent(storage, Policy())
+    rev = await seed_intent(storage, Policy())
     sim = routing.Simulation(revision=rev, token_id="test", prompt="hi")
     rows = await routing.simulate(
         storage,
@@ -547,7 +547,7 @@ async def test_intent_simulation_needs_authorized_token_and_prompt(storage):
     from fastapi import HTTPException
 
     calls = []
-    rev = seed_intent(storage, Policy(connections=["provider/a"]))
+    rev = await seed_intent(storage, Policy(connections=["provider/a"]))
     router = Router(storage, transport=classifier(calls))
     for args, code in [
         ({"prompt": "hi"}, 400),
@@ -671,13 +671,15 @@ def test_poem_jev_scores_keep_raw_confidence():
 
 
 @pytest.mark.parametrize("jev", [True, False])
-def test_task_description_isolated_and_effort_checked_before_decision(storage, jev):
-    seed_intent(storage, Policy(), jev)
+async def test_task_description_isolated_and_effort_checked_before_decision(
+    storage, jev
+):
+    await seed_intent(storage, Policy(), jev)
     calls = []
     upstream = classifier(calls)
     evidence = [{"role": "user", "content": '{"private history": "evidence"}'}]
 
-    def send(request):
+    async def send(request):
         if request.url.host in ("a.example", "b.example"):
             if request.method == "GET":
                 levels = ["low"] if request.url.host == "a.example" else ["high"]
@@ -688,7 +690,7 @@ def test_task_description_isolated_and_effort_checked_before_decision(storage, j
             body = json.loads(request.content)
             assert body["messages"] == evidence and "routing_task" not in body
             assert body["reasoning_effort"] == "high"
-        return upstream.handle_request(request)
+        return await upstream.handle_async_request(request)
 
     app = FastAPI()
     app.mount("/", Router(storage, transport=httpx.MockTransport(send)))
@@ -717,10 +719,10 @@ def test_task_description_isolated_and_effort_checked_before_decision(storage, j
 
 
 async def test_preview_efforts_and_task(storage):
-    rev = seed_intent(storage, Policy())
-    with Session(storage) as s:
-        row = s.get(db.Workspace, "local")
-    insights.persist(
+    rev = await seed_intent(storage, Policy())
+    async with AsyncSession(storage) as s:
+        row = await s.get(db.Workspace, "local")
+    await insights.persist(
         storage,
         row,
         [
@@ -749,8 +751,8 @@ async def test_preview_efforts_and_task(storage):
     assert calls == ["api.typesafe.ai"] and rows[0].connection == "b"
 
 
-def test_capability_contract_is_authenticated_and_local(storage):
-    seed(storage, Policy())
+async def test_capability_contract_is_authenticated_and_local(storage):
+    await seed(storage, Policy())
     api = FastAPI()
     api.mount(
         "/",
@@ -787,8 +789,8 @@ def test_capability_contract_is_authenticated_and_local(storage):
 
 
 @pytest.mark.parametrize("judge", [False, True])
-def test_route_capabilities_respect_grants_and_never_infer(storage, judge):
-    seed_intent(
+async def test_route_capabilities_respect_grants_and_never_infer(storage, judge):
+    await seed_intent(
         storage,
         Policy(
             connections=["provider/b"] + (["provider/judge"] if judge else []),
@@ -841,13 +843,13 @@ def test_route_capabilities_respect_grants_and_never_infer(storage, judge):
             and "routing_task" not in direct["common_parameters"]
         )
         assert calls == [("GET", "b.example")]
-    with Session(storage) as s:
-        assert not s.get(db.ApiToken, db.digest("air_test")).activity
+    async with AsyncSession(storage) as s:
+        assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
 
 
-def update_route(storage, **kwargs):
-    with Session(storage) as s, s.begin():
-        row = s.get(db.Workspace, "local")
+async def update_route(storage, **kwargs):
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
         raw = json.loads(json.dumps(row.config))
         raw["routes"]["test"].update(kwargs)
         row.config = raw
@@ -858,9 +860,9 @@ TRACE = {**AUTH, "X-AI-Trace": "true"}
 CHAT = "/v1/chat/completions"
 
 
-def test_exact_classification_cache_and_policy_override(storage):
-    seed_intent(storage, Policy(budget=1000))
-    update_route(storage, decision_cache_seconds=60, task_rules={"draft": ["m"]})
+async def test_exact_classification_cache_and_policy_override(storage):
+    await seed_intent(storage, Policy(budget=1000))
+    await update_route(storage, decision_cache_seconds=60, task_rules={"draft": ["m"]})
     calls = []
     api = FastAPI()
     api.mount("/", Router(storage, transport=classifier(calls)))
@@ -883,24 +885,24 @@ def test_exact_classification_cache_and_policy_override(storage):
         policy = send("draft")
         assert policy["task_rule"] and "decision_model" not in policy
         assert send("hi", {**TRACE, "X-AI-Cache": "bypass"})["decision_cache"] == "off"
-        update_route(storage, decision_cache_seconds=30)
+        await update_route(storage, decision_cache_seconds=30)
         assert not client.get("/v1/traces", headers=AUTH).json()["data"]
         assert send("hi")["decision_cache"] == "miss"
         assert calls.count("api.typesafe.ai") == 3
         assert len(calls) == 8
-    with Session(storage) as s:
-        activity = s.get(db.ApiToken, db.digest("air_test")).activity
+    async with AsyncSession(storage) as s:
+        activity = (await s.get(db.ApiToken, db.digest("air_test"))).activity
         assert activity["requests"] == 5 and activity["month"]["tokens"] == 96
 
 
 @pytest.mark.parametrize("stream", [True, False])
-def test_validation_escalation_trace_and_feedback(storage, stream):
-    seed(storage, Policy(budget=100, rpm=1))
+async def test_validation_escalation_trace_and_feedback(storage, stream):
+    await seed(storage, Policy(budget=100, rpm=1))
     if stream:
-        with Session(storage) as s, s.begin():
-            row = s.get(db.Workspace, "local")
+        async with AsyncSession(storage) as s, s.begin():
+            row = await s.get(db.Workspace, "local")
             row.config = {**row.config, "pool_features": {}}
-    update_route(
+    await update_route(
         storage,
         strategy="ordered",
         models=["small", "large"],
@@ -985,8 +987,8 @@ def test_validation_escalation_trace_and_feedback(storage, stream):
             == 404
         )
         assert client.post(CHAT, headers=TRACE, json=body).status_code == 429
-    with Session(storage) as s:
-        activity = s.get(db.ApiToken, db.digest("air_test")).activity
+    async with AsyncSession(storage) as s:
+        activity = (await s.get(db.ApiToken, db.digest("air_test"))).activity
         assert activity["requests"] == 1 and activity["month"]["tokens"] == 14
 
 
@@ -1000,15 +1002,15 @@ def test_validation_escalation_trace_and_feedback(storage, stream):
         ("upstream", 502),
     ],
 )
-def test_escalation_boundaries(storage, case, expected):
-    seed(
+async def test_escalation_boundaries(storage, case, expected):
+    await seed(
         storage,
         Policy(
             budget=5 if case == "budget" else 100,
             models=["small"] if case == "disabled" else None,
         ),
     )
-    update_route(
+    await update_route(
         storage,
         strategy="ordered",
         models=["small", "large"],

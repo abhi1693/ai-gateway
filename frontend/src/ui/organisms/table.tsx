@@ -28,6 +28,7 @@ export type Column<T> = {
 export function Table<T>({
   label,
   rows,
+  rowId,
   columns,
   href,
   add,
@@ -37,6 +38,7 @@ export function Table<T>({
 }: {
   label: string;
   rows: T[];
+  rowId?: (row: T) => string;
   columns: Column<T>[];
   href?: string;
   add?: string;
@@ -56,6 +58,7 @@ export function Table<T>({
   }));
   const table = useReactTable({
     data: rows,
+    getRowId: rowId,
     columns: definitions,
     state: { globalFilter: search, sorting },
     onGlobalFilterChange: setSearch,
@@ -71,7 +74,9 @@ export function Table<T>({
   const total = table.getFilteredRowModel().rows.length;
   return (
     <section aria-label={label} className="data-table">
-      {pager === undefined && (
+      {pager !== undefined ? (
+        tools
+      ) : (
         <div className="list-tools">
           <SearchField
             label={"Search " + label}
@@ -167,43 +172,67 @@ export function Table<T>({
           <p className="empty">{search ? "No matching results." : empty}</p>
         )}
         {pager ?? (
-          <div className="pager">
-            <span>
-              {total
-                ? pageIndex * pageSize +
-                  1 +
-                  "–" +
-                  Math.min((pageIndex + 1) * pageSize, total) +
-                  " of " +
-                  total
-                : "0 results"}
-            </span>
-            <Select
-              aria-label="Rows per page"
-              value={pageSize}
-              onChange={(e) => table.setPageSize(Number(e.target.value))}
-            >
-              {[10, 25, 50, 100].map((n) => (
-                <option key={n} value={n}>
-                  {n} per page
-                </option>
-              ))}
-            </Select>
-            <IconButton
-              label="Previous page"
-              icon={ChevronLeft}
-              onClick={() => table.previousPage()}
-              disabled={!table.getCanPreviousPage()}
-            />
-            <IconButton
-              label="Next page"
-              icon={ChevronRight}
-              onClick={() => table.nextPage()}
-              disabled={!table.getCanNextPage()}
-            />
-          </div>
+          <Pager
+            pageIndex={pageIndex}
+            pageSize={pageSize}
+            total={total}
+            setPage={table.setPageIndex}
+            setPageSize={table.setPageSize}
+          />
         )}
       </div>
     </section>
+  );
+}
+
+export function Pager({
+  pageIndex,
+  pageSize,
+  total,
+  setPage,
+  setPageSize,
+}: {
+  pageIndex: number;
+  pageSize: number;
+  total: number;
+  setPage: (value: number) => void;
+  setPageSize: (value: number) => void;
+}) {
+  return (
+    <div className="pager">
+      <span>
+        {total
+          ? pageIndex * pageSize +
+            1 +
+            "–" +
+            Math.min((pageIndex + 1) * pageSize, total) +
+            " of " +
+            total
+          : "0 results"}
+      </span>
+      <Select
+        aria-label="Rows per page"
+        value={pageSize}
+        onChange={(e) => setPageSize(Number(e.target.value))}
+      >
+        {[10, 25, 50, 100].map((n) => (
+          <option key={n} value={n}>
+            {n} per page
+          </option>
+        ))}
+      </Select>
+      <IconButton
+        label="Previous page"
+        icon={ChevronLeft}
+        onClick={() => setPage(pageIndex - 1)}
+        disabled={pageIndex === 0}
+      />
+      <IconButton
+        label="Next page"
+        icon={ChevronRight}
+        onClick={() => setPage(pageIndex + 1)}
+        disabled={(pageIndex + 1) * pageSize >= total}
+      />
+    </div>
   );
 }

@@ -91,8 +91,8 @@ async def test_one_durable_attempt_even_on_timeout(ledger, outcome):
     await Pool([a, b], ledger, True).before_turn(a, "a")
     assert spends(a) == 1
     assert a.rpc.await_args_list[-1].args[0] == READ
-    with database.Session(ledger.engine) as session, session.begin():
-        attempt = session.exec(database.select(database.ResetAttempt)).one()
+    async with database.AsyncSession(ledger.engine) as session, session.begin():
+        attempt = (await session.exec(database.select(database.ResetAttempt))).one()
         assert attempt.outcome == ("unknown" if outcome == "timeout" else outcome)
         attempt.at -= 86401
     await pool.before_turn(a, "a")
@@ -170,32 +170,32 @@ def test_same_login_cannot_reset_again_under_an_alias(tmp_path):
 async def test_reset_reservation_is_atomic_across_pools(storage):
     first, second = [database.ResetLedger(storage, "local") for _ in range(2)]
     results = await asyncio.gather(
-        asyncio.to_thread(first.reserve, "shared", "a"),
-        asyncio.to_thread(second.reserve, "shared", "b"),
+        first.reserve("shared", "a"),
+        second.reserve("shared", "b"),
     )
     assert sorted(results) == [False, True]
-    assert first.recent() == {"shared"}
-    with database.Session(storage) as s, s.begin():
+    assert await first.recent() == {"shared"}
+    async with database.AsyncSession(storage) as s, s.begin():
         s.add(database.Workspace(id="other", config={}))
     other = database.ResetLedger(storage, "other")
-    assert other.recent() == set()
-    assert other.reserve("shared", "a")
+    assert await other.recent() == set()
+    assert await other.reserve("shared", "a")
 
 
-def test_readiness_tracks_restored_schema_and_drain(storage):
+async def test_readiness_tracks_restored_schema_and_drain(storage):
     from sqlalchemy import text
 
     stopping = asyncio.Event()
     with TestClient(health([], storage, stopping)) as client:
         assert client.get("/livez").status_code == 200
         assert client.get("/readyz").status_code == 200
-        with storage.begin() as conn:
-            head = conn.scalar(text("SELECT version_num FROM alembic_version"))
-            conn.execute(text("UPDATE alembic_version SET version_num='010'"))
+        async with storage.begin() as conn:
+            head = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+            await conn.execute(text("UPDATE alembic_version SET version_num='010'"))
         assert client.get("/livez").status_code == 200
         assert client.get("/readyz").status_code == 503
-        with storage.begin() as conn:
-            conn.execute(
+        async with storage.begin() as conn:
+            await conn.execute(
                 text("UPDATE alembic_version SET version_num=:head"), {"head": head}
             )
         assert client.get("/readyz").status_code == 200
@@ -204,8 +204,8 @@ def test_readiness_tracks_restored_schema_and_drain(storage):
         assert client.get("/readyz").status_code == 503
 
 
-def test_reset_reservation_rechecks_nearest_window_under_lock(ledger):
+async def test_reset_reservation_rechecks_nearest_window_under_lock(ledger):
     now = int(time.time())
-    assert not ledger.reserve("account", "late", reset_at=now + 3600)
-    assert not ledger.recent()
-    assert ledger.reserve("account", "eligible", reset_at=now + 7200)
+    assert not await ledger.reserve("account", "late", reset_at=now + 3600)
+    assert not await ledger.recent()
+    assert await ledger.reserve("account", "eligible", reset_at=now + 7200)

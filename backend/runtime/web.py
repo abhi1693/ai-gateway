@@ -5,30 +5,37 @@ import hashlib
 import re
 from pathlib import Path
 
+from async_work import file_io
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+# Select the immutable static export once at import, before starting the server.
+ROOT = Path(__file__).parent / "web"
+if not ROOT.exists():
+    ROOT = Path(__file__).resolve().parents[2] / "frontend" / "out"
+ASSETS = ROOT / "_next" if (ROOT / "_next").is_dir() else None
+
 
 def mount_pages(api, require):
-    root = Path(__file__).parent / "web"
-    if not root.exists():
-        root = Path(__file__).resolve().parents[2] / "frontend" / "out"
-    if (root / "_next").is_dir():
-        api.mount("/_next", StaticFiles(directory=root / "_next"), name="next")
+    if ASSETS is not None:
+        api.mount("/_next", StaticFiles(directory=ASSETS, check_dir=False), name="next")
 
     def page(slug):
-        def render(request: Request):
+        async def render(request: Request):
             if slug != "index":
                 try:
-                    require(request)
+                    await require(request)
                 except HTTPException as exc:
                     if exc.status_code != 401:
                         raise
                     return RedirectResponse(
                         "/", 303, headers={"Cache-Control": "no-store"}
                     )
-            path = root / (slug + ".html")
+            return await file_io(read)
+
+        def read():
+            path = ROOT / (slug + ".html")
             if not path.is_file():
                 raise HTTPException(503, "Frontend build unavailable")
             html = path.read_text()
@@ -42,7 +49,7 @@ def mount_pages(api, require):
             return HTMLResponse(
                 html,
                 headers={
-                    "Content-Security-Policy": f"default-src 'none'; script-src 'self' {hashes}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                    "Content-Security-Policy": f"default-src 'none'; script-src 'self' {hashes}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
                     "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",
                     "Referrer-Policy": "no-referrer",
@@ -52,7 +59,7 @@ def mount_pages(api, require):
         return render
 
     @api.get("/register", include_in_schema=False)
-    def registration_link():
+    async def registration_link():
         return RedirectResponse("/", 303)
 
     api.add_api_route("/", page("index"), methods=["GET"], include_in_schema=False)
@@ -60,6 +67,9 @@ def mount_pages(api, require):
         "/providers", page("providers"), methods=["GET"], include_in_schema=False
     )
     for url, template in (
+        ("/jobs", "jobs"),
+        ("/jobs/add", "jobs/add"),
+        ("/jobs/{job_id}", "jobs/record"),
         ("/monitoring", "monitoring"),
         ("/monitoring/requests", "monitoring/requests"),
         ("/monitoring/requests/{trace_id}", "monitoring/requests/record"),

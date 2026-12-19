@@ -1,14 +1,14 @@
 """End-to-end reliability contracts through the real router and a private database."""
 
 import asyncio
-from threading import Event
+from asyncio import Event
 
 import database as db
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from test_route_execution import (
     AUTH,
     CHAT,
@@ -28,27 +28,29 @@ SINGLE = {**DATA, "model": "provider/a/m"}
 TRACES = "/v1/traces"
 
 
-def activity(storage):
-    with Session(storage) as session:
-        return describe(session.get(db.ApiToken, db.digest("air_test")))
+async def activity(storage):
+    async with AsyncSession(storage) as session:
+        return describe(await session.get(db.ApiToken, db.digest("air_test")))
 
 
 @pytest.mark.parametrize("change", ["identity", "registration", "issuer"])
-def test_admission_rechecks_identity_after_discovery(storage, change):
-    seed(storage, Policy())
+async def test_admission_rechecks_identity_after_discovery(storage, change):
+    await seed(storage, Policy())
     calls = []
     send = provider(calls)
 
-    def changed(request):
+    async def changed(request):
         if request.method == "GET":
-            with Session(storage) as s, s.begin():
-                owner = s.get(db.Workspace, "local")
+            async with AsyncSession(storage) as s, s.begin():
+                owner = await s.get(db.Workspace, "local")
                 if change == "registration":
                     owner.registered_at = None
                 elif change == "identity":
                     owner.identity = "different-owner"
                 else:
-                    s.get(db.ApiToken, db.digest("air_test")).issued_to = "another"
+                    (
+                        await s.get(db.ApiToken, db.digest("air_test"))
+                    ).issued_to = "another"
         return send(request)
 
     with TestClient(make(storage, changed)) as c:
@@ -57,13 +59,13 @@ def test_admission_rechecks_identity_after_discovery(storage, change):
             res.status_code == 401 and res.json()["error"]["code"] == "invalid_api_key"
         )
         assert not calls
-        assert activity(storage)["requests"] == 0
+        assert (await activity(storage))["requests"] == 0
 
 
-def test_admission_db_failure_never_reaches_provider(storage, monkeypatch):
-    seed(storage, Policy())
+async def test_admission_db_failure_never_reaches_provider(storage, monkeypatch):
+    await seed(storage, Policy())
 
-    def fail(self):
+    async def fail(self):
         raise OperationalError(
             "sensitive internal statement", None, Exception("secret")
         )
@@ -79,14 +81,14 @@ def test_admission_db_failure_never_reaches_provider(storage, monkeypatch):
 
 
 async def test_cancellation_waits_for_meter_settlement(storage, monkeypatch):
-    seed(storage, Policy(budget=100))
+    await seed(storage, Policy(budget=100))
     entered, release = Event(), Event()
     finish = Meter.finish
 
-    def delayed(self):
+    async def delayed(self):
         entered.set()
-        assert release.wait(5)
-        finish(self)
+        assert await asyncio.wait_for(release.wait(), 5)
+        await finish(self)
 
     monkeypatch.setattr(Meter, "finish", delayed)
     app = make(storage, provider([]))
@@ -95,7 +97,7 @@ async def test_cancellation_waits_for_meter_settlement(storage, monkeypatch):
     ) as c:
         pending = asyncio.create_task(c.post(CHAT, json=DATA))
         try:
-            assert await asyncio.to_thread(entered.wait, 3)
+            assert await asyncio.wait_for(entered.wait(), 3)
             pending.cancel()
             await asyncio.wait({pending}, timeout=0.1)
             assert not pending.done()
@@ -106,13 +108,13 @@ async def test_cancellation_waits_for_meter_settlement(storage, monkeypatch):
         report = (await c.get(TRACES)).json()["data"][0]
         assert report["outcome"] == "cancelled" and report["status"] == 499
         assert report["total_tokens"] == 10
-        assert not activity(storage)["pending"]
-        with Session(storage) as s:
-            assert s.get(db.AdmissionLease, report["trace_id"]).expires == 0
+        assert not (await activity(storage))["pending"]
+        async with AsyncSession(storage) as s:
+            assert (await s.get(db.AdmissionLease, report["trace_id"])).expires == 0
 
 
-def test_duplicate_is_identified_before_token_allowances_across_restart(storage):
-    seed(storage, Policy(rpm=1, budget=10))
+async def test_duplicate_is_identified_before_token_allowances_across_restart(storage):
+    await seed(storage, Policy(rpm=1, budget=10))
     calls = []
     headers = {**AUTH, "Idempotency-Key": "logical-operation"}
     with TestClient(make(storage, provider(calls)), headers=headers) as c:
@@ -124,16 +126,16 @@ def test_duplicate_is_identified_before_token_allowances_across_restart(storage)
             and duplicate.json()["error"]["code"] == "duplicate_request"
         )
         assert duplicate.headers["x-should-retry"] == "false"
-    assert len(calls) == 1 and activity(storage)["used"] == 10
+    assert len(calls) == 1 and (await activity(storage))["used"] == 10
 
 
-def test_idempotency_and_history_are_private_across_workspaces(storage):
+async def test_idempotency_and_history_are_private_across_workspaces(storage):
     # Same connection, token label and key string from two independent owners.
-    seed(storage, Policy(rpm=1, budget=10))
+    await seed(storage, Policy(rpm=1, budget=10))
     import copy
 
-    with Session(storage) as s, s.begin():
-        sample = s.get(db.Workspace, "local")
+    async with AsyncSession(storage) as s, s.begin():
+        sample = await s.get(db.Workspace, "local")
         raw = copy.deepcopy(sample.config)
         for provider_id in ("a", "b"):
             raw["providers"][provider_id]["base_url"] = (
@@ -142,7 +144,7 @@ def test_idempotency_and_history_are_private_across_workspaces(storage):
         s.add(
             db.Workspace(id="other", identity="other-user", registered_at=1, config=raw)
         )
-        s.flush()
+        await s.flush()
         s.add(
             db.ApiToken(
                 digest=db.digest("air_other"),
@@ -185,11 +187,13 @@ def test_idempotency_and_history_are_private_across_workspaces(storage):
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_settlement_failure_does_not_acknowledge_success(storage, monkeypatch, stream):
-    seed(storage, Policy(budget=100))
+async def test_settlement_failure_does_not_acknowledge_success(
+    storage, monkeypatch, stream
+):
+    await seed(storage, Policy(budget=100))
     calls = []
 
-    def dropped(self):
+    async def dropped(self):
         raise OperationalError("sensitive", None, Exception("private"))
 
     monkeypatch.setattr(Meter, "finish", dropped)
@@ -231,16 +235,18 @@ def test_settlement_failure_does_not_acknowledge_success(storage, monkeypatch, s
 
 
 @pytest.mark.parametrize("error", ["duplicate", "unfinished", "refusal", "multiple"])
-def test_classifier_rejection_never_spends_on_answer_or_caches_result(storage, error):
+async def test_classifier_rejection_never_spends_on_answer_or_caches_result(
+    storage, error
+):
     from test_routing import classifier, seed_intent
 
-    seed_intent(storage, Policy(budget=500), False)
-    update_route(storage, decision_cache_seconds=60)
+    await seed_intent(storage, Policy(budget=500), False)
+    await update_route(storage, decision_cache_seconds=60)
     calls = []
     send = classifier(calls).handler
 
-    def provider_response(request):
-        response = send(request)
+    async def provider_response(request):
+        response = await send(request)
         if request.method == "POST" and request.url.host == "judge.example":
             body = response.json()
             choice = body["choices"][0]
@@ -266,12 +272,13 @@ def test_classifier_rejection_never_spends_on_answer_or_caches_result(storage, e
             )
             assert "private" not in r.text
     assert (
-        calls == ["judge.example", "judge.example"] and activity(storage)["used"] == 24
+        calls == ["judge.example", "judge.example"]
+        and (await activity(storage))["used"] == 24
     )
 
 
 async def test_competing_idempotent_requests_share_one_charge_across_instances(storage):
-    seed(storage, Policy(budget=100, rpm=1))
+    await seed(storage, Policy(budget=100, rpm=1))
     started, release = asyncio.Event(), asyncio.Event()
     calls = []
 
@@ -302,16 +309,16 @@ async def test_competing_idempotent_requests_share_one_charge_across_instances(s
             assert (await request).is_success
     assert (
         len(calls) == 1
-        and activity(storage)["used"] == 10
-        and activity(storage)["requests"] == 1
+        and (await activity(storage))["used"] == 10
+        and (await activity(storage))["requests"] == 1
     )
 
 
-def test_warm_database_statement_and_catalog_budgets(storage):
+async def test_warm_database_statement_and_catalog_budgets(storage):
     from sqlalchemy import event
 
-    seed(storage, Policy())
-    update_route(storage, strategy="ordered", models=["m"], output_schema=SCHEMA)
+    await seed(storage, Policy())
+    await update_route(storage, strategy="ordered", models=["m"], output_schema=SCHEMA)
     queries = []
     catalogs = []
 
@@ -320,7 +327,7 @@ def test_warm_database_statement_and_catalog_budgets(storage):
             catalogs.append(req.url.host)
         return provider([])(req)
 
-    @event.listens_for(storage, "before_cursor_execute")
+    @event.listens_for(storage.sync_engine, "before_cursor_execute")
     def record(conn, cursor, statement, parameters, context, executemany):
         queries.append(statement)
 
@@ -343,7 +350,7 @@ def test_warm_database_statement_and_catalog_budgets(storage):
 
 
 async def test_simultaneous_settlement_preserves_every_counter(storage):
-    seed(storage, Policy())
+    await seed(storage, Policy())
     calls = []
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=make(storage, provider(calls))),
@@ -358,30 +365,34 @@ async def test_simultaneous_settlement_preserves_every_counter(storage):
         logs = (await c.get(TRACES)).json()["data"]
         assert len(logs) == len(calls) == 16
         assert (
-            sum(row["total_tokens"] for row in logs) == activity(storage)["used"] == 160
+            sum(row["total_tokens"] for row in logs)
+            == (await activity(storage))["used"]
+            == 160
         )
-        with Session(storage) as s:
-            summary = s.get(db.ConnectionUsage, ("local", "a")).activity["day"]
+        async with AsyncSession(storage) as s:
+            summary = (await s.get(db.ConnectionUsage, ("local", "a"))).activity["day"]
             assert summary["requests"] == 16 and summary["tokens"] == 160
             assert (
-                sum(point.requests for point in s.exec(db.select(db.ModelMinute))) == 16
+                sum(point.requests for point in await s.exec(db.select(db.ModelMinute)))
+                == 16
             )
             assert all(
-                lease.expires == 0 for lease in s.exec(db.select(db.AdmissionLease))
+                lease.expires == 0
+                for lease in await s.exec(db.select(db.AdmissionLease))
             )
 
 
 @pytest.mark.parametrize("revoke", [False, True])
 async def test_inflight_revocation_and_rotation_cannot_strand_leases(storage, revoke):
-    seed(storage, Policy(budget=100))
+    await seed(storage, Policy(budget=100))
     calls = []
 
-    def changed(req):
+    async def changed(req):
         if req.method == "POST":
-            with Session(storage) as s, s.begin():
-                t = s.get(db.ApiToken, db.digest("air_test"))
+            async with AsyncSession(storage) as s, s.begin():
+                t = await s.get(db.ApiToken, db.digest("air_test"))
                 if revoke:
-                    s.delete(t)
+                    await s.delete(t)
                 else:
                     t.digest = db.digest("air_rotated")
         return provider(calls)(req)
@@ -394,17 +405,16 @@ async def test_inflight_revocation_and_rotation_cannot_strand_leases(storage, re
         result = await c.post(CHAT, json=SINGLE)
         assert result.status_code == 200 and len(calls) == 1
         assert (await c.post(CHAT, json=SINGLE)).status_code == 401
-        with Session(storage) as s:
+        async with AsyncSession(storage) as s:
             trace = result.headers["x-ai-trace-id"]
-            assert s.get(db.AdmissionLease, trace).expires == 0
-            assert (
-                s.get(db.ConnectionUsage, ("local", "a")).activity["day"]["tokens"]
-                == 10
-            )
+            assert (await s.get(db.AdmissionLease, trace)).expires == 0
+            assert (await s.get(db.ConnectionUsage, ("local", "a"))).activity["day"][
+                "tokens"
+            ] == 10
             if revoke:
-                assert s.get(db.RequestLog, trace) is None
+                assert await s.get(db.RequestLog, trace) is None
             else:
-                token = describe(s.get(db.ApiToken, db.digest("air_rotated")))
+                token = describe(await s.get(db.ApiToken, db.digest("air_rotated")))
                 assert token["used"] == 10 and not token["pending"]
 
 
@@ -455,9 +465,9 @@ def test_equal_scores_have_stable_order_across_discovery_orders(strategy):
         assert rankings[0][0] == ("selected", "a", "n" if variant else "m")
 
 
-def test_pre_dispatch_change_blocks_escalation_after_rejected_answer(storage):
-    seed(storage, Policy())
-    update_route(
+async def test_pre_dispatch_change_blocks_escalation_after_rejected_answer(storage):
+    await seed(storage, Policy())
+    await update_route(
         storage,
         strategy="ordered",
         models=["m", "n"],
@@ -467,14 +477,14 @@ def test_pre_dispatch_change_blocks_escalation_after_rejected_answer(storage):
     calls = []
     send = provider(calls, "private first attempt", VALID)
 
-    def revision_change(request):
+    async def revision_change(request):
         if request.method == "POST":
-            update_route(storage, models=["m"])
+            await update_route(storage, models=["m"])
         return send(request)
 
     with TestClient(make(storage, revision_change), headers=TRACE) as c:
         response = c.post(CHAT, json=DATA)
-        assert len(calls) == 1 and activity(storage)["used"] == 10
+        assert len(calls) == 1 and (await activity(storage))["used"] == 10
         assert "private first attempt" not in response.text
         assert (
             response.status_code == 409
@@ -486,14 +496,14 @@ async def test_shutdown_while_disconnecting_does_not_orphan_admission(
     storage, monkeypatch
 ):
     """A simultaneous client timeout and server drain can cancel the task twice."""
-    seed(storage, Policy(budget=100))
+    await seed(storage, Policy(budget=100))
     entered, release, committed = Event(), Event(), Event()
     original = Meter.begin
 
-    def delayed(self, *args, **kwargs):
+    async def delayed(self, *args, **kwargs):
         entered.set()
-        assert release.wait(5)
-        result = original(self, *args, **kwargs)
+        assert await asyncio.wait_for(release.wait(), 5)
+        result = await original(self, *args, **kwargs)
         committed.set()
         return result
 
@@ -506,7 +516,7 @@ async def test_shutdown_while_disconnecting_does_not_orphan_admission(
     ) as c:
         pending = asyncio.create_task(c.post(CHAT, json=DATA))
         try:
-            assert await asyncio.to_thread(entered.wait, 3)
+            assert await asyncio.wait_for(entered.wait(), 3)
             for _ in range(2):
                 pending.cancel()
                 await asyncio.wait({pending}, timeout=0.06)
@@ -514,31 +524,31 @@ async def test_shutdown_while_disconnecting_does_not_orphan_admission(
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await pending
-        assert await asyncio.to_thread(committed.wait, 3)
+        assert await asyncio.wait_for(committed.wait(), 3)
         assert calls == []
-        assert not activity(storage)["pending"]
+        assert not (await activity(storage))["pending"]
         trace = (await c.get(TRACES)).json()["data"][0]
         assert trace["status"] == 499 and trace["outcome"] == "cancelled"
-        with Session(storage) as s:
-            assert s.get(db.AdmissionLease, trace["trace_id"]).expires == 0
+        async with AsyncSession(storage) as s:
+            assert (await s.get(db.AdmissionLease, trace["trace_id"])).expires == 0
         assert (await c.post(CHAT, json=DATA)).is_success
 
 
 @pytest.mark.parametrize("exhausted", [["a"], ["a", "b"]])
-def test_reread_answer_quota_after_slow_classifier(storage, exhausted):
+async def test_reread_answer_quota_after_slow_classifier(storage, exhausted):
     import time
 
     from test_routing import classifier, seed_intent
 
-    seed_intent(storage, Policy())
+    await seed_intent(storage, Policy())
     calls = []
     reply = classifier(calls)
 
-    def upstream(request):
-        result = reply.handler(request)
+    async def upstream(request):
+        result = await reply.handler(request)
         if request.method == "POST" and request.url.host == "api.typesafe.ai":
             now = int(time.time())
-            with Session(storage) as session, session.begin():
+            async with AsyncSession(storage) as session, session.begin():
                 for name in exhausted:
                     session.add(
                         db.ConnectionUsage(
@@ -570,20 +580,26 @@ def test_reread_answer_quota_after_slow_classifier(storage, exhausted):
             )
             assert 0 < int(reply_http.headers["retry-after"]) <= 600
             assert calls == ["api.typesafe.ai"]
-        assert activity(storage)["used"] == 12 * len(calls)
+        assert (await activity(storage))["used"] == 12 * len(calls)
         assert reply_http.json()["routing"]["total_tokens"] == 12 * len(calls)
         assert c.get(TRACES).json()["data"][0]["status"] == reply_http.status_code
 
 
-def test_upgrade_existing_project_preserves_grants_and_starts_journal(empty_database):
+async def test_upgrade_existing_project_preserves_grants_and_starts_journal(
+    empty_database,
+):
     from alembic import command
     from settings import Settings
 
     engine = empty_database
     migration = db.migration_config()
-    with engine.begin() as conn:
+
+    def upgrade(conn):
         migration.attributes["connection"] = conn
         command.upgrade(migration, "010")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(upgrade)
     base_url = "https://a.example/v1"
     config = Settings(
         providers={"a": {"provider_id": "groq", "base_url": base_url}},
@@ -593,7 +609,7 @@ def test_upgrade_existing_project_preserves_grants_and_starts_journal(empty_data
         "test": {"strategy": "balanced", "connections": ["a"], "models": ["m"]}
     }
     secret = db.seal("local", "a", base_url, "synthetic")
-    with Session(engine) as s, s.begin():
+    async with AsyncSession(engine) as s, s.begin():
         s.add(
             db.Workspace(
                 id="local",
@@ -605,7 +621,7 @@ def test_upgrade_existing_project_preserves_grants_and_starts_journal(empty_data
                 credentials={"a": secret},
             )
         )
-        s.flush()
+        await s.flush()
         s.add(
             db.ApiToken(
                 owner="local",
@@ -619,10 +635,10 @@ def test_upgrade_existing_project_preserves_grants_and_starts_journal(empty_data
             )
         )
     with pytest.raises(RuntimeError, match="migrations required"):
-        db.require_current(engine)
-    db.bootstrap(engine)
-    db.bootstrap(engine)
-    db.require_current(engine)
+        await db.require_current(engine)
+    await db.bootstrap(engine)
+    await db.bootstrap(engine)
+    await db.require_current(engine)
     calls = []
     send = provider(calls)
 
@@ -636,22 +652,22 @@ def test_upgrade_existing_project_preserves_grants_and_starts_journal(empty_data
         assert c.post(CHAT, json=DATA).is_success
         trace = c.get(TRACES).json()["data"][0]
         assert trace["policy_revision"] == 7 and trace["total_tokens"] == 10
-        assert len(calls) == 1 and activity(engine)["requests"] == 9
-    with Session(engine) as s:
-        row = s.get(db.Workspace, "local")
+        assert len(calls) == 1 and (await activity(engine))["requests"] == 9
+    async with AsyncSession(engine) as s:
+        row = await s.get(db.Workspace, "local")
         assert row.config == config and row.credentials == {"a": secret}
-        assert s.get(db.ApiToken, db.digest("air_test")).policy == {
+        assert (await s.get(db.ApiToken, db.digest("air_test"))).policy == {
             "models": ["m", "n"]
         }
 
 
-def test_post_classifier_database_failure_is_not_logged_as_client_cancellation(
+async def test_post_classifier_database_failure_is_not_logged_as_client_cancellation(
     storage, monkeypatch
 ):
     from routing import Snapshots
     from test_routing import classifier, seed_intent
 
-    seed_intent(storage, Policy())
+    await seed_intent(storage, Policy())
     calls = []
     original = Snapshots.get
 
@@ -668,10 +684,10 @@ def test_post_classifier_database_failure_is_not_logged_as_client_cancellation(
         record = c.get(TRACES).json()["data"][0]
         assert record["status"] == 503 and record["outcome"] == "failed"
         assert reply.headers["x-ai-trace-id"] == record["trace_id"]
-        assert record["total_tokens"] == activity(storage)["used"] == 12
+        assert record["total_tokens"] == (await activity(storage))["used"] == 12
 
 
-def reset_during_refresh(storage, ledger, change):
+async def reset_during_refresh(storage, ledger, change):
     import time
     from unittest.mock import AsyncMock
 
@@ -681,9 +697,9 @@ def reset_during_refresh(storage, ledger, change):
     from settings import Settings
     from test_router import quota
 
-    seed(storage, Policy())
-    with Session(storage) as s, s.begin():
-        s.get(db.Workspace, "local").config = Settings(
+    await seed(storage, Policy())
+    async with AsyncSession(storage) as s, s.begin():
+        (await s.get(db.Workspace, "local")).config = Settings(
             accounts={"a": {}},
             projects={"app": {"providers": ["codex"], "codex": True}},
             auto_reset=True,
@@ -702,13 +718,13 @@ def reset_during_refresh(storage, ledger, change):
         actions.append(method)
         if method == READ:
             if len(actions) == 1:
-                with Session(storage) as s, s.begin():
+                async with AsyncSession(storage) as s, s.begin():
                     if change == "pause":
-                        s.get(db.ApiToken, db.digest("air_test")).policy = Policy(
-                            paused=True
-                        ).model_dump()
+                        (
+                            await s.get(db.ApiToken, db.digest("air_test"))
+                        ).policy = Policy(paused=True).model_dump()
                     if change == "revision":
-                        s.get(db.Workspace, "local").revision += 1
+                        (await s.get(db.Workspace, "local")).revision += 1
             return quota()
         assert method == CONSUME
         return {"outcome": "nothingToReset"}
@@ -722,7 +738,7 @@ def reset_during_refresh(storage, ledger, change):
 @pytest.mark.parametrize(
     "change,status", [("pause", 401), ("revision", 409), ("unchanged", 429)]
 )
-def test_reset_reservation_after_slow_quota_read(
+async def test_reset_reservation_after_slow_quota_read(
     storage, ledger, monkeypatch, change, status
 ):
     from unittest.mock import AsyncMock, MagicMock
@@ -730,7 +746,7 @@ def test_reset_reservation_after_slow_quota_read(
     import codex_chat
     from pool import CONSUME, READ
 
-    api, account, actions = reset_during_refresh(storage, ledger, change)
+    api, account, actions = await reset_during_refresh(storage, ledger, change)
 
     async def handshake(ws, i, method, data):
         if method == "thread/start":
@@ -749,10 +765,10 @@ def test_reset_reservation_after_slow_quota_read(
         reply = c.post(CHAT, json=SINGLE, headers=AUTH)
     assert READ in actions
     assert actions.count(CONSUME) == int(change == "unchanged")
-    assert ledger.recent() == ({"fixture"} if change == "unchanged" else set())
+    assert await ledger.recent() == ({"fixture"} if change == "unchanged" else set())
     assert reply.status_code == status, reply.text
     assert not account.active
-    assert activity(storage)["unreported"] == 0
+    assert (await activity(storage))["unreported"] == 0
     assert all(
         "turn/start" not in c.args[0]
         for c in socket.__aenter__.return_value.send.await_args_list
@@ -760,7 +776,7 @@ def test_reset_reservation_after_slow_quota_read(
 
 
 @pytest.mark.parametrize("change", ["pause", "revision"])
-def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
+async def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
     storage, ledger, monkeypatch, change
 ):
     import json
@@ -768,7 +784,7 @@ def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
     import gateway
     from pool import READ
 
-    api, account, actions = reset_during_refresh(storage, ledger, change)
+    api, account, actions = await reset_during_refresh(storage, ledger, change)
     methods = []
 
     class Worker:
@@ -805,4 +821,4 @@ def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
         assert ws.receive()["type"] == "websocket.close"
     assert not account.active
     assert actions == [READ] and methods == ["thread/start"]
-    assert not ledger.recent()
+    assert not await ledger.recent()

@@ -3,12 +3,18 @@
 import asyncio
 import json
 import re
+from collections import Counter
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 
 import codex_chat
+import content_files
 import grok_responses
 import httpx
+import openai_video
+import openrouter_audio
+import openrouter_video
+from async_work import compute, decode, json_response
 from catalog import bounded
 from chat_output import (
     Stream,
@@ -22,9 +28,9 @@ from chat_protocol import decision_result, failure
 from connection_usage import header_quota
 from contracts import unique_object
 from execution import Execution
-from fastapi.responses import JSONResponse
 from pool import ModelMissing
 from token_policy import Meter
+from video_delivery import VideoError
 
 
 @dataclass(slots=True)
@@ -33,12 +39,25 @@ class ProviderCall:
     meter: Meter | None
     run: Execution | None
     stack: AsyncExitStack
+    delivery: content_files.Delivery | None = None
 
-    async def result(self, body):
+    async def result(self, body, size=0, *, checked_media=False):
+        try:
+            size += await content_files.finish(
+                body, self.delivery, checked_media=checked_media
+            )
+        except content_files.FileProblem as exc:
+            if self.meter:
+                self.meter.observation.status = 502
+                self.meter.observation.success = False
+            return failure(502, str(exc))
         if self.meter:
             observation = self.meter.observation
             choices = body.get("choices") or []
             message = (choices[0].get("message") or {}) if choices else {}
+            observation.images = max(
+                observation.images, len(message.get("images") or [])
+            )
             observation.reported_model = body.get("model")
             observation.completed(message.get("content"))
             # Unbuffered inline traces are attached before the stack closes.
@@ -49,8 +68,10 @@ class ProviderCall:
                 and not self.run.buffered
                 and observation.structured
             ):
-                await asyncio.to_thread(observation.check_output)
-        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+                await compute(observation.check_output)
+        return await json_response(
+            body, size=size, headers={"Cache-Control": "no-store"}
+        )
 
     async def codex(self, data, pool, pin, thread, turn):
         model, meter, stack = self.model, self.meter, self.stack
@@ -71,7 +92,14 @@ class ProviderCall:
                     ),
                     stack,
                 )
-            text = first + "".join([part async for part in source])
+            parts = [first]
+            async for part in source:
+                parts.append(part)
+            text = "".join(p for p in parts if isinstance(p, str))
+            images = [p for p in parts if isinstance(p, dict)]
+            message = {"role": "assistant", "content": text}
+            if images:
+                message["images"] = images
             result = {
                 **meta,
                 "object": "chat.completion",
@@ -79,14 +107,17 @@ class ProviderCall:
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": text},
+                        "message": message,
                         "finish_reason": "stop",
                     }
                 ],
             }
+            if meter:
+                result["web_operations"] = dict(Counter(meter.operations.values()))
             if usage:
                 result["usage"] = usage
-            return await self.result(result)
+            size = len(text) + sum(len(i["image_url"]["url"]) for i in images)
+            return await self.result(result, size, checked_media=True)
         except ModelMissing:
             return failure(503, "codex_model_not_listed")
         except codex_chat.Unavailable:
@@ -118,6 +149,7 @@ class ProviderCall:
         responses,
         include_usage,
         hide_usage,
+        video=None,
     ):
         meter, stack = self.meter, self.stack
         try:
@@ -130,15 +162,72 @@ class ProviderCall:
                     timeout=httpx.Timeout(90, connect=5),
                 )
             )
+            if video:
+                usage = {}
+                try:
+                    prompt = data["messages"][0]["content"]
+                    options = data.get("video", {})
+                    if video == "openai_hosted":
+                        clip, usage = await openai_video.generate(
+                            client,
+                            headers,
+                            meter,
+                            self.model,
+                            prompt,
+                            options,
+                            data.get("max_completion_tokens", data.get("max_tokens")),
+                        )
+                    else:
+                        clip = await openrouter_video.generate(
+                            client, headers, meter, self.model, prompt, options
+                        )
+                except VideoError as exc:
+                    status = {
+                        "workspace_changed": 409,
+                        "execution_expired": 409,
+                        "invalid_api_key": 401,
+                    }.get(exc.code, 502)
+                    if meter:
+                        meter.observation.status = status
+                    return failure(
+                        status, exc.code, provider_status=exc.provider_status
+                    )
+                answer = {
+                    **metadata(self.model),
+                    "object": "chat.completion",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "videos": [clip],
+                            },
+                        }
+                    ],
+                }
+                if usage:
+                    answer["usage"] = usage
+                return await self.result(
+                    answer, len(clip["video_url"]["url"]), checked_media=True
+                )
             async with asyncio.timeout(120):
+                payload = await compute(
+                    json.dumps,
+                    data,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
                 if meter:
                     meter.dispatch()
                 upstream = await stack.enter_async_context(
                     client.stream(
                         "POST",
                         url,
-                        json=data,
-                        headers=headers,
+                        content=payload.encode(),
+                        headers={**headers, "Content-Type": "application/json"},
                     )
                 )
                 return await self.receive(
@@ -157,29 +246,45 @@ class ProviderCall:
         self, upstream, data, decision, responses, include_usage, hide_usage
     ):
         model, meter, stack = self.model, self.meter, self.stack
+        status = upstream.status_code
+        if not 100 <= status <= 599:
+            return failure(502, "invalid_provider_response")
         if meter:
-            meter.observation.status = upstream.status_code
-        if meter and upstream.status_code in (200, 429):
+            # The router may translate this status or reject a malformed 200
+            # later. Preserve the real HTTP response independently of either.
+            meter.observation.provider_status = status
+            meter.observation.status = status
+        if meter and status in (200, 429):
             meter.report = header_quota(upstream.headers, model)
-        if upstream.status_code != 200:
+        if status != 200:
             await error_usage(upstream, meter)
-            if upstream.status_code in (400, 422, 429):
+            if status in (400, 422, 429):
                 delay = upstream.headers.get("retry-after", "")
                 if meter:
                     meter.sent = bool(meter.stats)
                 return failure(
-                    upstream.status_code,
+                    status,
                     "provider_rejected_request",
                     int(delay)
-                    if upstream.status_code == 429 and re.fullmatch("[0-9]{1,8}", delay)
+                    if status == 429 and re.fullmatch("[0-9]{1,8}", delay)
                     else None,
+                    provider_status=status,
                 )
-            return failure(502, "provider_unavailable")
+            return failure(502, "provider_unavailable", provider_status=status)
         if meter:
             meter.sent = True
         if upstream.headers.get("content-encoding", "identity") != "identity":
             return failure(502, "unexpected_encoding")
         mime = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+        if data.get("audio", {}).get("format") == "pcm16":
+            if mime != "text/event-stream":
+                return failure(502, "invalid_provider_stream")
+            result = await openrouter_audio.collect(upstream, model, meter)
+            message = result["choices"][0]["message"]
+            size = len((message.get("audio") or {}).get("data", "")) + len(
+                message.get("content") or ""
+            )
+            return await self.result(result, size, checked_media=True)
         if responses and mime == "text/event-stream":
             if data.get("stream"):
                 return Stream(
@@ -187,7 +292,9 @@ class ProviderCall:
                     stack,
                 )
             result = await grok_responses.collect(upstream, model, meter)
-            return await self.result(result)
+            return await self.result(
+                result, len(result["choices"][0]["message"]["content"] or "")
+            )
         if data.get("stream"):
             if mime != "text/event-stream":
                 return failure(502, "invalid_provider_stream")
@@ -195,7 +302,7 @@ class ProviderCall:
         if mime != "application/json":
             return failure(502, "invalid_provider_response")
         raw = b"".join([part async for part in bounded(upstream)])
-        body = json.loads(raw, object_pairs_hook=unique_object)
+        body = await decode(raw, object_pairs_hook=unique_object)
         usage = capture_usage(body, meter)
         if decision:
             result = decision_result(body, data["questions"])
@@ -205,4 +312,4 @@ class ProviderCall:
                 if responses
                 else public_result(body, model, usage=usage)
             )
-        return await self.result(result)
+        return await self.result(result, len(raw))

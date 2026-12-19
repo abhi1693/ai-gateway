@@ -1,12 +1,14 @@
-"""Session-only workspace monitoring. Select the owner in SQL before decoding anything."""
+"""AsyncSession-only workspace monitoring. Select the owner in SQL before decoding anything."""
 
 import time
 from typing import Annotated, Literal
 
 import database as db
+import job_store
 import rollups
 from aggregates import Latencies, MonitoringTotals, last_connection, terminal
 from analytics import interval
+from chat_protocol import provider_hint
 from connection_usage import Quota
 from fastapi import HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -60,6 +62,14 @@ class Reset(Strict):
     outcome: str
 
 
+class QueueStatus(Strict):
+    queued: int
+    running: int
+    cancelling: int
+    oldest_seconds: int
+    overdue: int
+
+
 class Overview(Strict):
     as_of: float
     start: float
@@ -79,6 +89,7 @@ class Overview(Strict):
     resets: list[Reset]
     projects: dict[str, int]
     project_limits: dict[str, int]
+    queue: QueueStatus
 
 
 class QueryFields(BaseModel):
@@ -121,8 +132,10 @@ class Job(Strict):
     outcome: str
     status: int | None
     http_status: int | None
+    provider_status: int | None
     sent: bool | None
     streaming: bool | None
+    queue_wait_ms: int | None
     model: str | None
     connection: str | None
     effort: str | None
@@ -161,6 +174,7 @@ class Call(Strict):
     dispatched: bool
     success: bool | None
     status: int | None
+    provider_status: int | None
     effort: str | None
     validation: str | None
     schema_valid: bool | None
@@ -168,6 +182,7 @@ class Call(Strict):
     estimated_usd: float | None
     searches: int
     web_operations: int
+    generated_images: int | None
     input_tokens: int | None
     output_tokens: int | None
     reasoning_tokens: int | None
@@ -253,23 +268,25 @@ def is_exhausted(quota, now):
     return None
 
 
-def capacity(s, owner, pool, now):
-    config = db.configuration(s.get(db.Workspace, owner))
+async def capacity(s, owner, pool, now):
+    config = db.configuration(await s.get(db.Workspace, owner))
     table = db.AdmissionLease
 
-    def count(col):
+    async def count(col):
         return dict(
-            s.execute(
-                select(col, func.count())
-                .where(table.owner == owner, table.expires > now, col.is_not(None))
-                .group_by(col)
+            (
+                await s.exec(
+                    select(col, func.count())
+                    .where(table.owner == owner, table.expires > now, col.is_not(None))
+                    .group_by(col)
+                )
             ).all()
         )
 
-    active = count(table.connection)
+    active = await count(table.connection)
     usage = {
         u.name: u.activity.get("quota")
-        for u in s.exec(
+        for u in await s.exec(
             db.select(db.ConnectionUsage).where(db.ConnectionUsage.owner == owner)
         )
     }
@@ -301,31 +318,34 @@ def capacity(s, owner, pool, now):
             for name, members in config.pools.items()
             if members and set(members) <= exhausted
         ],
-        count(table.project),
+        await count(table.project),
         {name: project.concurrency for name, project in config.projects.items()},
     )
 
 
-def overview(engine, owner, period="24h", mode="live", pool=None, *, now=None):
+async def overview(engine, owner, period="24h", mode="live", pool=None, *, now=None):
     now = now if now is not None else time.time()
     duration = rollups.WINDOWS[period]
     step = {"1h": 300, "24h": 3600, "7d": 86400, "30d": 86400}[period]
     start = now - duration
-    with db.Session(engine) as s:
-        s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        current, series, latest, hours = rollups.window(
+    async with db.AsyncSession(engine) as s:
+        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        current, series, latest, hours = await rollups.window(
             s, owner, start, now, mode, step
         )
         previous = None
-        registered = s.get(db.Workspace, owner).registered_at
+        registered = (await s.get(db.Workspace, owner)).registered_at
         if 2 * duration <= rollups.RETENTION and (
             not registered or registered <= start - duration
         ):
-            previous = rollups.window(s, owner, start - duration, start, mode, step)[0]
-        rows, exhausted, projects, project_limits = capacity(s, owner, pool, now)
+            previous = (
+                await rollups.window(s, owner, start - duration, start, mode, step)
+            )[0]
+        rows, exhausted, projects, project_limits = await capacity(s, owner, pool, now)
+        queue = await job_store.stats(await s.connection(), now, owner=owner)
         resets = [
             Reset(at=at, outcome=outcome)
-            for at, outcome in s.execute(
+            for at, outcome in await s.exec(
                 select(db.ResetAttempt.at, db.ResetAttempt.outcome)
                 .where(db.ResetAttempt.owner == owner, db.ResetAttempt.at >= start)
                 .order_by(db.ResetAttempt.at.desc())
@@ -363,6 +383,7 @@ def overview(engine, owner, period="24h", mode="live", pool=None, *, now=None):
             current.connections, previous.connections if previous else {}
         ),
         capacity=rows,
+        queue=QueueStatus(**queue),
         exhausted_pools=exhausted,
         resets=resets,
         projects=projects,
@@ -396,8 +417,10 @@ def entry(log, label):
         outcome=outcome,
         status=data.get("status"),
         http_status=delivery.get("status"),
+        provider_status=monitor.get("provider_status") if outcome == "failed" else None,
         sent=delivery.get("sent"),
         streaming=monitor.get("streaming"),
+        queue_wait_ms=monitor.get("queue_wait_ms"),
         model=last.get("reported_model") or last.get("model"),
         connection=last_connection(monitor),
         effort=last.get("effort"),
@@ -446,6 +469,7 @@ def call_details(row):
                     dispatched=bool(item.get("dispatched")),
                     success=item.get("success"),
                     status=item.get("status"),
+                    provider_status=item.get("provider_status"),
                     effort=item.get("effort"),
                     validation=item.get("validation"),
                     schema_valid=item.get("schema_valid"),
@@ -453,6 +477,7 @@ def call_details(row):
                     estimated_usd=item.get("usage_estimate_usd"),
                     searches=item.get("searches", 0),
                     web_operations=item.get("web_operations", 0),
+                    generated_images=item.get("generated_images"),
                     input_tokens=usage.get("prompt_tokens", usage.get("input_tokens")),
                     output_tokens=usage.get(
                         "completion_tokens", usage.get("output_tokens")
@@ -477,6 +502,10 @@ def recommend(job):
         return "Check router restarts and database readiness. Confirm upstream usage before retrying."
     if job.outcome == "cancelled":
         return "Check the client's timeout and network. An upstream call may already have incurred usage."
+    if job.provider_status is not None:
+        return provider_hint(job.provider_status)
+    if job.error == "codex_image_unavailable":
+        return "Check image generation access and the output size. Confirm usage before retrying."
     if job.outcome == "deadline" or job.status == 504:
         return "Compare the slowest phase with the route deadline and the client's timeout."
     if job.accepted is False:
@@ -508,12 +537,14 @@ def query(owner, row=db.RequestLog):
     )
 
 
-def details(engine, owner, trace_id):
-    with db.Session(engine) as s:
-        result = s.execute(
-            query(owner).where(
-                db.RequestLog.trace_id == trace_id,
-                db.RequestLog.created >= time.time() - rollups.RETENTION,
+async def details(engine, owner, trace_id):
+    async with db.AsyncSession(engine) as s:
+        result = (
+            await s.exec(
+                query(owner).where(
+                    db.RequestLog.trace_id == trace_id,
+                    db.RequestLog.created >= time.time() - rollups.RETENTION,
+                )
             )
         ).first()
         if not result:
@@ -675,20 +706,20 @@ def page_query(owner, f, now, position=None):
     return query(owner, page).order_by(page.created.desc(), page.trace_id.desc())
 
 
-def requests(engine, owner, f):
+async def requests(engine, owner, f):
     now = time.time()
     row = db.RequestLog
-    with db.Session(engine) as s:
+    async with db.AsyncSession(engine) as s:
         position = None
         if f.cursor:
-            position = s.scalar(
+            position = await s.scalar(
                 select(row.created).where(
                     row.owner == owner,
                     row.trace_id == f.cursor,
                     row.created >= now - rollups.RETENTION,
                 )
             )
-        rows = s.execute(page_query(owner, f, now, position)).all()
+        rows = (await s.exec(page_query(owner, f, now, position))).all()
         items = [entry(record, label) for record, label in rows[: f.limit]]
     return Jobs(
         items=items,
@@ -703,29 +734,29 @@ def install(api, session, engine, pools):
         operation_id="getMonitoring",
         response_model=Overview,
     )
-    def summary(
+    async def summary(
         response: Response, period: Window = "24h", mode: Traffic = "live", user=session
     ):
         response.headers["Cache-Control"] = "no-store"
         owner = user["owner"]
-        return overview(engine, owner, period, mode, (pools or {}).get(owner))
+        return await overview(engine, owner, period, mode, (pools or {}).get(owner))
 
     @api.get(
         "/api/workspace/monitoring/requests",
         operation_id="listExecutions",
         response_model=Jobs,
     )
-    def listing(
+    async def listing(
         response: Response, filters: Annotated[QueryFields, Query()], user=session
     ):
         response.headers["Cache-Control"] = "no-store"
-        return requests(engine, user["owner"], filters)
+        return await requests(engine, user["owner"], filters)
 
     @api.get(
         "/api/workspace/monitoring/requests/{trace_id}",
         operation_id="getExecution",
         response_model=Detail,
     )
-    def execution(trace_id: TraceId, response: Response, user=session):
+    async def execution(trace_id: TraceId, response: Response, user=session):
         response.headers["Cache-Control"] = "no-store"
-        return details(engine, user["owner"], trace_id)
+        return await details(engine, user["owner"], trace_id)

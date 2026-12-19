@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import console
+from async_work import complete, compute
 from pydantic import Field, model_validator
 from settings import Name, Strict
 from sqlalchemy.exc import SQLAlchemyError
@@ -152,29 +153,11 @@ def describe(t):
     }
 
 
-async def settle(write, *args):
-    """Wait for the transaction even if the caller disconnects.
-
-    Cancelling to_thread only detaches the Python future. Letting another
-    finalizer run first can overwrite the outcome or leave a pending lease.
-    """
-    task = asyncio.create_task(asyncio.to_thread(write, *args))
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-    result = task.result()
-    if cancelled:
-        raise asyncio.CancelledError
-    return result
-
-
 class Meter:
     """Count chat requests and reported token usage, including streaming responses."""
 
-    def __init__(self, engine, token, revision):
+    def __init__(self, engine, token, revision, *, claim=None):
+        self.claim = claim
         self.owner = token.owner
         self.identity = token.issued_to
         self.revision = revision
@@ -201,17 +184,19 @@ class Meter:
         self.started = 0
         self.sent = False
 
-    def authorized(self, session, *, read=False):
+    async def authorized(self, session, *, read=False):
         """Acquire locks in the same order as owner and permission changes."""
         import journal
 
-        row = session.exec(
-            journal.AUTHORIZATION[read],
-            params={
-                "owner_id": self.owner,
-                "subject": self.identity,
-                "credential": self.digest,
-            },
+        row = (
+            await session.exec(
+                journal.AUTHORIZATION[read],
+                params={
+                    "owner_id": self.owner,
+                    "subject": self.identity,
+                    "credential": self.digest,
+                },
+            )
         ).first()
         if not row:
             return None, "invalid_api_key"
@@ -228,28 +213,30 @@ class Meter:
             or not Policy.model_validate(token.policy).active()
         ):
             return None, "invalid_api_key"
+        if self.claim and not await self.claim.valid(session, self, read=read):
+            return None, "execution_expired"
         return token, None
 
-    def recheck(self):
+    async def recheck(self):
         """For adapters with a potentially slow handshake after admission."""
         import database as db
 
-        with db.Session(self.engine) as session:
-            return self.authorized(session, read=True)[1]
+        async with db.AsyncSession(self.engine) as session:
+            return (await self.authorized(session, read=True))[1]
 
-    def begin(self, continuation=False):
+    async def begin(self, continuation=False):
         """The classifier already consumed the request slot on a continuation.
         Revalidate grants and reserve the remaining budget for the answer.
         """
         import database as db
 
-        with db.Session(self.engine) as s, s.begin():
+        async with db.AsyncSession(self.engine) as s, s.begin():
             if self.run:
                 checkout = time.monotonic()
-                s.connection()
+                await s.connection()
                 self.run.timeline.mark("database_checkout", checkout)
             locked = time.monotonic()
-            t, error = self.authorized(s)
+            t, error = await self.authorized(s)
             if self.run:
                 self.run.timeline.mark("authorization_query", locked)
             if error:
@@ -259,7 +246,7 @@ class Meter:
             if self.run and self.run.dedupe and not self.run.registered:
                 from journal import duplicate
 
-                if duplicate(s, self.run, now):
+                if await duplicate(s, self.run, now):
                     return "duplicate_request"
             a = dict(t.activity)
             recent = [x for x in a.get("recent", []) if x > now - 60] if p.rpm else []
@@ -285,7 +272,7 @@ class Meter:
             if self.run:
                 from journal import reserve
 
-                if error := reserve(s, self, now, activity):
+                if error := await reserve(s, self, now, activity):
                     return error
             else:
                 t.activity = activity
@@ -298,9 +285,7 @@ class Meter:
     async def admit(self, continuation=False):
         start = time.monotonic()
         try:
-            if continuation:
-                return await settle(self.begin, True)
-            return await settle(self.begin)
+            return await complete(self.begin(True) if continuation else self.begin())
         except asyncio.CancelledError:
             # A disconnect and a shutdown may arrive together. Once the
             # transaction committed, release its reservation before unwinding.
@@ -332,36 +317,43 @@ class Meter:
             }
         return a
 
-    def finish(self):
+    async def finish(self):
         import database as db
         import journal
         import measurements
         from connection_usage import activity_update
 
-        self.observation.check_output()
+        if self.observation.content is not None:
+            if self.observation.valid is None:
+                await compute(self.observation.check_output)
+            else:
+                # The route already verified the exact output.
+                self.observation.content = self.observation.schema = None
         if self.run:
             self.run.record_usage(self)
         total = self.stats.get("total_tokens") or 0
         final = bool(self.run and self.role == "answer" and self.run.status)
-        with db.Session(self.engine) as s, s.begin():
+        async with db.AsyncSession(self.engine) as s, s.begin():
             # Take a fresh snapshot of activity *after* acquiring the owner lock.
             # Never charge a renamed or replaced connection at the old name.
             if self.run:
                 checkout = time.monotonic()
-                s.connection()
+                await s.connection()
                 self.run.timeline.mark("database_checkout", checkout)
             locked = time.monotonic()
-            revision = s.scalar(journal.LOCK_OWNER, {"owner_id": self.owner})
+            revision = await s.scalar(journal.LOCK_OWNER, {"owner_id": self.owner})
             if self.run:
                 self.run.timeline.mark("settlement_query", locked)
-            activity = s.execute(
-                journal.ACTIVITY,
-                {
-                    "token_id": self.identifier,
-                    "provider": self.connection,
-                    "owner_id": self.owner,
-                    "subject": self.identity,
-                },
+            activity = (
+                await s.exec(
+                    journal.ACTIVITY,
+                    params={
+                        "token_id": self.identifier,
+                        "provider": self.connection,
+                        "owner_id": self.owner,
+                        "subject": self.identity,
+                    },
+                )
             ).first()
             connection = counters = sample = None
             token = (
@@ -379,7 +371,7 @@ class Meter:
                 previous = (
                     activity[1]
                     if activity
-                    else s.scalar(
+                    else await s.scalar(
                         db.select(db.ConnectionUsage.activity).where(
                             db.ConnectionUsage.owner == self.owner,
                             db.ConnectionUsage.name == self.connection,
@@ -389,7 +381,7 @@ class Meter:
                 if self.run:
                     sample = measurements.sample(self)
                 else:
-                    measurements.record(s, self)
+                    await measurements.record(s, self)
                 connection = "insert" if previous is None else "update"
                 counters = {
                     "owner_id": self.owner,
@@ -397,7 +389,7 @@ class Meter:
                     "connection_activity": activity_update(self, previous, total),
                 }
             if self.run:
-                journal.write(
+                await journal.write(
                     s,
                     self.run,
                     final=final,
@@ -408,16 +400,16 @@ class Meter:
                 )
             else:
                 if token:
-                    s.execute(journal.TOKEN_UPDATE, token)
+                    await s.exec(journal.TOKEN_UPDATE, params=token)
                 if connection:
-                    s.execute(journal.CONNECTION_WRITES[connection], counters)
+                    await s.exec(journal.CONNECTION_WRITES[connection], params=counters)
         if final:
             self.run.settled = True
 
     async def close(self):
         start = time.monotonic()
         try:
-            await settle(self.finish)
+            await complete(self.finish())
         except SQLAlchemyError:
             # Never blindly retry a commit whose result is unknown. A budget
             # reservation stays in force. Preserve reported counters in a

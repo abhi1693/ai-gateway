@@ -11,6 +11,7 @@ import re
 from jsonschema import Draft202012Validator, SchemaError, ValidationError, validators
 from pydantic_core import SchemaError as PatternError
 from pydantic_core import SchemaValidator, core_schema
+from router_json import unique_object
 
 MAX_SCHEMA = 8192
 MAX_OUTPUT = 65536
@@ -253,13 +254,6 @@ def _number(value):
     if not math.isfinite(v):
         raise ValueError
     return v
-
-
-def unique_object(pairs):
-    value = dict(pairs)
-    if len(value) != len(pairs):
-        raise ValueError
-    return value
 
 
 def document(content):

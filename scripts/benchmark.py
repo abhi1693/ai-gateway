@@ -1,6 +1,7 @@
 """Explicit replay of curated examples. Never mirror live traffic or print content."""
 
 import argparse
+import asyncio
 import json
 import math
 import os
@@ -84,8 +85,8 @@ def price(value):
     return value if type(value) in (float, int) and 0 <= value < math.inf else None
 
 
-def trial(client, arm, case, *, preflight=False):
-    checks = compile_checks(case.request)
+async def trial(client, arm, case, *, preflight=False):
+    checks = await asyncio.to_thread(compile_checks, case.request)
     payload = {**case.request, "model": arm.model}
     if not arm.model.startswith("route/"):
         payload.pop("validation_schema", None)
@@ -111,7 +112,7 @@ def trial(client, arm, case, *, preflight=False):
         "retries": 0,
     }
     try:
-        response = client.post(
+        response = await client.post(
             "/v1/chat/completions" + ("/validate" if preflight else ""),
             json=payload,
             headers=headers,
@@ -183,7 +184,9 @@ def trial(client, arm, case, *, preflight=False):
             row["tokens"] = reported(trace["total_tokens"])
         elif all(type(n) is int and n >= 0 for n in [classifier, *counts, *costs]):
             row["tokens"] = reported(classifier + sum(counts) + sum(costs))
-        row["accepted"] = response.is_success and accepted(body, case, checks)
+        row["accepted"] = response.is_success and await asyncio.to_thread(
+            accepted, body, case, checks
+        )
     except (
         httpx.HTTPError,
         ValueError,
@@ -204,7 +207,7 @@ def trial(client, arm, case, *, preflight=False):
     return row
 
 
-def replay(client, suite, repeats):
+async def replay(client, suite, repeats):
     arms = list(suite.arms)
     rows = []
     baseline = {}
@@ -212,7 +215,7 @@ def replay(client, suite, repeats):
         for j, case in enumerate(suite.cases):
             offset = (i + j) % len(arms)
             for name in arms[offset:] + arms[:offset]:
-                row = trial(client, suite.arms[name], case)
+                row = await trial(client, suite.arms[name], case)
                 rows.append(dict(row, arm=name, case=case.id, repeat=i))
                 if name == arms[0] and row["accepted"]:
                     baseline[case.id, i] = row["ms"]
@@ -260,7 +263,7 @@ def replay(client, suite, repeats):
     return {"baseline": arms[0], "summary": summary, "trials": rows}
 
 
-def main():
+async def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("suite", type=Path)
     p.add_argument(
@@ -276,7 +279,10 @@ def main():
     args = p.parse_args()
     try:
         suite = Suite.model_validate(
-            json.loads(args.suite.read_bytes(), object_pairs_hook=unique_object)
+            json.loads(
+                await asyncio.to_thread(args.suite.read_bytes),
+                object_pairs_hook=unique_object,
+            )
         )
     except (ValueError, RecursionError):
         p.error("Invalid suite. Check examples/benchmark.json")
@@ -303,7 +309,7 @@ def main():
     token = os.getenv("API_TOKEN")
     if not token:
         p.error("Set API_TOKEN")
-    with httpx.Client(
+    async with httpx.AsyncClient(
         base_url=url,
         headers={"Authorization": "Bearer " + token},
         trust_env=False,
@@ -314,7 +320,7 @@ def main():
                 {
                     "case": case.id,
                     "arm": name,
-                    **trial(client, arm, case, preflight=True),
+                    **(await trial(client, arm, case, preflight=True)),
                 }
                 for name, arm in suite.arms.items()
                 for case in suite.cases
@@ -323,8 +329,8 @@ def main():
             if not all(c.get("valid") for c in checks):
                 raise SystemExit(1)
         else:
-            print(json.dumps(replay(client, suite, args.repeats), indent=2))
+            print(json.dumps(await replay(client, suite, args.repeats), indent=2))
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

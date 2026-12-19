@@ -53,40 +53,46 @@ def activity(owner, start, end):
     )
 
 
-def refresh(engine, now, interrupted=0, *, limit=120):
+async def refresh(engine, now, interrupted=0, *, limit=120):
     """Lock markers, not the live request rows. Process each hour atomically."""
     table = db.MonitorHour
     cutoff = now - RETENTION
-    with db.Session(engine) as session, session.begin():
-        session.execute(
+    async with db.AsyncSession(engine) as session, session.begin():
+        await session.exec(
             text("""
             INSERT INTO workerstatus(name, heartbeat, cleanup, interrupted)
             VALUES ('metadata',:now,:now,:n)
             ON CONFLICT (name) DO UPDATE SET heartbeat=excluded.heartbeat,
                 cleanup=excluded.cleanup, interrupted=workerstatus.interrupted+excluded.interrupted
         """),
-            {"now": now, "n": interrupted},
+            params={"now": now, "n": interrupted},
         )
-        session.execute(delete(table).where(table.bucket < cutoff))
-        keys = session.execute(
-            select(table.owner, table.bucket)
-            .where(table.data.is_(None), table.bucket + HOUR <= now)
-            .order_by(table.bucket.desc(), table.owner)
-            .limit(limit)
+        await session.exec(delete(table).where(table.bucket < cutoff))
+        keys = (
+            await session.exec(
+                select(table.owner, table.bucket)
+                .where(table.data.is_(None), table.bucket + HOUR <= now)
+                .order_by(table.bucket.desc(), table.owner)
+                .limit(limit)
+            )
         ).all()
     for owner, bucket in keys:
-        with db.Session(engine) as session, session.begin():
-            marker = session.exec(
-                db.select(table)
-                .where(
-                    table.owner == owner, table.bucket == bucket, table.data.is_(None)
+        async with db.AsyncSession(engine) as session, session.begin():
+            marker = (
+                await session.exec(
+                    db.select(table)
+                    .where(
+                        table.owner == owner,
+                        table.bucket == bucket,
+                        table.data.is_(None),
+                    )
+                    .with_for_update(skip_locked=True)
                 )
-                .with_for_update(skip_locked=True)
             ).first()
             if marker is None:
                 continue
             live, evaluation = Groups(), Groups()
-            for _, requested, data, monitor, delivery in session.execute(
+            async for _, requested, data, monitor, delivery in await session.stream(
                 activity(owner, bucket, bucket + HOUR)
             ):
                 if data["outcome"] == "pending":
@@ -98,7 +104,7 @@ def refresh(engine, now, interrupted=0, *, limit=120):
                 marker.refreshed = now
 
 
-def window(session, owner, start, end, mode, step):
+async def window(session, owner, start, end, mode, step):
     # The caller uses a repeatable-read snapshot. Each instant belongs to
     # exactly one source, even if feedback invalidates a bucket mid-read.
     table = db.MonitorHour
@@ -106,7 +112,7 @@ def window(session, owner, start, end, mode, step):
     series = defaultdict(Aggregate)
     full_hours = []
     latest = None
-    for bucket, data, refreshed in session.execute(
+    async for bucket, data, refreshed in await session.stream(
         select(table.bucket, table.data, table.refreshed)
         .where(
             step >= HOUR,
@@ -139,7 +145,9 @@ def window(session, owner, start, end, mode, step):
         query = query.where(
             or_(*(and_(created >= lo, created < hi) for lo, hi in gaps))
         )
-    for created, requested, data, monitor, delivery in session.execute(query):
+    async for created, requested, data, monitor, delivery in await session.stream(
+        query
+    ):
         if bool(data.get("benchmark")) != (mode == "evaluation"):
             continue
         totals.add(requested, data, monitor, delivery)

@@ -293,11 +293,13 @@ function History({ ctx }: { ctx: Context }) {
                 <>
                   {ms(j.duration_ms)}
                   <small>
-                    {j.streaming == null
-                      ? ""
-                      : j.streaming
-                        ? "Streaming"
-                        : "Buffered"}
+                    {j.queue_wait_ms != null
+                      ? ms(j.queue_wait_ms) + " in queue"
+                      : j.streaming == null
+                        ? ""
+                        : j.streaming
+                          ? "Streaming"
+                          : "Buffered"}
                   </small>
                 </>
               ),
@@ -328,7 +330,11 @@ function History({ ctx }: { ctx: Context }) {
               render: (j) => (
                 <>
                   <Status job={j} />
-                  <small>{j.error ?? j.validation}</small>
+                  <small>
+                    {j.provider_status != null &&
+                      "Provider HTTP " + j.provider_status + " · "}
+                    {j.error ?? j.validation}
+                  </small>
                 </>
               ),
             },

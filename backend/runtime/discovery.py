@@ -3,10 +3,12 @@
 from collections import Counter, defaultdict
 
 import codex_chat
+import content_files
 import grok_responses
 import intent
 import policies
 import routing
+from async_work import compute
 from chat_protocol import (
     DECISION_FIELDS,
     FIELDS,
@@ -22,6 +24,7 @@ from chat_protocol import (
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from policies import LIMIT_FIELDS
+from providers import HOSTED_MIN_TOKENS
 from settings import FeaturePolicy
 
 
@@ -39,6 +42,20 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         "routing_task",
         "task_id",
     }
+    params.update(("output_file", "include_input"))
+    if caps.outputs is not None:
+        if "audio" not in caps.outputs:
+            params.discard("audio")
+        if not set(caps.outputs) & {"image", "audio", "video"}:
+            params.discard("modalities")
+    if caps.video_only:
+        params.intersection_update({"model", "messages", "modalities", "include_input"})
+        if caps.protocol == "openai_hosted":
+            params.update(("max_tokens", "max_completion_tokens"))
+        if caps.video_ratios or caps.video_durations:
+            params.add("video")
+    else:
+        params.discard("video")
     if caps.protocol == "responses":
         params -= grok_responses.UNSUPPORTED
     if not route:
@@ -46,7 +63,8 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         params.discard("validation_schema")
     else:
         params.update(LIMIT_FIELDS)
-        params.add("validation_schema")
+        if not caps.video_only:
+            params.add("validation_schema")
         params.add("task_id")
     if route and route.decision:
         params.add("routing_task")
@@ -65,12 +83,31 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
     ):
         if not flags[flag] or advertised is False or facts.get(fact) is False:
             params.discard(param)
-        elif advertised is None and facts.get(fact) is not True and not codex:
+        elif (
+            param in params
+            and advertised is None
+            and facts.get(fact) is not True
+            and not codex
+        ):
             unknown.append(param)
     if "stream" not in params:
         params.discard("stream_options")
     efforts = caps.efforts if "reasoning_effort" in params else ()
     if route:
+        if caps.video_only and (
+            route.evaluator
+            or route.validate_output
+            and route.output_schema
+            or route.checks
+            or route.reasoning_effort
+            or (route.max_output_tokens and caps.protocol == "video")
+            or (
+                route.max_output_tokens is not None
+                and route.max_output_tokens < HOSTED_MIN_TOKENS
+            )
+            or route.max_cost_usd is not None
+        ):
+            return None
         # A provider may advertise more choices than a saved policy permits.
         if route.require_search and not codex or route.max_output_tokens and codex:
             return None
@@ -102,7 +139,17 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
             efforts = tuple(e for e in efforts if e in permitted)
             if not efforts:
                 return None
-    return (tuple(sorted(params)), efforts, tuple(sorted(unknown)))
+    return (
+        tuple(sorted(params)),
+        efforts,
+        tuple(sorted(unknown)),
+        caps.inputs,
+        caps.outputs,
+        caps.video_ratios,
+        caps.video_durations,
+        caps.protocol if caps.video_only else None,
+        ("wav",) if caps.pcm_audio else ("wav", "mp3"),
+    )
 
 
 def summarize(profiles):
@@ -110,7 +157,17 @@ def summarize(profiles):
     common = None
     levels = None
     variants = []
-    for (params, efforts, unknown), count in profiles.items():
+    for (
+        params,
+        efforts,
+        unknown,
+        inputs,
+        outputs,
+        ratios,
+        durations,
+        backend,
+        formats,
+    ), count in profiles.items():
         common = set(params) if common is None else common.intersection(params)
         levels = (
             set(efforts or ()) if levels is None else levels.intersection(efforts or ())
@@ -121,6 +178,12 @@ def summarize(profiles):
                 "parameters": params,
                 "reasoning_efforts": efforts,
                 "unconfirmed_features": unknown,
+                "input_modalities": inputs,
+                "output_modalities": outputs,
+                "video_aspect_ratios": ratios,
+                "video_durations": durations,
+                "video_backend": "openrouter" if backend == "video" else backend,
+                "audio_formats": formats if "audio" in params else (),
             }
         )
     return {
@@ -176,15 +239,61 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 levels.update(dict.fromkeys(efforts))
         return {"reasoning_efforts": list(levels)} if known else {}
 
+    def candidate_profile(n, mid, path, policy, route, facts, *, video_limit=None):
+        """Keep filtered discovery and individual OPTIONS checks in sync."""
+        caps = support_for(n, mid)
+        if video_limit is not None:
+            if caps.video and video_limit < HOSTED_MIN_TOKENS:
+                return None
+            caps = caps.video or caps
+            if "video" not in (caps.outputs or ()):
+                return None
+        if caps.usage is False and (
+            (policy and policy.budget)
+            or (route and (route.max_tokens_per_call or route.max_total_tokens))
+        ):
+            return None
+        pool_flags = (
+            cfg.pool_features.get(path[5:]) if path.startswith("pool/") else None
+        )
+        flags = cfg.features.get(n, default_policy).effective(mid, pool_flags)
+        if route:
+            for feature, denied in (
+                (
+                    "web_search",
+                    route.web_search == "deny"
+                    or route.max_web_operations == 0
+                    or route.max_searches == 0,
+                ),
+                (
+                    "structured_output",
+                    route.structured_output == "deny",
+                ),
+                ("streaming", not route.streaming),
+            ):
+                if denied:
+                    flags[feature] = False
+        return profile(
+            FIELDS,
+            flags,
+            caps,
+            facts,
+            codex=n in cfg.accounts,
+            route=route,
+            model=mid,
+        )
+
     @api.options("/v1/models")
     async def model_options(request: Request):
         if request.scope.get("router_project") is None:
             return failure(401, "invalid_api_key")
         if (policy := request.scope.get("token_policy")) and policy.routes is not None:
-            return describe("GET", query={"purpose": ["chat"]}, optional_headers=[])
+            return describe(
+                "GET", query={"purpose": ["chat", "video"]}, optional_headers=[]
+            )
         return describe(
             "GET",
-            query={"purpose": ["chat", "decision"]},
+            query={"purpose": ["chat", "decision", "video"]},
             optional_headers=["X-AI-Provider"],
         )
 
@@ -216,12 +325,20 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             "required": ["model", "messages"],
             "models": "/v1/models",
             "preflight": "/v1/chat/completions/validate",
-            "max_body_bytes": INPUT_LIMIT,
+            **content_files.contract(),
             "project_max_tokens": project.max_tokens,
             "max_messages": MAX_MESSAGES,
             "message_roles": list(ROLES),
             "content_type": "application/json",
-            "message_content": "text",
+            "message_content": [
+                "text",
+                "file",
+                "image_url",
+                "input_audio",
+                "video_url",
+            ],
+            "include_input_default": True,
+            "include_input_stream": False,
             "mutually_exclusive": [["max_tokens", "max_completion_tokens"]],
         }
         restricted = policy and policy.routes is not None
@@ -291,92 +408,73 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         catalog = await discover(selected, policy)
         if catalog is None:
             return failure(503, "model_catalog_unavailable")
-        profiles = Counter()
-        paths = defaultdict(list)
-        for n, t in targets:
-            paths[n].append(t)
-        for mid, sources in catalog.items():
-            if allowed and mid not in allowed:
-                continue
-            for n in sources[target]:
-                caps = support_for(n, mid)
-                if caps.usage is False and (
-                    (policy and policy.budget)
-                    or (route and (route.max_tokens_per_call or route.max_total_tokens))
-                ):
-                    continue
-                facts = routing.current_values(
-                    details.get(n, {}).get("insights", {}).get(mid, {})
-                )
-                for path in paths[n]:
-                    pool_flags = (
-                        cfg.pool_features.get(path[5:])
-                        if path.startswith("pool/")
-                        else None
-                    )
-                    flags = cfg.features.get(n, default_policy).effective(
-                        mid, pool_flags
-                    )
-                    if route:
-                        for feature, denied in (
-                            (
-                                "web_search",
-                                route.web_search == "deny"
-                                or route.max_web_operations == 0
-                                or route.max_searches == 0,
-                            ),
-                            ("structured_output", route.structured_output == "deny"),
-                            ("streaming", not route.streaming),
-                        ):
-                            if denied:
-                                flags[feature] = False
-                    shape = profile(
-                        FIELDS,
-                        flags,
-                        caps,
-                        facts,
-                        codex=n in cfg.accounts,
-                        route=route,
-                        model=mid,
-                    )
-                    if shape is not None:
-                        profiles[shape] += 1
-        if not profiles:
-            return failure(404, "model_not_found")
-        if route:
-            contract["strategy"] = route.strategy
-            contract["policy"] = {
-                "max_attempts": route.max_attempts,
-                "require_search": route.require_search,
-                "validate_output": route.validate_output,
-                "classification_cache_seconds": route.decision_cache_seconds,
-                "hybrid": bool(route.task_rules),
-                "task_only": route.task_only,
-                "reasoning_effort": route.reasoning_effort,
-                "structured_output": route.structured_output,
-                "web_search": route.web_search,
-                "streaming": route.streaming,
-                "evaluation": bool(route.evaluator),
-                "trial_percent": route.trial_percent,
-                "schema_on_route": route.output_schema is not None,
-                "send_schema": route.send_schema,
-                "field_checks": bool(route.checks),
-                "step_efforts": list(
-                    dict.fromkeys(
-                        s.reasoning_effort or route.reasoning_effort
-                        for s in route.steps
-                    )
-                ),
-                "limits": policies.limits(route),
-            }
 
-            if route.decision:
-                contract["routing_task"] = {
-                    "max_length": TASK_LIMIT,
-                    "default": None if route.task_only else "latest_user_message",
-                    "classifier_only": True,
+        def options():
+            profiles = Counter()
+            paths = defaultdict(list)
+            for n, t in targets:
+                paths[n].append(t)
+            for mid, sources in catalog.items():
+                if allowed and mid not in allowed:
+                    continue
+                for n in sources[target]:
+                    facts = routing.current_values(
+                        details.get(n, {}).get("insights", {}).get(mid, {})
+                    )
+                    for path in paths[n]:
+                        shape = candidate_profile(n, mid, path, policy, route, facts)
+                        if shape is not None:
+                            profiles[shape] += 1
+                        if support_for(n, mid).video:
+                            video = candidate_profile(
+                                n,
+                                mid,
+                                path,
+                                policy,
+                                route,
+                                facts,
+                                video_limit=project.max_tokens,
+                            )
+                            if video is not None:
+                                profiles[video] += 1
+            if not profiles:
+                return failure(404, "model_not_found")
+            if route:
+                contract["strategy"] = route.strategy
+                contract["policy"] = {
+                    "max_attempts": route.max_attempts,
+                    "require_search": route.require_search,
+                    "validate_output": route.validate_output,
+                    "classification_cache_seconds": route.decision_cache_seconds,
+                    "hybrid": bool(route.task_rules),
+                    "task_only": route.task_only,
+                    "reasoning_effort": route.reasoning_effort,
+                    "structured_output": route.structured_output,
+                    "web_search": route.web_search,
+                    "streaming": route.streaming,
+                    "evaluation": bool(route.evaluator),
+                    "trial_percent": route.trial_percent,
+                    "schema_on_route": route.output_schema is not None,
+                    "send_schema": route.send_schema,
+                    "field_checks": bool(route.checks),
+                    "step_efforts": list(
+                        dict.fromkeys(
+                            s.reasoning_effort or route.reasoning_effort
+                            for s in route.steps
+                        )
+                    ),
+                    "limits": policies.limits(route),
                 }
-        return describe("POST", **contract, model=model, **summarize(profiles))
+
+                if route.decision:
+                    contract["routing_task"] = {
+                        "max_length": TASK_LIMIT,
+                        "default": None if route.task_only else "latest_user_message",
+                        "classifier_only": True,
+                    }
+            return describe("POST", **contract, model=model, **summarize(profiles))
+
+        return await compute(options)
 
     @api.get("/v1/models")
     async def models(request: Request):
@@ -390,7 +488,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         if len(request.query_params.getlist("purpose")) > 1:
             return failure(400, "invalid_model_purpose")
         purpose = request.query_params.get("purpose", "chat")
-        if purpose not in ("chat", "decision"):
+        if purpose not in ("chat", "decision", "video"):
             return failure(400, "invalid_model_purpose")
         restricted = policy and policy.routes is not None
         if restricted and (purpose == "decision" or "x-ai-provider" in request.headers):
@@ -410,50 +508,77 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                     for n, _ in r.targets(cfg.pools)
                 }
                 selected = {n: t for n, t in selected.items() if n in targets}
+            if purpose == "video":
+                # Subscription workers expose text and image output only.
+                selected = {n: t for n, t in selected.items() if n not in cfg.accounts}
             routes = await discover(selected, policy)
         except ValueError:
             return failure(404, "provider_not_found")
         if routes is None:
             return failure(503, "model_catalog_unavailable")
-        return JSONResponse(
-            {
-                "object": "list",
-                "data": [
-                    {
-                        "id": qualified_model(source, model),
-                        "created": 0,
-                        "object": "model",
-                        "owned_by": source,
-                        **advertised_efforts(source, model, sources[source]),
-                    }
-                    for model, sources in routes.items()
-                    for source in sources
-                    if not restricted
-                ]
-                + [
-                    {
-                        "id": "route/" + key,
-                        "created": 0,
-                        "object": "model",
-                        "owned_by": "router",
-                    }
-                    for key, r in sorted(cfg.routes.items())
-                    if purpose == "chat"
-                    and (not policy or policy.allows_route(key))
-                    and intent.permitted(
-                        r, routing.grants(cfg, project), policy, disabled
+
+        def listing():
+            def eligible(name, model, path, route=None):
+                if purpose != "video":
+                    return True
+                return (
+                    candidate_profile(
+                        name,
+                        model,
+                        path,
+                        policy,
+                        route,
+                        {},
+                        video_limit=project.max_tokens,
                     )
-                    and "x-ai-provider" not in request.headers
-                    and any(
-                        (not r.models or model in r.models)
-                        and any(
-                            n in members
-                            for n, _ in r.targets(cfg.pools)
-                            for members in sources.values()
-                        )
+                    is not None
+                )
+
+            return JSONResponse(
+                {
+                    "object": "list",
+                    "data": [
+                        {
+                            "id": qualified_model(source, model),
+                            "created": 0,
+                            "object": "model",
+                            "owned_by": source,
+                            **advertised_efforts(source, model, sources[source]),
+                        }
                         for model, sources in routes.items()
-                    )
-                ],
-            },
-            headers={"Cache-Control": "no-store"},
-        )
+                        for source in sources
+                        if not restricted
+                        and (
+                            purpose != "video"
+                            or any(eligible(n, model, source) for n in sources[source])
+                        )
+                    ]
+                    + [
+                        {
+                            "id": "route/" + key,
+                            "created": 0,
+                            "object": "model",
+                            "owned_by": "router",
+                        }
+                        for key, r in sorted(cfg.routes.items())
+                        if purpose != "decision"
+                        and (not policy or policy.allows_route(key))
+                        and intent.permitted(
+                            r, routing.grants(cfg, project), policy, disabled
+                        )
+                        and "x-ai-provider" not in request.headers
+                        and any(
+                            (not r.models or model in r.models)
+                            and any(
+                                n in members and eligible(n, model, path, r)
+                                for n, path in r.targets(cfg.pools)
+                                for members in sources.values()
+                            )
+                            for model, sources in routes.items()
+                        )
+                    ],
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        return await compute(listing)

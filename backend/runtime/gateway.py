@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -17,11 +16,11 @@ import console
 import database
 import httpx
 import uvicorn
+from async_work import TLS, complete, decode, encode, file_io
 from catalog import WORKERS, worker_url
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
 from pool import CONSUME, Account, Pool
-from service import Router
 from settings import EncryptionSettings, RuntimeSettings
 from sqlalchemy.exc import SQLAlchemyError
 from websockets.asyncio.client import connect
@@ -57,13 +56,13 @@ def health(accounts, engine, stopping=None, observer=None):
 
     async def check():
         try:
-            await asyncio.to_thread(database.require_current, engine)
+            await database.require_current(engine)
         except (SQLAlchemyError, RuntimeError):
             return False
         if not accounts:
             # Local readiness never makes a billable call or depends on an external model.
             return True
-        async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=2, trust_env=False, verify=TLS) as client:
 
             async def probe(a):
                 try:
@@ -121,7 +120,7 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
         async for raw in client.iter_text():
             if valid and not await valid():
                 return
-            msg = json.loads(raw)
+            msg = await decode(raw)
             if not isinstance(msg, dict):
                 raise TypeError
             method = msg.get("method")
@@ -162,7 +161,7 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                     continue
                 if method == "thread/start":
                     params["allowProviderModelFallback"] = False
-                    raw = json.dumps(msg)
+                    raw = await encode(msg, len(raw))
             if pool and method == "thread/start":
                 if msg.get("id") is None:
                     raise ValueError("Missing request ID")
@@ -200,7 +199,7 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
     async def outbound():
         async for raw in upstream:
             if pool:
-                reply = json.loads(raw)
+                reply = await decode(raw)
                 if reply.get("method") == "item/tool/call":
                     raise ValueError("Unsupported client request")
                 if "method" not in reply and reply.get("id") in listings:
@@ -212,7 +211,7 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                             for m in result["data"]
                             if m.get("model", m.get("id")) not in blocked
                         ]
-                        raw = json.dumps(reply)
+                        raw = await encode(reply, len(raw))
                 if reply.get("method") == "account/rateLimits/updated":
                     account.checked = 0
                 if reply.get("method") == "turn/started":
@@ -363,14 +362,24 @@ def child_env(home):
     }
 
 
-def api_login(secret, env):
-    subprocess.run(
-        [CLI, "login", "--with-api-key"],
+async def api_login(secret, env):
+    proc = await asyncio.create_subprocess_exec(
+        CLI,
+        "login",
+        "--with-api-key",
         env=env,
-        input=secret.get_secret_value().encode(),
-        check=True,
-        timeout=15,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
     )
+    try:
+        async with asyncio.timeout(15):
+            await proc.communicate(secret.get_secret_value().encode())
+        if proc.returncode:
+            raise RuntimeError("Codex login failed")
+    finally:
+        await terminate(proc)
 
 
 def workspace_root(root, owner):
@@ -407,6 +416,7 @@ class Workers:
         self.processes = {}
         self.watchers = set()
         self.failed = asyncio.Event()
+        self.publication = asyncio.Lock()
         self.index = 0
         self.sqlite = Path("/run/codex/workers")
 
@@ -421,25 +431,29 @@ class Workers:
             self.failed.set()
 
     async def launch(self, name, home, api=False):
-        configure(home)
+        await complete(file_io(configure, home))
         env = child_env(home)
         url = worker_url(self.index)
         self.index += 1
         account = Account(name, url, api, home)
         # The runtime volume can outlive the supervisor. Retention scans numeric names.
         directory = self.sqlite / str(uuid4().int)
-        directory.mkdir(mode=0o700, parents=True)
+        await complete(file_io(directory.mkdir, mode=0o700, parents=True))
         env["CODEX_SQLITE_HOME"] = str(directory)
-        proc = await asyncio.create_subprocess_exec(
-            CLI,
-            "app-server",
-            "--listen",
-            url,
-            env=env,
-            start_new_session=True,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                CLI,
+                "app-server",
+                "--listen",
+                url,
+                env=env,
+                start_new_session=True,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except BaseException:
+            await file_io(shutil.rmtree, directory, True)
+            raise
         self.processes[account] = (proc, directory)
         task = asyncio.create_task(self.watch(account, proc))
         self.watchers.add(task)
@@ -451,7 +465,9 @@ class Workers:
         account = None
         try:
             account = await self.launch(name, home)
-            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+            async with httpx.AsyncClient(
+                timeout=2, trust_env=False, verify=TLS
+            ) as client:
                 while self.alive(account):
                     try:
                         if (
@@ -467,37 +483,35 @@ class Workers:
         except BaseException:
             if account:
                 await self.stop(account)
-            await asyncio.to_thread(shutil.rmtree, home, True)
+            await file_io(shutil.rmtree, home, True)
             raise
 
-    def publish(self):
-        path = WORKERS.with_suffix(".tmp")
-        path.write_text(
-            json.dumps(
-                {
-                    owner: {a.name: a.url for a in pool.accounts}
-                    for owner, pool in self.pools.items()
-                }
-            )
-        )
-        path.replace(WORKERS)
+    async def publish(self):
+        async with self.publication:
+            registry = {
+                owner: {a.name: a.url for a in pool.accounts}
+                for owner, pool in self.pools.items()
+            }
+
+            def write():
+                path = WORKERS.with_suffix(".tmp")
+                path.write_text(json.dumps(registry))
+                path.replace(WORKERS)
+
+            await complete(file_io(write))
 
     async def restore(self, configs, stack):
         for owner, cfg in configs.items():
             base = workspace_root(self.root, owner)
-            base.mkdir(mode=0o700, parents=True, exist_ok=True)
+            await file_io(base.mkdir, mode=0o700, parents=True, exist_ok=True)
             members = []
             for name, profile in cfg.accounts.items():
                 api = profile.auth == "api"
                 if api:
-                    home = Path(
-                        stack.enter_context(
-                            tempfile.TemporaryDirectory(dir="/run/codex")
-                        )
-                    )
-                    configure(home)
-                    await asyncio.to_thread(
-                        api_login,
+                    home = Path(await file_io(tempfile.mkdtemp, dir="/run/codex"))
+                    stack.push_async_callback(file_io, shutil.rmtree, home, True)
+                    await file_io(configure, home)
+                    await api_login(
                         database.account_key(owner, name, profile),
                         child_env(home),
                     )
@@ -510,7 +524,7 @@ class Workers:
                 members, database.ResetLedger(self.engine, owner), cfg.auto_reset
             )
         if self.accounts:
-            self.publish()
+            await self.publish()
 
     async def replace(self, owner, name, new, auto_reset):
         pool = self.pools.get(owner)
@@ -527,17 +541,17 @@ class Workers:
             self.pools[owner] = pool
         else:
             self.pools.pop(owner, None)
-        self.publish()
+        await self.publish()
         if old:
             await self.stop(old)
             if old.home.parent == workspace_root(self.root, owner) / ".subscriptions":
-                await asyncio.to_thread(shutil.rmtree, old.home, True)
+                await file_io(shutil.rmtree, old.home, True)
 
     async def stop(self, account):
         if account in self.processes:
             proc, directory = self.processes.pop(account)
             await terminate(proc)
-            await asyncio.to_thread(shutil.rmtree, directory, True)
+            await file_io(shutil.rmtree, directory, True)
 
     async def close(self):
         self.accounts.clear()
@@ -546,6 +560,7 @@ class Workers:
 
 
 async def run(stack):
+    from service import Router
     from subscriptions import Subscriptions
     from workspace import workspace_app
 
@@ -553,10 +568,10 @@ async def run(stack):
     EncryptionSettings()
     root = Path(runtime.codex_home)
     engine = database.engine()
-    stack.callback(engine.dispose)
+    stack.push_async_callback(engine.dispose)
     if sys.argv[1] == "device-login":
-        database.require_current(engine)
-        configs = database.worker_configs(engine)
+        await database.require_current(engine)
+        configs = await database.worker_configs(engine)
         owner, name = sys.argv[2:]
         cfg = configs.get(owner)
         if (
@@ -567,7 +582,7 @@ async def run(stack):
         ):
             raise ValueError("Unknown workspace subscription account")
         home = account_home(root, owner, name, cfg.accounts[name])
-        configure(home)
+        await complete(file_io(configure, home))
         os.execve(CLI, [CLI, "login", "--device-auth"], child_env(home))
 
     configs = await database.wait_current(engine, load=database.worker_configs)
@@ -583,7 +598,13 @@ async def run(stack):
     router = None
     try:
         await workers.restore(configs, stack)
-        router = Router(engine, workers.pools)
+        # Queue housekeeping, monitoring and inventory must leave room for
+        # inference. The actual queued call uses the normal admission pool.
+        background_engine = database.engine(
+            pool_size=2, max_overflow=database.BACKGROUND_CONNECTIONS - 2
+        )
+        stack.push_async_callback(background_engine.dispose)
+        router = Router(engine, workers.pools, background_engine=background_engine)
         api = workspace_app(
             engine, pools=workers.pools, subscriptions=subscriptions, router=router
         )
@@ -601,8 +622,8 @@ async def run(stack):
                 4502,
             ),
         ]
-        if workers.sqlite.parent.is_dir():
-            workers.sqlite.mkdir(mode=0o700, exist_ok=True)
+        if await file_io(workers.sqlite.parent.is_dir):
+            await file_io(workers.sqlite.mkdir, mode=0o700, exist_ok=True)
             retention = await asyncio.create_subprocess_exec(
                 "/usr/local/bin/node",
                 "/opt/codex/codex-log-retention.cjs",
@@ -613,7 +634,9 @@ async def run(stack):
             tasks.append(asyncio.create_task(retention.wait()))
         from insights import background
 
-        refresh_task = asyncio.create_task(background(engine, workers.pools))
+        refresh_task = asyncio.create_task(
+            background(background_engine, workers.pools, api.state.observer.signals)
+        )
         tasks.append(refresh_task)
         tasks.extend(asyncio.create_task(s.serve()) for s in servers)
         tasks.extend(
@@ -628,6 +651,8 @@ async def run(stack):
     finally:
         console.log.info("Stopping router")
         stop.set()
+        if router:
+            router.jobs.stop()
         if refresh_task:
             refresh_task.cancel()
         for server in servers:
@@ -646,7 +671,11 @@ async def run(stack):
         await workers.close()
 
 
+async def main():
+    async with contextlib.AsyncExitStack() as stack:
+        await run(stack)
+
+
 if __name__ == "__main__":
     console.configure()
-    with contextlib.ExitStack() as stack:
-        asyncio.run(run(stack))
+    asyncio.run(main())

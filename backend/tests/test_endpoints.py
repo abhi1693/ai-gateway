@@ -27,10 +27,10 @@ from endpoints import CheckedTransport, validate_destination
         "https://8.8.8.8/v1/chat/completions",
     ],
 )
-def test_reject_unsafe_destinations(monkeypatch, url):
+async def test_reject_unsafe_destinations(monkeypatch, url):
     monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", '["192.168.20.0/24","fc00::/7"]')
     with pytest.raises(ValueError):
-        validate_destination(url)
+        await validate_destination(url)
 
 
 async def test_recheck_and_pin_host(monkeypatch):
@@ -42,7 +42,7 @@ async def test_recheck_and_pin_host(monkeypatch):
 
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
     base = "https://inference.example/v1"
-    validate_destination(base)
+    await validate_destination(base)
     calls = []
 
     async def send(self, request):

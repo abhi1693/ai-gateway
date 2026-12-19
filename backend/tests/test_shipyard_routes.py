@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from pool import Account, Limits, Pool
 from service import Router
 from settings import Settings
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 from test_routing import CHAT, TRACE, seed
 from token_policy import Policy
 
@@ -76,12 +76,12 @@ def test_shipyard_order_and_permissions(config, task):
         assert winners == ([expected] if expected else [])
 
 
-def test_shipyard_research_validation_and_search_escalation(
+async def test_shipyard_research_validation_and_search_escalation(
     storage, config, monkeypatch
 ):
-    seed(storage, Policy(routes=list(config.routes)))
-    with Session(storage) as session, session.begin():
-        session.get(db.Workspace, "local").config = config.model_dump()
+    await seed(storage, Policy(routes=list(config.routes)))
+    async with AsyncSession(storage) as session, session.begin():
+        (await session.get(db.Workspace, "local")).config = config.model_dump()
     accounts = []
     for name in config.accounts:
         account = Account(

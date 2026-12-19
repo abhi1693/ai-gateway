@@ -1,5 +1,6 @@
 """OpenID Connect authorization code flow with browser binding and S256 PKCE."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -12,12 +13,13 @@ from urllib.parse import quote_plus, urlencode, urlsplit
 import database as db
 import httpx
 import jwt
+from async_work import TLS, compute, decode
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field, SecretStr
 from settings import Environment, Strict
 from sqlalchemy import delete
-from sqlmodel import Session
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 COOKIE = "__Host-router-session"
 FLOW = "__Host-router-flow"
@@ -188,12 +190,12 @@ def auth_routes(api, engine, cfg, transport=None):
             return name
         return name.replace("__Host-router-", "router-http-")
 
-    def require(request: Request):
+    async def require(request: Request):
         if not cfg:
             raise HTTPException(503, "Sign-in not configured")
         origin = request_origin(request)
-        with Session(engine) as s:
-            row = s.get(
+        async with AsyncSession(engine) as s:
+            row = await s.get(
                 db.Browser, db.digest(request.cookies.get(cookie(origin, COOKIE), ""))
             )
             if (
@@ -205,7 +207,7 @@ def auth_routes(api, engine, cfg, transport=None):
                 or not row.data.get("identity")
             ):
                 raise HTTPException(401, "Sign in required")
-            owner = s.get(db.Workspace, row.data["owner"])
+            owner = await s.get(db.Workspace, row.data["owner"])
             if (
                 not owner
                 or owner.registered_at is None
@@ -225,28 +227,33 @@ def auth_routes(api, engine, cfg, transport=None):
             if data["policy"] == policy:
                 data = {**data, "policy": session_binding}
                 row.data = data
-                s.commit()
+                await s.commit()
             return data
 
-    def get_json(method, url, **kw):
-        with (
-            httpx.Client(
-                transport=transport, trust_env=False, follow_redirects=False, timeout=8
+    async def get_json(method, url, **kw):
+        async with (
+            asyncio.timeout(8),
+            httpx.AsyncClient(
+                verify=TLS,
+                transport=transport,
+                trust_env=False,
+                follow_redirects=False,
+                timeout=8,
             ) as client,
             client.stream(method, endpoint(url), **kw) as response,
         ):
             response.raise_for_status()
             body = bytearray()
-            for chunk in response.iter_bytes():
+            async for chunk in response.aiter_bytes():
                 body.extend(chunk)
                 if len(body) > 1024**2:
                     raise ValueError
-            return json.loads(body)
+            return await decode(body)
 
-    def metadata():
+    async def metadata():
         if not cfg:
             raise HTTPException(503, "Sign-in not configured")
-        doc = get_json(
+        doc = await get_json(
             "GET", cfg.issuer.rstrip("/") + "/.well-known/openid-configuration"
         )
         for field in (
@@ -278,21 +285,21 @@ def auth_routes(api, engine, cfg, transport=None):
     )
 
     @api.get("/auth/login", include_in_schema=False)
-    def login(request: Request):
-        return start(request, register=False)
+    async def login(request: Request):
+        return await start(request, register=False)
 
     @api.post(
         "/auth/register", operation_id="registerAccount", response_model=Registration
     )
-    def register_account(request: Request):
+    async def register_account(request: Request):
         if request.headers.get("origin") != request_origin(request):
             raise HTTPException(403, "Invalid registration origin")
-        return start(request, register=True)
+        return await start(request, register=True)
 
-    def start(request: Request, *, register: bool):
+    async def start(request: Request, *, register: bool):
         origin = request_origin(request)
         try:
-            doc = metadata()
+            doc = await metadata()
         except errors:
             raise HTTPException(503, "Identity provider unavailable") from None
         browser, state, nonce, verifier = [secrets.token_urlsafe(32) for _ in range(4)]
@@ -319,8 +326,10 @@ def auth_routes(api, engine, cfg, transport=None):
                 "code_challenge_method": "S256",
             }
         )
-        with Session(engine) as s, s.begin():
-            s.execute(delete(db.Browser).where(db.Browser.expires <= int(time.time())))
+        async with AsyncSession(engine) as s, s.begin():
+            await s.exec(
+                delete(db.Browser).where(db.Browser.expires <= int(time.time()))
+            )
             s.add(
                 db.Browser(
                     digest=db.digest(browser),
@@ -355,12 +364,12 @@ def auth_routes(api, engine, cfg, transport=None):
         return response
 
     @api.get("/auth/callback", include_in_schema=False)
-    def callback(request: Request):
+    async def callback(request: Request):
         origin = request_origin(request)
         if not cfg:
             raise HTTPException(503, "Sign-in not configured")
-        with Session(engine) as s, s.begin():
-            record = s.get(
+        async with AsyncSession(engine) as s, s.begin():
+            record = await s.get(
                 db.Browser,
                 db.digest(request.cookies.get(cookie(origin, FLOW), "")),
                 with_for_update=True,
@@ -372,7 +381,7 @@ def auth_routes(api, engine, cfg, transport=None):
             ):
                 raise HTTPException(400, "Login expired")
             flow = record.data
-            s.delete(record)
+            await s.delete(record)
         try:
             q = request.query_params
             if (
@@ -385,7 +394,7 @@ def auth_routes(api, engine, cfg, transport=None):
                 or q.get("iss", cfg.issuer) != cfg.issuer
             ):
                 raise ValueError
-            doc = metadata()
+            doc = await metadata()
             data = {
                 "grant_type": "authorization_code",
                 "code": q["code"],
@@ -400,9 +409,13 @@ def auth_routes(api, engine, cfg, transport=None):
                 data["client_id"] = cfg.client_id
                 if cfg.method == "client_secret_post":
                     data["client_secret"] = secret
-            tokens = get_json("POST", doc["token_endpoint"], data=data, auth=auth)
-            claims = user_claims(
-                tokens["id_token"], get_json("GET", doc["jwks_uri"]), cfg, flow["nonce"]
+            tokens = await get_json("POST", doc["token_endpoint"], data=data, auth=auth)
+            claims = await compute(
+                user_claims,
+                tokens["id_token"],
+                await get_json("GET", doc["jwks_uri"]),
+                cfg,
+                flow["nonce"],
             )
             # A new token's iat alone says nothing about the age of the login.
             authenticated = claims.get("auth_time")
@@ -416,10 +429,10 @@ def auth_routes(api, engine, cfg, transport=None):
             raise HTTPException(400, "Sign-in failed") from None
         sid = secrets.token_urlsafe(32)
         ttl = min(28800, claims["exp"] - int(time.time()))
-        with Session(engine) as s, s.begin():
+        async with AsyncSession(engine) as s, s.begin():
             who = db.identity(cfg.issuer, claims["sub"])
-            user = db.workspace_for_login(s, who, register=flow["register"])
-            s.execute(
+            user = await db.workspace_for_login(s, who, register=flow["register"])
+            await s.exec(
                 delete(db.Browser).where(
                     db.Browser.digest
                     == db.digest(request.cookies.get(cookie(origin, COOKIE), ""))
@@ -473,10 +486,10 @@ def auth_routes(api, engine, cfg, transport=None):
         return response
 
     @api.post("/auth/logout", operation_id="signOut")
-    def logout(request: Request):
-        origin = require(request)["origin"]
-        with Session(engine) as s, s.begin():
-            s.execute(
+    async def logout(request: Request):
+        origin = (await require(request))["origin"]
+        async with AsyncSession(engine) as s, s.begin():
+            await s.exec(
                 delete(db.Browser).where(
                     db.Browser.digest
                     == db.digest(request.cookies[cookie(origin, COOKIE)])

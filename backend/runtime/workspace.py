@@ -1,5 +1,6 @@
 """Personal workspace pages and APIs for signed-in users."""
 
+from itertools import batched
 from typing import Literal
 
 import analytics
@@ -10,6 +11,8 @@ import insights as model_insights
 import monitoring
 import provider_oauth
 import routing
+import workspace_jobs
+from async_work import compute
 from auth import Login, auth_routes
 from connection_usage import ProviderUsage, Quota, get_usage
 from endpoints import validate_destination
@@ -17,7 +20,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from providers import ProviderChoice, catalog, definition
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, TypeAdapter
 from settings import (
     FEATURE_DEFAULTS,
     FeatureFlags,
@@ -53,7 +56,13 @@ class Token(Strict):
     project: Name = "_personal"
 
 
+class VideoSetting(Strict):
+    revision: int
+    enabled: bool
+
+
 class ProviderInfo(Strict):
+    video_generation: bool | None
     base_url: str
     provider_id: Name
     concurrency: int
@@ -123,14 +132,59 @@ class WorkspaceInfo(Strict):
     provider_catalog: list[ProviderChoice]
 
 
+ModelInsights = dict[str, model_insights.Insight]
+INSIGHTS = TypeAdapter(ModelInsights)
+INSIGHT_BATCH = 96
+
+
 class Catalog(Strict):
-    insights: dict[str, model_insights.Insight] | None = None
+    insights: ModelInsights | None = None
     quota: Quota | None = None
     checked: int | None = None
     source: str
     defaults: list[str] = Field(default_factory=list)
     models: dict[str, str] | None = None
     error: str | None = None
+
+
+def catalog_bytes(item, *, separate=False):
+    if separate:
+        metadata = Catalog.model_validate({**item, "insights": None})
+        return metadata.model_dump_json(exclude={"insights"}).encode()
+    return Catalog.model_validate(item).model_dump_json().encode()
+
+
+def insight_bytes(batch):
+    return INSIGHTS.dump_json(INSIGHTS.validate_python(dict(batch), strict=True))
+
+
+async def catalogs_response(items):
+    # Validate before sending any bytes. Large catalogs otherwise create and
+    # discard thousands of nested Pydantic models in one event loop turn.
+    parts = [b"["]
+    for index, item in enumerate(items):
+        if index:
+            parts.append(b",")
+        details = item.get("insights")
+        if not isinstance(details, dict) or len(details) <= INSIGHT_BATCH:
+            parts.append(await compute(catalog_bytes, item))
+            continue
+        # Only join object fragments produced by the typed serializers.
+        # All keys, including provider-supplied model IDs, are JSON encoded.
+        metadata = await compute(catalog_bytes, item, separate=True)
+        parts.extend((metadata[:-1], b',"insights":{'))
+        for i, batch in enumerate(batched(details.items(), INSIGHT_BATCH)):
+            if i:
+                parts.append(b",")
+            encoded = await compute(insight_bytes, batch)
+            parts.append(encoded[1:-1])
+        parts.append(b"}}")
+    parts.append(b"]")
+    return Response(
+        await compute(b"".join, parts),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 class TokenSecret(Strict):
@@ -155,13 +209,25 @@ class Revision(Strict):
 def workspace_app(
     engine, login=None, transport=None, *, pools=None, subscriptions=None, router=None
 ):
+    from contextlib import asynccontextmanager
+
     from console import RequestLog, annotate, log
     from sqlalchemy.exc import SQLAlchemyError
 
-    observer = Observer(engine)
-    api = FastAPI(
-        openapi_url=None, docs_url=None, redoc_url=None, lifespan=observer.lifespan
+    observer = Observer(
+        engine, background_engine=router.jobs.engine if router is not None else None
     )
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with observer.lifespan(app):
+            if router is not None and engine is not None:
+                async with router.jobs.lifespan(observer):
+                    yield
+            else:
+                yield
+
+    api = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
     api.state.observer = observer
     api.add_middleware(RequestLog, observer=observer)
     login = login or Login.load()
@@ -209,9 +275,9 @@ def workspace_app(
                 )
         return JSONResponse({"detail": "Invalid input"}, 422)
 
-    def run(user, action, **kw):
+    async def run(user, action, **kw):
         try:
-            result = db.mutate(engine, user["owner"], action, **kw)
+            result = await db.mutate(engine, user["owner"], action, **kw)
         except db.ConnectionConflict as exc:
             raise HTTPException(409, str(exc)) from None
         except (ValueError, OSError):
@@ -220,8 +286,22 @@ def workspace_app(
 
     mount_pages(api, require)
     monitoring.install(api, session, engine, pools)
+    workspace_jobs.install(api, session, engine, router, require)
     routes(api, session, subscriptions)
     provider_oauth.routes(api, session, engine, entries, clients, transport)
+
+    @api.put(
+        "/api/workspace/providers/{name}/video",
+        operation_id="setVideoGeneration",
+        response_model=Revision,
+    )
+    async def set_video(name: Name, body: VideoSetting, user=session):
+        return await run(
+            user,
+            "enable_video" if body.enabled else "disable_video",
+            name=name,
+            revision=body.revision,
+        )
 
     @api.get(
         "/api/workspace/providers/{name}/usage",
@@ -237,33 +317,33 @@ def workspace_app(
         operation_id="listModels",
         response_model=list[Catalog],
     )
-    async def models(response: Response, user=session):
-        import asyncio
-
-        def load():
-            with db.Session(engine) as s:
-                return s.get(db.Workspace, user["owner"])
-
-        row = await asyncio.to_thread(load)
+    async def models(user=session):
+        async with db.AsyncSession(engine) as session:
+            row = await session.get(db.Workspace, user["owner"])
         pool = (pools or {}).get(row.id)
-        response.headers["Cache-Control"] = "no-store"
-        return await model_insights.refresh(
+        items = await model_insights.refresh(
             engine, row, list(pool.accounts) if pool else []
         )
+        return await catalogs_response(items)
 
     @api.put(
         "/api/workspace/providers/{name}/metadata",
         operation_id="saveModelMetadata",
         response_model=Revision,
     )
-    def override(name: Name, body: model_insights.OverrideInput, user=session):
-        return Revision(revision=model_insights.save_override(engine, user, name, body))
+    async def override(name: Name, body: model_insights.OverrideInput, user=session):
+        return Revision(
+            revision=await model_insights.save_override(engine, user, name, body)
+        )
 
     @api.get(
         "/api/workspace", operation_id="getWorkspace", response_model=WorkspaceInfo
     )
-    def config(user=session):
-        data = db.mutate(engine, user["owner"], "show")
+    async def config(user=session):
+        data = await db.mutate(engine, user["owner"], "show")
+        return await compute(workspace_response, data, user["csrf"])
+
+    def workspace_response(data, csrf):
         for provider in data["providers"].values():
             url = provider["base_url"]
             if provider["oauth"]:
@@ -275,7 +355,7 @@ def workspace_app(
         info = WorkspaceInfo(
             **data,
             feature_defaults=FEATURE_DEFAULTS,
-            csrf_token=user["csrf"],
+            csrf_token=csrf,
             provider_catalog=choices,
         )
         return JSONResponse(info.model_dump(), headers={"Cache-Control": "no-store"})
@@ -290,8 +370,8 @@ def workspace_app(
         operation_id="updateRoute",
         response_model=Revision,
     )
-    def save_route(request: Request, name: Name, body: RouteChange, user=session):
-        return run(
+    async def save_route(request: Request, name: Name, body: RouteChange, user=session):
+        return await run(
             user,
             "create_route" if request.method == "POST" else "update_route",
             name=name,
@@ -304,19 +384,19 @@ def workspace_app(
         operation_id="deleteRoute",
         response_model=Revision,
     )
-    def delete_route(name: Name, revision: int, user=session):
-        return run(user, "delete_route", name=name, revision=revision)
+    async def delete_route(name: Name, revision: int, user=session):
+        return await run(user, "delete_route", name=name, revision=revision)
 
     @api.get(
         "/api/workspace/routes/{name}/report",
         operation_id="getRouteReport",
         response_model=analytics.Report,
     )
-    def route_report(
+    async def route_report(
         name: Name, response: Response, days: int = Query(7, ge=1, le=30), user=session
     ):
         response.headers["Cache-Control"] = "no-store"
-        return analytics.report(engine, user["owner"], name, days)
+        return await analytics.report(engine, user["owner"], name, days)
 
     @api.post(
         "/api/workspace/routes/{name}/evaluate",
@@ -356,8 +436,8 @@ def workspace_app(
         operation_id="updatePool",
         response_model=Revision,
     )
-    def save_pool(request: Request, name: Name, body: PoolChange, user=session):
-        return run(
+    async def save_pool(request: Request, name: Name, body: PoolChange, user=session):
+        return await run(
             user,
             "create_pool" if request.method == "POST" else "update_pool",
             name=name,
@@ -371,16 +451,16 @@ def workspace_app(
         operation_id="deletePool",
         response_model=Revision,
     )
-    def delete_pool(name: Name, revision: int, user=session):
-        return run(user, "delete_pool", name=name, revision=revision)
+    async def delete_pool(name: Name, revision: int, user=session):
+        return await run(user, "delete_pool", name=name, revision=revision)
 
     @api.put(
         "/api/workspace/features/{name}",
         operation_id="saveFeatures",
         response_model=Revision,
     )
-    def save_features(name: Name, body: FeatureChange, user=session):
-        return run(user, "features", name=name, feature_change=body)
+    async def save_features(name: Name, body: FeatureChange, user=session):
+        return await run(user, "features", name=name, feature_change=body)
 
     @api.post(
         "/api/workspace/providers/{name}",
@@ -392,7 +472,7 @@ def workspace_app(
         operation_id="updateProvider",
         response_model=Revision,
     )
-    def save(request: Request, name: Name, body: ProviderInput, user=session):
+    async def save(request: Request, name: Name, body: ProviderInput, user=session):
         selected = next((p for p in choices if p.id == body.provider_id), None)
         if not selected or body.method not in selected.methods:
             raise HTTPException(403, "Provider or authentication method unavailable")
@@ -412,7 +492,7 @@ def workspace_app(
             raise HTTPException(422, "API keys require HTTPS.")
         try:
             if url != item.url.rstrip("/"):
-                validate_destination(url)
+                await validate_destination(url)
             provider = Provider(
                 provider_id=item.id,
                 base_url=url,
@@ -426,7 +506,7 @@ def workspace_app(
                 422,
                 "Use a reachable public HTTPS or approved private API base URL without credentials, queries or fragments.",
             ) from None
-        return run(
+        return await run(
             user,
             "add" if request.method == "POST" else "update",
             name=name,
@@ -442,7 +522,6 @@ def workspace_app(
         response_model=Revision,
     )
     async def rename_connection(name: Name, body: ConnectionRename, user=session):
-        import asyncio
 
         try:
             if subscriptions:
@@ -452,8 +531,7 @@ def workspace_app(
             elif body.subscription:
                 raise HTTPException(503, "Subscription worker unavailable.")
             else:
-                revision = await asyncio.to_thread(
-                    db.rename_connection,
+                revision = await db.rename_connection(
                     engine,
                     user,
                     name,
@@ -472,16 +550,16 @@ def workspace_app(
         operation_id="deleteProvider",
         response_model=Revision,
     )
-    def remove(name: Name, user=session):
-        return run(user, "remove", name=name)
+    async def remove(name: Name, user=session):
+        return await run(user, "remove", name=name)
 
     @api.put(
         "/api/workspace/providers/{name}/models",
         operation_id="saveModelRule",
         response_model=Revision,
     )
-    def switch(name: Name, body: Switch, user=session):
-        return run(
+    async def switch(name: Name, body: Switch, user=session):
+        return await run(
             user, "enable" if body.enabled else "disable", name=name, model=body.model
         )
 
@@ -490,15 +568,15 @@ def workspace_app(
         operation_id="deleteModelRule",
         response_model=Revision,
     )
-    def reset(name: Name, model: str, user=session):
-        return run(user, "reset", name=name, model=model)
+    async def reset(name: Name, model: str, user=session):
+        return await run(user, "reset", name=name, model=model)
 
     @api.post(
         "/api/workspace/tokens", operation_id="createToken", response_model=TokenSecret
     )
-    def create(body: Token, user=session):
+    async def create(body: Token, user=session):
         try:
-            result = db.issue(engine, user, body.name, body.project, body.policy)
+            result = await db.issue(engine, user, body.name, body.project, body.policy)
         except ValueError:
             raise HTTPException(
                 400, "Check the name, expiration and connection selection"
@@ -510,9 +588,9 @@ def workspace_app(
         operation_id="updateToken",
         response_model=dict[str, str],
     )
-    def edit(identifier: str, body: TokenEdit, user=session):
+    async def edit(identifier: str, body: TokenEdit, user=session):
         try:
-            return db.manage_token(engine, user, identifier, body)
+            return await db.manage_token(engine, user, identifier, body)
         except ValueError:
             raise HTTPException(
                 400, "Check the token, expiration and selected connections."
@@ -523,9 +601,9 @@ def workspace_app(
         operation_id="setTokenStatus",
         response_model=dict[str, str],
     )
-    def status(identifier: str, body: TokenStatus, user=session):
+    async def status(identifier: str, body: TokenStatus, user=session):
         try:
-            return db.manage_token(engine, user, identifier, paused=body.paused)
+            return await db.manage_token(engine, user, identifier, paused=body.paused)
         except ValueError:
             raise HTTPException(404, "Token unavailable") from None
 
@@ -534,10 +612,10 @@ def workspace_app(
         operation_id="rotateToken",
         response_model=TokenSecret,
     )
-    def rotate(identifier: str, user=session):
+    async def rotate(identifier: str, user=session):
         try:
             return JSONResponse(
-                db.manage_token(engine, user, identifier),
+                await db.manage_token(engine, user, identifier),
                 headers={"Cache-Control": "no-store"},
             )
         except ValueError:
@@ -548,15 +626,15 @@ def workspace_app(
         operation_id="renameToken",
         response_model=dict[str, str],
     )
-    def rename(identifier: str, body: TokenLabel, user=session):
-        return run(user, "rename", name=identifier, label=body.name)
+    async def rename(identifier: str, body: TokenLabel, user=session):
+        return await run(user, "rename", name=identifier, label=body.name)
 
     @api.delete(
         "/api/workspace/tokens/{identifier}",
         operation_id="revokeToken",
         response_model=dict[str, bool],
     )
-    def revoke(identifier: str, user=session):
-        return run(user, "revoke", name=identifier)
+    async def revoke(identifier: str, user=session):
+        return await run(user, "revoke", name=identifier)
 
     return api

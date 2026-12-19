@@ -1,6 +1,5 @@
 """Read-only provider limits and per-connection Chat Completions activity."""
 
-import asyncio
 import re
 import time
 from typing import Literal
@@ -154,9 +153,9 @@ def activity_update(meter, previous, total):
 
 
 async def get_usage(engine, pools, owner, name):
-    def load():
-        with db.Session(engine) as s:
-            row = s.get(db.Workspace, owner)
+    async def load():
+        async with db.AsyncSession(engine) as s:
+            row = await s.get(db.Workspace, owner)
             subscription = (
                 row.config["accounts"].get(name, {}).get("auth", "chatgpt") == "chatgpt"
                 and name in row.config["accounts"]
@@ -166,10 +165,10 @@ async def get_usage(engine, pools, owner, name):
                 and name not in row.config["providers"]
             ):
                 raise HTTPException(404, "Unknown connection")
-            data = s.get(db.ConnectionUsage, (owner, name))
+            data = await s.get(db.ConnectionUsage, (owner, name))
             return subscription, data.activity if data else {}
 
-    subscription, activity = await asyncio.to_thread(load)
+    subscription, activity = await load()
     quota = activity.get("quota")
     if subscription:
         pool = (pools or {}).get(owner)

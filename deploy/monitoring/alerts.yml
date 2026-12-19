@@ -12,12 +12,12 @@ groups:
       - alert: AIRouterServerErrors
         expr: |
           (
-            sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision",status_class="5xx"}[10m]))
-            / sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision"}[10m]))
+            sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision|job_execution",status_class="5xx"}[10m]))
+            / sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision|job_execution"}[10m]))
             > 0.05
           )
           and
-          sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision"}[10m])) >= 100
+          sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision|job_execution"}[10m])) >= 100
         for: 2m
         labels:
           severity: critical
@@ -72,3 +72,31 @@ groups:
         annotations:
           summary: A reset failed or its result is unknown
           runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#reset-decisions
+      - alert: AIRouterEventLoopDelayed
+        expr: |
+          histogram_quantile(0.95, sum by (le, job, instance)
+            (rate(ai_router_event_loop_lag_seconds_bucket{job="ai-router"}[5m]))) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Event loop p95 delay has exceeded 10 ms for five minutes
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#event-loop-delay
+      - alert: AIRouterQueueStalled
+        expr: |
+          time() - ai_router_queue_poll_timestamp_seconds{job="ai-router"} > 60
+          or ai_router_queue_jobs{job="ai-router",state="overdue"} > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: The inference queue stopped polling or a running job lost its heartbeat
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#inference-queue
+      - alert: AIRouterQueueBacklog
+        expr: ai_router_queue_oldest_seconds{job="ai-router"} > 120
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: A background inference job has waited over two minutes
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#inference-queue

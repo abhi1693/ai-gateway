@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Activity,
+  ListChecks,
   Database,
   Plug,
   Layers,
@@ -27,6 +28,7 @@ const links = [
   ["Routes", "/routes", Route],
   ["Models", "/models", Box],
   ["API tokens", "/tokens", KeyRound],
+  ["Jobs", "/jobs", ListChecks],
   ["Monitoring", "/monitoring", Activity],
 ] as const;
 export type Context = {

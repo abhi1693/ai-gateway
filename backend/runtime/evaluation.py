@@ -1,11 +1,11 @@
 """Replay one curated case through the ordinary, metered authorization path."""
 
-import asyncio
 import time
 
 import database as db
 import execution
 import httpx
+from async_work import compute, decode
 from contracts import Issue
 from fastapi import HTTPException
 from policies import LIMIT_FIELDS
@@ -63,9 +63,9 @@ async def trial(engine, router, user, name, case, request):
             400, "Choose this route or a fully qualified direct baseline"
         )
 
-    def load():
-        with db.Session(engine) as s:
-            row = s.get(db.Workspace, user["owner"])
+    async def load():
+        async with db.AsyncSession(engine) as s:
+            row = await s.get(db.Workspace, user["owner"])
             if not row or row.identity != user["identity"] or not row.registered_at:
                 raise HTTPException(401, "Sign in again")
             if row.revision != case.revision:
@@ -73,11 +73,13 @@ async def trial(engine, router, user, name, case, request):
             cfg = db.configuration(row)
             if name not in cfg.routes:
                 raise HTTPException(404, "Unknown route")
-            token = s.exec(
-                db.select(db.ApiToken).where(
-                    db.ApiToken.owner == row.id,
-                    db.ApiToken.id == case.token_id,
-                    db.ApiToken.issued_to == row.identity,
+            token = (
+                await s.exec(
+                    db.select(db.ApiToken).where(
+                        db.ApiToken.owner == row.id,
+                        db.ApiToken.id == case.token_id,
+                        db.ApiToken.issued_to == row.identity,
+                    )
                 )
             ).first()
             if (
@@ -88,7 +90,7 @@ async def trial(engine, router, user, name, case, request):
                 raise HTTPException(403, "Select an active token")
             return row, token
 
-    row, token = await asyncio.to_thread(load)
+    row, token = await load()
     start = time.monotonic()
     payload = {**case.request, "model": case.target}
     if not case.target.startswith("route/"):
@@ -97,7 +99,7 @@ async def trial(engine, router, user, name, case, request):
         for key in ("validation_schema", "task_id", "routing_task"):
             payload.pop(key, None)
     try:
-        checks = await asyncio.to_thread(compile_checks, case.request)
+        checks = await compute(compile_checks, case.request)
     except Issue as exc:
         return Result(
             executed=False,
@@ -126,7 +128,7 @@ async def trial(engine, router, user, name, case, request):
             client.post(path, json=payload, headers=headers),
         )
     elapsed = round(1000 * (time.monotonic() - start))
-    body = response.json()
+    body = await decode(response.content)
     report = body.get("routing", {})
     if not case.execute and response.is_success:
         return Result(
@@ -160,8 +162,7 @@ async def trial(engine, router, user, name, case, request):
         elapsed_ms=elapsed,
         error=(body.get("error") or {}).get("code"),
         model=body.get("model"),
-        accepted=response.is_success
-        and await asyncio.to_thread(accepted, body, case, checks),
+        accepted=response.is_success and await compute(accepted, body, case, checks),
         tokens=report.get("total_tokens"),
         trace_id=response.headers.get("X-AI-Trace-ID"),
         retries=report.get("retries", 0),

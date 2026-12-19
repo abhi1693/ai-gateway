@@ -8,15 +8,18 @@ from contextlib import AsyncExitStack
 
 import codex_chat
 import console
+import content_files
 import discovery
 import execution
 import grok_responses
 import httpx
 import intent
+import jobs
 import journal
 import policies
 import routing
 import timeline
+from async_work import compute, json_response, unpack
 from catalog import Cache, connection, http_models, resolve_headers
 from chat_output import Stream
 from chat_protocol import (
@@ -56,6 +59,13 @@ class Admission:
             return int(remaining) + 1
         self.until.pop(name, None)
         return 0
+
+    def refund_job(self, name, started):
+        # An internal capacity retry is still the same project request. The
+        # original entry may have aged out while we were discovering models.
+        window = self.calls[name]
+        if window and window[0] <= started:
+            window.remove(started)
 
     def observe(self, name, meter):
         if meter.observation.dispatched is None:
@@ -157,6 +167,8 @@ def install(
             [n for n in sources if (n in decisions) == decision], targets
         )
 
+    jobs.install(api, cfg, selection, disabled)
+
     async def lookup(source):
         if source in cfg.accounts:
             return await pool.visible_models(source) if pool else None
@@ -168,24 +180,40 @@ def install(
             capabilities[source],
         )
 
-    async def discover(selected, policy):
+    async def discover(selected, policy, *, model=None):
         catalogs = await asyncio.gather(*(lookup(source) for source in selected))
         available = {
             selected[n] for n, ids in zip(selected, catalogs) if ids is not None
         }
         if set(selected.values()) - available:
             return None
-        routes = {}
-        for source, ids in zip(selected, catalogs):
-            for model in sorted(ids or ()):
-                if model in disabled.get(source, ()):
+
+        def collect():
+            routes = {}
+            for source, ids in zip(selected, catalogs, strict=True):
+                if not ids:
                     continue
-                if policy and policy.models is not None and model not in policy.models:
-                    continue
-                routes.setdefault(model, {}).setdefault(selected[source], []).append(
-                    source
-                )
-        return routes
+                if model is not None:
+                    candidates = (model,) if model in ids else ()
+                else:
+                    candidates = sorted(ids)
+                for name in candidates:
+                    if name in disabled.get(source, ()):
+                        continue
+                    if (
+                        policy
+                        and policy.models is not None
+                        and name not in policy.models
+                    ):
+                        continue
+                    routes.setdefault(name, {}).setdefault(selected[source], []).append(
+                        source
+                    )
+            return routes
+
+        # A direct call needs at most one set lookup per connection, even
+        # for providers with thousands of models. Full listings run off-loop.
+        return collect() if model is not None else await compute(collect)
 
     def support_for(name, model):
         if name in cfg.accounts:
@@ -194,7 +222,13 @@ def install(
                 if pool
                 else None
             )
-            return Capabilities(efforts=account.efforts.get(model) if account else None)
+            return Capabilities(
+                efforts=account.efforts.get(model) if account else None,
+                inputs=account.input_modes.get(model, ("text", "image"))
+                if account
+                else ("text", "image"),
+                outputs=("text", "image"),
+            )
         return capabilities[name].get(model, Capabilities())
 
     def estimate_call(prices, payload, project):
@@ -235,7 +269,7 @@ def install(
             route.decision if run.classifier_required and not run.assessment else None
         )
         prompt = run.task or next(
-            (m["content"] for m in reversed(data["messages"]) if m["role"] == "user"),
+            (m["content"] for m in reversed(run.messages) if m["role"] == "user"),
             None,
         )
         if decision and (not prompt or not prompt.strip()):
@@ -289,61 +323,88 @@ def install(
             if reviewer := run.route.evaluator:
                 # The actual answer length is unknown. Reserve the review envelope
                 # now and check its full price again immediately before dispatch.
-                payload = intent.review(reviewer, data["messages"], {"choices": []})
+                payload = intent.review(reviewer, run.messages, {"choices": []})
                 budget -= auxiliary_price(reviewer, payload, project, details)
             if budget < 0:
                 raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
             return run.route.model_copy(update={"max_cost_usd": budget})
 
-        route = remaining(True)
-
-        def blocked(name, model, options):
-            if model in run.attempted and not route.steps:
-                return "Already attempted"
-            caps = support_for(name, model)
-            unsupported = caps.unsupported(
-                options,
-                policy
-                and (
-                    policy.budget or route.max_total_tokens or route.max_tokens_per_call
-                ),
-            )
-            if unsupported == "unsupported_reasoning_effort":
-                return "Unsupported reasoning effort"
-            if name in cfg.accounts:
-                account = accounts.get(name)
-                if not account or not account.limits:
-                    return "Subscription unavailable"
-                if account.limits.exhausted:
-                    return "Quota exhausted"
-            else:
-                if admission.backoff(name):
-                    return "Connection cooling down"
-                if admission.providers[name] >= cfg.providers[name].concurrency:
-                    return "Connection busy"
-                if unsupported:
-                    return "Unsupported request"
-                if caps.protocol == "responses":
-                    try:
-                        grok_responses.translate(
-                            {**data, "model": model, "max_tokens": project.max_tokens},
-                            "max_tokens",
-                        )
-                    except (TypeError, KeyError, AttributeError, ValueError):
-                        return "Unsupported request"
-            return None
-
-        inputs = routing.input_estimate(data)
-
-        def ranked(assessment=None):
+        async def ranked(assessment=None):
+            # Take snapshots on the loop before scoring. Admission still
+            # rechecks the winning connection after the asynchronous work.
+            active = {
+                name: accounts[name].active
+                if name in accounts
+                else admission.providers[name]
+                for name in names
+            }
+            limits = {name: a.limits for name, a in accounts.items()}
+            cooling = {name for name in names if admission.backoff(name)}
             rank_start = time.monotonic()
-            result = routing.rank(
+            result = await compute(score, assessment, active, limits, cooling)
+            run.phase("ranking", rank_start)
+            return result
+
+        def score(assessment, active, limits, cooling):
+            route = remaining(assessment is None)
+
+            def blocked(name, model, options):
+                if model in run.attempted and not route.steps:
+                    return "Already attempted"
+                caps = support_for(name, model).for_request(options)
+                unsupported = caps.unsupported(
+                    options,
+                    policy
+                    and (
+                        policy.budget
+                        or route.max_total_tokens
+                        or route.max_tokens_per_call
+                    ),
+                    max_tokens=project.max_tokens,
+                )
+                if unsupported == "unsupported_reasoning_effort":
+                    return "Unsupported reasoning effort"
+                if caps.video_only and (
+                    route.evaluator
+                    or route.checks
+                    or (route.validate_output and run.schemas)
+                ):
+                    return "unsupported_video_request"
+                if unsupported in content_files.FILE_ERRORS:
+                    return unsupported
+                if name in cfg.accounts:
+                    if not limits.get(name):
+                        return "Subscription unavailable"
+                    if limits[name].exhausted:
+                        return "Quota exhausted"
+                else:
+                    if name in cooling:
+                        return "Connection cooling down"
+                    if active[name] >= cfg.providers[name].concurrency:
+                        return "Connection busy"
+                    if unsupported:
+                        return "Unsupported request"
+                    if caps.protocol == "responses":
+                        try:
+                            grok_responses.translate(
+                                {
+                                    **data,
+                                    "model": model,
+                                    "max_tokens": project.max_tokens,
+                                },
+                                "max_tokens",
+                            )
+                        except (TypeError, KeyError, AttributeError, ValueError):
+                            return "Unsupported request"
+                return None
+
+            return routing.rank(
                 route,
                 cfg,
                 catalogs,
                 details,
                 data,
-                inputs,
+                run.input_tokens,
                 data.get(
                     "max_tokens", data.get("max_completion_tokens", project.max_tokens)
                 ),
@@ -351,19 +412,12 @@ def install(
                 assessment=assessment,
                 capabilities=blocked,
                 next_step=run.next_step,
-                capacity=lambda name: (
-                    accounts[name].active
-                    if name in accounts
-                    else admission.providers[name]
-                ),
+                capacity=lambda name: active.get(name, 0),
                 policy=policy,
                 disabled=disabled,
             )
 
-            run.phase("ranking", rank_start)
-            return result
-
-        rows = ranked()
+        rows = await ranked()
         if preview and rows and rows[0].status == "selected":
             return rows
         if route.decision and rows and rows[0].status == "selected":
@@ -375,15 +429,16 @@ def install(
                 # The classifier or another request sharing its cache miss may
                 # have used the last quota while the answer was being ranked.
                 details = await current_details()
-            route = remaining(False)
-            rows = ranked(result)
+            rows = await ranked(result)
         if rows and rows[0].status == "selected":
             c = rows[0]
             run.answer_prices = (
                 routing.current_values(
                     details.get(c.connection, {}).get("insights", {}).get(c.model, {})
                 )
-                if c.connection not in cfg.accounts and "web_search_options" not in data
+                if c.connection not in cfg.accounts
+                and "web_search_options" not in data
+                and not any(content_files.requirements(data))
                 else {}
             )
             return c
@@ -426,6 +481,10 @@ def install(
             c.reason == "Unsupported reasoning effort" for c in rows
         ):
             raise HTTPException(400, "unsupported_reasoning_effort")
+        if not run.attempted:
+            for candidate in rows:
+                if candidate.reason in content_files.FILE_ERRORS:
+                    raise HTTPException(400, candidate.reason)
         return None
 
     discovery.install(api, cfg, disabled, selection, discover, support_for, snapshots)
@@ -436,10 +495,10 @@ def install(
         if not meter:
             return failure(401, "invalid_api_key")
         try:
-            rows = await asyncio.to_thread(journal.history, meter)
+            rows = await journal.history(meter)
         except HTTPException as exc:
             return rejection(exc)
-        return JSONResponse(
+        return await json_response(
             {"data": rows, "quality": execution.quality_history(rows)},
             headers={"Cache-Control": "no-store"},
         )
@@ -460,16 +519,16 @@ def install(
         except (ValueError, TimeoutError):
             return failure(400, "invalid_feedback")
         try:
-            await asyncio.to_thread(journal.history, meter, feedback=body)
+            await journal.history(meter, feedback=body)
         except HTTPException as exc:
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
 
-    @api.post("/v1/chat/completions")
+    @api.post("/v1/chat/completions", max_body_size=content_files.WIRE_LIMIT)
     async def complete(request: Request):
         return await inference(request, decision=False)
 
-    @api.post("/v1/chat/completions/validate")
+    @api.post("/v1/chat/completions/validate", max_body_size=content_files.WIRE_LIMIT)
     async def validate_request(request: Request):
         return await inference(request, decision=False, preview=True)
 
@@ -516,6 +575,8 @@ def install(
                 data = await payload(request, decision)
             except OverflowError:
                 return failure(413, "request_too_large")
+            except content_files.FileProblem as exc:
+                return failure(400, str(exc))
             except (TypeError, ValueError, RecursionError, TimeoutError):
                 return failure(400, "invalid_request")
             routed = data["model"].startswith("route/")
@@ -572,12 +633,14 @@ def install(
                 # partially completed route, e.g. after a paid classifier.
                 response = await database_unavailable(request, exc)
             if job := request.scope.get("execution"):
-                return job.decorate(response)
+                return await job.decorate(response)
             return response
 
     async def process(
         request, decision, preview, project, policy, admission, stack, data
     ):
+        if not decision:
+            await content_files.prepare(data, request.scope)
         task_id = data.pop("task_id", None)
         task = data.pop("routing_task", None)
         routed = data["model"].startswith("route/")
@@ -635,23 +698,31 @@ def install(
             run = None
             try:
                 effective = request.scope.get("limited_route", config)
-                policies.apply(
-                    effective.for_task(task_id or task),
-                    data,
-                    project,
-                    task=task or task_id,
-                )
-                run = execution.Execution(
-                    request,
-                    effective,
-                    data,
-                    task,
-                    schema,
-                    project=project,
-                    task_id=task_id,
-                )
-                if config is not effective:
-                    run.report["policy_id"] = execution.policy_id(config)
+
+                def prepare():
+                    # Compile policy checks, fingerprint and size the input once.
+                    # Retries choose new output targets from the same input.
+                    policies.apply(
+                        effective.for_task(task_id or task),
+                        data,
+                        project,
+                        task=task or task_id,
+                    )
+                    prepared = execution.Execution(
+                        request,
+                        effective,
+                        data,
+                        task,
+                        schema,
+                        project=project,
+                        task_id=task_id,
+                    )
+                    prepared.input_tokens = routing.input_estimate(data)
+                    if config is not effective:
+                        prepared.report["policy_id"] = execution.policy_id(config)
+                    return prepared
+
+                run = await compute(prepare)
                 await run.assign(data)
                 run.plan(decision_cache)
                 if preview:
@@ -693,9 +764,9 @@ def install(
                     )
                 response = rejection(exc)
                 if job := request.scope.get("execution"):
-                    return job.decorate(response)
+                    return await job.decorate(response)
                 return response
-            return run.decorate(response)
+            return await run.decorate(response)
         else:
             try:
                 target = chat_target(data, request.headers)
@@ -706,7 +777,9 @@ def install(
             model = data["model"]
             before = time.monotonic()
             try:
-                routes = await discover(selection(project, [target], decision), policy)
+                routes = await discover(
+                    selection(project, [target], decision), policy, model=model
+                )
             except ValueError:
                 return failure(404, "provider_not_found")
             finally:
@@ -732,15 +805,15 @@ def install(
             )
             for n in members:
                 flags = cfg.features.get(n, default_policy).effective(model, group)
-                caps = support_for(n, model)
+                caps = support_for(n, model).for_request(data)
                 issue = denied_feature(data, flags) or caps.unsupported(
-                    data, policy and policy.budget
+                    data, policy and policy.budget, max_tokens=project.max_tokens
                 )
                 if issue:
                     continue
                 try:
                     if n in cfg.accounts:
-                        codex_chat.translate(data, model)
+                        await compute(codex_chat.translate, data, model)
                     elif caps.protocol == "responses":
                         grok_responses.translate(
                             {**data, "max_tokens": limit}, "max_tokens"
@@ -796,7 +869,7 @@ def install(
         )
         if run:
             run.report["attempts"][-1]["status"] = response.status_code
-            return run.decorate(response)
+            return await run.decorate(response)
         return response
 
     async def run_route(request, project, policy, admission, data, run, stack):
@@ -857,21 +930,21 @@ def install(
                 attempt["status"] = response.status_code
                 if response.status_code != 200:
                     return response
-                result = json.loads(response.body)
+                result = await unpack(response)
                 run.record_usage(meter)
                 if violation := run.budget_error():
                     meter.observation.success = False
                     return failure(429, violation)
                 check_start = time.monotonic()
                 error = (
-                    await asyncio.to_thread(
+                    await compute(
                         execution.invalid,
                         result,
                         run.schemas,
                         route.require_search,
                         run.json_object,
                         route.checks,
-                        data["messages"],
+                        run.messages,
                     )
                     if run.verify
                     else None
@@ -908,7 +981,7 @@ def install(
                 start = time.monotonic()
                 try:
                     approved = await request.scope["review"](
-                        route.evaluator, data["messages"], result, run
+                        route.evaluator, run.messages, result, run
                     )
                 finally:
                     run.phase("evaluation", start)
@@ -958,7 +1031,7 @@ def install(
             if denied := denied_feature(data, flags):
                 errors.append((403, denied))
             elif unsupported := support_for(member, model).unsupported(
-                data, policy and policy.budget
+                data, policy and policy.budget, max_tokens=project.max_tokens
             ):
                 errors.append((400, unsupported))
             else:
@@ -990,7 +1063,7 @@ def install(
             cursors[route] = index + 1
         meter = run.meter if run else request.scope.get("token_meter")
 
-        call = ProviderCall(model, meter, run, stack)
+        call = ProviderCall(model, meter, run, stack, request.scope.get("delivery"))
         # Only translate a copy. Policies, pricing and output measurement must
         # see the original chat fields, even for Responses-based providers.
         original = data
@@ -1018,6 +1091,7 @@ def install(
                         elif (
                             source_name != "codex"
                             and "web_search_options" not in original
+                            and not any(content_files.requirements(original))
                         ):
                             details = await snapshots.get(
                                 meter, [name], {}, prices_only=True
@@ -1025,8 +1099,8 @@ def install(
                             info = details[name].get("insights", {}).get(model, {})
                             facts = routing.current_values(info)
                             meter.prices = facts
-                            meter.call["estimated_usd"] = estimate_call(
-                                facts, original, project
+                            meter.call["estimated_usd"] = await compute(
+                                estimate_call, facts, original, project
                             )
                         if job.route and job.route.max_cost_usd is not None:
                             estimate = meter.call.get("estimated_usd")
@@ -1073,7 +1147,7 @@ def install(
             )
         if source_name == "codex":
             try:
-                thread, turn = codex_chat.translate(data, model)
+                thread, turn = await compute(codex_chat.translate, data, model)
             except (TypeError, ValueError, RecursionError):
                 return failure(400, "unsupported_codex_request")
             if rejection := await admit():
@@ -1091,7 +1165,14 @@ def install(
             data[token_field] = budget
         if type(budget) is not int or not 0 < budget <= project.max_tokens:
             return failure(400, "invalid_token_limit")
-        support = capabilities[source_name].get(model, Capabilities())
+        support = support_for(source_name, model).for_request(original)
+        if support.pcm_audio and "audio" in data:
+            # OpenRouter accepts only streamed PCM16. The caller still receives a complete WAV.
+            data.update(
+                stream=True,
+                stream_options={"include_usage": True},
+                audio={**data["audio"], "format": "pcm16"},
+            )
         responses = support.protocol == "responses"
         include_usage = data.get("stream_options") == {"include_usage": True}
         if responses:
@@ -1134,7 +1215,7 @@ def install(
                 outbound = provider_transport(
                     cfg.providers[source_name], tls, transport
                 )
-            return await call.http(
+            response = await call.http(
                 data,
                 url=url,
                 headers=outgoing_headers,
@@ -1142,8 +1223,13 @@ def install(
                 tls=tls,
                 decision=decision,
                 responses=responses,
+                video=support.protocol if support.video_only else None,
                 include_usage=include_usage,
                 hide_usage=hide_usage,
             )
+            if meter and meter.run and meter.role != "answer":
+                # Auxiliary calls also need the router's status before settlement.
+                meter.call["status"] = response.status_code
+            return response
         except (httpx.HTTPError, OSError, ValueError):
             return failure(503, "provider_unavailable")

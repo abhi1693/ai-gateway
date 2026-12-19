@@ -28,6 +28,7 @@ import { SubscriptionForm } from "@/components/subscriptions";
 import { Workspace, Panel, type Context } from "@/components/workspace";
 import {
   useRenameConnection,
+  useSetVideoGeneration,
   useCreateProvider,
   useUpdateProvider,
   useDeleteProvider,
@@ -340,6 +341,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   const remove = useDeleteProvider({ request: options });
   const disconnect = useDisconnectSubscription({ request: options });
   const rename = useRenameConnection({ request: options });
+  const videos = useSetVideoGeneration({ request: options });
   const [locked, lock] = useState(false);
   const [failed, setFailed] = useState("");
   useEffect(() => {
@@ -504,6 +506,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             ],
             ["Named projects", projects.join(", ") || "None"],
             ["Disabled models", data.disabled[route]?.length ?? 0],
+            ...(details?.video_generation != null
+              ? [
+                  [
+                    "Video generation",
+                    details.video_generation ? "Enabled" : "Disabled",
+                  ] as [string, string],
+                ]
+              : []),
           ]}
         />
         <Features ctx={ctx} name={route} />
@@ -515,6 +525,50 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   return (
     <>
       <Features ctx={ctx} name={c.name} edit />
+      {details?.video_generation != null && (
+        <Panel title="Video generation">
+          <p>
+            {c.id === "openai"
+              ? "For video requests, compatible models such as GPT-6.3 Astra can create an animation in an OpenAI-hosted container. OpenAI bills for the model and container. Ordinary chat stays unchanged."
+              : "Include OpenRouter’s text-to-video models in this connection. Generating a video can incur charges. These models require explicit video output and can’t be used with token budgets."}
+          </p>
+          <form
+            key={String(details.video_generation)}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const enabled = new FormData(e.currentTarget).has("enabled");
+              if (enabled === details.video_generation) return;
+              void run(
+                () =>
+                  videos.mutateAsync({
+                    name: c.name,
+                    data: { revision: data.revision, enabled },
+                  }),
+                enabled
+                  ? "Video generation enabled."
+                  : "Video generation disabled.",
+              );
+            }}
+          >
+            <Label className="check wide">
+              <Input
+                type="checkbox"
+                name="enabled"
+                disabled={busy || locked}
+                defaultChecked={details.video_generation}
+              />
+              {c.id === "openai"
+                ? "Enable OpenAI-hosted video"
+                : "Enable text-to-video models"}
+            </Label>
+            <div className="actions wide">
+              <Button variant="primary" disabled={locked || busy}>
+                Save video settings
+              </Button>
+            </div>
+          </form>
+        </Panel>
+      )}
       <Panel title="Connection name">
         <form
           onSubmit={(e) => {

@@ -129,7 +129,7 @@ Each metric is scaled between the worst and best eligible values, reversing cost
 
 Fastest and Highest throughput start without local measurements. By default, they return no match until a qualifying request supplies the metric. To start immediately, edit the route and choose a fallback model ID. The router uses it only when no eligible candidate has the required 24-hour metric. A connection and model with only failed requests in that window cannot win either strategy. All grants, feature checks and limits apply to the fallback. Its score stays blank. The router never sends a probe to build history.
 
-Limits are admission filters. Unknown or expired metadata cannot satisfy a configured limit. The cost estimate uses serialized request bytes plus framing as a conservative input proxy and the requested output limit or project maximum for output. Unpriced requests, including paid Codex and hosted web search without a bounded price, cannot satisfy a cost limit. Estimates cannot enforce an actual invoice ceiling or guarantee a response deadline. Leave explicit output limits unset to allow Codex, which does not accept Chat Completions token-limit parameters.
+Limits are admission filters. Unknown or expired metadata cannot satisfy a configured limit. The cost estimate uses serialized request bytes plus framing as a conservative input proxy and the requested output limit or project maximum for output. Unpriced requests, including native media, paid Codex and hosted web search without a bounded price, cannot satisfy a cost limit. Estimates cannot enforce an actual invoice ceiling or guarantee a response deadline. Leave explicit output limits unset to allow Codex, which does not accept Chat Completions token-limit parameters.
 
 The simulator uses the saved inventory, supplied token counts, feature requirements and optional token grants. Except for Intent, simulation is local and consumes no credits. Open **Models** to refresh missing inventory. Current capacity, provider catalog changes, actual request shape and final admission checks can change the live result. The simulator displays candidates, exclusion counts and relative scores. Use **Simulate without** to exclude the winning model ID across all connections and pools, then repeat to see further alternatives. Scores are recalculated for the remaining candidates. **Restore all models** clears these temporary exclusions. Neither action changes the saved route. Edit or delete routes from the list. Connection renames follow routes automatically. Remove references before deleting a connection or pool.
 
@@ -279,6 +279,43 @@ An optional evaluator receives the latest user text, the proposed answer and the
 
 The default is one answer attempt. With validation enabled, choose up to three attempts and the specific failures eligible for escalation. A retry can send the same input to another authorized provider. The router rechecks grants, usage and available estimated spend. Exhausted validation returns HTTP 502 with `output_validation_failed`. Validation and observed budgets buffer streaming output until checks pass.
 
+### Background inference
+
+Open **Jobs** at `/jobs` to see work submitted in your signed-in workspace, including submissions from API clients. Search by target, job ID or trace ID and filter by status or API token. Open a job to inspect its trace, timing and errors or cancel pending work. The answer appears automatically when the job succeeds. You can copy the answer or switch to **Full JSON**. **Erase result** permanently removes the saved response for the workspace and the submitting client.
+
+**Automatic** accepts text. When the Jobs form detects a request to create a video, it asks you to choose the file or **Text only** before you queue it. To require a downloadable result, choose an **Output format** on **Jobs → New job**. Successful jobs show the visible conversation and any generated files. Use **Reuse prompt** to edit the most recent user text and choose different settings. **Send follow-up** appends a turn to the conversation and submits a new job with the original settings and attachments. Each submission is independently metered and retained.
+
+| Choice | What happens |
+| --- | --- |
+| Attach files | Supports PDF, Word, Excel, CSV, TSV, text, Markdown, JSON, images, WAV, MP3 and MP4. Documents contribute extracted text. Check native media support for the target. |
+| Export answer as | The router turns the answer into a document or table. Ask for rows or a table for Excel and CSV. |
+| Generate with model | Choose **Video (.mp4)** to list only authorized video generators. Choose a model or route and review any available aspect ratios and clip lengths. The provider must return the requested media. |
+
+For animations, edit a direct OpenAI API key connection, select **Enable OpenAI-hosted video** and save. Refresh the Jobs catalog, choose a listed target such as GPT-6.3 Astra, then select **Video (.mp4)**. Describe one short scene. The model writes and runs animation code in a fresh [OpenAI-hosted container](https://developers.openai.com/api/docs/guides/tools-shell) with outbound networking disabled. Include any facts you want shown in the prompt. The model cannot visit URLs. Jobs shows the available output tokens for reasoning and code. OpenAI bills for model tokens and container use. Ordinary chat keeps using Chat Completions. Codex subscriptions do not expose video generation through this router.
+
+For [OpenRouter video generation](https://openrouter.ai/docs/guides/overview/multimodal/video-generation), edit an official OpenRouter connection and turn on **Enable text-to-video models**. Save video settings and refresh the Jobs catalog. Video generation can incur separate charges. Tokens with a token usage budget cannot use this adapter because it provides no token counts.
+
+The [file and playback contract](docs/api-v1.md#files-and-conversation-history) covers requests, output fields, limits and expiry. Successful non-streaming responses include user and assistant input turns by default. Set `include_input` to `false` to omit them. Never log raw responses. A browser shows input filenames and sizes without their contents. For failed calls the Jobs page displays a safe message and any available provider HTTP status.
+
+Audio and video require a provider that generates the requested media. For audio, select a supported MP3 or WAV output and enter a voice supported by the model. If a selected target lacks a format, choose another target or clear the selection before choosing the format.
+
+Choose **Restart job** in the list or on the detail page to run a finished job again. This creates a new job with the same input and target, its own ID and a link to the original. The original result and trace stay unchanged. The router checks current permissions and limits, and another run may incur provider charges. If the original token is unavailable, choose an active token. For older jobs without a saved input, re-enter the prompt or JSON in the prefilled form.
+
+Under **Jobs → New job**, choose an API token from this workspace and a permitted model or route. Enter a prompt or a Chat Completions JSON body with `messages`. Choose the target separately and omit streaming options. The token supplies permissions and usage limits. The browser never needs its secret. Revoking the token cancels outstanding work and leaves finished jobs in the workspace until their normal expiry.
+
+Submit a non-streaming Chat Completions body to `POST /v1/jobs` with a stable `Idempotency-Key`. Poll the returned location or subscribe to its `/events` stream, then fetch `/result`. Use `DELETE` to cancel or erase a saved answer. To run the saved request again, send `POST /v1/jobs/{id}/restart` with a new idempotency key and an empty body. [See the API contract and an async example](docs/api-v1.md#background-inference).
+
+Each router runs bounded async consumers. PostgreSQL [row claims](https://www.postgresql.org/docs/current/sql-select.html) coordinate the queue. Live and queued calls share account ownership, project slots, rate limits, budgets, schema validation, traces and feedback. The existing metadata worker also cleans expired records. No additional service is required.
+
+| Setting in `.env` | Default | Meaning |
+| --- | ---: | --- |
+| `JOBS_CONCURRENCY` | 2 | Concurrent background calls per router process, from 1 to 32 |
+| `JOBS_MAX_PENDING` | 100 | Maximum waiting, running and cancelling jobs combined per workspace |
+| `JOBS_QUEUE_TTL_SECONDS` | 900 | Latest allowed start, measured from submission |
+| `JOBS_RESULT_TTL_SECONDS` | 3600 | How long a successful result can be retrieved after completion |
+
+The jobs API temporarily stores encrypted inputs and outputs in PostgreSQL using `CREDENTIAL_ENCRYPTION_KEY`. The encrypted input stays available for manual restart until the job leaves history 24 hours after it finishes, even if its result expires or is erased early. Limit database and backup access and protect the key separately. Keep using live Chat Completions for applications that must avoid storing request or result content in the router database. Retained job metadata has no message text. Token rotation, grant changes and workspace edits can invalidate outstanding jobs. During upgrades, drain important work before stopping the supervisor. An interrupted paid call is never automatically replayed.
+
 ### Traces and application feedback
 
 Admitted calls return `X-AI-Trace-ID`. Send `X-AI-Trace: true` for direct, pooled or named requests to add `routing` to non-streaming JSON. This records the requested route, workspace revision, task rule match, decision latency, cache state, reported classifier usage, ranking explanation, selected model and attempt outcomes when available. The top-level `model` remains the returned model. Clients should check the requested route and their own allowed model IDs. The standard `usage` field covers the returned answer only. `routing.total_tokens` includes all reported attempts, classifiers and evaluators. Missing usage makes the total unknown. `estimated_usd` is an admission estimate. `usage_estimate_usd` uses observed token counts and known prices. Subscription charges and missing rates remain unknown.
@@ -323,6 +360,7 @@ Chat routing filters incompatible connections before inference. An effort reject
 For Codex connections and pools, read the top-level integer `web_search_calls` from a successful Chat Completions response. For SSE, read it from the chunk with `choices[0].finish_reason == "stop"`, before the optional usage-only chunk and `[DONE]`. This works with or without `stream_options.include_usage`.
 
 * A positive count means Codex reported completed web search items for this thread and turn. The router counts each item ID once, including older events without an action. It excludes starts, page opens, find-in-page actions, and events from other turns. It exposes no queries or search results in this field.
+* When available, non-streaming Codex results include counts by action in `web_operations`. Opening a page (`openPage`) can occur even if `web_search_calls` is zero.
 * Zero means no completed search was observed, even if the request enabled web search. A missing field means verification is unavailable, as on other providers. Require a successful response and a positive count when a workflow needs evidence of search. Verify citations separately.
 * For structured output, the Codex adapter removes unsupported `format: "uri"` annotations from schema nodes before submitting the turn. It preserves the string fields, required lists, other formats and literal values. Continue validating returned URLs in your application. Other providers receive the original schema.
 
@@ -362,16 +400,19 @@ Open **Models** for the context window (or input limit when context is unknown),
 
 The router uses the authenticated account catalog for availability. For Google it also requests native token limits from the standard Gemini host. Subscription connections use quota instead of API prices. Exact provider and model keys join to public reference data. Google resource prefixes are stripped for lookups only. Private destinations do not inherit hosted pricing. OpenRouter comparisons describe traffic through OpenRouter. Direct API prices come from exact Models.dev provider records or workspace overrides. If a provider such as TypeSafe has no matching price, enter the contracted rates manually.
 
-The Compose `worker` and Kubernetes `metadata-worker` use the router image after migration 011. A PostgreSQL advisory lock prevents overlapping public syncs. Configure both processes through the same environment.
+The Compose `worker` and Kubernetes `metadata-worker` use the router image after migration 014. A PostgreSQL advisory lock prevents overlapping public syncs. Configure both processes through the same environment.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `METADATA_PUBLIC_SYNC` | `true` | Fetch and display shared public reference data. Set to `false` to disable those lookups and hide previously cached public data. |
+| `GROK_CLIENT_VERSION` | Empty | Optional `MAJOR.MINOR.PATCH` pin for the Grok OAuth protocol. Leave empty for automatic refresh. |
 | `METADATA_CATALOG_SECONDS` | `900` | Refresh OpenRouter model data, including reported benchmarks, and private account inventories. |
 | `METADATA_ENDPOINT_SECONDS` | `300` | Target refresh age for OpenRouter endpoint pricing, uptime, latency and throughput. |
 | `METADATA_MODELS_DEV_SECONDS` | `21600` | Refresh the Models.dev catalog. |
 
 The worker downloads [OpenRouter models](https://openrouter.ai/docs/api/api-reference/models/get-models) and [Models.dev](https://github.com/anomalyco/models.dev) once per deployment. It looks up [endpoint statistics](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints) only for connected models matching public OpenRouter IDs. This reveals interest in those public model IDs to OpenRouter. The worker never sends prompts, account names, keys or custom URLs to those feeds. It processes up to 100 model IDs per pass, checks for due work approximately every minute, and retries failed refreshes on later passes. Large catalogs and upstream outages can delay refreshes. Expired data stays marked stale. Stale prices are excluded from cost estimates.
+
+When a workspace has an xAI OAuth connection, the worker also checks the [stable Grok CLI release](https://x.ai/cli/stable) every six hours. This public request contains no connection details. A failed refresh keeps the last valid version. Without a saved version or with `METADATA_PUBLIC_SYNC=false`, the router uses the bundled version. An explicit `GROK_CLIENT_VERSION` overrides both and disables the release check. The router sends `X-Grok-Client-Version` only to the Grok OAuth proxy.
 
 The router refreshes private inventories and subscription limits in the process that already holds the account credentials. Subscription limits are checked approximately every five minutes. The Models page also refreshes when opened, when you press **Refresh** and every five minutes while visible. Live inference continues to check access separately from saved snapshots.
 
@@ -441,7 +482,7 @@ Do not commit `.env` or share rendered Compose output. Docker administrators can
 
 ## Routing and account policy
 
-The router uses PostgreSQL via SQLAlchemy, SQLModel and the psycopg driver for all application data, including reset attempts. There is no runtime SQLite fallback. Codex manages its own worker files and diagnostic logs separately.
+The router uses PostgreSQL through SQLAlchemy’s async engine, SQLModel AsyncSession and psycopg 3 for all application data, including reset attempts. There is no runtime SQLite fallback. Codex manages its own worker files and diagnostic logs separately.
 
 Fresh installations start at PostgreSQL revision 008. Existing databases at 008 upgrade directly. For an earlier database, first use [the migration build at f65c6b7](https://github.com/abhi1693/ai-router/tree/f65c6b7) with the original account volume to reach 008 and import reset history. Never stamp an older schema as current.
 
@@ -475,7 +516,7 @@ docker compose up --build --watch
 * Earned reset attempts require fresh exhaustion across every eligible subscription, all natural resets more than one hour away and at least two credits on the selected account. Unknown quota or an eligible API account blocks spending. The PostgreSQL reservation rechecks the nearest reset, workspace revision and token grants after quota refresh. The ledger reserves at most one attempt per subscription per rolling 24 hours, including failures and timeouts. Use one replica.
 * `docker compose exec router router-models --workspace "$WORKSPACE" --check` inspects local catalogs without starting inference. Visible models are enabled by default. Disabled IDs are scoped to owner and provider. HTTP discovery uses `GET /models`, and Codex uses `model/list`. Successful lookups cache for 60 seconds. Failures retry after five seconds. Unavailable catalogs return HTTP 503.
 * HTTP providers support text chat, JSON Schema and sampling controls. Client function calls and tool messages are rejected with HTTP 400. Hosted web search remains independently configurable. Codex chat uses ephemeral environment-free threads and rejects explicit output token limits.
-* Project limits default to 60 requests per minute, four concurrent requests and 4096 output tokens for HTTP providers. Requests are capped at 1 MiB and upstream responses at 8 MiB. Native RPC bypasses HTTP limits. Restrict this grant to trusted clients. Provider credentials entered in the panel are encrypted in PostgreSQL. A saved API key cannot be transferred to a different destination.
+* Project limits default to 60 requests per minute, four concurrent requests and 4096 output tokens for HTTP providers. Chat and job requests allow 1 MiB of text and 5 MiB of raw attachments within an 8 MiB JSON body. Ordinary upstream responses are capped at 8 MiB. The dedicated video adapter accepts an MP4 download up to 12 MiB. Native RPC bypasses HTTP limits. Restrict this grant to trusted clients. Provider credentials entered in the panel are encrypted in PostgreSQL. A saved API key cannot be transferred to a different destination.
 
 ## Deployment and tests
 
@@ -508,6 +549,6 @@ The browser check runs the static build with synthetic data in headless Chrome. 
 
 The router stores encrypted provider grants in PostgreSQL, scoped to the workspace and connection. Completed connections survive restarts. A pending login is session-bound and must be restarted if the process restarts. Disconnect removes the stored credentials and model rules. Revoke the grant on the provider’s security page to remove consent there too. The router never retries a failed OAuth request with a paid API key.
 
-* **xAI** — Enable `xai` in `PROVIDER_ENDPOINT_ALLOWLIST`. Choose **xAI (Grok) → OAuth** and approve the code on xAI’s site. This uses the [shared Grok Build public client](https://docs.openclaw.ai/providers/xai) and requires an eligible account. Discovery and chat use `https://cli-chat-proxy.grok.com/v1` and support models advertised with the chat, language or Responses backend. For Responses models, the router translates Chat Completions requests, streaming events and usage. Stop sequences, seed and frequency or presence penalties are unsupported on this adapter. This integration depends on the Grok client protocol and may change. API keys use `https://api.x.ai/v1`.
+* **xAI** — Enable `xai` in `PROVIDER_ENDPOINT_ALLOWLIST`. Choose **xAI (Grok) → OAuth** and approve the code on xAI’s site. This uses the [shared Grok Build public client](https://docs.openclaw.ai/providers/xai) and requires an eligible account. Discovery and chat use `https://cli-chat-proxy.grok.com/v1` and support models advertised with the chat, language or Responses backend. For Responses models, the router translates Chat Completions requests, streaming events and usage. Stop sequences, seed and frequency or presence penalties are unsupported on this adapter. API keys use `https://api.x.ai/v1`. If the proxy returns HTTP 426, check the stable version and the metadata worker logs. Remove an outdated `GROK_CLIENT_VERSION` pin or set an updated version in `.env` and recreate the router and worker. A failed request is never replayed to test the change.
 * **Gemini** — Enable `gemini` in the allowlist. Configure the Google consent screen and a [Web application OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server) with the exact redirect URI `http://localhost:4501/auth/providers/gemini/callback` or the equivalent on your public HTTPS origin. Register each origin used for Google authorization. Set `GEMINI_OAUTH_CLIENT_ID` and `GEMINI_OAUTH_CLIENT_SECRET` in the root `.env` and recreate the router. Restart Compose Watch to load updated settings. If either value is empty, Gemini offers API keys only.
 * Under **Google Gemini → OAuth**, enter a Cloud project ID with the [Generative Language API enabled](https://ai.google.dev/gemini-api/docs/oauth) and permission to consume quota. This uses the Gemini developer API with the project sent in `X-Goog-User-Project`. Charges may apply. Google grants the broad `cloud-platform` scope. The router uses S256 PKCE and offline access and sends bearer tokens only to the configured Gemini API. No host ADC, Vertex AI or Gemini consumer subscription is used.

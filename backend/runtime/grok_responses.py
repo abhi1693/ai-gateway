@@ -3,6 +3,7 @@
 import json
 
 import httpx
+from async_work import decode, encode
 from catalog import model_id
 from chat_output import capture_usage, event_data, metadata, stream_error
 from contracts import unique_object
@@ -13,9 +14,27 @@ UNSUPPORTED = {"stop", "seed", "frequency_penalty", "presence_penalty"}
 def translate(data, token_field):
     if data.keys() & UNSUPPORTED:
         raise ValueError
-    items = [
-        {"role": msg["role"], "content": msg["content"]} for msg in data["messages"]
-    ]
+    items = []
+    for msg in data["messages"]:
+        value = msg["content"]
+        if isinstance(value, list):
+            parts = []
+            for part in value:
+                if part["type"] == "text":
+                    parts.append({"type": "input_text", "text": part["text"]})
+                elif part["type"] == "image_url":
+                    image = part["image_url"]
+                    parts.append(
+                        {
+                            "type": "input_image",
+                            "image_url": image["url"],
+                            "detail": image.get("detail", "auto"),
+                        }
+                    )
+                else:
+                    raise ValueError
+            value = parts
+        items.append({"role": msg["role"], "content": value})
     body = {
         k: data[k] for k in ("model", "stream", "temperature", "top_p") if k in data
     }
@@ -65,7 +84,7 @@ def result(response, model):
 
 async def events(upstream, model, meter):
     async for raw in event_data(upstream):
-        event = json.loads(raw, object_pairs_hook=unique_object)
+        event = await decode(raw, object_pairs_hook=unique_object)
         if not isinstance(event, dict) or not event.get("type"):
             raise ValueError
         kind = event["type"]
@@ -101,26 +120,27 @@ async def collect(upstream, model, meter):
 async def stream(upstream, model, meter, include_usage):
     meta = {**metadata(model), "object": "chat.completion.chunk"}
 
-    def chunk(delta, finish=None):
+    async def chunk(delta, finish=None):
         return (
             "data: "
-            + json.dumps(
+            + await encode(
                 {
                     **meta,
                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
                 },
+                len(delta.get("content") or ""),
                 allow_nan=False,
             )
             + "\n\n"
         )
 
-    yield chunk({"role": "assistant"})
+    yield await chunk({"role": "assistant"})
     sent = []
     try:
         async for item in events(upstream, model, meter):
             if isinstance(item, str):
                 sent.append(item)
-                yield chunk({"content": item})
+                yield await chunk({"content": item})
                 continue
             choice = item["choices"][0]
             message = choice["message"]
@@ -129,8 +149,8 @@ async def stream(upstream, model, meter, include_usage):
             if not final.startswith(previous):
                 raise ValueError
             if len(final) > len(previous):
-                yield chunk({"content": final[len(previous) :]})
-            yield chunk({}, choice["finish_reason"])
+                yield await chunk({"content": final[len(previous) :]})
+            yield await chunk({}, choice["finish_reason"])
             if include_usage and "usage" in item:
                 yield (
                     "data: "

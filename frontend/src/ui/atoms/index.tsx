@@ -50,6 +50,12 @@ export function Link({
 export function Image(props: ComponentProps<"img"> & { alt: string }) {
   return <img decoding="async" {...props} />;
 }
+export function AudioPlayer(props: ComponentProps<"audio">) {
+  return <audio controls preload="metadata" {...props} />;
+}
+export function VideoPlayer(props: ComponentProps<"video">) {
+  return <video controls playsInline preload="metadata" {...props} />;
+}
 export function Label(props: ComponentProps<"label">) {
   return <label {...props} />;
 }

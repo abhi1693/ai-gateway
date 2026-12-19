@@ -1,4 +1,4 @@
-"""Translate an authorized text chat into one isolated Codex turn."""
+"""Translate an authorized chat into one isolated Codex turn."""
 
 import asyncio
 import json
@@ -6,9 +6,12 @@ import time
 import uuid
 from contextlib import suppress
 
+from async_work import compute, decode, encode, file_io
 from chat_output import stream_error
+from codex_images import OUTPUT_LIMIT, TurnImages
 from websockets.asyncio.client import connect
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, WebSocketException
+from websockets.frames import CloseCode
 
 ERRORS = (
     OSError,
@@ -27,6 +30,7 @@ ERROR_MESSAGES = {
     "context_length_exceeded": "The request exceeds the model context window. Shorten the input.",
     "codex_rate_limited": "Codex usage or rate limit reached. Retry later.",
     "codex_turn_failed": "Codex could not complete the turn.",
+    "codex_image_unavailable": "Codex could not return a usable image. Check the request and account limits before retrying.",
     "web_operation_limit": "The route web operation limit was exceeded.",
     "search_limit": "The route search limit was exceeded.",
     "call_token_limit": "The per-call token limit was exceeded.",
@@ -126,6 +130,7 @@ def output_schema(schema):
 
 
 FIELDS = {
+    "modalities",
     "messages",
     "model",
     "stream",
@@ -141,9 +146,27 @@ def translate(data, model):
         raise ValueError("Unsupported Codex option")
     instructions = []
     conversation = []
+    images = []
+    if "image" in data.get("modalities", ()):
+        instructions.append(
+            "Use image generation to return a finished image for this request."
+        )
     for msg in data["messages"]:
-        if msg.keys() - {"role", "content"} or not isinstance(msg["content"], str):
+        if msg.keys() - {"role", "content"}:
             raise ValueError
+        if msg["role"] == "user" and isinstance(msg["content"], list):
+            parts = []
+            for part in msg["content"]:
+                if part["type"] == "text":
+                    parts.append(part["text"])
+                elif part["type"] == "image_url":
+                    images.append({"type": "image", "url": part["image_url"]["url"]})
+                    parts.append(f"[Image {len(images)}]")
+                else:
+                    raise ValueError
+            msg = {**msg, "content": "\n".join(parts)}
+        if not isinstance(msg["content"], str):
+            raise TypeError
         if msg["role"] in ("system", "developer"):
             instructions.append(msg["content"])
         elif msg["role"] in ("user", "assistant"):
@@ -169,7 +192,7 @@ def translate(data, model):
         "model": model,
         "ephemeral": True,
         "allowProviderModelFallback": False,
-        # Text-only chat needs no workspace, including repository skill discovery.
+        # A chat turn needs no workspace, including repository skill discovery.
         "environments": [],
         "approvalPolicy": "never",
         "permissions": profile,
@@ -188,7 +211,7 @@ def translate(data, model):
     }
     if instructions:
         thread["developerInstructions"] = "\n\n".join(instructions)
-    turn = {"input": [{"type": "text", "text": text}]}
+    turn = {"input": [{"type": "text", "text": text}, *images]}
     if "reasoning_effort" in data:
         if data["reasoning_effort"] not in (
             "none",
@@ -217,7 +240,7 @@ def translate(data, model):
 
 
 async def receive(ws):
-    msg = json.loads(await ws.recv())
+    msg = await decode(await ws.recv())
     if "method" in msg and "id" in msg:
         # Never grant approvals, permissions, or interactive tool requests.
         await ws.send(
@@ -245,8 +268,15 @@ async def confirm(meter):
     # before starting a billable turn.
     from fastapi import HTTPException
 
-    if error := await asyncio.to_thread(meter.recheck):
+    if error := await meter.recheck():
         raise HTTPException(409 if error == "workspace_changed" else 401, error)
+
+
+def check_output_size(text_bytes, image_bytes):
+    if text_bytes + image_bytes > OUTPUT_LIMIT:
+        if image_bytes:
+            raise Rejection(502, "codex_image_unavailable")
+        raise ValueError
 
 
 async def generate(pool, pin, thread, turn, usage, searches, meter=None):
@@ -262,7 +292,7 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
             proxy=None,
             open_timeout=5,
             close_timeout=1,
-            max_size=8 * 1024**2,
+            max_size=OUTPUT_LIMIT,
         ) as ws:
             await rpc(
                 ws,
@@ -302,12 +332,17 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                 raise Rejection(429, "codex_rate_limited")
             if meter:
                 meter.dispatch()
-            await ws.send(json.dumps({"id": 3, "method": "turn/start", "params": turn}))
+            await ws.send(
+                await compute(
+                    json.dumps, {"id": 3, "method": "turn/start", "params": turn}
+                )
+            )
             turn_id = None
             complete = False
             pending = []
             turn_error = None
             size = 0
+            images = TurnImages(account.home, tid)
             answer_ids = set()
             sent = {}
             try:
@@ -338,10 +373,23 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                         continue
                     if method == "turn/completed" and params["turn"]["id"] == turn_id:
                         complete = True
-                        if params["turn"]["status"] != "completed" or not size:
+                        if params["turn"]["status"] != "completed":
                             raise rejection(params["turn"].get("error") or turn_error)
+                        # Some workers also include the completed items in the
+                        # final turn. Deduplicate them by ID within this turn.
+                        for item in params["turn"].get("items") or ():
+                            if item.get("type") == "imageGeneration":
+                                await images.capture(item)
+                        if images.unusable or (images.attempted and not images.urls):
+                            raise Rejection(502, "codex_image_unavailable")
+                        if not size and not images.urls:
+                            raise rejection(params["turn"].get("error") or turn_error)
+                        check_output_size(size, images.size)
                         if meter:
+                            meter.observation.images = len(images.urls)
                             meter.observation.completed()
+                        for url in images.urls:
+                            yield {"type": "image_url", "image_url": {"url": url}}
                         return
                     if params.get("turnId") != turn_id:
                         continue
@@ -457,6 +505,14 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                             action is None or kind == "search"
                         ):
                             searches.add(identifier)
+                    elif (
+                        method in ("item/started", "item/completed")
+                        and params["item"]["type"] == "imageGeneration"
+                    ):
+                        if method == "item/completed":
+                            await images.capture(params["item"])
+                        else:
+                            images.attempted = True
                     elif method == "item/started":
                         item = params["item"]
                         if (
@@ -470,8 +526,7 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                     ):
                         content = params["delta"]
                         size += len(content.encode())
-                        if size > 8 * 1024**2:
-                            raise ValueError
+                        check_output_size(size, images.size)
                         sent.setdefault(params["itemId"], []).append(content)
                         if content:
                             if meter:
@@ -489,13 +544,24 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                             raise ValueError
                         content = item["text"][len(prior) :]
                         size += len(content.encode())
-                        if size > 8 * 1024**2:
-                            raise ValueError
+                        check_output_size(size, images.size)
                         if content:
                             if meter:
                                 meter.observation.fragment(content)
                             yield content
+            except ConnectionClosed as exc:
+                # A single oversized message is rejected before its contents
+                # can be decoded. Only attribute it to an observed image turn.
+                if (
+                    images.attempted
+                    and exc.sent is not None
+                    and exc.sent.code == CloseCode.MESSAGE_TOO_BIG
+                ):
+                    raise Rejection(502, "codex_image_unavailable") from None
+                raise
             finally:
+                if images.files:
+                    await file_io(images.cleanup)
                 if turn_id and not complete:
                     with suppress(OSError, WebSocketException):
                         await ws.send(
@@ -512,7 +578,15 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
 
 
 async def stream(first, source, meta, usage, include_usage, searches, meter=None):
-    def chunk(delta, finish=None):
+    async def chunk(part=None, *, initial=False, finish=None):
+        delta = {"role": "assistant"} if initial else {}
+        size = 0
+        if isinstance(part, str):
+            delta["content"] = part
+            size = len(part)
+        elif part is not None:
+            delta["images"] = [part]
+            size = len(part["image_url"]["url"])
         data = {
             **meta,
             "object": "chat.completion.chunk",
@@ -520,13 +594,13 @@ async def stream(first, source, meta, usage, include_usage, searches, meter=None
         }
         if finish == "stop":
             data["web_search_calls"] = len(searches)
-        return "data: " + json.dumps(data) + "\n\n"
+        return "data: " + await encode(data, size) + "\n\n"
 
     try:
-        yield chunk({"role": "assistant", "content": first})
-        async for text in source:
-            yield chunk({"content": text})
-        yield chunk({}, "stop")
+        yield await chunk(first, initial=True)
+        async for part in source:
+            yield await chunk(part)
+        yield await chunk(finish="stop")
         if include_usage and usage:
             yield (
                 "data: "

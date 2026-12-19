@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 benchmark = runpy.run_path(str(ROOT / "scripts/benchmark.py"))
 
 
-def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
+async def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
     suite = benchmark["Suite"].model_validate_json(
         (ROOT / "examples/benchmark.json").read_bytes()
     )
@@ -40,10 +40,10 @@ def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
             }
         return httpx.Response(200, json=body)
 
-    with httpx.Client(
+    async with httpx.AsyncClient(
         base_url="https://router.example", transport=httpx.MockTransport(send)
     ) as client:
-        report = benchmark["replay"](client, suite, 2)
+        report = await benchmark["replay"](client, suite, 2)
     assert calls[3:] == calls[1:3] + calls[:1]
     intent = report["summary"]["intent"]
     assert intent["accepted"] == intent["paired_count"] == 1
@@ -53,7 +53,7 @@ def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
     assert "Sparrow" not in json.dumps(report)
 
 
-def test_replay_aggregate_usage_and_dry_validation():
+async def test_replay_aggregate_usage_and_dry_validation():
     case = benchmark["Case"](
         id="x",
         task_id="extract",
@@ -92,13 +92,13 @@ def test_replay_aggregate_usage_and_dry_validation():
             },
         )
 
-    with httpx.Client(
+    async with httpx.AsyncClient(
         base_url="https://router.example", transport=httpx.MockTransport(send)
     ) as client:
-        preview = benchmark["trial"](client, arm, case, preflight=True)
+        preview = await benchmark["trial"](client, arm, case, preflight=True)
         assert preview["valid"] and preview["measurement"] and preview["eligible"] == 2
         suite = benchmark["Suite"](arms={"first": arm, "second": arm}, cases=[case])
-        result = benchmark["replay"](client, suite, 2)
+        result = await benchmark["replay"](client, suite, 2)
     stats = result["summary"]["second"]
     assert stats["accepted"] == 2 and stats["tokens_per_accepted"] == 13
     assert stats["usd_per_accepted"] == 0.002 and stats["retries"] == 2
@@ -109,7 +109,7 @@ def test_replay_aggregate_usage_and_dry_validation():
     )
 
 
-def test_comparisons_apply_case_schema_to_both_targets():
+async def test_comparisons_apply_case_schema_to_both_targets():
     import pytest
     from pydantic import ValidationError
 
@@ -157,17 +157,17 @@ def test_comparisons_apply_case_schema_to_both_targets():
             },
         )
 
-    with httpx.Client(
+    async with httpx.AsyncClient(
         base_url="https://router.example", transport=httpx.MockTransport(send)
     ) as client:
-        result = benchmark["replay"](client, suite, 2)
+        result = await benchmark["replay"](client, suite, 2)
     assert [r["accepted"] for r in result["trials"]] == [False, True, False, False]
     case.request["deadline_ms"] = 1000
     with pytest.raises(ValidationError, match="Direct baselines cannot enforce"):
         benchmark["Suite"](arms=arms, cases=[case])
 
 
-def test_replay_validates_router_evidence_and_excludes_partial_outputs():
+async def test_replay_validates_router_evidence_and_excludes_partial_outputs():
     case = benchmark["Case"](
         id="check",
         request={"messages": [{"role": "user", "content": "question"}]},
@@ -205,12 +205,12 @@ def test_replay_validates_router_evidence_and_excludes_partial_outputs():
             },
         )
 
-    with httpx.Client(
+    async with httpx.AsyncClient(
         base_url="https://router.example", transport=httpx.MockTransport(send)
     ) as client:
-        check = benchmark["trial"](client, arm, case, preflight=True)
+        check = await benchmark["trial"](client, arm, case, preflight=True)
         suite = benchmark["Suite"](arms={"a": arm, "b": arm}, cases=[case])
-        result = benchmark["replay"](client, suite, 4)
+        result = await benchmark["replay"](client, suite, 4)
     assert not check["valid"]
     assert not calls[0] and all(calls[1:]) and len(set(calls[1:])) == 8
     trials = result["trials"]
@@ -225,7 +225,7 @@ def test_replay_validates_router_evidence_and_excludes_partial_outputs():
     assert "private" not in json.dumps(result)
 
 
-def test_replay_rejects_ambiguous_envelopes_before_scoring():
+async def test_replay_rejects_ambiguous_envelopes_before_scoring():
     case = benchmark["Case"](
         id="x", request={"messages": [{"role": "user", "content": "test"}]}
     )
@@ -237,9 +237,9 @@ def test_replay_rejects_ambiguous_envelopes_before_scoring():
             content=b'{"choices":[],"choices":[{"message":{"content":"private"},"finish_reason":"stop"}],"usage":{"total_tokens":7}}',
         )
 
-    with httpx.Client(
+    async with httpx.AsyncClient(
         base_url="https://router.example", transport=httpx.MockTransport(send)
     ) as client:
-        row = benchmark["trial"](client, arm, case)
+        row = await benchmark["trial"](client, arm, case)
     assert not row["accepted"] and row["tokens"] is None
     assert "private" not in json.dumps(row)

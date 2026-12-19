@@ -5,12 +5,15 @@ import json
 import time
 from decimal import Decimal
 from typing import Literal
+from weakref import WeakValueDictionary
 
 import codex_chat
+import content_files
 import database as db
 import insights
 import intent
 import policies
+from async_work import compute
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
 from pool import matches
@@ -86,9 +89,9 @@ def grants(cfg, project):
     }
 
 
-def snapshot(engine, owner, revision, names, quotas):
-    with db.Session(engine) as session:
-        row = session.get(
+async def snapshot(engine, owner, revision, names, quotas):
+    async with db.AsyncSession(engine) as session:
+        row = await session.get(
             db.Workspace,
             owner,
             options=[load_only(db.Workspace.revision, db.Workspace.config)],
@@ -96,7 +99,9 @@ def snapshot(engine, owner, revision, names, quotas):
         if not row or row.revision != revision:
             raise HTTPException(409, "Workspace changed. Reload and retry.")
     items = [{"source": "provider/" + n} for n in sorted(names)]
-    enriched = insights.enrich(engine, row, items, quotas, SyncSettings(), ranking=True)
+    enriched = await insights.enrich(
+        engine, row, items, quotas, SyncSettings(), ranking=True
+    )
     return {
         n: {**item, "subscription": identity(row.config, n)[1]}
         for n, item in zip(sorted(names), enriched, strict=True)
@@ -125,15 +130,17 @@ class Snapshots:
         from collections import OrderedDict
 
         self.cache = OrderedDict()
-        self.locks = [asyncio.Lock() for _ in range(16)]
+        self.locks = WeakValueDictionary()
 
     @staticmethod
-    def _fresh_quotas(meter, names):
-        with meter.engine.connect() as connection:
+    async def _fresh_quotas(meter, names):
+        async with meter.engine.connect() as connection:
             # Fetch quota and revision together in one read-only statement.
-            connection.execution_options(isolation_level="AUTOCOMMIT")
-            rows = connection.execute(
-                QUOTAS, {"owner_id": meter.owner, "names": names}
+            await connection.execution_options(isolation_level="AUTOCOMMIT")
+            rows = (
+                await connection.execute(
+                    QUOTAS, {"owner_id": meter.owner, "names": names}
+                )
             ).all()
         if not rows or rows[0][0] != meter.revision:
             raise HTTPException(409, "workspace_changed")
@@ -143,12 +150,12 @@ class Snapshots:
         key = (meter.owner, meter.revision, tuple(sorted(names)))
         # Only serialize cache fills for the same key. Warm requests still
         # check the revision and quotas, independently and outside the lock.
-        async with self.locks[hash(key) % len(self.locks)]:
+        async with self.locks.setdefault(key, asyncio.Lock()):
             item = self.cache.get(key)
             now = time.time()
             if not item or item[0] <= now:
-                details = await asyncio.to_thread(
-                    snapshot, meter.engine, meter.owner, meter.revision, names, quotas
+                details = await snapshot(
+                    meter.engine, meter.owner, meter.revision, names, quotas
                 )
                 deadline = min(
                     [now + 5]
@@ -171,7 +178,7 @@ class Snapshots:
         # cost. Authorization still happens in the admission transaction.
         if prices_only:
             return details
-        fresh = await asyncio.to_thread(self._fresh_quotas, meter, names)
+        fresh = await self._fresh_quotas(meter, names)
         return {
             n: {**v, "quota": quotas.get(n) or fresh.get(n)} for n, v in details.items()
         }
@@ -329,6 +336,7 @@ def evaluate(c, route, cfg, item, info, data, inputs, outputs, assessment, live)
     elif (
         not codex
         and "web_search_options" not in data
+        and not any(content_files.requirements(data))
         and "input_usd" in values
         and "output_usd" in values
     ):
@@ -538,9 +546,9 @@ def reports(pool):
 
 
 async def simulate(engine, owner, name, body, pool, router=None):
-    def load():
-        with db.Session(engine) as s:
-            row = s.get(db.Workspace, owner)
+    async def load():
+        async with db.AsyncSession(engine) as s:
+            row = await s.get(db.Workspace, owner)
             cfg = db.configuration(row)
             if name not in cfg.routes:
                 raise HTTPException(404, "Unknown route")
@@ -548,9 +556,11 @@ async def simulate(engine, owner, name, body, pool, router=None):
             policy = None
             token = None
             if body.token_id:
-                token = s.exec(
-                    db.select(db.ApiToken).where(
-                        db.ApiToken.owner == owner, db.ApiToken.id == body.token_id
+                token = (
+                    await s.exec(
+                        db.select(db.ApiToken).where(
+                            db.ApiToken.owner == owner, db.ApiToken.id == body.token_id
+                        )
                     )
                 ).first()
                 if (
@@ -567,7 +577,7 @@ async def simulate(engine, owner, name, body, pool, router=None):
                 project = policy.narrow(cfg.projects[token.project], cfg.accounts)
             return cfg, row, token, policy, project
 
-    cfg, row, token, policy, project = await asyncio.to_thread(load)
+    cfg, row, token, policy, project = await load()
     disabled = row.disabled
     original = cfg.routes[name]
     if body.routing_task is not None and (
@@ -588,9 +598,7 @@ async def simulate(engine, owner, name, body, pool, router=None):
     if not intent.permitted(original, grants(cfg, project), policy, disabled):
         raise HTTPException(403, "Decision model not granted")
     names = {n for n, _ in route.targets(cfg.pools)} & grants(cfg, project)
-    details = await asyncio.to_thread(
-        snapshot, engine, owner, body.revision, names, reports(pool)
-    )
+    details = await snapshot(engine, owner, body.revision, names, reports(pool))
     catalogs = {
         n: set(item["insights"]) if "insights" in item else None
         for n, item in details.items()
@@ -612,7 +620,9 @@ async def simulate(engine, owner, name, body, pool, router=None):
         data["max_tokens"] = body.output_tokens
     if body.output_tokens and body.output_tokens > project.max_tokens:
         raise HTTPException(400, "Output limit exceeds project maximum")
-    policies.apply(route, data, project, task=body.routing_task or body.task_id)
+    await compute(
+        policies.apply, route, data, project, task=body.routing_task or body.task_id
+    )
     unavailable = set(body.unavailable_models)
 
     def ranked(assessment=None):
@@ -634,17 +644,36 @@ async def simulate(engine, owner, name, body, pool, router=None):
 
     if route.decision:
         prompt = body.routing_task or body.task_id or body.prompt
-        rows = ranked()
+        rows = await compute(ranked)
         if not rows or rows[0].status != "selected":
             return rows
-        return ranked(await router.assess(token, row, cfg, route.decision, prompt))
-    return ranked()
+        return await compute(
+            ranked, await router.assess(token, row, cfg, route.decision, prompt)
+        )
+    return await compute(ranked)
 
 
 def input_estimate(data):
-    # Conservative byte proxy includes framing and structured-output instructions.
+    # Base64 is a transport encoding. Never count it as prompt text or quote
+    # text-only prices for media. Leave room for each provider's media tokens.
+    reserve = 0
+    if any(isinstance(m["content"], list) for m in data["messages"]):
+        messages = []
+        for m in data["messages"]:
+            content = m["content"]
+            if isinstance(content, list):
+                text = []
+                for part in content:
+                    if part["type"] == "text":
+                        text.append(part["text"])
+                    else:
+                        reserve += 4096
+                content = "\n".join(text)
+            messages.append({**m, "content": content})
+        data = {**data, "messages": messages}
     return (
-        len(json.dumps(data, ensure_ascii=False).encode())
+        reserve
+        + len(json.dumps(data, ensure_ascii=False).encode())
         + 16 * len(data["messages"])
         + 32
     )

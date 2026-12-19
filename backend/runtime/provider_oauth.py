@@ -4,20 +4,27 @@ import asyncio
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import partial
 from urllib.parse import urlencode, urlsplit
 
+import console
 import database as db
 import httpx
+from async_work import TLS, complete, decode
 from auth import challenge
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from model_facts import GROK_BASELINE, GROK_FEED, SyncSettings, grok_version
 from providers import BUILTINS, GROK_PROXY
 from pydantic import Field, SecretStr
 from settings import Environment, Name, Provider, Strict
+from sqlalchemy import delete, func
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session, select
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 # Shared public device client used by Grok Build integrations.
 XAI_CLIENT = "b1a00492-073a-47ea-816f-4c329264a828"
@@ -30,6 +37,7 @@ CALLBACK = "/auth/providers/gemini/callback"
 OPENROUTER_CALLBACK = "/auth/providers/openrouter/callback"
 PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 ERRORS = (
+    TimeoutError,
     ValueError,
     TypeError,
     KeyError,
@@ -77,21 +85,42 @@ def destination(kind):
     return item, GROK_PROXY if kind == "xai" else item.url
 
 
-def post(url, data, transport=None):
-    with httpx.Client(
-        timeout=8, trust_env=False, transport=transport, follow_redirects=False
-    ) as client:
-        response = client.post(url, data=data)
-        result = response.json()
+async def exchange(url, transport, **params):
+    async with (
+        asyncio.timeout(8),
+        httpx.AsyncClient(
+            timeout=8,
+            trust_env=False,
+            verify=TLS,
+            transport=transport,
+            follow_redirects=False,
+        ) as client,
+        client.stream("POST", url, **params) as response,
+    ):
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(body) + len(chunk) > 1024**2:
+                raise ValueError
+            body.extend(chunk)
+        result = await decode(body)
         if not isinstance(result, dict):
             raise TypeError
-        if response.status_code == 400 and result.get("error") in (
-            "authorization_pending",
-            "slow_down",
+        if (
+            response.status_code == 400
+            and "data" in params
+            and result.get("error")
+            in (
+                "authorization_pending",
+                "slow_down",
+            )
         ):
             return {"error": result["error"]}
         response.raise_for_status()
         return result
+
+
+async def post(url, data, transport=None):
+    return await exchange(url, transport, data=data)
 
 
 def clean(value):
@@ -119,9 +148,11 @@ def tokens(data, kind, project, previous=None):
     }
 
 
-def locked(session, owner):
-    return session.exec(
-        select(db.Workspace).where(db.Workspace.id == owner).with_for_update()
+async def locked(session, owner):
+    return (
+        await session.exec(
+            select(db.Workspace).where(db.Workspace.id == owner).with_for_update()
+        )
     ).one()
 
 
@@ -132,51 +163,169 @@ def credential(engine, row, name):
     return db.read_key(row, name)
 
 
-def oauth_headers(engine, owner, revision, name, kind, transport=None):
-    # Serialize rotating refresh tokens across processes. A stale router must
-    # never send a replacement account's token to an old connection.
+def current(row, revision, name, kind, url):
+    provider = row.config["providers"][name]
+    if (
+        row.revision != revision
+        or provider.get("oauth") != kind
+        or provider["base_url"] != url
+    ):
+        raise ValueError
+    key = db.read_key(row, name)
+    if not isinstance(key, dict) or key["kind"] != kind:
+        raise ValueError
+    return key
+
+
+async def client_version(session):
+    settings = SyncSettings()
+    if settings.grok_client_version:
+        return settings.grok_client_version
+    if settings.metadata_public_sync:
+        feed = await session.get(db.PublicFeed, GROK_FEED)
+        if feed and isinstance(feed.data, dict):
+            try:
+                return grok_version(feed.data.get("version"))["version"]
+            except ValueError:
+                pass
+    return GROK_BASELINE
+
+
+async def claim(engine, owner, revision, name, kind, url, ticket):
+    async with AsyncSession(engine) as session, session.begin():
+        row = await session.get(db.Workspace, owner)
+        if not row:
+            raise ValueError
+        key = current(row, revision, name, kind, url)
+        version = await client_version(session) if kind == "xai" else None
+        if kind == "openrouter" or key["until"] > time.time() + 60:
+            return key, None, version
+        # Serialize the claim with credential replacement and rename. Re-read
+        # after locking because a competing rotation may have just completed.
+        await session.refresh(row, with_for_update=True)
+        key = current(row, revision, name, kind, url)
+        if key["until"] > time.time() + 60:
+            return key, None, version
+        lease = db.OAuthRefresh
+        expires = func.clock_timestamp() + timedelta(seconds=30)
+        stmt = insert(lease).values(
+            owner=owner, name=name, ticket=ticket, expires=expires
+        )
+        claimed = await session.scalar(
+            stmt.on_conflict_do_update(
+                index_elements=[lease.owner, lease.name],
+                set_={"ticket": ticket, "expires": expires},
+                where=lease.expires <= func.clock_timestamp(),
+            ).returning(lease.ticket)
+        )
+        if claimed is None:
+            return None, None, None
+        return key, row.credentials[name], version
+
+
+async def abandon(engine, owner, name, ticket):
+    # A cancellation may land after COMMIT but before claim() returned.
+    lease = db.OAuthRefresh
+    async with AsyncSession(engine) as session, session.begin():
+        await session.exec(
+            delete(lease).where(
+                lease.owner == owner, lease.name == name, lease.ticket == ticket
+            )
+        )
+
+
+async def release(engine, owner, revision, name, url, ticket, original, replacement):
+    async with AsyncSession(engine) as session, session.begin():
+        row = await locked(session, owner)
+        lease = db.OAuthRefresh
+        released = await session.scalar(
+            delete(lease)
+            .where(lease.owner == owner, lease.name == name, lease.ticket == ticket)
+            .returning(lease.ticket)
+        )
+        if not released or row.credentials.get(name) != original:
+            return False
+        if replacement:
+            # An unrelated policy edit invalidates this request, but the
+            # rotated refresh token still belongs to this same credential.
+            row.credentials = {
+                **row.credentials,
+                name: db.seal(owner, name, url, replacement),
+            }
+        return row.revision == revision
+
+
+async def rotate(
+    engine, owner, revision, name, kind, url, key, ticket, original, transport
+):
+    replacement = None
+    try:
+        data = await post(
+            TOKEN[kind],
+            {
+                **Clients().fields(kind),
+                "grant_type": "refresh_token",
+                "refresh_token": key["refresh"],
+            },
+            transport,
+        )
+        replacement = tokens(data, kind, key["project"], key["refresh"])
+    finally:
+        valid = await release(
+            engine, owner, revision, name, url, ticket, original, replacement
+        )
+    if not valid:
+        raise ValueError
+    return replacement
+
+
+async def oauth_headers(engine, owner, revision, name, kind, transport=None):
     try:
         url = destination(kind)[1]
-        with Session(engine) as session, session.begin():
-            row = locked(session, owner)
-            provider = row.config["providers"][name]
-            if (
-                row.revision != revision
-                or provider.get("oauth") != kind
-                or provider["base_url"] != url
-            ):
-                raise ValueError
-            key = db.read_key(row, name)
-            if not isinstance(key, dict) or key["kind"] != kind:
-                raise ValueError
-            # OpenRouter exchanges the code for a user-controlled API key,
-            # with no refresh grant. Reauthorization replaces it explicitly.
-            if kind != "openrouter" and key["until"] <= time.time() + 60:
-                data = post(
-                    TOKEN[kind],
-                    {
-                        **Clients().fields(kind),
-                        "grant_type": "refresh_token",
-                        "refresh_token": key["refresh"],
-                    },
-                    transport,
-                )
-                key = tokens(data, kind, key["project"], key["refresh"])
-                row.credentials = {
-                    **row.credentials,
-                    name: db.seal(owner, name, url, key),
-                }
-            headers = {
-                "Accept-Encoding": "identity",
-                "Authorization": "Bearer " + clean(key["access"]),
-            }
-            if kind == "gemini":
-                headers["X-Goog-User-Project"] = GoogleProject(
-                    project=key["project"]
-                ).project
-            elif kind == "xai":
-                headers["X-Grok-Client-Version"] = "0.2.16"
-            return headers
+        ticket = secrets.token_hex(16)
+        async with asyncio.timeout(12):
+            delay = 0.05
+            while True:
+                try:
+                    key, original, version = await claim(
+                        engine, owner, revision, name, kind, url, ticket
+                    )
+                except asyncio.CancelledError:
+                    await complete(abandon(engine, owner, name, ticket))
+                    raise
+                if key is not None:
+                    break
+                await asyncio.sleep(delay)
+                delay = min(0.4, delay * 2)
+            if original:
+                # A refresh may consume a single-use token. Let it finish
+                # persisting even if the requesting client has gone away.
+                with console.phase("oauth_refresh"):
+                    key = await complete(
+                        rotate(
+                            engine,
+                            owner,
+                            revision,
+                            name,
+                            kind,
+                            url,
+                            key,
+                            ticket,
+                            original,
+                            transport,
+                        )
+                    )
+        headers = {
+            "Accept-Encoding": "identity",
+            "Authorization": "Bearer " + clean(key["access"]),
+        }
+        if kind == "gemini":
+            headers["X-Goog-User-Project"] = GoogleProject(
+                project=key["project"]
+            ).project
+        elif kind == "xai":
+            headers["X-Grok-Client-Version"] = version
+        return headers
     except ERRORS:
         raise ValueError("Provider reauthorization required") from None
 
@@ -203,15 +352,15 @@ def validate(row, name, kind):
         raise HTTPException(409, "Connection name already in use")
 
 
-def save(engine, user, attempt, kind, data):
+async def save(engine, user, attempt, kind, data):
     key = (
         {"kind": kind, "access": clean(data["key"])}
         if kind == "openrouter"
         else tokens(data, kind, attempt.project)
     )
     url = destination(kind)[1]
-    with Session(engine) as session, session.begin():
-        row = locked(session, user["owner"])
+    async with AsyncSession(engine) as session, session.begin():
+        row = await locked(session, user["owner"])
         if (
             row.revision != attempt.revision
             or row.identity != user["identity"]
@@ -219,9 +368,16 @@ def save(engine, user, attempt, kind, data):
         ):
             raise ValueError
         validate(row, attempt.name, kind)
-        db.clear_quota(session, row.id, attempt.name)
+        await db.clear_quota(session, row.id, attempt.name)
         providers = dict(row.config["providers"])
-        providers[attempt.name] = Provider(base_url=url, oauth=kind).model_dump()
+        previous = providers.get(attempt.name, {})
+        providers[attempt.name] = Provider(
+            base_url=url,
+            oauth=kind,
+            video_generation=bool(
+                kind == "openrouter" and previous.get("video_generation")
+            ),
+        ).model_dump()
         row.config = {**row.config, "providers": providers}
         row.credentials = {
             **row.credentials,
@@ -231,20 +387,16 @@ def save(engine, user, attempt, kind, data):
         row.revision += 1
 
 
-def exchange_openrouter(code, verifier, transport):
-    with httpx.Client(
-        timeout=8, trust_env=False, transport=transport, follow_redirects=False
-    ) as client:
-        response = client.post(
-            destination("openrouter")[1] + "/auth/keys",
-            json={
-                "code": code,
-                "code_verifier": verifier,
-                "code_challenge_method": "S256",
-            },
-        )
-        response.raise_for_status()
-        return response.json()
+async def exchange_openrouter(code, verifier, transport):
+    return await exchange(
+        destination("openrouter")[1] + "/auth/keys",
+        transport,
+        json={
+            "code": code,
+            "code_verifier": verifier,
+            "code_challenge_method": "S256",
+        },
+    )
 
 
 def routes(api, session, engine, entries, clients, transport):
@@ -254,15 +406,15 @@ def routes(api, session, engine, entries, clients, transport):
     # the initiating browser. Restarting only discards incomplete attempts.
     pending = {}
 
-    def revision(owner, name, kind):
-        with Session(engine) as s:
-            row = s.get(db.Workspace, owner)
+    async def revision(owner, name, kind):
+        async with AsyncSession(engine) as s:
+            row = await s.get(db.Workspace, owner)
             validate(row, name, kind)
             return row.revision
 
     async def begin(user, name, kind, secret, ttl, **kwargs):
         owner = user["owner"]
-        current = await asyncio.to_thread(revision, owner, name, kind)
+        current = await revision(owner, name, kind)
         flow = Attempt(name, user["csrf"], current, secret, **kwargs)
         state = secrets.token_urlsafe(32)
         key = (owner, kind)
@@ -315,10 +467,10 @@ def routes(api, session, engine, entries, clients, transport):
         key, flow = find(user, "openrouter", query.get("state"))
         pending.pop(key)
         try:
-            data = await asyncio.to_thread(
-                exchange_openrouter, clean(query.get("code")), flow.secret, transport
+            data = await exchange_openrouter(
+                clean(query.get("code")), flow.secret, transport
             )
-            await asyncio.to_thread(save, engine, user, flow, "openrouter", data)
+            await save(engine, user, flow, "openrouter", data)
         except ERRORS:
             return failure
         return RedirectResponse("/models", 303, headers=PRIVATE)
@@ -358,8 +510,7 @@ def routes(api, session, engine, entries, clients, transport):
         key, flow = find(user, "gemini", query.get("state"))
         pending.pop(key)
         try:
-            data = await asyncio.to_thread(
-                post,
+            data = await post(
                 TOKEN["gemini"],
                 {
                     **clients.fields("gemini"),
@@ -370,7 +521,7 @@ def routes(api, session, engine, entries, clients, transport):
                 },
                 transport,
             )
-            await asyncio.to_thread(save, engine, user, flow, "gemini", data)
+            await save(engine, user, flow, "gemini", data)
         except ERRORS:
             return RedirectResponse(
                 "/providers/connections?oauth=failed", 303, headers=PRIVATE
@@ -386,8 +537,7 @@ def routes(api, session, engine, entries, clients, transport):
         if "xai" not in entries:
             raise HTTPException(403, "Grok authorization unavailable")
         try:
-            data = await asyncio.to_thread(
-                post,
+            data = await post(
                 XAI_DEVICE,
                 {
                     "client_id": XAI_CLIENT,
@@ -442,8 +592,7 @@ def routes(api, session, engine, entries, clients, transport):
             return Progress(status="waiting")
         flow.polling = True
         try:
-            data = await asyncio.to_thread(
-                post,
+            data = await post(
                 TOKEN["xai"],
                 {
                     "client_id": XAI_CLIENT,
@@ -458,7 +607,7 @@ def routes(api, session, engine, entries, clients, transport):
                     flow.interval += 5
                 return Progress(status="waiting")
             pending.pop(key)
-            await asyncio.to_thread(save, engine, user, flow, "xai", data)
+            await save(engine, user, flow, "xai", data)
             return Progress(status="connected")
         except ERRORS:
             if pending.get(key, (None,))[0] == attempt:

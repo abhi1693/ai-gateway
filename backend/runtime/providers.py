@@ -1,17 +1,21 @@
 """Provider catalog, endpoint defaults and protocol capabilities."""
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Literal
 from urllib.parse import urlsplit
 
+import content_files
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
-from settings import Environment, Provider, Strict
+from settings import OPENAI_BASE, OPENROUTER_BASE, Environment, Provider, Strict
 
 Method = Literal["oauth", "api_key", "keyless"]
 LocalId = Literal["ollama", "vllm", "lmstudio"]
+HOSTED_MIN_TOKENS = 16
 
 
 class LocalEndpoints(Environment):
@@ -47,16 +51,116 @@ def reasoning_levels(row):
     return tuple(levels) if levels or not raw else None
 
 
+def modalities(row, kind):
+    """Read advertised media types only. A missing list means unconfirmed."""
+    for source in (
+        row.get("architecture"),
+        row.get("modalities"),
+        row.get("capabilities"),
+        row,
+    ):
+        if not isinstance(source, dict):
+            continue
+        for key in (kind + "_modalities", kind + "Modalities", kind):
+            values = source.get(key)
+            if isinstance(values, list):
+                values = [v.get("type") if isinstance(v, dict) else v for v in values]
+                modes = tuple(
+                    mode
+                    for mode in ("text", "image", "audio", "video", "file")
+                    if mode in values
+                )
+                if modes:
+                    return modes
+    return None
+
+
 @dataclass(frozen=True)
 class Capabilities:
     efforts: tuple[str, ...] | None = None
-    protocol: Literal["chat", "responses"] = "chat"
+    protocol: Literal["chat", "responses", "video", "openai_hosted"] = "chat"
     streaming: bool | None = None
     web_search: bool | None = None
     structured: bool | None = None
     usage: bool | None = None
 
-    def unsupported(self, request, budget):
+    pcm_audio: bool = False
+    inputs: tuple[str, ...] | None = None
+    outputs: tuple[str, ...] | None = None
+    video_ratios: tuple[str, ...] = ()
+    video_durations: tuple[int, ...] = ()
+    # Some chat models have a separate video workflow on the same model ID.
+    video: Capabilities | None = None
+
+    @property
+    def video_only(self):
+        return self.protocol in ("video", "openai_hosted")
+
+    def for_request(self, request):
+        if self.video and "video" in request.get("modalities", ()):
+            return self.video
+        return self
+
+    def unsupported(self, request, budget, *, max_tokens=None):
+        variant = self.for_request(request)
+        if variant is not self:
+            return variant.unsupported(request, budget, max_tokens=max_tokens)
+        inputs, outputs = content_files.requirements(request)
+        # Never speculate about a provider's ability to generate video.
+        if "video" in outputs and not self.outputs:
+            return "unsupported_video_output"
+        for kind, actual, available in (
+            ("input", inputs, self.inputs),
+            ("output", outputs, self.outputs),
+        ):
+            if available is not None:
+                for mode in sorted(actual):
+                    if mode not in available:
+                        return f"unsupported_{mode}_{kind}"
+        if (
+            self.pcm_audio
+            and "audio" in outputs
+            and request["audio"]["format"] != "wav"
+        ):
+            return "unsupported_audio_format"
+        options = request.get("video")
+        if options and (
+            not self.video_only
+            or (
+                "aspect_ratio" in options
+                and options["aspect_ratio"] not in self.video_ratios
+            )
+            or (
+                "duration" in options
+                and options["duration"] not in self.video_durations
+            )
+        ):
+            return "unsupported_video_options"
+        if self.video_only:
+            if "video" not in outputs:
+                return "video_request_required"
+            messages = request.get("messages", [])
+            allowed = {"messages", "model", "modalities", "stream", "video"}
+            if self.protocol == "openai_hosted":
+                if max_tokens is not None and max_tokens < HOSTED_MIN_TOKENS:
+                    return "invalid_token_limit"
+                allowed.update(("max_tokens", "max_completion_tokens"))
+                for key in ("max_tokens", "max_completion_tokens"):
+                    if key in request and (
+                        type(request[key]) is not int
+                        or request[key] < HOSTED_MIN_TOKENS
+                    ):
+                        return "invalid_token_limit"
+            if (
+                request.keys() - allowed
+                or len(messages) != 1
+                or messages[0].get("role") != "user"
+                or not isinstance(messages[0].get("content"), str)
+                or not messages[0]["content"].strip()
+            ):
+                return "unsupported_video_request"
+            if budget and self.usage is False:
+                return "video_budget_unsupported"
         if (
             "reasoning_effort" in request
             and self.efforts is not None
@@ -79,6 +183,20 @@ class Capabilities:
         return None
 
 
+HOSTED_VIDEO = Capabilities(
+    protocol="openai_hosted",
+    inputs=("text",),
+    outputs=("video",),
+    video_ratios=("16:9", "9:16", "1:1"),
+    video_durations=(3, 4, 5, 6, 8, 10, 12, 15, 20, 30),
+    streaming=False,
+    web_search=False,
+    structured=False,
+    efforts=(),
+    usage=True,
+)
+
+
 @dataclass(frozen=True)
 class Definition:
     id: str
@@ -89,19 +207,45 @@ class Definition:
     local: bool = False
     models_path: str = "/models"
 
-    def capabilities(self, row):
+    def capabilities(self, row, *, provider=None):
         # Preserve unknown support for providers without capability metadata.
         caps = row.get("capabilities")
         flags = caps if isinstance(caps, dict) else {}
+        modes = {
+            "pcm_audio": self.id == "openrouter" and self.url == OPENROUTER_BASE,
+            "inputs": modalities(row, "input"),
+            "outputs": modalities(row, "output"),
+        }
+        # The OpenAI catalog usually supplies only IDs. A model must be
+        # listed and support Hosted Shell on the official API origin.
+        if (
+            provider
+            and provider.openai_api
+            and (
+                flags.get("hosted_shell") is True
+                or (
+                    flags.get("hosted_shell") is not False
+                    and re.fullmatch(
+                        r"gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?", row["id"]
+                    )
+                )
+            )
+        ):
+            modes["inputs"] = modes["inputs"] or ("text", "image")
+            modes["outputs"] = modes["outputs"] or ("text",)
+            if provider.video_generation:
+                modes["video"] = HOSTED_VIDEO
         params = row.get("supported_parameters")
         if self.id == "openrouter" and isinstance(params, list):
             return Capabilities(
                 efforts=reasoning_levels(row),
+                **modes,
                 structured="structured_outputs" in params
                 or "response_format" in params,
             )
         return Capabilities(
             efforts=reasoning_levels(row),
+            **modes,
             streaming=flags.get("streaming"),
             web_search=flags.get("web_search"),
             structured=flags.get("structured_outputs"),
@@ -113,10 +257,8 @@ class Definition:
         if self.id == "mistral":
             return (row.get("capabilities") or {}).get("completion_chat") is not False
         if self.id == "openrouter":
-            arch = row.get("architecture") or {}
             return all(
-                "text" in arch.get(k, ["text"])
-                for k in ("input_modalities", "output_modalities")
+                "text" in (modalities(row, k) or ("text",)) for k in ("input", "output")
             )
         if self.id == "groq":
             return row.get("active", True) and not row["id"].startswith(
@@ -142,7 +284,7 @@ BUILTINS = (
     Definition(
         "openai",
         "OpenAI",
-        "https://api.openai.com/v1",
+        OPENAI_BASE,
         "subscription",
         "max_completion_tokens",
     ),
@@ -164,7 +306,7 @@ BUILTINS = (
     Definition(
         "openrouter",
         "OpenRouter",
-        "https://openrouter.ai/api/v1",
+        OPENROUTER_BASE,
         "pkce",
         models_path="/models/user",
     ),

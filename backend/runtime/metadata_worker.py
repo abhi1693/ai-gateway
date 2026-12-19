@@ -9,19 +9,25 @@ import time
 
 import database as db
 import httpx
+import job_store
 import journal
 import rollups
+from async_work import TLS, complete, compute, decode
 from model_facts import (
+    GROK_FEED,
+    GROK_STABLE,
     SyncSettings,
     developer_catalog,
     endpoints,
+    grok_version,
     identity,
     public_catalog,
     public_id,
 )
 from sqlalchemy import delete, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session, select
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 BASE = "https://openrouter.ai/api/v1/models"
 LOG = logging.getLogger("metadata")
@@ -31,51 +37,75 @@ async def download(client, url):
     async with asyncio.timeout(30), client.stream("GET", url) as response:
         response.raise_for_status()
         buf = bytearray()
+        limit = 64 if url == GROK_STABLE else 32 * 1024**2
         async for chunk in response.aiter_bytes():
-            if len(buf) + len(chunk) > 32 * 1024**2:
-                raise ValueError("oversized catalog")
+            if len(buf) + len(chunk) > limit:
+                raise ValueError("oversized feed")
             buf.extend(chunk)
-        return json.loads(buf)
+        if url == GROK_STABLE:
+            return buf.decode("ascii").strip()
+        return await decode(buf)
 
 
-def save(engine, key, data, now):
+async def save(engine, key, data, now):
     if not data:
         raise ValueError("empty catalog")
-    with Session(engine) as s, s.begin():
-        s.merge(db.PublicFeed(key=key, checked=now, data=data))
+    payload = await compute(json.dumps, data, allow_nan=False, separators=(",", ":"))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("""
+            INSERT INTO publicfeed (key, checked, data)
+            VALUES (:key, :now, CAST(:payload AS json))
+            ON CONFLICT (key) DO UPDATE SET checked = EXCLUDED.checked, data = EXCLUDED.data
+            WHERE publicfeed.checked <= EXCLUDED.checked
+        """),
+            {"key": key, "now": now, "payload": payload},
+        )
 
 
-def pending(engine, now, settings):
-    with Session(engine) as s, s.begin():
-        s.execute(
+async def pending(engine, now, settings):
+    async with AsyncSession(engine) as s, s.begin():
+        await s.exec(
             delete(db.ModelMinute).where(db.ModelMinute.minute < now - 30 * 86400)
         )
-        s.execute(
+        await s.exec(
             delete(db.PublicFeed).where(
                 db.PublicFeed.key.like("endpoint/%"),
                 db.PublicFeed.checked < now - 7 * 86400,
             )
         )
-        times = dict(s.exec(select(db.PublicFeed.key, db.PublicFeed.checked)).all())
-        feed = s.get(db.PublicFeed, "openrouter")
-        if not feed:
+        times = dict(
+            (await s.exec(select(db.PublicFeed.key, db.PublicFeed.checked))).all()
+        )
+        ids = set(
+            (
+                await s.exec(
+                    text(
+                        "SELECT json_object_keys(data) FROM publicfeed WHERE key = 'openrouter'"
+                    )
+                )
+            ).scalars()
+        )
+        if not ids:
             return []
         # Only request public IDs already in the shared feed, never private slugs.
         keys = set()
-        for snapshot, providers in s.exec(
-            select(db.InventorySnapshot, db.Workspace.config["providers"]).join(
-                db.Workspace, db.Workspace.id == db.InventorySnapshot.owner
+        async for name, models, providers in await s.stream(
+            select(
+                db.InventorySnapshot.name,
+                db.InventorySnapshot.data["models"],
+                db.Workspace.config["providers"],
             )
+            .join(db.Workspace, db.Workspace.id == db.InventorySnapshot.owner)
+            .execution_options(yield_per=16)
         ):
             provider = "openai"
-            if snapshot.name in providers:
-                provider, _ = identity(
-                    {"providers": providers, "accounts": {}}, snapshot.name
-                )
-            for model in snapshot.data["models"]:
+            if name in providers:
+                provider, _ = identity({"providers": providers, "accounts": {}}, name)
+            for model in models:
                 key = public_id(provider, model)
                 if (
-                    key in feed.data
+                    key in ids
                     and re.fullmatch(
                         r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.:-]*", key
                     )
@@ -86,32 +116,47 @@ def pending(engine, now, settings):
         return sorted(keys, key=lambda k: (times.get("endpoint/" + k, 0), k))
 
 
+async def prune(engine, now):
+    async with engine.begin() as c:
+        await c.execute(
+            delete(db.ModelMinute).where(db.ModelMinute.minute < now - 30 * 86400)
+        )
+
+
 async def sync(engine, settings, transport=None):
     now = int(time.time())
-    with engine.connect() as conn:
-        if not conn.scalar(text("SELECT pg_try_advisory_lock(47201852)")):
-            return
+    # The metadata process owns its own pool. This session only coordinates
+    # singleton refreshes and never holds an open transaction during HTTP.
+    async with engine.connect() as conn:
+        await conn.execution_options(isolation_level="AUTOCOMMIT")
+        try:
+            if not await conn.scalar(text("SELECT pg_try_advisory_lock(47201852)")):
+                return
+        except BaseException:
+            await conn.invalidate()
+            raise
         try:
             times = dict(
-                conn.execute(select(db.PublicFeed.key, db.PublicFeed.checked)).all()
+                (
+                    await conn.execute(select(db.PublicFeed.key, db.PublicFeed.checked))
+                ).all()
             )
-            conn.commit()
-            if interrupted := await asyncio.to_thread(journal.cleanup, engine, now):
+            await job_store.cleanup(engine)
+            if interrupted := await journal.cleanup(engine, now):
                 LOG.warning("Expired %d unfinished request leases", interrupted)
             try:
-                await asyncio.to_thread(rollups.refresh, engine, now, interrupted)
+                await rollups.refresh(engine, now, interrupted)
             except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
                 LOG.warning("Monitoring refresh failed (%s)", type(exc).__name__)
             if not settings.metadata_public_sync:
-                with engine.begin() as c:
-                    c.execute(
-                        delete(db.ModelMinute).where(
-                            db.ModelMinute.minute < now - 30 * 86400
-                        )
-                    )
+                await prune(engine, now)
                 return
             async with httpx.AsyncClient(
-                transport=transport, trust_env=False, follow_redirects=False, timeout=12
+                transport=transport,
+                verify=TLS,
+                trust_env=False,
+                follow_redirects=False,
+                timeout=12,
             ) as client:
                 slots = asyncio.Semaphore(4)
 
@@ -124,10 +169,8 @@ async def sync(engine, settings, transport=None):
                                 and raw["data"]["id"] != key[9:]
                             ):
                                 raise ValueError("wrong endpoint")
-                            data = await asyncio.to_thread(parse, raw)
-                            await asyncio.to_thread(
-                                save, engine, key, data, int(time.time())
-                            )
+                            data = await compute(parse, raw)
+                            await save(engine, key, data, int(time.time()))
                         except (
                             httpx.HTTPError,
                             ValueError,
@@ -146,6 +189,20 @@ async def sync(engine, settings, transport=None):
                             )
 
                 jobs = []
+                # Only fetch a public release pointer for installations using
+                # Grok OAuth. Never pass a user URL, account ID or access token.
+                if (
+                    not settings.grok_client_version
+                    and times.get(GROK_FEED, 0) <= now - 6 * 3600
+                    and await conn.scalar(
+                        text("""
+                        SELECT 1 FROM workspace
+                        WHERE jsonb_path_exists(config::jsonb, '$.providers.* ? (@.oauth == "xai")')
+                        LIMIT 1
+                    """)
+                    )
+                ):
+                    jobs.append(refresh(GROK_FEED, GROK_STABLE, grok_version))
                 for key, url, parse, ttl in (
                     (
                         "openrouter",
@@ -163,7 +220,7 @@ async def sync(engine, settings, transport=None):
                     if times.get(key, 0) <= now - ttl:
                         jobs.append(refresh(key, url, parse))
                 await asyncio.gather(*jobs)
-                keys = await asyncio.to_thread(pending, engine, now, settings)
+                keys = await pending(engine, now, settings)
                 # Rotate failures too, avoiding starvation during partial outages.
                 if keys:
                     start = (now // 60 * 100) % len(keys)
@@ -181,8 +238,13 @@ async def sync(engine, settings, transport=None):
                         )
                         await asyncio.sleep(0.35)
         finally:
-            conn.rollback()
-            conn.execute(text("SELECT pg_advisory_unlock(47201852)"))
+            try:
+                await complete(
+                    conn.execute(text("SELECT pg_advisory_unlock(47201852)"))
+                )
+            except BaseException:
+                await conn.invalidate()
+                raise
 
 
 async def serve(engine):
@@ -218,7 +280,7 @@ async def main():
         LOG.info("Stopping metadata worker")
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
-        engine.dispose()
+        await engine.dispose()
 
 
 if __name__ == "__main__":

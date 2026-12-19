@@ -18,6 +18,7 @@ function fixture(now, quota) {
     http_status: 200,
     sent: true,
     streaming: false,
+    queue_wait_ms: null,
     model: "gpt-6.3-astra",
     connection: "personal",
     effort: "high",
@@ -206,6 +207,13 @@ function fixture(now, quota) {
     trend,
     targets: changes(["route/studio", "pool/openai"]),
     connections: changes(["personal", "research"]),
+    queue: {
+      queued: 2,
+      running: 1,
+      cancelling: 0,
+      oldest_seconds: 8,
+      overdue: 0,
+    },
     capacity: [
       {
         name: "personal",

@@ -4,20 +4,25 @@ import asyncio
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from weakref import WeakValueDictionary
 
 import database as db
 import httpx
 import intent
 import timeline
-from chat_protocol import failure
+from async_work import compute, decode
+from chat_protocol import ProviderRejection, failure
 from completions import Admission
 from cryptography.fernet import InvalidToken
 from endpoints import Connections
 from fastapi import HTTPException, WebSocket
+from gateway import gateway
+from job_runner import JobRunner
 from provider_oauth import credential
 from sqlalchemy import bindparam
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session, select
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
 from token_policy import Meter, Policy
 
@@ -35,11 +40,16 @@ AUTHORIZATION = (
     )
     .join(db.Workspace, db.ApiToken.owner == db.Workspace.id)
     .where(
-        db.ApiToken.digest == bindparam("digest"),
         db.Workspace.identity.is_not(None),
         db.Workspace.registered_at.is_not(None),
         db.Workspace.identity == db.ApiToken.issued_to,
     )
+)
+
+BY_DIGEST = AUTHORIZATION.where(db.ApiToken.digest == bindparam("digest"))
+BY_TOKEN = AUTHORIZATION.where(
+    db.ApiToken.id == bindparam("token_id"),
+    db.ApiToken.owner == bindparam("owner_id"),
 )
 
 
@@ -57,35 +67,59 @@ class CachedGateway:
     projects: frozenset[str]
 
 
-def resolve(engine, headers):
+async def resolve(engine, headers):
     values = headers.getlist("authorization")
     if len(values) != 1 or not values[0].startswith("Bearer air_"):
         return None
-    with engine.connect() as connection:
+    return await resolve_credential(
+        engine,
+        BY_DIGEST,
+        {"digest": db.digest(values[0][7:])},
+    )
+
+
+async def resolve_job(engine, job):
+    return await resolve_workspace_token(engine, job.owner, job.token_id)
+
+
+async def resolve_workspace_token(engine, owner, token_id):
+    return await resolve_credential(
+        engine,
+        BY_TOKEN,
+        {"token_id": token_id, "owner_id": owner},
+    )
+
+
+async def resolve_credential(engine, query, params):
+    async with engine.connect() as connection:
         # A single read has its own PostgreSQL snapshot. Avoid a separate
         # BEGIN/ROLLBACK round trip. Admission still locks and rechecks grants.
-        connection.execution_options(isolation_level="AUTOCOMMIT")
-        token = connection.execute(
-            AUTHORIZATION, {"digest": db.digest(values[0][7:])}
-        ).first()
+        await connection.execution_options(isolation_level="AUTOCOMMIT")
+        token = (await connection.execute(query, params)).first()
     return (token, WorkspaceVersion(token.owner, token.revision)) if token else None
 
 
-def load_configuration(engine, token, row):
-    with Session(engine) as session:
-        saved = session.exec(
-            select(db.Workspace).where(
-                db.Workspace.id == row.id,
-                db.Workspace.identity == token.issued_to,
-                db.Workspace.registered_at.is_not(None),
-                db.Workspace.revision == row.revision,
+async def load_configuration(engine, token, row):
+    async with AsyncSession(engine) as session:
+        saved = (
+            await session.exec(
+                select(db.Workspace).where(
+                    db.Workspace.id == row.id,
+                    db.Workspace.identity == token.issued_to,
+                    db.Workspace.registered_at.is_not(None),
+                    db.Workspace.revision == row.revision,
+                )
             )
         ).first()
         if not saved:
             return None
+
+    def prepare():
         cfg = db.configuration(saved)
         keys = {name: credential(engine, saved, name) for name in cfg.providers}
         return cfg, saved.disabled, keys
+
+    return await compute(prepare)
 
 
 async def deny(scope, receive, send, status, code):
@@ -95,13 +129,18 @@ async def deny(scope, receive, send, status, code):
 
 
 class Router:
-    def __init__(self, engine, pools=None, transport=None):
+    def __init__(self, engine, pools=None, transport=None, *, background_engine=None):
         self.engine = engine
         self.pools = pools if pools is not None else {}
         self.transport = transport
         self.connections = Connections()
         self.apps = OrderedDict()
-        self.build_locks = [asyncio.Lock() for _ in range(16)]
+        self.build_locks = WeakValueDictionary()
+        self.jobs = JobRunner(
+            background_engine if background_engine is not None else engine,
+            self.dispatch,
+            resolve_job,
+        )
         self.admissions = {}
         self.active = {}
         self.expiry = {}
@@ -113,7 +152,7 @@ class Router:
     async def __call__(self, scope, receive, send):
         start = time.monotonic()
         try:
-            result = await asyncio.to_thread(resolve, self.engine, Headers(scope=scope))
+            result = await resolve(self.engine, Headers(scope=scope))
         except SQLAlchemyError:
             return await deny(scope, receive, send, 503, "configuration_unavailable")
         finally:
@@ -147,7 +186,8 @@ class Router:
         ) as client:
             response = await client.post(path, json=payload)
         if response.status_code != 200:
-            error = response.json().get("error", {}).get("code")
+            detail = (await decode(response.content)).get("error", {})
+            error = detail.get("code")
             headers = (
                 {"Retry-After": response.headers["retry-after"]}
                 if "retry-after" in response.headers
@@ -168,21 +208,20 @@ class Router:
                 "invalid_api_key",
             }:
                 raise HTTPException(response.status_code, error, headers=headers)
-            raise HTTPException(
+            raise ProviderRejection(
                 response.status_code,
                 "evaluator_unavailable"
                 if role == "evaluator"
                 else "decision_model_unavailable",
+                provider_status=detail.get("provider_status"),
                 headers=headers,
             )
-        return response.json()
+        return await decode(response.content)
 
     async def application(self, token, row):
-        from gateway import gateway
-
         # A cache rebuild must not split simultaneous requests between
         # different decision caches or duplicate catalogue refreshes.
-        async with self.build_locks[hash(row.id) % len(self.build_locks)]:
+        async with self.build_locks.setdefault(row.id, asyncio.Lock()):
             current = self.apps.get(row.id)
             if (
                 current
@@ -191,14 +230,14 @@ class Router:
             ):
                 self.apps.move_to_end(row.id)
                 return current
-            loaded = await asyncio.to_thread(
-                load_configuration, self.engine, token, row
-            )
+            loaded = await load_configuration(self.engine, token, row)
             if not loaded:
                 return None
             cfg, disabled, keys = loaded
             pool = self.pools.get(row.id)
-            app = gateway(cfg, pool, self.transport, disabled=disabled, keys=keys)
+            app = await compute(
+                gateway, cfg, pool, self.transport, disabled=disabled, keys=keys
+            )
             current = CachedGateway(row.revision, app, pool, frozenset(cfg.projects))
             self.apps[row.id] = current
             self.apps.move_to_end(row.id)
@@ -223,7 +262,7 @@ class Router:
                 )
 
             async def review(evaluator, messages, answer, parent):
-                payload = intent.review(evaluator, messages, answer)
+                payload = await compute(intent.review, evaluator, messages, answer)
                 result = await self.auxiliary(
                     token,
                     row,
@@ -244,7 +283,12 @@ class Router:
             if scope["type"] == "websocket" and policy.restricted():
                 return await deny(scope, receive, send, 403, "restricted_token")
             scope["token_policy"] = policy
-            scope["new_meter"] = lambda: Meter(self.engine, token, row.revision)
+            scope["job_queue"] = self.jobs
+            parent = scope.get("parent_execution")
+            claim = parent.meter.claim if parent else scope.get("job_claim")
+            scope["new_meter"] = lambda: Meter(
+                self.engine, token, row.revision, claim=claim
+            )
             scope["token_meter"] = scope["new_meter"]()
             current = await self.application(token, row)
             if not current:
@@ -259,7 +303,7 @@ class Router:
         if scope["type"] == "websocket":
 
             async def valid():
-                fresh = await asyncio.to_thread(resolve, self.engine, headers)
+                fresh = await resolve(self.engine, headers)
                 return bool(
                     fresh
                     and fresh[0].policy == token.policy

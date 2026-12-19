@@ -6,17 +6,20 @@ import re
 
 import codex_chat
 import console
+import content_files
 import policies
 import routing
+from async_work import LARGE, compute
 from catalog import model_id
 from contracts import unique_object
+from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 MAX_MESSAGES = 1024
 TASK_LIMIT = 2048
 QUESTION_TYPES = {"choice", "score", "noul"}
 ROLES = ("user", "assistant", "developer", "system")
-INPUT_LIMIT = 1024 * 1024
+INPUT_LIMIT = content_files.TEXT_LIMIT
 FIELDS = {
     *policies.LIMIT_FIELDS,
     "task_id",
@@ -39,6 +42,11 @@ FIELDS = {
     "response_format",
     "reasoning_effort",
     "web_search_options",
+    "include_input",
+    "modalities",
+    "video",
+    "audio",
+    "output_file",
 }
 
 
@@ -76,19 +84,52 @@ def chat_target(data, headers):
     return targets[0]
 
 
-def failure(status, code, retry_after=None):
-    console.annotate(error=code)
+class ProviderRejection(HTTPException):
+    """Carry the provider HTTP code through a nested classifier or evaluator."""
+
+    def __init__(self, status_code, detail, *, provider_status, headers=None):
+        super().__init__(status_code, detail, headers=headers)
+        self.provider_status = provider_status
+
+
+def provider_hint(status):
+    """Only router-authored explanations may reach an API client or the UI."""
+    if 300 <= status < 400:
+        return "The provider redirected the request. Check the configured endpoint."
+    if 500 <= status < 600:
+        return "The provider reported a service error. Check its availability and usage before retrying."
+    return {
+        400: "The provider rejected the request. Check the model and request options.",
+        401: "The provider rejected authentication. Reconnect the account or check its API key.",
+        402: "Check the provider account’s billing and available credits.",
+        403: "The provider denied access. Check the account’s permissions and model access.",
+        404: "The provider could not find the requested resource. Check the endpoint and model catalog.",
+        405: "Check that the provider endpoint accepts this request method.",
+        408: "The provider timed out. Check usage before retrying.",
+        413: "The provider rejected the request size. Reduce the input.",
+        422: "The provider could not process the request. Check the model and request options.",
+        426: "The provider requires a newer client or protocol. Update the provider integration before retrying.",
+        429: "Check the provider’s rate limits and remaining quota.",
+    }.get(status, "Check the provider endpoint and account settings.")
+
+
+def failure(status, code, retry_after=None, *, provider_status=None):
     # A validation rejection or interrupted transport may already have incurred
     # usage. An SDK retry must never silently replay the entire route.
     headers = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
     if status == 429 or retry_after:
         headers["Retry-After"] = str(min(31536000, max(1, retry_after or 1)))
-    message = codex_chat.ERROR_MESSAGES.get(code, code.replace("_", " "))
-    return JSONResponse(
-        {"error": {"message": message, "type": code, "code": code}},
-        status_code=status,
-        headers=headers,
+    message = content_files.FILE_ERRORS.get(code) or codex_chat.ERROR_MESSAGES.get(
+        code, code.replace("_", " ")
     )
+    error = {"message": message, "type": code, "code": code}
+    if provider_status is not None:
+        error["provider_status"] = provider_status
+        error["message"] = (
+            f"Provider HTTP {provider_status}. {provider_hint(provider_status)}"
+        )
+    console.annotate(error=code, provider_status=provider_status)
+    return JSONResponse({"error": error}, status_code=status, headers=headers)
 
 
 def rejection(exc):
@@ -101,6 +142,9 @@ def rejection(exc):
         not in {"duplicate_request", "execution_expired", "trace_not_completed"}
         else exc.detail,
         int(wait) if wait and wait.isdecimal() and len(wait) <= 10 else None,
+        provider_status=exc.provider_status
+        if isinstance(exc, ProviderRejection)
+        else None,
     )
 
 
@@ -132,10 +176,29 @@ async def payload(request, decision=False):
     body = bytearray()
     async with asyncio.timeout(15):
         async for chunk in request.stream():
-            if len(body) + len(chunk) > INPUT_LIMIT:
+            if len(body) + len(chunk) > (
+                INPUT_LIMIT if decision else content_files.WIRE_LIMIT
+            ):
                 raise OverflowError
             body.extend(chunk)
+    if len(body) >= LARGE:
+        return await compute(parse, body, decision)
+    return parse(body, decision)
+
+
+def parse(body, decision=False):
+    if len(body) > INPUT_LIMIT and (decision or len(body) > content_files.WIRE_LIMIT):
+        raise OverflowError
     data = json.loads(body, object_pairs_hook=unique_object)
+    if len(body) > INPUT_LIMIT and not (
+        isinstance(data, dict)
+        and isinstance(data.get("messages"), list)
+        and any(
+            isinstance(m, dict) and isinstance(m.get("content"), list)
+            for m in data["messages"]
+        )
+    ):
+        raise OverflowError
     if (
         not isinstance(data, dict)
         or data.keys() - (DECISION_FIELDS if decision else FIELDS)
@@ -193,12 +256,13 @@ async def payload(request, decision=False):
             raise ValueError
         if "name" in message and not isinstance(message["name"], str):
             raise ValueError
-        if not isinstance(message.get("content"), str) or message.keys() - {
+        if not isinstance(message.get("content"), (str, list)) or message.keys() - {
             "role",
             "content",
             "name",
         }:
             raise ValueError
+    content_files.validate(data, len(body))
     if "web_search_options" in data and data["web_search_options"] != {}:
         raise ValueError
     json.dumps(data, ensure_ascii=False, allow_nan=False).encode()

@@ -1,10 +1,15 @@
 """Allowlisted HTTP and WebSocket events. Never log raw URLs or headers."""
 
+import asyncio
+import atexit
 import json
 import logging
+import queue
 import re
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
+from logging.handlers import QueueHandler, QueueListener
 
 from settings import RuntimeSettings
 from timeline import Timeline
@@ -63,16 +68,38 @@ class JsonFormatter(logging.Formatter):
         )
 
 
+class LogQueue(QueueHandler):
+    dropped = 0
+
+    def enqueue(self, record):
+        try:
+            self.queue.put_nowait(record)
+        except queue.Full:
+            # A slow container log sink must never hold up inference.
+            type(self).dropped += 1
+
+
+class LogWriter(QueueListener):
+    def enqueue_sentinel(self):
+        # Only runs at process exit, after the event loop has stopped.
+        self.queue.put(self._sentinel)
+
+
 def configure():
     config = RuntimeSettings()
     handler = logging.StreamHandler()
-    handler.addFilter(safe_record)
+    buffered = LogQueue(queue.Queue(maxsize=2048))
+    buffered.addFilter(safe_record)
+    buffered.setFormatter(logging.Formatter("%(message)s"))
     handler.setFormatter(
         JsonFormatter()
         if config.log_format == "json"
         else logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
     )
-    logging.basicConfig(level=config.log_level, handlers=[handler])
+    writer = LogWriter(buffered.queue, handler)
+    writer.start()
+    atexit.register(writer.stop)
+    logging.basicConfig(level=config.log_level, handlers=[buffered])
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
@@ -99,6 +126,24 @@ def annotate(**fields):
                 saved[k] = v if type(v) is int else label(v)
         if "error" in fields:
             clock.error = saved["error"]
+            # Bind the status to this failure only, including nested calls.
+            status = fields.get("provider_status")
+            if type(status) is int and 100 <= status <= 599:
+                clock.provider_status = saved["provider_status"] = status
+            else:
+                clock.provider_status = None
+                saved.pop("provider_status", None)
+
+
+@contextmanager
+def phase(name):
+    context = _context.get()
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        if context:
+            context[0].mark(name, start)
 
 
 def signal(kind, value):
@@ -196,6 +241,10 @@ class RequestLog:
 
         try:
             await self.app(scope, read, capture)
+        except asyncio.CancelledError:
+            if started is None:
+                status = 499
+            raise
         except (BrokenPipeError, ConnectionResetError):
             disconnected = True
             raise
@@ -215,7 +264,7 @@ class RequestLog:
                 )
             elif self.observer:
                 job = scope.get("execution")
-                if disconnected or status == 499:
+                if (disconnected or status == 499) and not scope.get("job_claim"):
                     self.observer.signals.disconnects.labels(
                         "admitted" if job and job.registered else "early"
                     ).inc()
@@ -238,7 +287,9 @@ class RequestLog:
             _context.reset(token)
             if protocol == "http" and not scope["path"].startswith("/_next/"):
                 template = getattr(scope.get("route"), "path", None) or "unmatched"
-                if scope["path"] in _API_PATHS:
+                if scope.get("job_claim"):
+                    template = "background_inference"
+                elif scope["path"] in _API_PATHS:
                     template = scope["path"]
                 event(
                     logging.INFO

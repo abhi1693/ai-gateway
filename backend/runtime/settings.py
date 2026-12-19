@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
 
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 
@@ -33,6 +33,10 @@ def private_endpoint(host: str) -> bool:
     )
 
 
+OPENAI_BASE = "https://api.openai.com/v1"
+OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+
+
 class Provider(Strict):
     provider_id: Name | None = None
     oauth: Literal["gemini", "xai", "openrouter"] | None = None
@@ -40,9 +44,30 @@ class Provider(Strict):
     allow_private_http: bool = False
     token_field: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     concurrency: int = Field(default=8, ge=1, le=256)
+    video_generation: bool = False
+
+    @property
+    def openai_api(self):
+        return (
+            self.provider_id in (None, "openai")
+            and self.oauth is None
+            and self.base_url.rstrip("/") == OPENAI_BASE
+        )
+
+    @property
+    def video_available(self):
+        return self.openai_api or (
+            self.provider_id in (None, "openrouter")
+            and self.oauth in (None, "openrouter")
+            and self.base_url.rstrip("/") == OPENROUTER_BASE
+        )
 
     @model_validator(mode="after")
     def endpoint(self):
+        if self.video_generation and not self.video_available:
+            raise ValueError(
+                "Video requires the official OpenAI or OpenRouter endpoint."
+            )
         url = urlsplit(self.base_url)
         if (
             not url.hostname
@@ -497,13 +522,29 @@ class Settings(Strict):
         return self
 
 
+# Read .env once at process startup. The live OS environment retains precedence.
+_DOTENV = DotEnvSettingsSource(
+    BaseSettings, env_file=".env", env_file_encoding="utf-8"
+).env_vars
+
+
 class Environment(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
         extra="ignore",
         hide_input_in_errors=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        dotenv_settings.env_vars = _DOTENV
+        return init_settings, env_settings, dotenv_settings
 
 
 class DatabaseSettings(Environment):
@@ -533,6 +574,13 @@ class RuntimeSettings(Environment):
     log_format: Literal["text", "json"] = "text"
     codex_home: str = "/var/lib/codex"
     rust_log: str = "warn"
+
+
+class JobSettings(Environment):
+    jobs_concurrency: int = Field(default=2, ge=1, le=32)
+    jobs_max_pending: int = Field(default=100, ge=1, le=10000)
+    jobs_queue_ttl_seconds: int = Field(default=900, ge=5, le=86400)
+    jobs_result_ttl_seconds: int = Field(default=3600, ge=5, le=86400)
 
 
 class MonitoringSettings(Environment):
