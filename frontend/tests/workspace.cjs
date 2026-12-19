@@ -622,6 +622,24 @@ async function capture(browser, width, height) {
   }
   const providerFilter = p.getByLabel("Filter by provider");
   assert.equal(await p.getByLabel("Sort results").isVisible(), width <= 1050);
+  if (width === 1440) {
+    // Exercise the space lost to the sidebar on smaller desktop screens.
+    for (const w of [1051, 1200, 1280, 1366, width]) {
+      await p.setViewportSize({ width: w, height });
+      const layout = await p.locator(".grid-scroll").evaluate((grid) => ({
+        overflow: grid.scrollWidth - grid.clientWidth,
+        splitBadge: [...grid.querySelectorAll(".pill")].some(
+          (badge) => badge.getClientRects().length > 1,
+        ),
+      }));
+      assert.deepEqual(
+        layout,
+        { overflow: 0, splitBadge: false },
+        `models ${w}`,
+      );
+      assert.equal(await p.getByLabel("Sort results").isVisible(), w < 1280);
+    }
+  }
   const box = await providerFilter.boundingBox();
   await providerFilter.click({
     position: { x: box.width - 20, y: box.height / 2 },

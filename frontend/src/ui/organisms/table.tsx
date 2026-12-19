@@ -66,7 +66,7 @@ export function Table<T>({
   const { pageIndex, pageSize } = table.getState().pagination;
   const total = table.getFilteredRowModel().rows.length;
   return (
-    <section aria-label={label}>
+    <section aria-label={label} className="data-table">
       <div className="list-tools">
         <SearchField
           label={"Search " + label}

@@ -445,7 +445,33 @@
     gap: 0;
   }
 }
+/* Wide tables can run out of room while the rest of the page still fits. */
+.data-table:has(th:nth-child(8)) {
+  container: results / inline-size;
+}
 @media (max-width: 1050px) {
+  .data-table {
+    container: results / inline-size;
+  }
+}
+@container results (min-width: 1000px) {
+  .grid-frame :is(th, td) {
+    padding-inline: 6px;
+  }
+  .grid-frame th button {
+    white-space: normal;
+    overflow-wrap: normal;
+    text-align: start;
+    text-wrap: balance;
+  }
+  .grid-frame td:first-child {
+    min-width: 150px;
+  }
+  .grid-frame td:not(:first-child, :last-child) {
+    min-width: 105px;
+  }
+}
+@container results (width < 1000px) {
   .grid-frame table,
   .grid-frame tbody {
     display: block;
