@@ -8,7 +8,7 @@ from functools import lru_cache
 import database as db
 import measurements
 from fastapi import HTTPException
-from sqlalchemy import bindparam, delete, func, insert, or_, select, update
+from sqlalchemy import bindparam, case, delete, func, insert, or_, select, update
 
 
 # Keep SQL construction outside the workspace lock. These statements store
@@ -54,26 +54,34 @@ ACTIVITY = (
 )
 
 
-def _capacity():
+def _admission():
     table = db.AdmissionLease
     active = table.expires > bindparam("now")
     recent = table.created > bindparam("since")
     local = table.project == bindparam("project_name")
-    # Provider and route limits include other projects in the same workspace.
+    # One decision drives all three writes. PostgreSQL evaluates this CTE
+    # after authorization has acquired the workspace and token locks in the
+    # previous statement, so a waiting caller sees the last committed lease.
+    busy = func.count().filter(active, table.connection == bindparam("provider"))
+    rpm = func.count().filter(local, recent)
+    used = func.count().filter(local, active)
+    routed = func.count().filter(active, table.route == bindparam("target"))
+    # Comparisons with a NULL limit never match (no configured limit).
+    error = case(
+        (busy >= bindparam("provider_limit"), "provider_busy"),
+        (rpm >= bindparam("rpm_limit"), "project_rpm"),
+        (used >= bindparam("project_limit"), "project_limit"),
+        (routed >= bindparam("route_limit"), "route_busy"),
+    )
     return (
         select(
-            func.count().filter(local, active),
-            func.count().filter(local, recent),
-            func.min(table.created).filter(local, recent),
-            func.count().filter(active, table.connection == bindparam("provider")),
-            func.count().filter(active, table.route == bindparam("target")),
+            error.label("error"),
+            func.min(table.created).filter(local, recent).label("oldest"),
         )
         .select_from(table)
         .where(table.owner == bindparam("owner_id"), or_(active, recent))
+        .cte("admission")
     )
-
-
-CAPACITY = _capacity()
 
 
 def scope(meter):
@@ -128,32 +136,45 @@ def _registration():
         )
         .values(activity=bindparam("token_activity"))
     )
-    lease = (
-        insert(db.AdmissionLease.__table__)
-        .values(
-            trace_id=bindparam("job_id"),
-            owner=bindparam("owner_id"),
-            project=bindparam("project_name"),
-            route=bindparam("target"),
-            created=bindparam("now"),
-            expires=bindparam("lease_end"),
-            connection=bindparam("provider"),
+    decision = _admission()
+    approved = decision.c.error.is_(None)
+
+    def guarded_insert(table, **fields):
+        parameters = [
+            bindparam(param, type_=table.c[col].type) for col, param in fields.items()
+        ]
+        return (
+            insert(table)
+            .from_select(list(fields), select(*parameters).where(approved))
+            .cte()
         )
-        .cte()
+
+    lease = guarded_insert(
+        db.AdmissionLease.__table__,
+        trace_id="job_id",
+        owner="owner_id",
+        project="project_name",
+        route="target",
+        created="now",
+        expires="lease_end",
+        connection="provider",
     )
-    entry = (
-        insert(db.RequestLog.__table__)
-        .values(
-            trace_id=bindparam("job_id"),
-            owner=bindparam("owner_id"),
-            token_id=bindparam("credential_id"),
-            scope=bindparam("job_scope"),
-            requested=bindparam("target"),
-            created=bindparam("now"),
-            dedupe=bindparam("key_digest"),
-            data=bindparam("summary"),
-        )
-        .add_cte(lease, token.cte())
+    log = guarded_insert(
+        db.RequestLog.__table__,
+        trace_id="job_id",
+        owner="owner_id",
+        token_id="credential_id",
+        scope="job_scope",
+        requested="target",
+        created="now",
+        dedupe="key_digest",
+        data="summary",
+        monitor="monitoring",
+    )
+    entry = select(decision.c.error, decision.c.oldest).add_cte(
+        lease,
+        log,
+        token.where(select(1).select_from(decision).where(approved).exists()).cte(),
     )
     return token, entry
 
@@ -186,30 +207,29 @@ def reserve(session, meter, now, activity):
             "provider": meter.connection,
             "target": route,
         }
-        used, rpm, oldest, busy, routed = session.execute(
-            CAPACITY, {**keys, "since": now - 60}
-        ).one()
-        if meter.capacity is not None and busy >= meter.capacity:
-            return "provider_busy"
-        if rpm >= project.requests_per_minute:
-            meter.retry_after = max(1, int(oldest + 61 - now))
-            return "project_limit"
-        if used >= project.concurrency:
-            return "project_limit"
-        if run.route and run.route.concurrency and routed >= run.route.concurrency:
-            return "route_busy"
-        session.execute(
+        error, oldest = session.execute(
             REGISTER,
             {
                 **keys,
+                "since": now - 60,
+                "provider_limit": meter.capacity,
+                "rpm_limit": project.requests_per_minute,
+                "project_limit": project.concurrency,
+                "route_limit": run.route.concurrency if run.route else None,
                 **token_values(meter, activity),
                 "job_id": trace,
                 "lease_end": now + run.lease_seconds,
                 "job_scope": scope(meter),
                 "key_digest": run.dedupe,
                 "summary": run.summary(),
+                "monitoring": run.timeline.snapshot(),
             },
-        )
+        ).one()
+        if error == "project_rpm":
+            meter.retry_after = max(1, int(oldest + 61 - now))
+            return "project_limit"
+        if error:
+            return error
     else:
         if meter.capacity is not None:
             busy = session.scalar(
@@ -235,6 +255,7 @@ def reserve(session, meter, now, activity):
             return "execution_expired"
         lease.connection = meter.connection
         record.data = run.summary()
+        record.monitor = run.timeline.snapshot()
         session.execute(TOKEN_UPDATE, token_values(meter, activity))
     return None
 
@@ -264,7 +285,7 @@ def _settlement(*, final, token, connection, sample):
     entry = (
         update(report)
         .where(report.c.trace_id == trace)
-        .values(data=bindparam("summary"))
+        .values(data=bindparam("summary"), monitor=bindparam("monitoring"))
     )
     release = update(leases).where(leases.c.trace_id == trace).values(connection=None)
     if final:
@@ -294,6 +315,7 @@ def write(
         {
             "job_id": run.report["trace_id"],
             "summary": run.outcome() if final else run.summary(),
+            "monitoring": run.timeline.snapshot(),
             **(counters or {}),
             **(sample or {}),
             **(token or {}),

@@ -1,0 +1,252 @@
+"""Mergeable workspace totals. Only terminal executions contribute to rates."""
+
+from collections import Counter, defaultdict
+from math import ceil
+
+from settings import Strict
+from timeline import recorded_steps
+
+
+class Metrics(Strict):
+    requests: int
+    completed: int
+    retries: int
+    recovered: int
+    timed_out: int
+    cancelled: int
+    checked: int
+    invalid: int
+    unchecked: int
+    rated: int
+    accepted: int
+    p50_ms: int | None
+    p95_ms: int | None
+    p99_ms: int | None
+    p95_router_ms: int | None
+    decision_hits: int
+    unknown_usage: int
+    tokens: int
+    cached_input_tokens: int
+    reasoning_tokens: int
+    classifier_tokens: int
+    evaluator_tokens: int
+    web_operations: int
+    searches: int
+    usage_estimate_usd: float | None
+    tokens_per_accepted: float | None
+    usd_per_accepted: float | None
+
+
+class MonitoringTotals(Metrics):
+    pending: int
+    failed: int
+    interrupted: int
+    calls: int
+    classifiers: int
+    evaluators: int
+    lookup_count: int
+    unknown_prices: int
+    final_checked: int
+    final_valid: int
+    final_unchecked: int
+    sent: int
+    unobserved_writes: int
+    first_provider_ms: int | None
+    first_output_ms: int | None
+    failure_p95_ms: int | None
+    phase_p95_ms: dict[str, int]
+    outcomes: dict[str, int]
+
+
+class Latencies(Strict):
+    samples: int
+    p50_ms: int | None
+    p95_ms: int | None
+    p99_ms: int | None
+
+
+def quantile(bins, fraction):
+    threshold = ceil(sum(bins.values()) * fraction)
+    for upper in sorted(bins):
+        threshold -= bins[upper]
+        if threshold <= 0:
+            return upper
+    return None
+
+
+def last_connection(monitor):
+    return next(
+        (
+            x.get("connection")
+            for x in reversed((monitor or {}).get("calls", []))
+            if x["role"] == "answer"
+        ),
+        None,
+    )
+
+
+def terminal(data, delivery):
+    # A final ASGI write can fail after successful settlement. Delivery
+    # observations can never settle a pending lease or replace worker recovery.
+    if data["outcome"] == "completed":
+        return (delivery or {}).get("outcome") or "completed"
+    return data["outcome"]
+
+
+class Aggregate:
+    def __init__(self):
+        self.counts = Counter()
+        self.bins = defaultdict(Counter)
+
+    def measure(self, name, ms):
+        if ms is not None:
+            # Keep small integer millisecond samples exact. Larger bins span
+            # at most 1/64 of their lower bound. Merge counts, never quantiles.
+            ms = max(0, int(ms))
+            width = 1 << max(0, ms.bit_length() - 7)
+            self.bins[name][((ms + width - 1) // width) * width] += 1
+
+    def add(self, row, monitor=None, delivery=None):
+        c = self.counts
+        outcome = terminal(row, delivery)
+        c[outcome] += 1
+        if outcome == "pending":
+            return
+        c["requests"] += 1
+        c["timed_out"] += int(row.get("status") == 504)
+        c["retries"] += row.get("retries", 0)
+        c["decision_hits"] += int(row.get("decision_cache") == "hit")
+        c["lookup_count"] += int(row.get("decision_cache") in ("hit", "miss"))
+        c["unknown_usage"] += int(row.get("total_tokens") is None)
+        price = row.get("usage_estimate_usd")
+        c["unknown_prices"] += int(price is None)
+        c["cost"] += price or 0
+        c["unobserved_writes"] += int(delivery is None)
+        c["sent"] += int(
+            bool(delivery and delivery.get("sent") and outcome == "completed")
+        )
+        duration = (delivery or {}).get("elapsed_ms", row.get("elapsed_ms"))
+        self.measure("outcome." + outcome, duration)
+        upstream = 0
+        attempts = row.get("attempts", [])
+        for call in attempts + row.get("auxiliary", []):
+            if not call.get("dispatched"):
+                continue
+            role = call.get("role", "answer")
+            tokens = call.get("tokens") or 0
+            c["tokens"] += tokens
+            c["calls"] += 1
+            if role in ("classifier", "evaluator"):
+                c[role + "s"] += 1
+                c[role + "_tokens"] += tokens
+            else:
+                c["web_operations"] += call.get("web_operations", 0)
+                c["searches"] += call.get("searches", 0)
+                if call.get("schema_valid") is not None:
+                    c["checked"] += 1
+                    c["invalid"] += int(not call["schema_valid"])
+                elif call.get("structured"):
+                    c["unchecked"] += 1
+            usage = call.get("usage") or {}
+            c["cached_input_tokens"] += usage.get("prompt_tokens_details", {}).get(
+                "cached_tokens", 0
+            )
+            c["reasoning_tokens"] += usage.get("completion_tokens_details", {}).get(
+                "reasoning_tokens", 0
+            )
+            if "dispatch_ms" in call:
+                upstream += max(0, call["latency_ms"] - call["dispatch_ms"])
+                if role == "answer" and "first_ms" in call:
+                    self.measure(
+                        "first_provider", call["first_ms"] - call["dispatch_ms"]
+                    )
+        phases = Counter()
+        for step in recorded_steps(monitor, delivery):
+            phases[step["name"]] += step["duration_ms"]
+        for name, ms in (phases or row.get("phases_ms", {})).items():
+            self.measure("phase." + name, ms)
+        if outcome != "completed":
+            self.measure("failure", duration)
+            return
+        self.measure("latency", duration)
+        if duration is not None:
+            self.measure("router", duration - upstream)
+        self.measure("first_output", (delivery or {}).get("first_ms"))
+        c["recovered"] += int(bool(row.get("retries")))
+        if feedback := row.get("feedback"):
+            c["rated"] += 1
+            c["accepted"] += int(feedback["accepted"])
+        last = attempts[-1] if attempts else {}
+        if last.get("schema_valid") is not None:
+            c["final_checked"] += 1
+            c["final_valid"] += int(last["schema_valid"])
+        elif last.get("structured"):
+            c["final_unchecked"] += 1
+
+    def merge(self, raw):
+        self.counts.update(raw["counts"])
+        for name, values in raw["bins"].items():
+            self.bins[name].update({int(k): v for k, v in values.items()})
+
+    def dump(self):
+        return {
+            "counts": dict(self.counts),
+            "bins": {name: dict(v) for name, v in self.bins.items()},
+        }
+
+    def latencies(self):
+        result = {}
+        for key, counts in self.bins.items():
+            if counts and key.startswith(("outcome.", "phase.", "first_")):
+                result[key] = Latencies(
+                    samples=sum(counts.values()),
+                    p50_ms=quantile(counts, 0.50),
+                    p95_ms=quantile(counts, 0.95),
+                    p99_ms=quantile(counts, 0.99),
+                )
+        return result
+
+    def totals(self):
+        c = self.counts
+        price = c["cost"] if c["requests"] and not c["unknown_prices"] else None
+        complete = (
+            c["accepted"] and c["rated"] == c["completed"] and not c["unknown_usage"]
+        )
+        q = self.bins
+        return MonitoringTotals.model_validate(
+            {
+                **{k: c[k] for k in MonitoringTotals.model_fields},
+                "p50_ms": quantile(q["latency"], 0.50),
+                "p95_ms": quantile(q["latency"], 0.95),
+                "p99_ms": quantile(q["latency"], 0.99),
+                "p95_router_ms": quantile(q["router"], 0.95),
+                "failure_p95_ms": quantile(q["failure"], 0.95),
+                "first_output_ms": quantile(q["first_output"], 0.95),
+                "first_provider_ms": quantile(q["first_provider"], 0.95),
+                "phase_p95_ms": {
+                    k[6:]: quantile(v, 0.95)
+                    for k, v in q.items()
+                    if k.startswith("phase.")
+                },
+                "outcomes": {
+                    k: c[k]
+                    for k in (
+                        "completed",
+                        "failed",
+                        "deadline",
+                        "cancelled",
+                        "interrupted",
+                    )
+                },
+                "tokens_per_accepted": c["tokens"] / c["accepted"]
+                if complete
+                else None,
+                "usd_per_accepted": price / c["accepted"]
+                if complete and price is not None
+                else None,
+                "usage_estimate_usd": price,
+            }
+        )
+
+    def metrics(self):
+        return Metrics(**self.totals().model_dump(include=set(Metrics.model_fields)))

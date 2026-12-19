@@ -1,0 +1,125 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'up{job="ai-router",instance="test"}'
+        values: '1x2 0x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AIRouterUnavailable
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: AIRouterUnavailable
+        exp_alerts:
+          - exp_labels: {job: ai-router, instance: test, severity: critical}
+            exp_annotations:
+              summary: AI Router readiness or the private scrape has failed for two minutes
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#readiness
+  - interval: 30s
+    input_series:
+      - series: 'ai_router_http_requests_total{job="ai-router",instance="busy",operation="chat",status_class="5xx"}'
+        values: '0+1x30'
+      - series: 'ai_router_http_requests_total{job="ai-router",instance="busy",operation="chat",status_class="2xx"}'
+        values: '0+9x30'
+      - series: 'ai_router_http_requests_total{job="ai-router",instance="quiet",operation="chat",status_class="5xx"}'
+        values: '0+1x30'
+      - series: 'ai_router_http_requests_total{job="ai-router",instance="healthy",operation="chat",status_class="2xx"}'
+        values: '0+20x30'
+      - series: 'ai_router_http_requests_total{job="ai-router",instance="healthy",operation="chat",status_class="5xx"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AIRouterServerErrors
+        exp_alerts:
+          - exp_labels: {job: ai-router, instance: busy, severity: critical}
+            exp_annotations:
+              summary: More than 5% server errors over at least 100 inference requests in ten minutes
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#inference-errors
+  - interval: 30s
+    input_series:
+      - series: 'ai_router_feed_age_ratio{job="ai-router",feed="openrouter"}'
+        values: '1.9x3 2x6'
+      - series: 'ai_router_leases{job="ai-router",state="overdue"}'
+        values: '1x9'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AIRouterFeedStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AIRouterFeedStale
+        exp_alerts:
+          - exp_labels: {job: ai-router,feed: openrouter,severity: warning}
+            exp_annotations:
+              summary: A public feed missed two configured refresh cycles
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#public-catalogs
+      - eval_time: 3m
+        alertname: AIRouterLeaseOverdue
+        exp_alerts:
+          - exp_labels: {job: ai-router,state: overdue,severity: warning}
+            exp_annotations:
+              summary: Expired request leases are waiting for cleanup
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#worker-and-leases
+  - interval: 30s
+    input_series:
+      - series: 'ai_router_worker_timestamp_seconds{job="ai-router",task="heartbeat"}'
+        values: '30x14'
+      - series: 'ai_router_database_connections{job="ai-router",state="in_use"}'
+        values: '9x14'
+      - series: 'ai_router_database_connections{job="ai-router",state="limit"}'
+        values: '10x14'
+      - series: 'ai_router_telemetry_dropped_total{job="ai-router",sink="delivery"}'
+        values: '0 0 1x12'
+      - series: 'ai_router_otlp_rejected_spans_total{job="ai-router"}'
+        values: '0 0 2x12'
+      - series: 'ai_router_reset_decisions_total{job="ai-router",outcome="unknown"}'
+        values: '0 0 1x12'
+      - series: 'ai_router_reset_decisions_total{job="ai-router",outcome="gate_denied"}'
+        values: '0+1x14'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AIRouterUnavailable
+        exp_alerts:
+          - exp_labels: {job: ai-router, severity: critical}
+            exp_annotations:
+              summary: AI Router readiness or the private scrape has failed for two minutes
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#readiness
+      - eval_time: 4m
+        alertname: AIRouterWorkerStalled
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AIRouterWorkerStalled
+        exp_alerts:
+          - exp_labels: {job: ai-router, task: heartbeat, severity: warning}
+            exp_annotations:
+              summary: Check the metadata worker and journal cleanup
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#worker-and-leases
+      - eval_time: 4m
+        alertname: AIRouterPoolSaturation
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AIRouterPoolSaturation
+        exp_alerts:
+          - exp_labels: {job: ai-router, severity: warning}
+            exp_annotations:
+              summary: PostgreSQL pool usage has reached 90% for five minutes
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#database-connections
+      - eval_time: 3m
+        alertname: AIRouterMonitoringLoss
+        exp_alerts:
+          - exp_labels: {job: ai-router, sink: delivery, severity: warning}
+            exp_annotations:
+              summary: Monitoring writes or exported traces were lost
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#missing-observations
+          - exp_labels: {job: ai-router, severity: warning}
+            exp_annotations:
+              summary: Monitoring writes or exported traces were lost
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#missing-observations
+      - eval_time: 3m
+        alertname: AIRouterResetFailed
+        exp_alerts:
+          - exp_labels: {job: ai-router, outcome: unknown, severity: warning}
+            exp_annotations:
+              summary: A reset failed or its result is unknown
+              runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#reset-decisions

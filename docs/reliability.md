@@ -9,6 +9,7 @@ Run the [checkout test commands](../README.md#deployment-and-tests) with Docker,
 ```sh
 uv run --project backend --locked ruff format --check backend/runtime scripts backend/tests
 shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
+bash scripts/check-monitoring.sh
 docker compose --env-file .env.example config --quiet
 kubectl kustomize deploy >/dev/null
 uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
@@ -18,6 +19,8 @@ trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 ai-router:che
 ```
 
 The example benchmark is a dry run. `--preflight` contacts a configured router. `--run` sends potentially billable requests. The workspace browser suite intercepts requests and uses synthetic identities. CI also checks Orval regeneration, executes PostgreSQL tests, builds images and runs `scripts/ci/smoke-codex.sh`, which includes database recovery. Verify each architecture you will ship and record the tested image digest. Check scanner support for the exact OS version and review any unscanned components.
+
+Run `bash scripts/test-postgres.sh --browser` after building the frontend to test the compiled pages with a live loopback API, synthetic identity and upstream, and a temporary PostgreSQL database. The test checks that a recovered, app-rejected response can be found by its request ID and by the model on the failed attempt. The monitoring example checks require `jq` and `promtool`.
 
 ### Regressions that block release
 
@@ -54,13 +57,34 @@ These results establish local schema handling and measurement coverage. They do 
 ## Measuring local overhead
 
 ```sh
-PROFILE_REQUESTS=120 PROFILE_SOAK=1000 bash scripts/test-postgres.sh --profile
+PROFILE_TELEMETRY=local PROFILE_REQUESTS=120 PROFILE_SOAK=1000 bash scripts/test-postgres.sh --profile
+PROFILE_TELEMETRY=collector PROFILE_REQUESTS=120 bash scripts/test-postgres.sh --profile
+PROFILE_TELEMETRY=outage PROFILE_REQUESTS=120 bash scripts/test-postgres.sh --profile
 PROFILE_PUBLIC=1 PROFILE_REQUESTS=250 PROFILE_SOAK=3000 bash scripts/test-postgres.sh --profile
 ```
 
 The [profiler](../backend/tests/profile_router.py) uses the real ASGI application, disposable PostgreSQL 18 and a synthetic HTTP transport with immediate answers. The fixture has one workspace, one credential, two upstream connections, a small locally validated object and about 4 MB of unrelated catalog entries. `PROFILE_PUBLIC=1` uses a built-in provider identity to exercise reference lookup, still with mocked upstream I/O. The first request per case and five warmups are outside the timed sample. Timing includes authentication, scheduling, validation, accounting and ASGI delivery. It excludes the network to a real model, TLS, external clients and startup.
 
-Local before/after measurements with 120 timed requests per case, in milliseconds. The baseline used the same fixture before the reliability changes.
+The default `local` run includes in-app monitoring and final-delivery writes. The `collector` and `outage` modes exercise the private sampler and 100% trace export to a temporary loopback receiver or a closed port. The test checks delivery rows, token settlement and reservation release in each mode. Check the telemetry line for accepted and dropped traces.
+
+### Monitoring overhead
+
+On 19 December 2026 we interleaved four runs of each mode against the same disposable PostgreSQL 18 instance. Each run had 200 timed requests per case. The table shows the median of the four run-level p95 measurements for the validated route. The reference is the previous build at `972db47`. All three monitoring modes include the admission and database round-trip changes, so the difference from the reference measures the combined change.
+
+| Mode | One caller p95 | Four callers p95 | Four callers range of p95 |
+| --- | ---: | ---: | ---: |
+| Reference | 28.75 ms | 72.63 ms | 65.14–85.01 ms |
+| In-app monitoring | 20.29 ms | 64.04 ms | 61.41–66.34 ms |
+| Monitoring and 100% trace export | 21.83 ms | 66.96 ms | 65.66–68.00 ms |
+| Monitoring with collector offline | 21.62 ms | 67.85 ms | 64.63–130.29 ms |
+
+Each run reconciled 618 admitted jobs, 6,180 reported tokens and zero active leases. All three modes met the target of at most 5% added median p95 versus the previous build. **Four callers still exceeded 50 ms**, and one collector outage run reached 130.29 ms. The sample cannot attribute that spike to the collector. The export modes also enable the private database sampler. A separate local soak with 1,000 additional calls reconciled 1,378 jobs, 13,780 tokens and zero active leases. Traced Python allocations were 209,784 bytes at the end and peaked at 1,004,666 bytes.
+
+The profiler also runs PostgreSQL `EXPLAIN ANALYZE` on the actual request list. It reports the indexes selected, row count and execution time. A 618-job single-workspace fixture used `ix_requests_created` and the token lookup index and returned 26 rows in 0.39 ms, including the lookahead for the next page. Query plans depend on the distribution of workspaces and filters.
+
+### Earlier reliability measurements
+
+Historical before/after measurements with 120 timed requests per case, in milliseconds. The baseline used the same fixture before the reliability changes.
 
 | Request | Callers | SQL before → after | p50 before → after | p95 before → after | p99 before → after |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -97,7 +121,7 @@ docker compose exec -T router curl -fsS http://127.0.0.1:4502/readyz
 
 ## Diagnosing failures
 
-Use `docker compose logs -f router worker`. Match `event=request` and `event=dispatch` by `id`, then correlate an admitted request with its trace ID. The HTTP status for a stream can remain 200 after an in-band failure. Inspect the terminal event and history. Logs use route templates and model identifiers. Keep access restricted and never paste credentials, browser cookies, bearer headers, prompts or upstream error bodies into a ticket.
+Use `docker compose logs -f router worker`. Match `event=request` and `event=dispatch` by `id`, then correlate an admitted request with its trace ID. The HTTP status for a stream can remain 200 after an in-band failure. Inspect the terminal event and history. Logs use route templates and call roles. Use [Monitoring](monitoring.md) to inspect the selected connection and model in your workspace. Keep access restricted and never paste credentials, browser cookies, bearer headers, prompts or upstream error bodies into a ticket.
 
 | Symptom | Operator checks |
 | --- | --- |

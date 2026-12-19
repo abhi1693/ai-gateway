@@ -5,6 +5,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+import console
 from pydantic import Field, model_validator
 from settings import Name, Strict
 from sqlalchemy.exc import SQLAlchemyError
@@ -243,7 +244,14 @@ class Meter:
         import database as db
 
         with db.Session(self.engine) as s, s.begin():
+            if self.run:
+                checkout = time.monotonic()
+                s.connection()
+                self.run.timeline.mark("database_checkout", checkout)
+            locked = time.monotonic()
             t, error = self.authorized(s)
+            if self.run:
+                self.run.timeline.mark("authorization_query", locked)
             if error:
                 return error
             p = Policy.model_validate(t.policy)
@@ -284,9 +292,11 @@ class Meter:
         self.started = now
         if self.run:
             self.run.registered = True
+            console.annotate(trace=self.run.report["trace_id"])
         return None
 
     async def admit(self, continuation=False):
+        start = time.monotonic()
         try:
             if continuation:
                 return await settle(self.begin, True)
@@ -297,13 +307,14 @@ class Meter:
             if self.started:
                 await self.close()
             raise
+        finally:
+            if self.run:
+                self.run.timeline.mark("admission", start)
 
     def dispatch(self):
-        import console
-
         self.sent = True
         self.observation.dispatch()
-        console.dispatch(self.observation.model, self.role)
+        console.dispatch(self.role)
 
     def _activity(self, previous, total):
         a = dict(previous)
@@ -335,7 +346,14 @@ class Meter:
         with db.Session(self.engine) as s, s.begin():
             # Take a fresh snapshot of activity *after* acquiring the owner lock.
             # Never charge a renamed or replaced connection at the old name.
+            if self.run:
+                checkout = time.monotonic()
+                s.connection()
+                self.run.timeline.mark("database_checkout", checkout)
+            locked = time.monotonic()
             revision = s.scalar(journal.LOCK_OWNER, {"owner_id": self.owner})
+            if self.run:
+                self.run.timeline.mark("settlement_query", locked)
             activity = s.execute(
                 journal.ACTIVITY,
                 {
@@ -397,6 +415,7 @@ class Meter:
             self.run.settled = True
 
     async def close(self):
+        start = time.monotonic()
         try:
             await settle(self.finish)
         except SQLAlchemyError:
@@ -412,3 +431,6 @@ class Meter:
                 self.run.cancel()
                 self.run.settled = False
             raise
+        finally:
+            if self.run:
+                self.run.timeline.mark("settlement", start)

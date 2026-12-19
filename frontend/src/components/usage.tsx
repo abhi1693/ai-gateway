@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Progress, IconButton } from "@/ui/atoms";
+import { quotaLabel } from "./quota";
 import { RefreshCw } from "lucide-react";
 import {
   useGetProviderUsage,
@@ -14,12 +15,6 @@ function date(seconds: number) {
     dateStyle: "medium",
     timeStyle: "short",
   });
-}
-
-function duration(minutes: number) {
-  if (minutes === 10080) return "Weekly";
-  if (minutes === 1440) return "Daily";
-  return minutes % 60 === 0 ? minutes / 60 + "-hour" : minutes + "-minute";
 }
 
 function reset(seconds: number, now: number) {
@@ -40,19 +35,14 @@ function reset(seconds: number, now: number) {
 }
 
 function Limit({ item, now }: { item: UsageWindow; now: number }) {
-  const { used_percent, remaining, limit, resets_at, minutes, label } = item;
+  const { used_percent, remaining, limit, resets_at } = item;
   const used =
     used_percent ??
     (remaining != null && limit
       ? Math.max(0, 100 - (100 * remaining) / limit)
       : null);
   const expired = resets_at != null && resets_at <= now;
-  const title = [
-    label === "codex" && minutes ? "" : label,
-    minutes ? duration(minutes) + " limit" : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const title = quotaLabel(item);
   return (
     <div className="usage-card">
       <b>{title}</b>
@@ -112,7 +102,7 @@ export function ConnectionUsage({
   return (
     <section className="connection-usage" aria-label="Usage and limits">
       <div className="usage-line">
-        <h2>{selector ? "Usage" : "Usage and limits"}</h2>
+        <h2>{selector ? "Quota" : "Usage and limits"}</h2>
         {selector}
         <IconButton
           variant="quiet"
@@ -164,14 +154,14 @@ export function ConnectionUsage({
               </span>
             )}
             {selector ? (
-              <div className="traffic">
-                Router traffic today (UTC) ·{" "}
-                <b>{data.day.requests?.toLocaleString()}</b> requests,{" "}
-                <b>{data.day.tokens?.toLocaleString()}</b> reported tokens
+              <div className="quota-today">
+                <b>Today · UTC</b>
+                <span>
+                  {(data.day.requests ?? 0).toLocaleString()} requests ·{" "}
+                  {(data.day.tokens ?? 0).toLocaleString()} reported tokens
+                </span>
                 {!!data.day.unreported && (
-                  <small>
-                    {data.day.unreported} requests without token counts
-                  </small>
+                  <span>{data.day.unreported} missing token counts</span>
                 )}
               </div>
             ) : (

@@ -8,10 +8,15 @@ import os
 import time
 import tracemalloc
 from collections import Counter
+from contextlib import asynccontextmanager
 
+import console
 import database as db
 import httpx
-from sqlalchemy import event, func, select
+import monitoring
+import telemetry
+from settings import MonitoringSettings
+from sqlalchemy import event, func, select, text
 from sqlmodel import Session
 from test_route_execution import (
     AUTH,
@@ -27,11 +32,78 @@ from test_routing import seed, update_route
 from token_policy import Policy, describe
 
 
+@asynccontextmanager
+async def observe(app, engine, mode):
+    """Benchmark real OTLP serialization with an isolated loopback sink."""
+    assert mode in ("local", "collector", "outage")
+    exported = 0
+
+    async def receive(reader, writer):
+        nonlocal exported
+        try:
+            headers = await reader.readuntil(b"\r\n\r\n")
+            length = next(
+                int(line.split(b":")[1])
+                for line in headers.lower().splitlines()
+                if line.startswith(b"content-length:")
+            )
+            data = json.loads(await reader.readexactly(length))
+            spans = data["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            exported += sum(s["name"] == "ai_router.request" for s in spans)
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            )
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(receive, "127.0.0.1", 0)
+    endpoint = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/traces"
+    if mode != "collector":
+        server.close()
+        await server.wait_closed()
+    try:
+        observer = telemetry.Observer(
+            engine,
+            MonitoringSettings(
+                metrics_token="x" * 32 if mode != "local" else "",
+                otel_exporter_otlp_traces_endpoint=endpoint if mode != "local" else "",
+                otel_traces_sampler_arg=1,
+            ),
+        )
+        app.add_middleware(console.RequestLog, observer=observer)
+        async with observer.lifespan(app):
+            yield
+        dropped = (
+            observer.signals.registry.get_sample_value(
+                "ai_router_telemetry_dropped_total", {"sink": "otlp"}
+            )
+            or 0
+        )
+        assert (exported > 0) == (mode == "collector")
+        assert (dropped > 0) == (mode == "outage")
+        print(
+            json.dumps(
+                {
+                    "case": "telemetry",
+                    "mode": mode,
+                    "exported": exported,
+                    "dropped": dropped,
+                }
+            )
+        )
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
 async def test_profile(storage, monkeypatch):
     count = int(os.getenv("PROFILE_REQUESTS", "100"))
     soak = int(os.getenv("PROFILE_SOAK", "0"))
     assert 1 <= count <= 1000 and 0 <= soak <= 5000
     public = bool(int(os.getenv("PROFILE_PUBLIC", "0")))
+    mode = os.getenv("PROFILE_TELEMETRY", "local")
     monkeypatch.setenv("METADATA_PUBLIC_SYNC", "true")
     seed(storage, Policy())
     update_route(storage, strategy="ordered", models=["m", "n"], output_schema=SCHEMA)
@@ -85,11 +157,15 @@ async def test_profile(storage, monkeypatch):
 
     tracing = True
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=make(storage, upstream, logging=True)),
-        base_url="http://test",
-        headers=AUTH,
-    ) as client:
+    app = make(storage, upstream)
+    async with (
+        observe(app, storage, mode),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers=AUTH,
+        ) as client,
+    ):
 
         async def one(path, data):
             start = time.perf_counter()
@@ -135,6 +211,7 @@ async def test_profile(storage, monkeypatch):
                 json.dumps(
                     {
                         "case": name,
+                        "mode": mode,
                         "public": public,
                         "requests": count,
                         "concurrency": concurrency,
@@ -189,6 +266,14 @@ async def test_profile(storage, monkeypatch):
         assert usage["requests"] == expected and usage["used"] == expected * 10
         assert not usage["unreported"]
         assert s.scalar(select(func.count()).select_from(db.RequestLog)) == expected
+        assert (
+            s.scalar(
+                select(func.count())
+                .select_from(db.RequestLog)
+                .where(db.RequestLog.delivery.is_not(None))
+            )
+            == expected
+        )
         assert not s.scalar(
             select(func.count())
             .select_from(db.AdmissionLease)
@@ -205,3 +290,31 @@ async def test_profile(storage, monkeypatch):
         ),
         flush=True,
     )
+    # Check the cross-route ordering independently of the named-route index.
+    with storage.begin() as conn:
+        conn.execute(text("ANALYZE requestlog"))
+        listing = monitoring.page_query("local", monitoring.QueryFields(), time.time())
+        sql = listing.compile(
+            dialect=storage.dialect, compile_kwargs={"literal_binds": True}
+        )
+        plan = conn.exec_driver_sql(
+            "EXPLAIN (ANALYZE, FORMAT JSON) " + str(sql)
+        ).scalar_one()[0]
+
+        def indexes(node):
+            if "Index Name" in node:
+                yield node["Index Name"]
+            for child in node.get("Plans", []):
+                yield from indexes(child)
+
+        print(
+            json.dumps(
+                {
+                    "case": "request_list",
+                    "rows": plan["Plan"]["Actual Rows"],
+                    "indexes": list(indexes(plan["Plan"])),
+                    "elapsed_ms": plan["Execution Time"],
+                }
+            ),
+            flush=True,
+        )

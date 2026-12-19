@@ -1,4 +1,6 @@
 "use client";
+import { modelKey as key } from "./model-link";
+import { requestLink } from "./monitoring/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
 
 import { CopyField } from "@/ui/molecules/fields";
@@ -34,17 +36,6 @@ type Model = {
   info?: Insight;
   quota?: Quota | null;
 };
-// Model IDs may contain slashes. A single URL-safe segment encodes the provider and ID.
-function key(provider: string, name: string) {
-  return btoa(
-    String.fromCharCode(
-      ...new TextEncoder().encode(JSON.stringify([provider, name])),
-    ),
-  )
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-}
 function href(row: Model) {
   return "/models/" + key(row.provider, row.name);
 }
@@ -246,6 +237,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     if (view === "detail" && row)
       return (
         <Panel title={row.name}>
+          <Link
+            href={requestLink({ model: row.name, connection: row.provider })}
+          >
+            View requests
+          </Link>
           <div className="record-head">
             <span className={row.enabled ? "pill" : "pill off"}>
               {row.enabled ? "Enabled" : "Disabled"}

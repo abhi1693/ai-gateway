@@ -1,0 +1,402 @@
+"use client";
+import type { ReactNode } from "react";
+import { Link } from "@/ui/atoms";
+import { CopyField } from "@/ui/molecules/fields";
+import {
+  getGetExecutionQueryKey,
+  useGetExecution,
+  type Call,
+  type Detail,
+} from "@/lib/api/generated";
+import { Workspace, type Context } from "../workspace";
+import { getConnections, href } from "../connections";
+import { modelKey } from "../model-link";
+import { filters, requestLink, tracePattern } from "./links";
+import {
+  date,
+  label,
+  ms,
+  number,
+  Problem,
+  rating,
+  Refresh,
+  Status,
+  usd,
+} from "./shared";
+
+function Values({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="monitor-values">
+      {rows.map(([name, value]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{value ?? "Unknown"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+function Timeline({ data }: { data: Detail }) {
+  const steps = [
+    ...data.phases.map((p) => ({ ...p, caption: label(p.name), call: false })),
+    ...data.calls.flatMap((c, i) =>
+      c.start_ms != null && c.duration_ms != null && c.dispatched
+        ? [
+            {
+              start_ms: c.start_ms,
+              duration_ms: c.duration_ms,
+              caption: i + 1 + ". " + label(c.role) + " · " + c.model,
+              call: true,
+            },
+          ]
+        : [],
+    ),
+  ].sort((a, b) => a.start_ms - b.start_ms);
+  const end = Math.max(
+    1,
+    data.job.duration_ms ?? 0,
+    ...steps.map((s) => s.start_ms + s.duration_ms),
+  );
+  return (
+    <section>
+      <h2>Timeline</h2>
+      <p className="monitor-help">
+        Start times are relative to arrival. Provider calls sit inside router
+        phases, so durations can overlap. First client output{" "}
+        {ms(data.first_output_ms)}.
+      </p>
+      {steps.length ? (
+        <table aria-label="Request timeline" className="monitor-timeline">
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">Start</th>
+              <th scope="col">Duration</th>
+              <th scope="col">0 – {ms(end)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {steps.map((s, i) => (
+              <tr key={i} className={s.call ? "provider-step" : ""}>
+                <th scope="row">{s.caption}</th>
+                <td>{ms(s.start_ms)}</td>
+                <td>{ms(s.duration_ms)}</td>
+                <td>
+                  <div aria-hidden>
+                    <span
+                      style={{
+                        insetInlineStart:
+                          Math.min(99.6, (100 * s.start_ms) / end) + "%",
+                        width: (100 * s.duration_ms) / end + "%",
+                      }}
+                    />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p>Timing data is unavailable for this execution.</p>
+      )}
+    </section>
+  );
+}
+function CallDetail({
+  item: c,
+  index,
+  ctx,
+}: {
+  item: Call;
+  index: number;
+  ctx: Context;
+}) {
+  const connection = getConnections(ctx.data).find(
+    (x) => x.name === c.connection,
+  );
+  const check = c.validation
+    ? label(c.validation)
+    : c.schema_valid == null
+      ? "Unchecked"
+      : c.schema_valid
+        ? "Valid"
+        : "Invalid";
+  return (
+    <li>
+      <div className="monitor-call">
+        <strong>
+          {index + 1}. {label(c.role)}
+        </strong>
+        <div>
+          {connection ? (
+            <Link href={"/models/" + modelKey(connection.name, c.model)}>
+              {c.model}
+            </Link>
+          ) : (
+            c.model
+          )}
+          <small>
+            {connection ? (
+              <Link href={href(connection)}>{c.connection}</Link>
+            ) : (
+              (c.connection ?? "Unknown connection")
+            )}
+            {c.effort && " · " + c.effort}
+          </small>
+        </div>
+        <div>
+          {!c.dispatched
+            ? "Skipped"
+            : c.success == null
+              ? "Unknown"
+              : c.success
+                ? "Succeeded"
+                : "Failed"}
+          <small>{c.status && "Status " + c.status}</small>
+        </div>
+        <div>
+          {c.role === "answer" ? check : "—"}
+          <small>Validation</small>
+        </div>
+        <div>
+          {ms(c.duration_ms)}
+          <small>First token {ms(c.first_token_ms)}</small>
+        </div>
+        <div>
+          {number(c.tokens)} tokens
+          <small>{usd(c.estimated_usd)} estimate</small>
+        </div>
+      </div>
+      <details>
+        <summary>Call details</summary>
+        <div className="monitor-groups">
+          <Values
+            rows={[
+              ["Target", c.target],
+              ["Reported model", c.reported_model],
+              ["Web operations", number(c.web_operations)],
+              ["Completed searches", number(c.searches)],
+            ]}
+          />
+          <Values
+            rows={[
+              ["Input tokens", number(c.input_tokens)],
+              ["Output tokens", number(c.output_tokens)],
+              ["Cached input", number(c.cached_tokens)],
+              ["Reasoning", number(c.reasoning_tokens)],
+            ]}
+          />
+        </div>
+      </details>
+    </li>
+  );
+}
+function TraceBody({ ctx }: { ctx: Context }) {
+  const params = filters(new URLSearchParams(location.search));
+  const id = location.pathname.split("/").at(-1) ?? "";
+  const valid = tracePattern.test(id);
+  const q = useGetExecution(id, {
+    query: {
+      enabled: valid,
+      queryKey: [...getGetExecutionQueryKey(id), ctx.data.owner],
+      retry: false,
+      refetchInterval: (query) =>
+        query.state.data?.job.outcome === "pending" ? 5000 : false,
+    },
+    request: ctx.options,
+  });
+  const data = q.data;
+  const j = data?.job;
+  const [kind, name] = j?.requested.split("/") ?? [];
+  const token = ctx.data.tokens.find((t) => t.id === j?.token_id);
+  const conn = getConnections(ctx.data).find((c) => c.name === j?.connection);
+  const settings =
+    kind === "route" && Object.hasOwn(ctx.data.routes, name)
+      ? "/routes/" + name
+      : kind === "pool" && Object.hasOwn(ctx.data.pools, name)
+        ? "/pools/" + name
+        : kind === "provider" && conn
+          ? href(conn)
+          : null;
+  return (
+    <div className="monitor">
+      <div className="monitor-bar">
+        <Link href={requestLink(params)}>Back to requests</Link>
+        {valid && (
+          <Refresh
+            time={q.dataUpdatedAt / 1000 || undefined}
+            busy={q.isFetching}
+            refresh={() => void q.refetch()}
+          />
+        )}
+      </div>
+      {!valid ? (
+        <p role="alert">Invalid trace ID.</p>
+      ) : q.isPending ? (
+        <p role="status">Loading request…</p>
+      ) : (
+        <Problem error={q.error} />
+      )}
+      {data && j && (
+        <>
+          <section>
+            <div className="monitor-title">
+              <h2>
+                {settings ? (
+                  <Link href={settings}>{j.requested}</Link>
+                ) : (
+                  j.requested
+                )}
+              </h2>
+              <Status job={j} />
+              <strong>{j.evaluation ? "Evaluation" : "Live traffic"}</strong>
+            </div>
+            <p className="monitor-help">
+              {date(j.created)} · {ms(j.duration_ms)} · {number(j.attempts)}{" "}
+              {j.attempts === 1 ? "answer attempt" : "answer attempts"} ·{" "}
+              {number(j.retries)} {j.retries === 1 ? "retry" : "retries"}
+            </p>
+            <div className="monitor-ids">
+              <CopyField label="Trace ID" value={j.trace_id} />
+              {j.request_id && (
+                <CopyField label="Request ID" value={j.request_id} />
+              )}
+            </div>
+            <div className="monitor-groups">
+              <section>
+                <h3>Decision</h3>
+                <Values
+                  rows={[
+                    [
+                      "Strategy",
+                      data.strategy ?? (j.policy_id ? "Unknown" : "Direct"),
+                    ],
+                    [
+                      "Policy ID",
+                      j.policy_id ? (
+                        <Link
+                          href={requestLink({
+                            policy_id: j.policy_id,
+                            period: "30d",
+                            mode: j.evaluation ? "evaluation" : "live",
+                          })}
+                        >
+                          {j.policy_id}
+                        </Link>
+                      ) : (
+                        "—"
+                      ),
+                    ],
+                    ["Workspace revision", j.revision ?? "—"],
+                    ["Variant", j.variant ?? "—"],
+                    ["Task rule", data.task_rule ? "Matched" : "—"],
+                    ["Decision cache", data.decision_cache ?? "—"],
+                    [
+                      "Reset decisions",
+                      data.reset_decisions?.length
+                        ? data.reset_decisions.map(label).join(", ")
+                        : "—",
+                    ],
+                  ]}
+                />
+              </section>
+              <section>
+                <h3>Execution</h3>
+                <Values
+                  rows={[
+                    [
+                      "API token",
+                      token ? (
+                        <Link href={"/tokens/" + token.id}>
+                          {j.token_label}
+                        </Link>
+                      ) : (
+                        j.token_label
+                      ),
+                    ],
+                    [
+                      "Connection",
+                      conn ? (
+                        <Link href={href(conn)}>{j.connection}</Link>
+                      ) : (
+                        j.connection
+                      ),
+                    ],
+                    ["Model", j.model],
+                    ["Effort", j.effort ?? "—"],
+                    ["Reported tokens", number(j.tokens)],
+                    ["Estimated USD", usd(j.estimated_usd)],
+                  ]}
+                />
+              </section>
+              <section>
+                <h3>Delivery</h3>
+                <Values
+                  rows={[
+                    [
+                      "Response",
+                      j.streaming == null
+                        ? "Unknown"
+                        : j.streaming
+                          ? "Streaming"
+                          : "Buffered",
+                    ],
+                    ["HTTP status", j.http_status],
+                    ["Execution status", j.status],
+                    [
+                      "Final router write",
+                      j.sent == null
+                        ? "Unknown"
+                        : j.sent
+                          ? "Sent"
+                          : "Incomplete",
+                    ],
+                    [
+                      "Final validation",
+                      j.validation ? label(j.validation) : "Unchecked",
+                    ],
+                    ["Error", j.error ?? "—"],
+                  ]}
+                />
+              </section>
+              <section>
+                <h3>Application</h3>
+                <Values
+                  rows={[
+                    ["Feedback", rating(j)],
+                    ["Reason", j.reason ?? "—"],
+                  ]}
+                />
+                <p className="monitor-help">
+                  A final router write can be confirmed before a caller
+                  validates or accepts an answer.
+                </p>
+              </section>
+            </div>
+            <p className="monitor-note">{data.recommendation}</p>
+          </section>
+          <section>
+            <h2>Provider calls</h2>
+            {data.calls.length ? (
+              <ol className="monitor-calls">
+                {data.calls.map((c, i) => (
+                  <CallDetail key={i} item={c} index={i} ctx={ctx} />
+                ))}
+              </ol>
+            ) : (
+              <p>No provider calls recorded.</p>
+            )}
+          </section>
+          <Timeline data={data} />
+        </>
+      )}
+    </div>
+  );
+}
+export function Trace() {
+  return (
+    <Workspace title="Monitoring" page="Request details">
+      {(ctx) => <TraceBody ctx={ctx} />}
+    </Workspace>
+  );
+}

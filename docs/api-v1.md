@@ -83,6 +83,10 @@ Persist the outcome before acknowledging the job. Submit feedback independently 
 * Request `stream: true` for SSE. Use `stream_options: {"include_usage": true}` for usage when supported. Parse `data:` frames, join deltas by choice index, check the finish reason and require the final `[DONE]`. An in-band `error` or early EOF means delivery failed even after HTTP 200. Discard partial results. Validated routes buffer until checks pass. For streaming, use the trace header and history for full accounting.
 * A saved policy can escalate a failed local check within its attempt and call limits. Refusals, validation work exhaustion, ambiguous transport errors and provider failures do not trigger implicit answer retries. Each dispatched call can consume quota. Cancellation stops local work and requests upstream interruption where possible. A provider may already have billed the request.
 
+## Correlating requests
+
+Keep the response header `X-Request-ID` for operational diagnosis. It is a router-generated 16-character hexadecimal value, including on controlled rejections. An admitted generation also returns `X-AI-Trace-ID`, a 32-character hexadecimal ID. Use the trace ID for feedback and [workspace monitoring](monitoring.md). Neither ID grants access or provides idempotency. An HTTP 200 stream can still fail in-band. Wait for the completion marker and run your own output checks before reporting acceptance.
+
 ## Errors and retry decisions
 
 Controlled failures have `{"error":{"code":"…","type":"…","message":"…"}}`. Use `error.code` for decisions. Human-readable messages may change. `X-Should-Retry: false` prevents automatic replay in clients that honor it. Disable transparent retries on model calls in the SDK, HTTP proxy and job runner.

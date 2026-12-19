@@ -57,6 +57,7 @@ for _ in 1 2; do docker run --rm "${settings[@]}" "$image" migrate; done
 docker stop "$postgres" >/dev/null
 worker=$(docker run -d "${settings[@]}" "$image" worker)
 router=$(docker run -d "${settings[@]}" \
+  -e METRICS_TOKEN="$(openssl rand -hex 32)" -e LOG_FORMAT=json \
   --tmpfs /run/codex:rw,mode=0700,uid=10001,gid=10001 \
   --tmpfs /var/lib/codex:rw,mode=0700,uid=10001,gid=10001 \
   -e CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr '/+' '_-')" "$image" router)
@@ -67,11 +68,25 @@ start_db
 wait_log "$worker" 'Metadata worker ready'
 expect 4502/readyz 200
 expect 4501/v1/models 401
+expect 4502/metrics 401
+# A denied handshake must never leak URL parameters to the protocol logger.
+docker exec "$router" curl --silent --show-error --max-time 5 --output /dev/null \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' 'http://127.0.0.1:4501/?marker=private-smoke-query'
+wait_log "$router" '"event": "websocket"'
+if docker logs "$router" 2>&1 | grep -F 'private-smoke-query' >/dev/null; then exit 1; fi
+scrape() {
+  docker exec "$router" sh -ec 'curl --fail --silent --max-time 3 -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:4502/metrics'
+}
+scrape | grep -F 'ai_router_ready 1.0' > /dev/null
 echo "Both processes recovered from startup outage"
 docker stop "$postgres" >/dev/null
 expect 4502/livez 200
 expect 4502/readyz 503
 expect 4501/v1/models 503
+scrape | grep -F 'ai_router_ready 0.0' > /dev/null
+scrape | grep -E '^ai_router_database_errors_total [1-9]' > /dev/null
+echo "Authenticated metrics stayed available while PostgreSQL was stopped"
 docker start "$postgres" >/dev/null
 start_db
 expect 4502/readyz 200

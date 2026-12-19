@@ -5,6 +5,7 @@ import time
 from collections import defaultdict
 
 import database as db
+from aggregates import Aggregate, Metrics, terminal
 from execution import policy_id
 from fastapi import HTTPException
 from settings import Route, Strict
@@ -17,36 +18,6 @@ class Version(Strict):
     policy_id: str
     created: int | None
     route: Route
-
-
-class Metrics(Strict):
-    requests: int
-    completed: int
-    retries: int
-    recovered: int
-    timed_out: int
-    cancelled: int
-    checked: int
-    invalid: int
-    unchecked: int
-    rated: int
-    accepted: int
-    p50_ms: int | None
-    p95_ms: int | None
-    p99_ms: int | None
-    p95_router_ms: int | None
-    decision_hits: int
-    unknown_usage: int
-    tokens: int
-    cached_input_tokens: int
-    reasoning_tokens: int
-    classifier_tokens: int
-    evaluator_tokens: int
-    web_operations: int
-    searches: int
-    usage_estimate_usd: float | None
-    tokens_per_accepted: float | None
-    usd_per_accepted: float | None
 
 
 class Sample(Strict):
@@ -74,81 +45,6 @@ class Report(Strict):
     versions: list[Version]
     recent: list[Sample]
     recommendations: list[str]
-
-
-def percentile(values, fraction):
-    return sorted(values)[math.ceil(len(values) * fraction) - 1] if values else None
-
-
-def metrics(rows):
-    finished = [r for r in rows if r["outcome"] == "completed"]
-    answered = [r for r in finished if r.get("feedback")]
-    accepted = sum(r["feedback"]["accepted"] for r in answered)
-    times = [r["elapsed_ms"] for r in finished]
-    overhead = []
-    attempts = [a for r in rows for a in r["attempts"] if a.get("dispatched")]
-    auxiliary = [a for r in rows for a in r["auxiliary"] if a.get("dispatched")]
-    calls = attempts + auxiliary
-    for r in finished:
-        upstream = sum(
-            max(0, c["latency_ms"] - c["dispatch_ms"])
-            for c in r["attempts"] + r["auxiliary"]
-            if "dispatch_ms" in c
-        )
-        overhead.append(max(0, r["elapsed_ms"] - upstream))
-    checked = [a for a in attempts if a.get("schema_valid") is not None]
-    tokens = sum(a.get("tokens") or 0 for a in calls)
-    unknown = sum(r.get("total_tokens") is None for r in rows)
-    cost = (
-        sum(r["usage_estimate_usd"] for r in rows)
-        if rows and all(r.get("usage_estimate_usd") is not None for r in rows)
-        else None
-    )
-    # A sparse opt-in sample cannot establish a denominator for the whole route.
-    complete_feedback = accepted and len(answered) == len(finished)
-    return Metrics(
-        requests=len(rows),
-        completed=len(finished),
-        retries=sum(r.get("retries", 0) for r in rows),
-        recovered=sum(bool(r.get("retries")) for r in finished),
-        timed_out=sum(r.get("status") == 504 for r in rows),
-        cancelled=sum(r["outcome"] == "cancelled" for r in rows),
-        checked=len(checked),
-        invalid=sum(not a["schema_valid"] for a in checked),
-        unchecked=sum(bool(a.get("structured")) for a in attempts) - len(checked),
-        rated=len(answered),
-        accepted=accepted,
-        p50_ms=percentile(times, 0.5),
-        p95_ms=percentile(times, 0.95),
-        p99_ms=percentile(times, 0.99),
-        p95_router_ms=percentile(overhead, 0.95),
-        decision_hits=sum(r.get("decision_cache") == "hit" for r in rows),
-        unknown_usage=unknown,
-        tokens=tokens,
-        cached_input_tokens=sum(
-            a["usage"].get("prompt_tokens_details", {}).get("cached_tokens", 0)
-            for a in calls
-        ),
-        reasoning_tokens=sum(
-            a["usage"].get("completion_tokens_details", {}).get("reasoning_tokens", 0)
-            for a in calls
-        ),
-        classifier_tokens=sum(
-            a.get("tokens") or 0 for a in auxiliary if a["role"] == "classifier"
-        ),
-        evaluator_tokens=sum(
-            a.get("tokens") or 0 for a in auxiliary if a["role"] == "evaluator"
-        ),
-        web_operations=sum(a["web_operations"] for a in attempts),
-        searches=sum(a["searches"] for a in attempts),
-        usage_estimate_usd=cost,
-        tokens_per_accepted=tokens / accepted
-        if complete_feedback and not unknown
-        else None,
-        usd_per_accepted=cost / accepted
-        if complete_feedback and cost is not None
-        else None,
-    )
 
 
 def interval(success, n):
@@ -295,41 +191,59 @@ def report(engine, owner, name, days):
                     route=route,
                 ),
             )
-        items = list(
-            s.exec(
-                db.select(db.RequestLog.data)
-                .where(
-                    db.RequestLog.owner == owner,
-                    db.RequestLog.requested == "route/" + name,
-                    db.RequestLog.created >= time.time() - days * 86400,
-                )
-                .order_by(db.RequestLog.created.desc())
-                .limit(LIMIT + 1)
+        # Stream the complete window. Keep only a bounded sample for qualitative
+        # suggestions, separate from the overall counts and latency distributions.
+        totals = Aggregate()
+        models = defaultdict(Aggregate)
+        variants = defaultdict(Aggregate)
+        suggestions = []
+        recent = []
+        record = db.RequestLog
+        query = (
+            db.select(record.data, record.monitor, record.delivery)
+            .where(
+                record.owner == owner,
+                record.requested == "route/" + name,
+                record.created >= time.time() - days * 86400,
             )
+            .order_by(record.created.desc(), record.trace_id.desc())
+            .execution_options(yield_per=250)
         )
-    rows = [
-        r
-        for r in items[:LIMIT]
-        if r["policy_id"] == fingerprint
-        and r["outcome"] != "pending"
-        and not r.get("benchmark")
-    ]
-    groups = defaultdict(list)
-    for r in rows:
-        if r["attempts"]:
-            groups[r["attempts"][-1]["model"]].append(r)
+        for row, monitor, delivery in s.execute(query):
+            outcome = terminal(row, delivery)
+            if len(recent) < 30:
+                recent.append(
+                    sample(
+                        {
+                            **row,
+                            "outcome": outcome,
+                            "elapsed_ms": (delivery or {}).get(
+                                "elapsed_ms", row["elapsed_ms"]
+                            ),
+                        }
+                    )
+                )
+            if (
+                row.get("policy_id") != fingerprint
+                or outcome == "pending"
+                or row.get("benchmark")
+            ):
+                continue
+            totals.add(row, monitor, delivery)
+            if row["attempts"]:
+                models[row["attempts"][-1]["model"]].add(row, monitor, delivery)
+            if row.get("variant") in ("control", "candidate", "held"):
+                variants[row["variant"]].add(row, monitor, delivery)
+            if len(suggestions) < LIMIT:
+                suggestions.append({**row, "outcome": outcome})
     return Report(
         policy_id=fingerprint,
         days=days,
-        truncated=len(items) > LIMIT,
-        metrics=metrics(rows),
-        models={model: metrics(group) for model, group in groups.items()},
+        truncated=False,
+        metrics=totals.metrics(),
+        models={model: value.metrics() for model, value in models.items()},
         versions=versions,
-        variants={
-            v: metrics([r for r in rows if r.get("variant") == v])
-            for v in ("control", "candidate", "held")
-            if any(r.get("variant") == v for r in rows)
-        },
-        recent=[sample(r) for r in items[:30]],
-        recommendations=recommendations(rows, route),
+        variants={name: value.metrics() for name, value in variants.items()},
+        recent=recent,
+        recommendations=recommendations(suggestions, route),
     )

@@ -1,4 +1,5 @@
 "use client";
+import { requestLink } from "./monitoring/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
 
 import { FeatureFields, readFeatures, PoolFeatureSummary } from "./features";
@@ -134,6 +135,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   if (view === "detail" && row)
     return (
       <Panel title={row.name}>
+        <Link href={requestLink({ pool: row.name })}>View requests</Link>
         <div className="record-head">
           <strong>{row.provider}</strong>
           {actions(row.name)}

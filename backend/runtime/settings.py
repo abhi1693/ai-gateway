@@ -530,5 +530,46 @@ class EncryptionSettings(Environment):
 
 class RuntimeSettings(Environment):
     log_level: Literal["INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: Literal["text", "json"] = "text"
     codex_home: str = "/var/lib/codex"
     rust_log: str = "warn"
+
+
+class MonitoringSettings(Environment):
+    metrics_token: SecretStr = SecretStr("")
+    otel_exporter_otlp_traces_endpoint: str = ""
+    otel_traces_sampler_arg: float = Field(default=0.1, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_monitoring(self):
+        token = self.metrics_token.get_secret_value()
+        if token and (
+            len(token) < 32
+            or not token.isascii()
+            or not token.isprintable()
+            or any(c.isspace() for c in token)
+        ):
+            raise ValueError(
+                "METRICS_TOKEN needs at least 32 non-space ASCII characters"
+            )
+        endpoint = self.otel_exporter_otlp_traces_endpoint
+        if endpoint:
+            url = urlsplit(endpoint)
+            if (
+                not url.hostname
+                or url.username is not None
+                or url.password is not None
+                or url.query
+                or url.fragment
+                or url.port == 0
+                or "\\" in endpoint
+                or any(c.isspace() for c in endpoint)
+                or not (
+                    url.scheme == "https"
+                    or (url.scheme == "http" and private_endpoint(url.hostname))
+                )
+            ):
+                raise ValueError(
+                    "Expected a trusted OTLP HTTP endpoint without credentials or query parameters"
+                )
+        return self

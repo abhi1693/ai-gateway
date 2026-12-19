@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from journal import close, hold_candidate
 from pydantic import Field
 from settings import Strict
+from timeline import Timeline
 from token_policy import settle
 
 
@@ -141,6 +142,8 @@ class Execution:
         self, request, route, data, task, schema, *, project=None, task_id=None
     ):
         self.start = request.scope.get("execution_start", time.monotonic())
+        self.timeline = request.scope.get("timeline") or Timeline()
+        self.timeline.streaming = data.get("stream") is True
         self.project = project
         self.task = task or task_id
         self.route = route.for_task(task_id or task) if route else None
@@ -222,7 +225,6 @@ class Execution:
             self.report["task_id"] = hmac.digest(
                 self.meter.digest.encode(), (task_id or self.task).encode(), "sha256"
             ).hex()[:32]
-        console.annotate(trace=self.report["trace_id"])
 
     async def assign(self, data):
         if self.route.strategy != "canary":
@@ -248,6 +250,7 @@ class Execution:
         console.annotate(variant=variant)
 
     def phase(self, key, start):
+        self.timeline.mark(key, start)
         phases = self.report["phases_ms"]
         phases[key] = phases.get(key, 0) + round(1000 * (time.monotonic() - start))
 
@@ -284,7 +287,12 @@ class Execution:
                 raise HTTPException(429, error)
             return await fn(cfg, self.route.decision, self.task or prompt)
 
-        self.assessment, status = await cache.get(self.cache_key, self.cache, classify)
+        try:
+            self.assessment, status = await cache.get(
+                self.cache_key, self.cache, classify
+            )
+        finally:
+            self.timeline.mark("classification", start)
         a = self.assessment
         self.report.update(
             decision_cache=status,
@@ -299,6 +307,7 @@ class Execution:
         return a
 
     def attempt(self, choice, meter):
+        meter.target = choice.target
         self.answer_start = time.monotonic()
         self.attempted.add(choice.model)
         if choice.step is not None:
@@ -325,10 +334,20 @@ class Execution:
         else:
             meter.call = {"role": role, "model": model}
             self.report["auxiliary"].append(meter.call)
+        meter.link = {
+            "role": role,
+            "index": len(self.report["attempts" if role == "answer" else "auxiliary"])
+            - 1,
+            "connection": meter.connection,
+            "target": getattr(meter, "target", None),
+            "start_ms": self.timeline.offset(meter.call_start),
+        }
+        self.timeline.calls.append(meter.link)
 
     def record_usage(self, meter):
         item = meter.call
         obs = meter.observation
+        meter.link["connection"] = meter.connection
         item.update(
             dispatched=obs.dispatched is not None,
             usage=dict(meter.stats),
@@ -424,12 +443,15 @@ class Execution:
         if not self.registered:
             return
         if not self.settled:
+            start = time.monotonic()
             try:
                 await settle(close, self)
             except asyncio.CancelledError:
                 self.cancel()
                 await settle(close, self)
                 raise
+            finally:
+                self.timeline.mark("settlement", start)
         console.annotate(
             attempts=len(self.report["attempts"]),
             outcome=self.report["outcome"],

@@ -1,4 +1,5 @@
 "use client";
+import { requestLink } from "./monitoring/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
 
 import {
@@ -478,6 +479,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           </span>
           {actions(c)}
         </div>
+        <Link href={requestLink({ connection: c.name })}>View requests</Link>
         <ConnectionUsage name={c.name} />
         <Facts
           items={[

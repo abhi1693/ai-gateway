@@ -130,6 +130,8 @@ class Snapshots:
     @staticmethod
     def _fresh_quotas(meter, names):
         with meter.engine.connect() as connection:
+            # Fetch quota and revision together in one read-only statement.
+            connection.execution_options(isolation_level="AUTOCOMMIT")
             rows = connection.execute(
                 QUOTAS, {"owner_id": meter.owner, "names": names}
             ).all()

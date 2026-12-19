@@ -16,6 +16,7 @@ import intent
 import journal
 import policies
 import routing
+import timeline
 from catalog import Cache, connection, http_models, resolve_headers
 from chat_output import Stream
 from chat_protocol import (
@@ -624,7 +625,6 @@ def install(
                 config, routing.grants(cfg, project), policy, disabled
             ):
                 return failure(403, "decision_model_not_granted")
-            console.annotate(route=data["model"])
             limits = [
                 data[k] for k in ("max_tokens", "max_completion_tokens") if k in data
             ]
@@ -704,10 +704,13 @@ def install(
             if target is None:
                 return failure(400, "provider_or_pool_required")
             model = data["model"]
+            before = time.monotonic()
             try:
                 routes = await discover(selection(project, [target], decision), policy)
             except ValueError:
                 return failure(404, "provider_not_found")
+            finally:
+                timeline.mark(request.scope, "discovery", before)
             if routes is None:
                 return failure(503, "model_catalog_unavailable")
             if model not in routes:
@@ -903,10 +906,12 @@ def install(
                 if violation := run.budget_error(calls_needed=1):
                     return failure(429, violation)
                 start = time.monotonic()
-                approved = await request.scope["review"](
-                    route.evaluator, data["messages"], result, run
-                )
-                run.phase("evaluation", start)
+                try:
+                    approved = await request.scope["review"](
+                        route.evaluator, data["messages"], result, run
+                    )
+                finally:
+                    run.phase("evaluation", start)
                 if violation := run.budget_error():
                     return failure(429, violation)
                 if not approved:

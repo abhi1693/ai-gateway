@@ -7,6 +7,7 @@ import database as db
 import evaluation
 import httpx
 import insights as model_insights
+import monitoring
 import provider_oauth
 import routing
 from auth import Login, auth_routes
@@ -27,6 +28,7 @@ from settings import (
     Strict,
 )
 from subscriptions import routes
+from telemetry import Observer
 from token_policy import Policy
 from web import mount_pages
 
@@ -153,11 +155,15 @@ class Revision(Strict):
 def workspace_app(
     engine, login=None, transport=None, *, pools=None, subscriptions=None, router=None
 ):
-    from console import RequestLog, log
+    from console import RequestLog, annotate, log
     from sqlalchemy.exc import SQLAlchemyError
 
-    api = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
-    api.add_middleware(RequestLog)
+    observer = Observer(engine)
+    api = FastAPI(
+        openapi_url=None, docs_url=None, redoc_url=None, lifespan=observer.lifespan
+    )
+    api.state.observer = observer
+    api.add_middleware(RequestLog, observer=observer)
     login = login or Login.load()
     clients = provider_oauth.Clients()
     entries, choices = catalog(
@@ -166,8 +172,21 @@ def workspace_app(
     require = auth_routes(api, engine, login, transport)
     session = Depends(require)
 
+    @api.exception_handler(Exception)
+    async def unexpected(request, exc):
+        # Starlette's outer error handler runs after the HTTP middleware.
+        # Keep its generated ID even on an unhandled application error.
+        clock = request.scope.get("timeline")
+        headers = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
+        if clock:
+            headers["X-Request-ID"] = clock.id
+        return JSONResponse(
+            {"detail": "Internal server error"}, status_code=500, headers=headers
+        )
+
     @api.exception_handler(SQLAlchemyError)
     async def unavailable(request, exc):
+        annotate(error="configuration_unavailable")
         log.warning("Database unavailable (%s)", type(exc).__name__)
         return JSONResponse(
             {"detail": "Workspace temporarily unavailable"},
@@ -200,6 +219,7 @@ def workspace_app(
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     mount_pages(api, require)
+    monitoring.install(api, session, engine, pools)
     routes(api, session, subscriptions)
     provider_oauth.routes(api, session, engine, entries, clients, transport)
 

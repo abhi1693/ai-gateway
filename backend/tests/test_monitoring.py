@@ -1,0 +1,1087 @@
+"""Owner-only diagnostics, outage isolation and accounting over retained history."""
+
+import asyncio
+import json
+import logging
+import time
+
+import analytics
+import console
+import database as db
+import httpx
+import journal
+import monitoring
+import pytest
+import rollups
+import telemetry
+from auth import Login
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from gateway import health
+from model_facts import SyncSettings
+from service import Router
+from settings import MonitoringSettings
+from sqlalchemy import delete, insert, select
+from sqlmodel import Session
+from test_route_execution import SCHEMA, VALID, provider
+from test_routing import (
+    AUTH,
+    CHAT,
+    DATA,
+    TRACE,
+    classifier,
+    seed,
+    seed_intent,
+    update_route,
+)
+from test_workspace import ISSUER, ORIGIN, PROVIDER, URL, IdP
+from token_policy import Policy
+from workspace import workspace_app
+
+BASE = "/api/workspace/monitoring"
+JOBS = BASE + "/requests"
+TOKEN = "metrics-token-" + ("z" * 36)
+
+
+def observed(storage, send, settings=None):
+    observer = telemetry.Observer(
+        storage, settings or MonitoringSettings(metrics_token=TOKEN)
+    )
+    api = FastAPI(lifespan=observer.lifespan)
+    api.add_middleware(console.RequestLog, observer=observer)
+    api.mount("/", Router(storage, transport=httpx.MockTransport(send)))
+    return observer, TestClient(api)
+
+
+def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
+    monkeypatch.setenv("METADATA_PUBLIC_SYNC", "false")
+    seed(storage, Policy())
+    calls = []
+    update_route(
+        storage,
+        strategy="ordered",
+        models=["m", "n"],
+        output_schema=SCHEMA,
+        send_schema=True,
+        validate_output=True,
+        max_attempts=2,
+    )
+    caplog.set_level(logging.INFO, logger="router")
+    observer, client = observed(storage, provider(calls, "{}", VALID))
+    with client as c:
+        assert c.get("/metrics").status_code != 200
+        denied = c.post(
+            CHAT + "?code=private-path", headers={"x-request-id": "untrusted-id"}
+        )
+        assert denied.status_code == 401
+        assert len(denied.headers["x-request-id"]) == 16
+        h = {**TRACE, "Idempotency-Key": "private-idempotency"}
+        payload = {**DATA, "messages": [{"role": "user", "content": "private-prompt"}]}
+        reply = c.post(CHAT, headers=h, json=payload)
+        assert reply.is_success, reply.text
+        trace = reply.headers["x-ai-trace-id"]
+        assert c.post(CHAT, headers=h, json=payload).status_code == 409
+        assert len(calls) == 2
+        assert c.post(
+            "/v1/feedback",
+            headers=AUTH,
+            json={"trace_id": trace, "accepted": False, "reason": "incomplete"},
+        ).is_success
+        token_history = c.get("/v1/traces", headers=AUTH).text
+        assert "request_id" not in token_history and "delivery" not in token_history
+    item = monitoring.details(storage, "local", trace)
+    assert item.job.request_id == reply.headers["x-request-id"]
+    assert item.job.outcome == "completed" and item.job.sent
+    assert (
+        item.job.attempts == 2 and item.job.tokens == 20 and item.job.accepted is False
+    )
+    assert len(item.calls) == 2 and item.calls[-1].validation == "passed"
+    assert {
+        "authorization",
+        "admission",
+        "database_checkout",
+        "settlement",
+        "validation",
+        "delivery",
+    } <= {s.name for s in item.phases}
+    for filters in [
+        {"target": "route/test"},
+        {"pool": "pair"},
+        {"connection": item.job.connection},
+        {"model": "m"},
+        {"model": "n"},
+        {"token_id": "test"},
+        {"feedback": "rejected"},
+        {"request_id": item.job.request_id},
+        {"trace_id": trace},
+        {"stream": False},
+        {"policy_id": item.job.policy_id},
+        {"revision": item.job.revision},
+        {"reason": "incomplete"},
+        {"outcome": "completed"},
+        {"min_ms": 0},
+    ]:
+        entries = monitoring.requests(
+            storage, "local", monitoring.QueryFields(**filters)
+        )
+        assert [x.trace_id for x in entries.items] == [trace], filters
+    overview = monitoring.overview(storage, "local")
+    m = overview.current
+    assert (m.requests, m.completed, m.retries, m.recovered, m.calls) == (1, 1, 1, 1, 2)
+    assert (m.rated, m.accepted, m.final_valid, m.sent) == (1, 0, 1, 1)
+    assert m.usd_per_accepted is None and m.tokens_per_accepted is None
+    assert sum(x.requests for x in overview.trend) == 1
+    observer.sample(SyncSettings(metadata_public_sync=False))
+    with TestClient(health([], storage, observer=observer)) as private:
+        assert private.get("/metrics").status_code == 401
+        assert private.get("/metrics", headers=AUTH).status_code == 401
+        assert private.get("/readyz").is_success
+        scrape = private.get("/metrics", headers={"Authorization": "Bearer " + TOKEN})
+        assert scrape.status_code == 200
+        assert (
+            'ai_router_jobs_total{mode="json",outcome="completed"} 1.0' in scrape.text
+        )
+        assert 'ai_router_rejections_total{family="duplicate"} 1.0' in scrape.text
+        assert "ai_router_feed_age_ratio{" not in scrape.text
+        assert trace not in scrape.text and "route/test" not in scrape.text
+    logs = " ".join(
+        record.message for record in caplog.records if record.name == "router"
+    )
+    for secret in (
+        "private-idempotency",
+        "private-path",
+        "private-prompt",
+        "untrusted-id",
+        "air_test",
+        TOKEN,
+        "en-us",
+    ):
+        assert secret not in logs + scrape.text + item.model_dump_json()
+
+
+def test_browser_scope_and_no_api_token_access(storage):
+    idp = IdP()
+    api = workspace_app(
+        storage,
+        Login(
+            issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
+        ),
+        httpx.MockTransport(idp),
+    )
+    api.mount("/", Router(storage, transport=httpx.MockTransport(provider([]))))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+
+        def register(name):
+            assert idp.login(c, name, register=True).status_code == 303
+            h = {
+                "origin": ORIGIN,
+                "x-csrf-token": c.get("/api/workspace").json()["csrf_token"],
+            }
+            assert c.post(
+                "/api/workspace/providers/same",
+                headers=h,
+                json={**PROVIDER, "api_key": "private-credential"},
+            ).is_success
+            assert c.post(
+                "/api/workspace/routes/shared",
+                headers=h,
+                json={
+                    "route": {
+                        "connections": ["same"],
+                        "strategy": "ordered",
+                        "models": ["m"],
+                    },
+                    "revision": c.get("/api/workspace").json()["revision"],
+                },
+            ).is_success
+            return c.post(
+                "/api/workspace/tokens", headers=h, json={"name": name}
+            ).json()
+
+        token = register("alice")
+        bearer = {"Authorization": "Bearer " + token["token"]}
+        reply = c.post(CHAT, headers=bearer, json={**DATA, "model": "provider/same/m"})
+        assert reply.is_success, reply.text
+        trace = reply.headers["x-ai-trace-id"]
+        listing = c.get(
+            JOBS,
+            params={
+                "period": "7d",
+                "target": "provider/same",
+                "stream": "false",
+                "limit": 1,
+            },
+        )
+        assert listing.status_code == 200, listing.text
+        assert listing.json()["items"][0]["trace_id"] == trace
+        routed = c.post(CHAT, headers=bearer, json={**DATA, "model": "route/shared"})
+        assert routed.is_success, routed.text
+        routed_trace = routed.headers["x-ai-trace-id"]
+        assert (
+            c.get(JOBS, params={"target": "route/shared"}).json()["items"][0][
+                "trace_id"
+            ]
+            == routed_trace
+        )
+        for url in [BASE, JOBS, JOBS + "/" + trace]:
+            r = c.get(url)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-store", (
+                r.text
+            )
+            assert "private-credential" not in r.text and "en-us" not in r.text
+        assert c.get(JOBS + "?owner=someone-else").status_code == 422
+        assert c.get(JOBS + "?limit=2000").status_code == 422
+        c.cookies.clear()
+        for url in [BASE, JOBS, JOBS + "/" + trace]:
+            assert c.get(url, headers=bearer).status_code == 401
+        second = register("bob")
+        assert c.get(BASE).json()["current"]["requests"] == 0
+        own = c.post(
+            CHAT,
+            headers={"Authorization": "Bearer " + second["token"]},
+            json={**DATA, "model": "route/shared"},
+        )
+        assert own.is_success, own.text
+        assert c.get(BASE).json()["current"]["requests"] == 1
+        rows = c.get(JOBS, params={"target": "route/shared"}).json()["items"]
+        assert [job["trace_id"] for job in rows] == [own.headers["x-ai-trace-id"]]
+        assert c.get(JOBS + "/" + routed_trace).status_code == 404
+        assert c.get(JOBS + "/" + trace).status_code == 404
+        assert c.get(JOBS, params={"trace_id": trace}).json()["items"] == []
+        assert c.get(JOBS, params={"cursor": trace}).status_code == 400
+
+
+def test_upgrade_backfills_existing_requests_without_inventing_delivery(storage):
+    from alembic import command
+    from sqlalchemy import update
+
+    seed(storage, Policy())
+    _, client = observed(storage, provider([]))
+    with client as c:
+        result = c.post(CHAT, headers=AUTH, json={**DATA, "model": "provider/a/m"})
+        assert result.is_success, result.text
+    trace = result.headers["x-ai-trace-id"]
+    now = int(time.time())
+    with storage.begin() as conn:
+        migration = db.migration_config()
+        migration.attributes["connection"] = conn
+        command.downgrade(migration, "011")
+        conn.execute(update(db.RequestLog).values(created=now - 7200))
+    db.bootstrap(storage)
+    db.bootstrap(storage)
+    rollups.refresh(storage, now)
+    summary = monitoring.overview(storage, "local", now=now)
+    assert summary.summarized_hours == 1
+    assert (summary.current.completed, summary.current.tokens) == (1, 10)
+    assert summary.current.sent == 0 and summary.current.unobserved_writes == 1
+    detail = monitoring.details(storage, "local", trace)
+    assert detail.job.outcome == "completed" and detail.job.sent is None
+    assert detail.job.request_id is None and detail.job.http_status is None
+    assert detail.first_output_ms is None and detail.calls[0].connection is None
+    assert detail.calls[0].tokens == 10
+
+
+def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storage):
+    seed(storage, Policy())
+    now = int(time.time())
+    bucket = now // 3600 * 3600 - 3 * 3600
+    policy = analytics.report(storage, "local", "test", 7).policy_id
+
+    def job(i):
+        trace = f"{i:032x}"
+        data = {
+            "trace_id": trace,
+            "created": bucket + 60,
+            "requested": "route/test",
+            "policy_id": policy if i != 2000 else "other",
+            "outcome": "completed",
+            "status": 200,
+            "total_tokens": 4,
+            "usage_estimate_usd": 0.001,
+            "elapsed_ms": i + 1,
+            "attempts": [
+                {
+                    "dispatched": True,
+                    "model": "m",
+                    "tokens": 4,
+                    "usage": {},
+                    "success": True,
+                    "web_operations": 0,
+                    "searches": 0,
+                }
+            ],
+            "auxiliary": [],
+            "feedback": {"accepted": True},
+            "benchmark": i == 2001,
+        }
+        return {
+            "trace_id": trace,
+            "owner": "local",
+            "scope": "scope",
+            "token_id": "test",
+            "requested": "route/test",
+            "created": bucket + 60,
+            "data": data,
+        }
+
+    with storage.begin() as conn:
+        conn.execute(insert(db.RequestLog.__table__), [job(i) for i in range(2003)])
+
+    def read():
+        return monitoring.overview(storage, "local", now=now)
+
+    before = read()
+    assert before.summarized_hours == 0 and before.current.requests == 2002
+    assert analytics.report(storage, "local", "test", 1).metrics.requests == 2001
+    rollups.refresh(storage, now)
+    rollups.refresh(storage, now)
+    after = read()
+    assert after.summarized_hours == 1 and after.current == before.current
+    assert after.current.tokens == 8008 and after.current.tokens_per_accepted == 4
+    assert after.current.p95_ms == pytest.approx(1903, rel=0.02)
+    assert (
+        monitoring.overview(
+            storage, "local", mode="evaluation", now=now
+        ).current.requests
+        == 1
+    )
+    first = monitoring.requests(storage, "local", monitoring.QueryFields(limit=2))
+    second = monitoring.requests(
+        storage, "local", monitoring.QueryFields(limit=2, cursor=first.next_cursor)
+    )
+    assert len({x.trace_id for x in first.items + second.items}) == 4
+    with Session(storage) as s, s.begin():
+        row = s.get(db.RequestLog, "0" * 32)
+        row.data = {**row.data, "feedback": {"accepted": False}}
+    assert read().summarized_hours == 0
+    rollups.refresh(storage, now)
+    assert read().current.accepted == 2001
+    with storage.begin() as conn:
+        conn.execute(delete(db.ApiToken).where(db.ApiToken.id == "test"))
+    assert read().current.requests == 0
+    rollups.refresh(storage, now)
+    assert read().current.requests == 0
+    journal.cleanup(storage, now + 31 * 86400)
+    rollups.refresh(storage, now + 31 * 86400)
+    with Session(storage) as s:
+        assert s.scalar(select(db.MonitorHour)) is None
+
+
+def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
+    seed_intent(storage, Policy())
+    update_route(
+        storage,
+        models=["m", "n"],
+        output_schema=SCHEMA,
+        send_schema=True,
+        validate_output=True,
+        max_attempts=2,
+        decision_cache_seconds=60,
+    )
+    decisions, answers = [], []
+    classify = classifier(decisions)
+    reply = provider(answers, "{}", VALID)
+
+    async def send(request):
+        if request.url.host == "api.typesafe.ai":
+            return await classify.handle_async_request(request)
+        return reply(request)
+
+    _, client = observed(storage, send)
+    with client as c:
+        result = c.post(CHAT, headers=TRACE, json={**DATA, "routing_task": "hi"})
+        assert result.status_code == 200, result.text
+        trace = result.headers["x-ai-trace-id"]
+        assert result.json()["usage"]["total_tokens"] == 10
+    detail = monitoring.details(storage, "local", trace)
+    assert [x.role for x in detail.calls] == ["classifier", "answer", "answer"]
+    assert [x.tokens for x in detail.calls] == [12, 10, 10]
+    assert detail.job.tokens == 32 and len(answers) == 2 and len(decisions) == 1
+    assert detail.calls[0].connection == "judge"
+    for model, expected in [("jev-latest", 1), ("m", 0)]:
+        matches = monitoring.requests(
+            storage, "local", monitoring.QueryFields(connection="judge", model=model)
+        )
+        assert len(matches.items) == expected
+    assert detail.calls[1].schema_valid is False and detail.calls[2].schema_valid
+    assert {"classification", "ranking", "validation"} <= {
+        s.name for s in detail.phases
+    }
+    overview = monitoring.overview(storage, "local")
+    m = overview.current
+    assert (m.requests, m.completed, m.calls, m.retries, m.recovered) == (1, 1, 3, 1, 1)
+    assert (m.checked, m.invalid, m.final_valid, m.lookup_count) == (2, 1, 1, 1)
+    assert (m.tokens, m.classifier_tokens, m.reasoning_tokens) == (32, 12, 4)
+    for outcome, expected in [
+        ("recovered", [trace]),
+        ("completed", [trace]),
+        ("failed", []),
+    ]:
+        jobs = monitoring.requests(
+            storage, "local", monitoring.QueryFields(outcome=outcome)
+        )
+        assert [x.trace_id for x in jobs.items] == expected
+    for opt in ("valid", "invalid"):
+        page = monitoring.requests(
+            storage, "local", monitoring.QueryFields(validation=opt)
+        )
+        assert [x.trace_id for x in page.items] == [trace]
+
+
+@pytest.mark.parametrize(
+    "complete,output", [(True, True), (False, True), (False, False)]
+)
+def test_http_success_and_stream_completion_are_independent(storage, complete, output):
+    seed(storage, Policy())
+    final = (
+        'data: {"choices":[],"usage":{"total_tokens":7}}\n\n'
+        if complete
+        else 'data: {"error":{"message":"private-stream"}}\n\n'
+    )
+    response = httpx.Response(
+        200,
+        headers={"content-type": "text/event-stream"},
+        content=(
+            'data: {"choices":[{"delta":{"content":"private-answer"},"finish_reason":"stop"}]}\n\n'
+            if output
+            else ""
+        )
+        + final
+        + "data: [DONE]\n\n",
+    )
+    observer, client = observed(storage, provider([], response))
+    with client as c:
+        reply = c.post(
+            CHAT, headers=AUTH, json={**DATA, "model": "provider/a/m", "stream": True}
+        )
+        assert reply.status_code == 200, reply.text
+        assert ("[DONE]" in reply.text) == complete
+    trace = monitoring.details(storage, "local", reply.headers["x-ai-trace-id"])
+    assert trace.job.sent is complete
+    assert trace.job.streaming and trace.job.http_status == 200
+    assert trace.job.status == (200 if complete else 502)
+    assert trace.job.outcome == ("completed" if complete else "failed")
+    assert (trace.first_output_ms is not None) == output
+    assert "private-" not in trace.model_dump_json()
+    m = monitoring.overview(storage, "local").current
+    assert (m.requests, m.sent, m.completed, m.failed) == (
+        1,
+        int(complete),
+        int(complete),
+        int(not complete),
+    )
+    assert (
+        observer.signals.registry.get_sample_value(
+            "ai_router_jobs_total", {"mode": "stream", "outcome": trace.job.outcome}
+        )
+        == 1
+    )
+
+
+def test_exception_logs_and_unexpected_responses_exclude_sensitive_inputs(
+    storage, caplog
+):
+    import io
+    import re
+
+    app = workspace_app(
+        storage, Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
+    )
+
+    @app.get("/problem")
+    def problem():
+        raise RuntimeError("private-provider-error")
+
+    caplog.set_level(logging.INFO, logger="router")
+    with TestClient(app, raise_server_exceptions=False) as client:
+        reply = client.get("/problem?value=private-query")
+        assert reply.status_code == 500 and reply.headers["cache-control"] == "no-store"
+        request_id = reply.headers["x-request-id"]
+        assert re.fullmatch("[a-f0-9]{16}", request_id)
+    assert any(
+        request_id in record.getMessage()
+        for record in caplog.records
+        if record.name == "router"
+    )
+    for formatter in [logging.Formatter(), console.JsonFormatter()]:
+        log = io.StringIO()
+        handler = logging.StreamHandler(log)
+        handler.setFormatter(formatter)
+        handler.addFilter(console.safe_record)
+        handler.handle(
+            logging.LogRecord(
+                "uvicorn.error",
+                logging.INFO,
+                "",
+                0,
+                "WebSocket /?value=%s",
+                ("private-query",),
+                None,
+            )
+        )
+        error = RuntimeError("private-provider-error")
+        handler.handle(
+            logging.LogRecord(
+                "uvicorn.error",
+                logging.ERROR,
+                "",
+                0,
+                "private-url",
+                (),
+                (RuntimeError, error, None),
+            )
+        )
+        assert "RuntimeError" in log.getvalue()
+        assert "private-" not in log.getvalue() + reply.text
+
+
+def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    received = []
+
+    class Collector(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            received.append(
+                json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            )
+            self.send_response(503)
+            self.end_headers()
+            self.wfile.write(b"private-collector-error")
+
+    seed(storage, Policy())
+    caplog.set_level(logging.INFO, logger="router")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Collector)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        settings = MonitoringSettings(
+            otel_exporter_otlp_traces_endpoint=f"http://127.0.0.1:{server.server_port}/v1/traces",
+            otel_traces_sampler_arg=1,
+        )
+        observer, client = observed(storage, provider([], "private-answer"), settings)
+        with client as c:
+            result = c.post(
+                CHAT + "?private-query=true",
+                headers={
+                    **AUTH,
+                    "Cookie": "private-cookie",
+                    "X-Request-ID": "private-header",
+                },
+                json={
+                    **DATA,
+                    "model": "provider/a/m",
+                    "messages": [{"role": "user", "content": "private-content"}],
+                },
+            )
+            assert result.is_success, result.text
+            trace = result.headers["x-ai-trace-id"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert len(received) == 1
+    spans = received[0]["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert all(span["traceId"] == trace for span in spans)
+    assert all(span["parentSpanId"] == spans[0]["spanId"] for span in spans[1:])
+    chat = next(span for span in spans if span["kind"] == 3)
+    assert any(
+        a["key"] == "gen_ai.usage.input_tokens" and a["value"] == {"intValue": "7"}
+        for a in chat["attributes"]
+    )
+    assert (
+        observer.signals.registry.get_sample_value(
+            "ai_router_telemetry_dropped_total", {"sink": "otlp"}
+        )
+        == 1
+    )
+    monitoring_data = monitoring.details(storage, "local", trace)
+    assert monitoring_data.job.tokens == 10 and monitoring_data.job.sent
+    logs = [
+        json.loads(console.JsonFormatter().format(r))
+        for r in caplog.records
+        if r.name in {"router", "telemetry"}
+    ]
+    assert any(
+        e.get("id") == result.headers["x-request-id"] and e.get("trace") == trace
+        for e in logs
+    )
+    for marker in ("private-", "air_test", "provider/a/m", "a.example"):
+        assert marker not in json.dumps(logs) + json.dumps(received)
+    assert "private-" not in monitoring_data.model_dump_json()
+
+
+async def test_collector_stopping_during_traffic_preserves_accounting(storage):
+    async def collect(reader, writer):
+        try:
+            headers = await reader.readuntil(b"\r\n\r\n")
+            size = next(
+                int(line.split(b":")[1])
+                for line in headers.lower().splitlines()
+                if line.startswith(b"content-length:")
+            )
+            await reader.readexactly(size)
+            body = b'{"partialSuccess":{"rejectedSpans":"1"}}'
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+                + str(len(body)).encode()
+                + b"\r\n\r\n"
+                + body
+            )
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    seed(storage, Policy())
+    server = await asyncio.start_server(collect, "127.0.0.1", 0)
+    async with server:
+        observer = telemetry.Observer(
+            storage,
+            MonitoringSettings(
+                otel_exporter_otlp_traces_endpoint=f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/traces",
+                otel_traces_sampler_arg=1,
+            ),
+        )
+        app = FastAPI()
+        app.add_middleware(console.RequestLog, observer=observer)
+        app.mount("/", Router(storage, transport=httpx.MockTransport(provider([]))))
+        async with (
+            observer.lifespan(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            for i in range(9):
+                result = await client.post(
+                    CHAT, headers=AUTH, json={**DATA, "model": "provider/a/m"}
+                )
+                assert result.is_success, result.text
+                if i == 0:
+                    await asyncio.wait_for(observer.traces.join(), 5)
+                    server.close()
+                    await server.wait_closed()
+    sample = observer.signals.registry.get_sample_value
+    assert sample("ai_router_otlp_rejected_spans_total") == 1
+    assert sample("ai_router_telemetry_dropped_total", {"sink": "otlp"}) == 8
+    assert observer.deliveries.empty() and observer.traces.empty()
+    totals = monitoring.overview(storage, "local").current
+    assert (totals.requests, totals.sent, totals.calls, totals.tokens) == (9, 9, 9, 90)
+
+
+def test_database_unavailable_keeps_private_scrapes_local(storage, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    seed(storage, Policy())
+    calls = []
+    observer, client = observed(storage, provider(calls))
+    check = health([], storage, observer=observer)
+
+    def offline(*args, **kwargs):
+        raise OperationalError("private-database", None, RuntimeError("private-sql"))
+
+    monkeypatch.setattr(storage, "connect", offline)
+    with client as c, TestClient(check) as health_client:
+        assert health_client.get("/livez").status_code == 200
+        assert health_client.get("/readyz").status_code == 503
+        result = c.post(CHAT, headers=AUTH, json=DATA)
+        assert result.status_code == 503 and not calls
+        assert "x-request-id" in result.headers
+        assert "x-ai-trace-id" not in result.headers
+        scrape = health_client.get(
+            "/metrics", headers={"Authorization": "Bearer " + TOKEN}
+        )
+        assert scrape.is_success
+        assert "ai_router_ready 0.0" in scrape.text
+        assert 'ai_router_rejections_total{family="database"} 1.0' in scrape.text
+        assert "private-" not in scrape.text + result.text
+    with TestClient(
+        health(
+            [],
+            storage,
+            observer=telemetry.Observer(storage, MonitoringSettings(metrics_token="")),
+        )
+    ) as c:
+        assert c.get("/metrics").status_code == 404
+
+
+def test_post_delivery_failure_preserves_settlement(storage, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    seed(storage, Policy())
+    observer, client = observed(storage, provider([]))
+
+    def unavailable(*args):
+        raise SQLAlchemyError("private-sql")
+
+    monkeypatch.setattr(telemetry, "save_deliveries", unavailable)
+    with client as c:
+        result = c.post(CHAT, headers=AUTH, json=DATA)
+        assert result.is_success
+    assert (
+        observer.signals.registry.get_sample_value(
+            "ai_router_telemetry_dropped_total", {"sink": "delivery"}
+        )
+        == 1
+    )
+    m = monitoring.overview(storage, "local").current
+    assert m.unobserved_writes == 1 and m.completed == 1 and m.tokens == 10
+    with Session(storage) as s:
+        assert s.get(db.ApiToken, db.digest("air_test")).activity["requests"] == 1
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"metrics_token": "short"},
+        {"metrics_token": "x" * 32 + " with-space"},
+        {"otel_exporter_otlp_traces_endpoint": "http://outside.example/path"},
+        {"otel_exporter_otlp_traces_endpoint": "https://user:pass@host.example/traces"},
+        {"otel_exporter_otlp_traces_endpoint": "https://host.example/traces?key=key"},
+        {"otel_traces_sampler_arg": 1.5},
+    ],
+)
+def test_invalid_monitoring_config_is_rejected(config):
+    with pytest.raises(ValueError):
+        MonitoringSettings(**config)
+
+
+def test_bounded_delivery_and_trace_queues_never_block(storage):
+    from types import SimpleNamespace
+
+    from timeline import Timeline
+
+    observer = telemetry.Observer(
+        storage,
+        MonitoringSettings(
+            metrics_token="",
+            otel_exporter_otlp_traces_endpoint="http://collector:4318/v1/traces",
+            otel_traces_sampler_arg=1,
+        ),
+    )
+    observer.running = True
+    job = SimpleNamespace(
+        registered=True,
+        timeline=Timeline(),
+        meter=SimpleNamespace(owner="local"),
+        report={
+            "trace_id": "e" * 32,
+            "attempts": [],
+            "auxiliary": [],
+            "outcome": "completed",
+        },
+    )
+    for _ in range(1030):
+        observer.finish({"path": CHAT, "execution": job}, 200, True, 2, None)
+    assert observer.deliveries.qsize() == 1024 and observer.traces.qsize() == 128
+    count = observer.signals.registry.get_sample_value
+    assert count("ai_router_telemetry_dropped_total", {"sink": "delivery"}) == 6
+    assert count("ai_router_telemetry_dropped_total", {"sink": "otlp"}) == 902
+    assert (
+        count("ai_router_jobs_total", {"outcome": "completed", "mode": "json"}) == 1030
+    )
+
+
+def test_socket_sessions_and_gate_outcomes_are_separate_from_jobs(storage, ledger):
+    from fastapi import WebSocket
+    from gateway import relay
+    from pool import Pool
+    from test_router import quota, spends, worker
+
+    observer = telemetry.Observer(storage, MonitoringSettings(metrics_token=""))
+    api = FastAPI(lifespan=observer.lifespan)
+    api.add_middleware(console.RequestLog, observer=observer)
+    account = worker("private-reset-subject", quota())
+    pool = Pool([account], ledger, True)
+
+    async def frames():
+        yield json.dumps({"method": "turn/started", "params": {}})
+        yield json.dumps(
+            {"method": "turn/completed", "params": {"turn": {"status": "completed"}}}
+        )
+        yield json.dumps(
+            {
+                "method": "turn/completed",
+                "params": {"turn": {"status": "private-unknown-status"}},
+            }
+        )
+
+    @api.websocket("/")
+    async def socket(ws: WebSocket):
+        await ws.accept()
+        await pool.before_turn(account, None)
+        await pool.before_turn(account, None)
+        await relay(ws, frames(), pool, account, None)
+        await ws.close()
+
+    with TestClient(api) as c, c.websocket_connect("/") as client:
+        for method in ("turn/started", "turn/completed", "turn/completed"):
+            assert client.receive_json()["method"] == method
+    count = observer.signals.registry.get_sample_value
+    assert count("ai_router_websocket_sessions") == 0
+    assert spends(account) == 1
+    for event in ("opened", "closed", "turn_started", "turn_completed", "turn_ended"):
+        assert count("ai_router_websocket_events_total", {"event": event}) == 1
+    for status in ("reset", "gate_denied"):
+        assert count("ai_router_reset_decisions_total", {"outcome": status}) == 1
+    assert (
+        count("ai_router_jobs_total", {"mode": "json", "outcome": "completed"}) is None
+    )
+    assert (
+        "private-" not in telemetry.generate_latest(observer.signals.registry).decode()
+    )
+
+
+async def test_early_disconnect_is_counted_once(storage):
+    observer = telemetry.Observer(storage)
+
+    async def app(scope, receive, send):
+        assert (await receive())["type"] == "http.disconnect"
+        await send({"type": "http.response.start", "status": 499})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def send(message):
+        pass
+
+    async def disconnect():
+        return {"type": "http.disconnect"}
+
+    await console.RequestLog(app, observer=observer)(
+        {"type": "http", "method": "POST", "path": CHAT}, disconnect, send
+    )
+    count = observer.signals.registry.get_sample_value
+    assert count("ai_router_client_disconnects_total", {"stage": "early"}) == 1
+    assert count("ai_router_active_requests", {"protocol": "http"}) == 0
+
+
+def test_outcome_warnings_need_evidence_and_coverage():
+    from aggregates import Aggregate
+
+    baseline = (
+        Aggregate()
+        .totals()
+        .model_copy(
+            update={
+                "requests": 50,
+                "completed": 50,
+                "checked": 50,
+                "rated": 50,
+                "accepted": 50,
+            }
+        )
+    )
+    sparse = baseline.model_copy(
+        update={"rated": 10, "accepted": 0, "checked": 10, "invalid": 10}
+    )
+    assert not monitoring.warnings(sparse, baseline)
+    partial = baseline.model_copy(update={"rated": 30, "accepted": 0})
+    assert not monitoring.warnings(partial, baseline)
+    drop = baseline.model_copy(update={"rated": 50, "accepted": 10, "invalid": 42})
+    assert len(monitoring.warnings(drop, baseline)) == 2
+
+
+def test_quota_requires_fresh_evidence_across_whole_pool(storage):
+    seed(storage, Policy())
+    now = int(time.time())
+    quota = {
+        "checked_at": now,
+        "source": "headers",
+        "windows": [{"label": "Requests", "remaining": 0, "resets_at": now + 400}],
+    }
+
+    def store(name, value):
+        with Session(storage) as s, s.begin():
+            s.merge(
+                db.ConnectionUsage(owner="local", name=name, activity={"quota": value})
+            )
+
+    def inspect():
+        return monitoring.overview(storage, "local", now=now)
+
+    store("a", quota)
+    assert not inspect().exhausted_pools
+    store("b", {**quota, "checked_at": now - 301})
+    assert not inspect().exhausted_pools
+    store("b", quota)
+    assert inspect().exhausted_pools == ["pair"]
+    store("b", {**quota, "model": "one-only"})
+    assert not inspect().exhausted_pools
+    store(
+        "b",
+        {
+            **quota,
+            "windows": [{"label": "Tokens", "remaining": 0, "resets_at": now - 1}],
+        },
+    )
+    assert not inspect().exhausted_pools
+
+
+def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
+    seed(storage, Policy())
+    start = (int(time.time()) // 3600 - 2) * 3600
+    with Session(storage) as s, s.begin():
+        for i in (0, 6, 11):
+            s.add(
+                db.RequestLog(
+                    owner="local",
+                    token_id="test",
+                    trace_id=f"{i:032x}",
+                    scope="test",
+                    requested="route/test",
+                    created=start + i * 300,
+                    data={"outcome": "completed", "elapsed_ms": 1},
+                )
+            )
+    rollups.refresh(storage, start + 3600)
+    hour = monitoring.overview(storage, "local", period="1h", now=start + 3600)
+    assert [i for i, v in enumerate(hour.trend) if v.completed] == [0, 6, 11]
+    assert len(hour.trend) == 12
+
+
+def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_path):
+    import web
+
+    monkeypatch.setattr(web, "__file__", str(tmp_path / "web.py"))
+    root = tmp_path / "web"
+    (root / "monitoring" / "requests").mkdir(parents=True)
+    for slug in ("monitoring", "monitoring/requests", "monitoring/requests/record"):
+        (root / (slug + ".html")).write_text(slug)
+    api = workspace_app(
+        storage,
+        Login(
+            issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
+        ),
+        httpx.MockTransport(idp := IdP()),
+    )
+    for index in range(2):
+        with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+            assert c.get("/monitoring").status_code == 303
+            assert idp.login(c, "user" + str(index), register=True).status_code == 303
+            for url in (
+                "/monitoring",
+                "/monitoring/requests",
+                "/monitoring/requests/" + "a" * 32,
+            ):
+                reply = c.get(url)
+                assert reply.status_code == 200
+                assert "no-store" in reply.headers["cache-control"]
+                assert reply.headers["referrer-policy"] == "no-referrer"
+                if url.endswith("a" * 32):
+                    assert reply.text == "monitoring/requests/record"
+            assert c.get("/monitoring/add").status_code != 200
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("provider", "provider_busy"),
+        ("concurrency", "project_limit"),
+        ("rpm", "project_limit"),
+        ("route", "route_busy"),
+    ],
+)
+def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected_call(
+    storage, mode, expected
+):
+    """Simulate a competing replica without touching the process semaphores."""
+    seed(storage, Policy(budget=100, rpm=10))
+    now = time.time()
+    with Session(storage) as s, s.begin():
+        row = s.get(db.Workspace, "local")
+        cfg = json.loads(json.dumps(row.config))
+        cfg["projects"]["app"].update(
+            concurrency=1 if mode == "concurrency" else 4,
+            requests_per_minute=1 if mode == "rpm" else 60,
+        )
+        cfg["providers"]["a"]["concurrency"] = 1
+        cfg["routes"]["test"]["concurrency"] = 1
+        row.config = cfg
+        s.add(
+            db.AdmissionLease(
+                trace_id="f" * 32,
+                owner="local",
+                project="app",
+                route="route/test" if mode == "route" else "route/other",
+                connection="a" if mode == "provider" else None,
+                created=now - 2,
+                expires=0 if mode == "rpm" else now + 40,
+            )
+        )
+    calls = []
+    _, client = observed(storage, provider(calls))
+    payload = DATA if mode == "route" else {**DATA, "model": "provider/a/m"}
+    with client as c:
+        reply = c.post(CHAT, json=payload, headers=AUTH)
+        assert reply.status_code == 429 and reply.json()["error"]["code"] == expected, (
+            reply.text
+        )
+        assert "x-ai-trace-id" not in reply.headers and not calls
+        if mode == "rpm":
+            assert int(reply.headers["retry-after"]) > 1
+        with Session(storage) as s, s.begin():
+            assert s.get(db.ApiToken, db.digest("air_test")).activity == {}
+            assert s.scalar(select(db.RequestLog)) is None
+            assert s.scalar(select(db.MonitorHour)) is None
+            assert s.exec(db.select(db.AdmissionLease)).one().trace_id == "f" * 32
+            s.execute(delete(db.AdmissionLease))
+        # The early, process-local flood guard counts attempted requests,
+        # including rejections. Check durable admission with a fresh replica.
+        if mode == "rpm":
+            assert c.post(CHAT, json=payload, headers=AUTH).status_code == 429
+    _, replica = observed(storage, provider(calls))
+    with replica as c:
+        assert c.post(CHAT, json=payload, headers=AUTH).is_success
+    with Session(storage) as s:
+        assert s.get(db.ApiToken, db.digest("air_test")).activity["requests"] == 1
+        assert s.exec(db.select(db.RequestLog)).one().data["outcome"] == "completed"
+        assert len(calls) == 1
+
+
+def test_interruption_replaces_pending_with_late_delivery_evidence_once(storage):
+    seed(storage, Policy())
+    now = int(time.time())
+    trace = "e" * 32
+    with Session(storage) as s, s.begin():
+        data = {"outcome": "pending", "attempts": []}
+        s.add(
+            db.RequestLog(
+                owner="local",
+                token_id="test",
+                trace_id=trace,
+                scope="x",
+                requested="route/test",
+                created=now - 8000,
+                data=data,
+                delivery={"outcome": "failed", "status": 503, "sent": False},
+            )
+        )
+        s.add(
+            db.AdmissionLease(
+                owner="local",
+                trace_id=trace,
+                route="route/test",
+                project="app",
+                created=now - 8000,
+                expires=now - 300,
+            )
+        )
+    rollups.refresh(storage, now)
+    assert monitoring.overview(storage, "local").current.pending == 1
+    assert journal.cleanup(storage, now) == 1
+    assert journal.cleanup(storage, now) == 0
+    rollups.refresh(storage, now, 1)
+    result = monitoring.overview(storage, "local")
+    assert (
+        result.summarized_hours == 1
+        and result.current.interrupted == 1
+        and result.current.failed == 0
+    )
+    assert monitoring.details(storage, "local", trace).job.outcome == "interrupted"
+    page = monitoring.requests(
+        storage, "local", monitoring.QueryFields(outcome="interrupted")
+    )
+    assert [x.trace_id for x in page.items] == [trace]

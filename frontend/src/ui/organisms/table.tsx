@@ -32,6 +32,7 @@ export function Table<T>({
   href,
   add,
   tools,
+  pager,
   empty,
 }: {
   label: string;
@@ -40,6 +41,8 @@ export function Table<T>({
   href?: string;
   add?: string;
   tools?: ReactNode;
+  /** Cursor-paginated results are searched and ordered on the server. */
+  pager?: ReactNode;
   empty: string;
 }) {
   const [search, setSearch] = useState("");
@@ -49,7 +52,7 @@ export function Table<T>({
     header: c.label,
     accessorFn: c.value,
     enableGlobalFilter: !!c.value,
-    enableSorting: !!c.value,
+    enableSorting: pager === undefined && !!c.value,
   }));
   const table = useReactTable({
     data: rows,
@@ -58,6 +61,7 @@ export function Table<T>({
     onGlobalFilterChange: setSearch,
     onSortingChange: setSorting,
     globalFilterFn: "includesString",
+    manualPagination: pager !== undefined,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -67,42 +71,44 @@ export function Table<T>({
   const total = table.getFilteredRowModel().rows.length;
   return (
     <section aria-label={label} className="data-table">
-      <div className="list-tools">
-        <SearchField
-          label={"Search " + label}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        {tools}
-        <Select
-          className="mobile-sort"
-          aria-label="Sort results"
-          value={sorting.length ? JSON.stringify(sorting[0]) : ""}
-          onChange={(e) =>
-            setSorting(e.target.value ? [JSON.parse(e.target.value)] : [])
-          }
-        >
-          <option value="">Original order</option>
-          {columns
-            .filter((c) => c.value)
-            .flatMap((c) =>
-              [false, true].map((desc) => (
-                <option
-                  key={c.label + desc}
-                  value={JSON.stringify({ id: c.label, desc })}
-                >
-                  {c.label} · {desc ? "Descending" : "Ascending"}
-                </option>
-              )),
-            )}
-        </Select>
-        {add && href && (
-          <Link className="button primary add-record" href={href + "/add"}>
-            <Plus />
-            {add}
-          </Link>
-        )}
-      </div>
+      {pager === undefined && (
+        <div className="list-tools">
+          <SearchField
+            label={"Search " + label}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {tools}
+          <Select
+            className="mobile-sort"
+            aria-label="Sort results"
+            value={sorting.length ? JSON.stringify(sorting[0]) : ""}
+            onChange={(e) =>
+              setSorting(e.target.value ? [JSON.parse(e.target.value)] : [])
+            }
+          >
+            <option value="">Original order</option>
+            {columns
+              .filter((c) => c.value)
+              .flatMap((c) =>
+                [false, true].map((desc) => (
+                  <option
+                    key={c.label + desc}
+                    value={JSON.stringify({ id: c.label, desc })}
+                  >
+                    {c.label} · {desc ? "Descending" : "Ascending"}
+                  </option>
+                )),
+              )}
+          </Select>
+          {add && href && (
+            <Link className="button primary add-record" href={href + "/add"}>
+              <Plus />
+              {add}
+            </Link>
+          )}
+        </div>
+      )}
       <div className="grid-frame">
         <div className="grid-scroll">
           <table aria-label={label}>
@@ -160,41 +166,43 @@ export function Table<T>({
         {!total && (
           <p className="empty">{search ? "No matching results." : empty}</p>
         )}
-        <div className="pager">
-          <span>
-            {total
-              ? pageIndex * pageSize +
-                1 +
-                "–" +
-                Math.min((pageIndex + 1) * pageSize, total) +
-                " of " +
-                total
-              : "0 results"}
-          </span>
-          <Select
-            aria-label="Rows per page"
-            value={pageSize}
-            onChange={(e) => table.setPageSize(Number(e.target.value))}
-          >
-            {[10, 25, 50, 100].map((n) => (
-              <option key={n} value={n}>
-                {n} per page
-              </option>
-            ))}
-          </Select>
-          <IconButton
-            label="Previous page"
-            icon={ChevronLeft}
-            onClick={() => table.previousPage()}
-            disabled={!table.getCanPreviousPage()}
-          />
-          <IconButton
-            label="Next page"
-            icon={ChevronRight}
-            onClick={() => table.nextPage()}
-            disabled={!table.getCanNextPage()}
-          />
-        </div>
+        {pager ?? (
+          <div className="pager">
+            <span>
+              {total
+                ? pageIndex * pageSize +
+                  1 +
+                  "–" +
+                  Math.min((pageIndex + 1) * pageSize, total) +
+                  " of " +
+                  total
+                : "0 results"}
+            </span>
+            <Select
+              aria-label="Rows per page"
+              value={pageSize}
+              onChange={(e) => table.setPageSize(Number(e.target.value))}
+            >
+              {[10, 25, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n} per page
+                </option>
+              ))}
+            </Select>
+            <IconButton
+              label="Previous page"
+              icon={ChevronLeft}
+              onClick={() => table.previousPage()}
+              disabled={!table.getCanPreviousPage()}
+            />
+            <IconButton
+              label="Next page"
+              icon={ChevronRight}
+              onClick={() => table.nextPage()}
+              disabled={!table.getCanNextPage()}
+            />
+          </div>
+        )}
       </div>
     </section>
   );

@@ -10,6 +10,7 @@ import time
 import database as db
 import httpx
 import journal
+import rollups
 from model_facts import (
     SyncSettings,
     developer_catalog,
@@ -97,6 +98,10 @@ async def sync(engine, settings, transport=None):
             conn.commit()
             if interrupted := await asyncio.to_thread(journal.cleanup, engine, now):
                 LOG.warning("Expired %d unfinished request leases", interrupted)
+            try:
+                await asyncio.to_thread(rollups.refresh, engine, now, interrupted)
+            except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
+                LOG.warning("Monitoring refresh failed (%s)", type(exc).__name__)
             if not settings.metadata_public_sync:
                 with engine.begin() as c:
                     c.execute(

@@ -70,6 +70,31 @@ export interface Authorization {
   url: string;
 }
 
+export interface Call {
+  cached_tokens: number | null;
+  connection: string | null;
+  dispatched: boolean;
+  duration_ms: number | null;
+  effort: string | null;
+  estimated_usd: number | null;
+  first_token_ms: number | null;
+  input_tokens: number | null;
+  model: string;
+  output_tokens: number | null;
+  reasoning_tokens: number | null;
+  reported_model: string | null;
+  role: string;
+  schema_valid: boolean | null;
+  searches: number;
+  start_ms: number | null;
+  status: number | null;
+  success: boolean | null;
+  target: string | null;
+  tokens: number | null;
+  validation: string | null;
+  web_operations: number;
+}
+
 export type CandidateMetrics = {[key: string]: number};
 
 export type CandidateStatus = typeof CandidateStatus[keyof typeof CandidateStatus];
@@ -93,6 +118,42 @@ export interface Candidate {
   step?: number | null;
   subscription?: boolean;
   target: string;
+}
+
+export type QuotaSource = typeof QuotaSource[keyof typeof QuotaSource];
+
+
+export const QuotaSource = {
+  subscription: 'subscription',
+  headers: 'headers',
+} as const;
+
+export interface UsageWindow {
+  label: string;
+  limit?: number | null;
+  minutes?: number | null;
+  remaining?: number | null;
+  resets_at?: number | null;
+  used_percent?: number | null;
+}
+
+export interface Quota {
+  checked_at: number;
+  model?: string | null;
+  ordinary_usage_allowed?: boolean | null;
+  plan?: string | null;
+  reset_credits?: number | null;
+  source: QuotaSource;
+  windows: UsageWindow[];
+}
+
+export interface Capacity {
+  active: number;
+  exhausted: boolean | null;
+  limit: number | null;
+  name: string;
+  pool: string | null;
+  quota: Quota | null;
 }
 
 export interface Overrides {
@@ -129,33 +190,6 @@ export type CatalogInsights = {[key: string]: Insight} | null;
 
 export type CatalogModels = {[key: string]: string} | null;
 
-export type QuotaSource = typeof QuotaSource[keyof typeof QuotaSource];
-
-
-export const QuotaSource = {
-  subscription: 'subscription',
-  headers: 'headers',
-} as const;
-
-export interface UsageWindow {
-  label: string;
-  limit?: number | null;
-  minutes?: number | null;
-  remaining?: number | null;
-  resets_at?: number | null;
-  used_percent?: number | null;
-}
-
-export interface Quota {
-  checked_at: number;
-  model?: string | null;
-  ordinary_usage_allowed?: boolean | null;
-  plan?: string | null;
-  reset_credits?: number | null;
-  source: QuotaSource;
-  windows: UsageWindow[];
-}
-
 export interface Catalog {
   checked?: number | null;
   defaults?: string[];
@@ -170,6 +204,65 @@ export interface Challenge {
   attempt: string;
   code: string;
   verification_url: string;
+}
+
+export type MonitoringTotalsOutcomes = {[key: string]: number};
+
+export type MonitoringTotalsPhaseP95Ms = {[key: string]: number};
+
+export interface MonitoringTotals {
+  accepted: number;
+  cached_input_tokens: number;
+  calls: number;
+  cancelled: number;
+  checked: number;
+  classifier_tokens: number;
+  classifiers: number;
+  completed: number;
+  decision_hits: number;
+  evaluator_tokens: number;
+  evaluators: number;
+  failed: number;
+  failure_p95_ms: number | null;
+  final_checked: number;
+  final_unchecked: number;
+  final_valid: number;
+  first_output_ms: number | null;
+  first_provider_ms: number | null;
+  interrupted: number;
+  invalid: number;
+  lookup_count: number;
+  outcomes: MonitoringTotalsOutcomes;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  p95_router_ms: number | null;
+  p99_ms: number | null;
+  pending: number;
+  phase_p95_ms: MonitoringTotalsPhaseP95Ms;
+  rated: number;
+  reasoning_tokens: number;
+  recovered: number;
+  requests: number;
+  retries: number;
+  searches: number;
+  sent: number;
+  timed_out: number;
+  tokens: number;
+  tokens_per_accepted: number | null;
+  unchecked: number;
+  unknown_prices: number;
+  unknown_usage: number;
+  unobserved_writes: number;
+  usage_estimate_usd: number | null;
+  usd_per_accepted: number | null;
+  web_operations: number;
+}
+
+export interface Change {
+  current: MonitoringTotals;
+  name: string;
+  previous: MonitoringTotals | null;
+  warnings: string[];
 }
 
 export type CheckOperator = typeof CheckOperator[keyof typeof CheckOperator];
@@ -211,6 +304,54 @@ export interface DecisionModel {
      * @maxLength 256
      */
   model: string;
+}
+
+export interface Job {
+  accepted: boolean | null;
+  attempts: number;
+  connection: string | null;
+  created: number;
+  duration_ms: number | null;
+  effort: string | null;
+  error: string | null;
+  estimated_usd: number | null;
+  evaluation: boolean;
+  http_status: number | null;
+  model: string | null;
+  outcome: string;
+  policy_id: string | null;
+  reason: string | null;
+  request_id: string | null;
+  requested: string;
+  retries: number;
+  revision: number | null;
+  sent: boolean | null;
+  status: number | null;
+  streaming: boolean | null;
+  token_id: string;
+  token_label: string;
+  tokens: number | null;
+  trace_id: string;
+  validation: string | null;
+  variant: string | null;
+}
+
+export interface Span {
+  duration_ms: number;
+  name: string;
+  start_ms: number;
+}
+
+export interface Detail {
+  calls: Call[];
+  decision_cache: string | null;
+  first_output_ms: number | null;
+  job: Job;
+  phases: Span[];
+  recommendation: string;
+  reset_decisions: string[];
+  strategy: string | null;
+  task_rule: boolean;
 }
 
 export interface Evaluator {
@@ -267,6 +408,19 @@ export interface HTTPValidationError {
   detail?: ValidationError[];
 }
 
+export interface Jobs {
+  as_of: number;
+  items: Job[];
+  next_cursor: string | null;
+}
+
+export interface Latencies {
+  p50_ms: number | null;
+  p95_ms: number | null;
+  p99_ms: number | null;
+  samples: number;
+}
+
 export interface Metrics {
   accepted: number;
   cached_input_tokens: number;
@@ -305,6 +459,64 @@ export interface OverrideInput {
   model: string;
   revision: number;
   values: Overrides;
+}
+
+export type OverviewLatency = {[key: string]: Latencies};
+
+export type OverviewMode = typeof OverviewMode[keyof typeof OverviewMode];
+
+
+export const OverviewMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type OverviewPeriod = typeof OverviewPeriod[keyof typeof OverviewPeriod];
+
+
+export const OverviewPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type OverviewProjectLimits = {[key: string]: number};
+
+export type OverviewProjects = {[key: string]: number};
+
+export interface Reset {
+  at: number;
+  outcome: string;
+}
+
+export interface Point {
+  completed: number;
+  failed: number;
+  p95_ms: number | null;
+  requests: number;
+  start: number;
+}
+
+export interface Overview {
+  as_of: number;
+  available_since: number | null;
+  capacity: Capacity[];
+  connections: Change[];
+  current: MonitoringTotals;
+  exhausted_pools: string[];
+  last_rollup: number | null;
+  latency: OverviewLatency;
+  mode: OverviewMode;
+  period: OverviewPeriod;
+  previous: MonitoringTotals | null;
+  project_limits: OverviewProjectLimits;
+  projects: OverviewProjects;
+  resets: Reset[];
+  start: number;
+  summarized_hours: number;
+  targets: Change[];
+  trend: Point[];
 }
 
 export type PolicyPeriod = typeof PolicyPeriod[keyof typeof PolicyPeriod];
@@ -748,6 +960,114 @@ export interface WorkspaceInfo {
   subscriptions: string[];
   tokens: TokenInfo[];
 }
+
+export type GetMonitoringParams = {
+  period?: GetMonitoringPeriod;
+  mode?: GetMonitoringMode;
+};
+
+export type GetMonitoringPeriod = typeof GetMonitoringPeriod[keyof typeof GetMonitoringPeriod];
+
+
+export const GetMonitoringPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type GetMonitoringMode = typeof GetMonitoringMode[keyof typeof GetMonitoringMode];
+
+
+export const GetMonitoringMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type ListExecutionsParams = {
+  period?: ListExecutionsPeriod;
+  mode?: ListExecutionsMode;
+  target?: string | null;
+  pool?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  token_id?: string | null;
+  request_id?: string | null;
+  trace_id?: string | null;
+  policy_id?: string | null;
+  revision?: number | null;
+  variant?: ListExecutionsVariant;
+  outcome?: ListExecutionsOutcome;
+  feedback?: ListExecutionsFeedback;
+  validation?: ListExecutionsValidation;
+  reason?: string | null;
+  stream?: boolean | null;
+  min_ms?: number | null;
+  cursor?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type ListExecutionsPeriod = typeof ListExecutionsPeriod[keyof typeof ListExecutionsPeriod];
+
+
+export const ListExecutionsPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type ListExecutionsMode = typeof ListExecutionsMode[keyof typeof ListExecutionsMode];
+
+
+export const ListExecutionsMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type ListExecutionsVariant = typeof ListExecutionsVariant[keyof typeof ListExecutionsVariant] | null;
+
+
+export const ListExecutionsVariant = {
+  control: 'control',
+  candidate: 'candidate',
+  held: 'held',
+} as const;
+
+export type ListExecutionsOutcome = typeof ListExecutionsOutcome[keyof typeof ListExecutionsOutcome] | null;
+
+
+export const ListExecutionsOutcome = {
+  pending: 'pending',
+  completed: 'completed',
+  recovered: 'recovered',
+  failed: 'failed',
+  deadline: 'deadline',
+  cancelled: 'cancelled',
+  interrupted: 'interrupted',
+} as const;
+
+export type ListExecutionsFeedback = typeof ListExecutionsFeedback[keyof typeof ListExecutionsFeedback] | null;
+
+
+export const ListExecutionsFeedback = {
+  accepted: 'accepted',
+  rejected: 'rejected',
+  unrated: 'unrated',
+} as const;
+
+export type ListExecutionsValidation = typeof ListExecutionsValidation[keyof typeof ListExecutionsValidation] | null;
+
+
+export const ListExecutionsValidation = {
+  invalid: 'invalid',
+  valid: 'valid',
+  unchecked: 'unchecked',
+} as const;
 
 export type DeletePoolParams = {
   revision: number;
@@ -1373,6 +1693,326 @@ export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TE
   const queryOptions = getListModelsQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listModels>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetMonitoringUrl = (params?: GetMonitoringParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/monitoring?${stringifiedParams}` : `/api/workspace/monitoring`
+}
+
+/**
+ * @summary Summary
+ */
+export const getMonitoring = async (params?: GetMonitoringParams, options?: Parameters<typeof request>[1]): Promise<Overview> => {
+
+  return request<Overview>(getGetMonitoringUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetMonitoringQueryKey = (params?: GetMonitoringParams,) => {
+    const queryKey = [
+    `/api/workspace/monitoring`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getMonitoring>>, HTTPValidationError>;
+    }
+
+
+export const getGetMonitoringQueryOptions = <TData = Awaited<ReturnType<typeof getMonitoring>>, TError = HTTPValidationError>(params?: GetMonitoringParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMonitoring>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMonitoringQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMonitoring>>> = ({ signal }) => getMonitoring(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMonitoring>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getMonitoring>>, TError> }
+}
+
+export type GetMonitoringQueryResult = NonNullable<Awaited<ReturnType<typeof getMonitoring>>>
+export type GetMonitoringQueryError = HTTPValidationError
+
+
+/** @summary Summary */
+export function useGetMonitoring<TData = Awaited<ReturnType<typeof getMonitoring>>, TError = HTTPValidationError>(
+ params: undefined |  GetMonitoringParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMonitoring>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMonitoring>>,
+          TError,
+          Awaited<ReturnType<typeof getMonitoring>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getMonitoring>>, TError> }
+/** @summary Summary */
+export function useGetMonitoring<TData = Awaited<ReturnType<typeof getMonitoring>>, TError = HTTPValidationError>(
+ params?: GetMonitoringParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMonitoring>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMonitoring>>,
+          TError,
+          Awaited<ReturnType<typeof getMonitoring>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getMonitoring>>, TError> }
+/** @summary Summary */
+export function useGetMonitoring<TData = Awaited<ReturnType<typeof getMonitoring>>, TError = HTTPValidationError>(
+ params?: GetMonitoringParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMonitoring>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getMonitoring>>, TError> }
+/** @summary Summary */
+export function useGetMonitoring<TData = Awaited<ReturnType<typeof getMonitoring>>, TError = HTTPValidationError>(
+ params?: GetMonitoringParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMonitoring>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getMonitoring>>, TError> } {
+
+  const queryOptions = getGetMonitoringQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getMonitoring>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListExecutionsUrl = (params?: ListExecutionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/monitoring/requests?${stringifiedParams}` : `/api/workspace/monitoring/requests`
+}
+
+/**
+ * @summary Listing
+ */
+export const listExecutions = async (params?: ListExecutionsParams, options?: Parameters<typeof request>[1]): Promise<Jobs> => {
+
+  return request<Jobs>(getListExecutionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListExecutionsQueryKey = (params?: ListExecutionsParams,) => {
+    const queryKey = [
+    `/api/workspace/monitoring/requests`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listExecutions>>, HTTPValidationError>;
+    }
+
+
+export const getListExecutionsQueryOptions = <TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListExecutionsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listExecutions>>> = ({ signal }) => listExecutions(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
+}
+
+export type ListExecutionsQueryResult = NonNullable<Awaited<ReturnType<typeof listExecutions>>>
+export type ListExecutionsQueryError = HTTPValidationError
+
+
+/** @summary Listing */
+export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
+ params: undefined |  ListExecutionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listExecutions>>,
+          TError,
+          Awaited<ReturnType<typeof listExecutions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
+/** @summary Listing */
+export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
+ params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listExecutions>>,
+          TError,
+          Awaited<ReturnType<typeof listExecutions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
+/** @summary Listing */
+export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
+ params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
+/** @summary Listing */
+export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
+ params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> } {
+
+  const queryOptions = getListExecutionsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetExecutionUrl = (traceId: string,) => {
+
+
+
+
+  return `/api/workspace/monitoring/requests/${traceId}`
+}
+
+/**
+ * @summary Execution
+ */
+export const getExecution = async (traceId: string, options?: Parameters<typeof request>[1]): Promise<Detail> => {
+
+  return request<Detail>(getGetExecutionUrl(traceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetExecutionQueryKey = (traceId: string,) => {
+    const queryKey = [
+    `/api/workspace/monitoring/requests/${traceId}`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getExecution>>, HTTPValidationError>;
+    }
+
+
+export const getGetExecutionQueryOptions = <TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetExecutionQueryKey(traceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getExecution>>> = ({ signal }) => getExecution(traceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: traceId !== null && traceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
+}
+
+export type GetExecutionQueryResult = NonNullable<Awaited<ReturnType<typeof getExecution>>>
+export type GetExecutionQueryError = HTTPValidationError
+
+
+/** @summary Execution */
+export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
+ traceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getExecution>>,
+          TError,
+          Awaited<ReturnType<typeof getExecution>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
+/** @summary Execution */
+export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
+ traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getExecution>>,
+          TError,
+          Awaited<ReturnType<typeof getExecution>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
+/** @summary Execution */
+export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
+ traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
+/** @summary Execution */
+export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
+ traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> } {
+
+  const queryOptions = getGetExecutionQueryOptions(traceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }

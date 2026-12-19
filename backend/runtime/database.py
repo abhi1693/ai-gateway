@@ -24,6 +24,7 @@ from settings import (
     Settings,
 )
 from sqlalchemy import JSON, URL, Column, create_engine, delete, text, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlmodel import Field, Session, SQLModel, select
@@ -149,6 +150,10 @@ def identity(issuer, subject):
     return digest(json.dumps([issuer, subject]))
 
 
+POOL_SIZE = 5
+POOL_OVERFLOW = 10
+
+
 def engine():
     env = DatabaseSettings()
     return create_engine(
@@ -161,6 +166,8 @@ def engine():
             database=env.pgdatabase,
         ),
         pool_pre_ping=True,
+        pool_size=POOL_SIZE,
+        max_overflow=POOL_OVERFLOW,
         pool_timeout=4,
         hide_parameters=True,
         connect_args={"connect_timeout": 4, "options": "-c statement_timeout=5000"},
@@ -816,6 +823,27 @@ class RequestLog(SQLModel, table=True):
     created: float
     dedupe: str | None = None
     data: dict = Field(sa_column=Column(JSON))
+    # Neither field is returned by the token-scoped /v1/traces API.
+    monitor: dict | None = Field(
+        default=None, sa_column=Column(JSONB(none_as_null=True))
+    )
+    delivery: dict | None = Field(
+        default=None, sa_column=Column(JSONB(none_as_null=True))
+    )
+
+
+class MonitorHour(SQLModel, table=True):
+    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    bucket: int = Field(primary_key=True)
+    data: dict | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
+    refreshed: int | None = None
+
+
+class WorkerStatus(SQLModel, table=True):
+    name: str = Field(primary_key=True)
+    heartbeat: int
+    cleanup: int
+    interrupted: int
 
 
 class AdmissionLease(SQLModel, table=True):

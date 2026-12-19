@@ -49,9 +49,11 @@ def app():
     return FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
 
-def health(accounts, engine, stopping=None):
+def health(accounts, engine, stopping=None, observer=None):
     api = app()
     pending = None
+    if observer:
+        observer.mount(api)
 
     async def check():
         try:
@@ -83,6 +85,8 @@ def health(accounts, engine, stopping=None):
     async def ready():
         nonlocal pending
         if stopping is not None and stopping.is_set():
+            if observer:
+                observer.signals.ready.set(0)
             return PlainTextResponse(
                 "stopping\n", 503, headers={"Cache-Control": "no-store"}
             )
@@ -96,6 +100,8 @@ def health(accounts, engine, stopping=None):
                 ok = False
         except OSError:
             ok = False
+        if observer:
+            observer.signals.ready.set(int(ok))
         return PlainTextResponse(
             "ready\n" if ok else "unavailable\n",
             200 if ok else 503,
@@ -209,6 +215,17 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                         raw = json.dumps(reply)
                 if reply.get("method") == "account/rateLimits/updated":
                     account.checked = 0
+                if reply.get("method") == "turn/started":
+                    console.signal("socket", "turn_started")
+                if reply.get("method") == "turn/completed":
+                    turn = (reply.get("params") or {}).get("turn") or {}
+                    result = turn.get("status")
+                    console.signal(
+                        "socket",
+                        "turn_" + result
+                        if result in ("completed", "failed", "interrupted")
+                        else "turn_ended",
+                    )
                 if "method" not in reply and reply.get("id") in starts:
                     starts.remove(reply["id"])
                     thread = (reply.get("result") or {}).get("thread", {})
@@ -322,6 +339,8 @@ def listener(api, port):
             ws_max_size=MAX_SIZE,
             proxy_headers=False,
             access_log=False,
+            # Both listeners must use the same filtered application handler.
+            log_config=None,
             timeout_graceful_shutdown=10,
         )
     )
@@ -572,7 +591,15 @@ async def run(stack):
         console.log.info("Router listening on port 4501")
         servers = [
             listener(api, 4501),
-            listener(health(workers.accounts, engine=engine, stopping=stop), 4502),
+            listener(
+                health(
+                    workers.accounts,
+                    engine=engine,
+                    stopping=stop,
+                    observer=api.state.observer,
+                ),
+                4502,
+            ),
         ]
         if workers.sqlite.parent.is_dir():
             workers.sqlite.mkdir(mode=0o700, exist_ok=True)

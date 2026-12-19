@@ -1,4 +1,5 @@
 // Run against the static Next export. All browser requests are answered in memory.
+const monitoring = require("./monitoring.cjs");
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -208,6 +209,7 @@ async function capture(browser, width, height) {
   await p.clock.setFixedTime(new Date(now * 1000));
   p.setDefaultTimeout(4500);
   let data = null;
+  const observe = monitoring.fixture(now, usage(true).quota);
   p.on("pageerror", (e) => errors.push(e.message));
   await ctx.route("**/*", async (r) => {
     const req = r.request(),
@@ -448,6 +450,7 @@ async function capture(browser, width, height) {
       return r.fulfill({ json: { revision: ++data.revision } });
     }
     if (req.method() !== "GET") return reject();
+    if (s.startsWith("/api/workspace/monitoring") && data) return observe(r, u);
     if (s === "/api/workspace")
       return data
         ? r.fulfill({ json: data })
@@ -460,6 +463,10 @@ async function capture(browser, width, height) {
     let rel = s === "/" ? "index.html" : s.slice(1);
     if (!s.startsWith("/_next/")) {
       if (s === "/providers") rel = "providers.html";
+      else if (s === "/monitoring" || s === "/monitoring/requests")
+        rel = s.slice(1) + ".html";
+      else if (/^\/monitoring\/requests\/[a-f0-9]{32}$/.test(s))
+        rel = "monitoring/requests/record.html";
       else if (s !== "/") {
         const match = s.match(
           /^\/(providers\/connections|models|pools|routes|tokens)(?:\/([\w-]+)(\/edit)?)?$/,
@@ -563,7 +570,17 @@ async function capture(browser, width, height) {
   data = fixture();
   await go("/providers");
 
+  await link("Requests for personal").first().waitFor();
   await snap("07-dashboard", text("66%"));
+  await p.getByLabel("Traffic period").selectOption("7d");
+  await link("Requests for personal").first().waitFor();
+  const history = new URL(
+    await link("Requests for personal").first().getAttribute("href"),
+    p.url(),
+  );
+  assert.equal(history.searchParams.get("connection"), "personal");
+  assert.equal(history.searchParams.get("period"), "7d");
+  assert.equal(history.searchParams.get("mode"), "live");
   assert.deepEqual(
     await p
       .locator("progress")
@@ -578,7 +595,7 @@ async function capture(browser, width, height) {
   await combo.fill("lab");
   await combo.press("Enter");
   await p.getByText(/No rate limits reported/).waitFor();
-  await link("OpenAI connections").click();
+  await link("OpenAI connections").first().click();
   await snap("08-filter", link("personal"));
   assert.equal(await p.locator("tbody tr").count(), 2);
   await p.getByLabel("Filter by provider").selectOption("");
@@ -814,6 +831,8 @@ async function capture(browser, width, height) {
     .getByRole("button", { name: "Delete", exact: true })
     .click();
   await p.getByText(/No routes yet/).waitFor();
+  data.routes = { studio: {} };
+  await monitoring.check(p, { go, link, button, text, snap, width });
   await ctx.close();
   assert.deepEqual(errors, []);
   fs.writeFileSync(

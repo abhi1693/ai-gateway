@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import catalog
+import console
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
@@ -243,6 +244,7 @@ class Pool:
             eligible = [a for a in self.accounts if matches(a.name, pin)]
             await asyncio.gather(*(a.refresh(True) for a in eligible))
             if account not in await self.candidates(eligible):
+                console.signal("reset", "gate_denied")
                 return
             # Commit before the RPC. An ambiguous timeout consumes the day's budget.
             identity = account.budget_id()
@@ -253,6 +255,7 @@ class Pool:
             if not await asyncio.to_thread(
                 self.ledger.reserve, identity, key, meter=meter, reset_at=reset_at
             ):
+                console.signal("reset", "reservation_denied")
                 return
             outcome = "unknown"
             try:
@@ -267,5 +270,6 @@ class Pool:
             except (OSError, WebSocketException, ValueError, KeyError, AttributeError):
                 pass
             await asyncio.to_thread(self.ledger.finish, key, outcome)
+            console.signal("reset", outcome)
             logging.getLogger(__name__).info("Earned reset outcome %s", outcome)
             await account.refresh(True)

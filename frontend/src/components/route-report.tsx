@@ -1,4 +1,5 @@
 "use client";
+import { requestLink, traceLink } from "./monitoring/links";
 import { useState, type ReactNode } from "react";
 import { RotateCcw, RefreshCw } from "lucide-react";
 import { Button, Label, Link, Select } from "@/ui/atoms";
@@ -33,8 +34,8 @@ function MetricsView({ data }: { data: Report }) {
     <>
       <p>
         Current policy · {data.policy_id} · {number(m.requests)} finished
-        requests{data.truncated ? " from the latest 2,000 executions" : ""}.
-        Evaluation runs are excluded.
+        requests. Latency percentiles are approximate. Evaluation runs are
+        excluded.
       </p>
       {m.requests > 0 && (
         <>
@@ -177,7 +178,9 @@ function MetricsView({ data }: { data: Report }) {
             render: (r) => (
               <>
                 {time(r.created)}
-                <small>{r.trace_id}</small>
+                <small>
+                  <Link href={traceLink(r.trace_id)}>{r.trace_id}</Link>
+                </small>
               </>
             ),
           },
@@ -315,6 +318,14 @@ function ReportView({
       <div className="record-head">
         <h2>{history ? "Policy versions" : "Route activity"}</h2>
         <div className="actions">
+          <Link
+            href={requestLink({
+              target: "route/" + name,
+              period: days === 1 ? "24h" : days === 7 ? "7d" : "30d",
+            })}
+          >
+            View requests
+          </Link>
           {!history && (
             <Label>
               <Select

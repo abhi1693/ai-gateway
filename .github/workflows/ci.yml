@@ -52,11 +52,19 @@ jobs:
           PGDATABASE: postgres
           PGUSER: postgres
           DB_PASSWORD: fixture
-        run: uv run --project backend --locked pytest backend/tests
+        run: |
+          uv run --project backend --locked pytest backend/tests
+          uv run --project backend --locked pytest backend/tests/monitoring_browser.py
       - run: npm --prefix frontend audit --omit=dev --audit-level=high
       - run: npm --prefix backend audit --omit=dev --audit-level=high
       - run: npm --prefix backend test
       - run: shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
+      - name: Verify dashboards, scrape configuration and alert scenarios
+        run: |
+          # Extract the distribution's promtool without starting any services.
+          sudo apt-get update -qq
+          (cd "$RUNNER_TEMP" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb tools)
+          PATH="$RUNNER_TEMP/tools/usr/bin:$PATH" bash scripts/check-monitoring.sh
       - name: Check shared Watch builds and startup order
         run: |
           docker compose -f compose.yaml --env-file .env.example config --format json |

@@ -1,0 +1,74 @@
+groups:
+  - name: ai-router
+    rules:
+      - alert: AIRouterUnavailable
+        expr: up{job="ai-router"} == 0 or ai_router_ready{job="ai-router"} == 0 or absent(up{job="ai-router"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: AI Router readiness or the private scrape has failed for two minutes
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#readiness
+      - alert: AIRouterServerErrors
+        expr: |
+          (
+            sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision",status_class="5xx"}[10m]))
+            / sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision"}[10m]))
+            > 0.05
+          )
+          and
+          sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision"}[10m])) >= 100
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5% server errors over at least 100 inference requests in ten minutes
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#inference-errors
+      - alert: AIRouterWorkerStalled
+        expr: time() - ai_router_worker_timestamp_seconds{job="ai-router",task="heartbeat"} > 180
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Check the metadata worker and journal cleanup
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#worker-and-leases
+      - alert: AIRouterLeaseOverdue
+        expr: ai_router_leases{job="ai-router",state="overdue"} > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Expired request leases are waiting for cleanup
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#worker-and-leases
+      - alert: AIRouterFeedStale
+        expr: ai_router_feed_age_ratio{job="ai-router"} >= 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: A public feed missed two configured refresh cycles
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#public-catalogs
+      - alert: AIRouterPoolSaturation
+        expr: |
+          ai_router_database_connections{job="ai-router",state="in_use"}
+          / ignoring(state) ai_router_database_connections{job="ai-router",state="limit"} >= 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: PostgreSQL pool usage has reached 90% for five minutes
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#database-connections
+      - alert: AIRouterMonitoringLoss
+        expr: increase(ai_router_telemetry_dropped_total{job="ai-router"}[5m]) > 0 or increase(ai_router_otlp_rejected_spans_total{job="ai-router"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Monitoring writes or exported traces were lost
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#missing-observations
+      - alert: AIRouterResetFailed
+        expr: increase(ai_router_reset_decisions_total{job="ai-router",outcome=~"unknown|noCredit"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A reset failed or its result is unknown
+          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#reset-decisions

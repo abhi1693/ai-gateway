@@ -1,6 +1,14 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
-import { Database, Plug, Layers, Box, Route, KeyRound } from "lucide-react";
+import {
+  Activity,
+  Database,
+  Plug,
+  Layers,
+  Box,
+  Route,
+  KeyRound,
+} from "lucide-react";
 import { PageHeader, WorkspaceLayout } from "@/ui/templates/workspace-layout";
 import { Button } from "@/ui/atoms";
 import {
@@ -19,6 +27,7 @@ const links = [
   ["Routes", "/routes", Route],
   ["Models", "/models", Box],
   ["API tokens", "/tokens", KeyRound],
+  ["Monitoring", "/monitoring", Activity],
 ] as const;
 export type Context = {
   data: WorkspaceInfo;

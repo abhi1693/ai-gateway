@@ -69,6 +69,7 @@ services:
     environment: &metadata_environment
       <<: *postgres_environment
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
       METADATA_PUBLIC_SYNC: ${METADATA_PUBLIC_SYNC:-true}
       METADATA_CATALOG_SECONDS: ${METADATA_CATALOG_SECONDS:-900}
       METADATA_ENDPOINT_SECONDS: ${METADATA_ENDPOINT_SECONDS:-300}
@@ -82,6 +83,9 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *metadata_environment
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
       OIDC_EXTRA_SCOPES: ${OIDC_EXTRA_SCOPES:-[]}

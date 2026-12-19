@@ -1,0 +1,147 @@
+"""Fast workspace summaries with raw journal fallbacks at window boundaries."""
+
+from collections import defaultdict
+
+import database as db
+from aggregates import Aggregate, last_connection
+from sqlalchemy import and_, delete, or_, select, text
+
+HOUR = 3600
+RETENTION = 30 * 86400
+WINDOWS = {"1h": HOUR, "24h": 24 * HOUR, "7d": 7 * 86400, "30d": RETENTION}
+
+
+def group_name(requested):
+    return "/".join(requested.split("/", 2)[:2])
+
+
+class Groups:
+    def __init__(self):
+        self.total = Aggregate()
+        self.targets = defaultdict(Aggregate)
+        self.connections = defaultdict(Aggregate)
+
+    def add(self, target, data, monitor, delivery):
+        self.total.add(data, monitor, delivery)
+        self.targets[group_name(target)].add(data, monitor, delivery)
+        if name := last_connection(monitor):
+            self.connections[name].add(data, monitor, delivery)
+
+    def dump(self):
+        return {
+            "total": self.total.dump(),
+            "targets": {name: v.dump() for name, v in self.targets.items()},
+            "connections": {name: v.dump() for name, v in self.connections.items()},
+        }
+
+    def merge(self, row):
+        self.total.merge(row["total"])
+        for name, value in row["targets"].items():
+            self.targets[name].merge(value)
+        for name, value in row["connections"].items():
+            self.connections[name].merge(value)
+
+
+def activity(owner, start, end):
+    table = db.RequestLog
+    return (
+        select(
+            table.created, table.requested, table.data, table.monitor, table.delivery
+        )
+        .where(table.owner == owner, table.created >= start, table.created < end)
+        .execution_options(yield_per=250)
+    )
+
+
+def refresh(engine, now, interrupted=0, *, limit=120):
+    """Lock markers, not the live request rows. Process each hour atomically."""
+    table = db.MonitorHour
+    cutoff = now - RETENTION
+    with db.Session(engine) as session, session.begin():
+        session.execute(
+            text("""
+            INSERT INTO workerstatus(name, heartbeat, cleanup, interrupted)
+            VALUES ('metadata',:now,:now,:n)
+            ON CONFLICT (name) DO UPDATE SET heartbeat=excluded.heartbeat,
+                cleanup=excluded.cleanup, interrupted=workerstatus.interrupted+excluded.interrupted
+        """),
+            {"now": now, "n": interrupted},
+        )
+        session.execute(delete(table).where(table.bucket < cutoff))
+        keys = session.execute(
+            select(table.owner, table.bucket)
+            .where(table.data.is_(None), table.bucket + HOUR <= now)
+            .order_by(table.bucket.desc(), table.owner)
+            .limit(limit)
+        ).all()
+    for owner, bucket in keys:
+        with db.Session(engine) as session, session.begin():
+            marker = session.exec(
+                db.select(table)
+                .where(
+                    table.owner == owner, table.bucket == bucket, table.data.is_(None)
+                )
+                .with_for_update(skip_locked=True)
+            ).first()
+            if marker is None:
+                continue
+            live, evaluation = Groups(), Groups()
+            for _, requested, data, monitor, delivery in session.execute(
+                activity(owner, bucket, bucket + HOUR)
+            ):
+                if data["outcome"] == "pending":
+                    break
+                group = evaluation if data.get("benchmark") else live
+                group.add(requested, data, monitor, delivery)
+            else:
+                marker.data = {"live": live.dump(), "evaluation": evaluation.dump()}
+                marker.refreshed = now
+
+
+def window(session, owner, start, end, mode, step):
+    # The caller uses a repeatable-read snapshot. Each instant belongs to
+    # exactly one source, even if feedback invalidates a bucket mid-read.
+    table = db.MonitorHour
+    totals = Groups()
+    series = defaultdict(Aggregate)
+    full_hours = []
+    latest = None
+    for bucket, data, refreshed in session.execute(
+        select(table.bucket, table.data, table.refreshed)
+        .where(
+            step >= HOUR,
+            table.owner == owner,
+            table.bucket >= start,
+            table.bucket + HOUR <= end,
+            table.data.is_not(None),
+        )
+        .execution_options(yield_per=32)
+    ):
+        full_hours.append(bucket)
+        latest = max(latest or 0, refreshed)
+        totals.merge(data[mode])
+        series[bucket // step * step].merge(data[mode]["total"])
+    # Restrict the index scan to the raw gaps. Avoid applying a function to
+    # every retained timestamp when just the two boundary hours are missing.
+    gaps = []
+    since = start
+    for hour in sorted(full_hours):
+        if since < hour:
+            gaps.append((since, hour))
+        since = hour + HOUR
+    if since < end:
+        gaps.append((since, end))
+    if not gaps:
+        return totals, series, latest, len(full_hours)
+    query = activity(owner, gaps[0][0], gaps[-1][1])
+    if len(gaps) > 1:
+        created = db.RequestLog.created
+        query = query.where(
+            or_(*(and_(created >= lo, created < hi) for lo, hi in gaps))
+        )
+    for created, requested, data, monitor, delivery in session.execute(query):
+        if bool(data.get("benchmark")) != (mode == "evaluation"):
+            continue
+        totals.add(requested, data, monitor, delivery)
+        series[int(created) // step * step].add(data, monitor, delivery)
+    return totals, series, latest, len(full_hours)

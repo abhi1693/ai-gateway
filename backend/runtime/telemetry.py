@@ -1,0 +1,545 @@
+"""Process-local signals, bounded post-delivery writes and opt-in OTLP/HTTP export."""
+
+import asyncio
+import contextlib
+import hmac
+import json
+import logging
+import secrets
+import time
+
+import database as db
+import httpx
+from fastapi import Request, Response
+from model_facts import SyncSettings
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    CollectorRegistry,
+    Counter,
+    Gauge,
+    Histogram,
+    generate_latest,
+)
+from settings import MonitoringSettings
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+LOG = logging.getLogger("telemetry")
+BUCKETS = (
+    0.001,
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1,
+    2.5,
+    5,
+    10,
+    30,
+    60,
+    120,
+    300,
+    900,
+)
+PHASES = frozenset(
+    {
+        "authorization",
+        "database_checkout",
+        "authorization_query",
+        "admission",
+        "discovery",
+        "metadata",
+        "classification",
+        "ranking",
+        "validation",
+        "evaluation",
+        "settlement_query",
+        "settlement",
+        "delivery",
+    }
+)
+ROLES = frozenset({"classifier", "answer", "evaluator"})
+
+
+def error_family(status, error):
+    if error == "configuration_unavailable":
+        return "database"
+    if error == "duplicate_request":
+        return "duplicate"
+    if error in ("provider_busy", "route_busy", "project_limit"):
+        return "capacity"
+    if status in (401, 403):
+        return "authorization"
+    if status == 429:
+        return "limit"
+    if status in (408, 504):
+        return "timeout"
+    if status == 499:
+        return "cancelled"
+    if error == "output_validation_failed":
+        return "validation"
+    if status >= 500:
+        return "service"
+    return "request"
+
+
+class Signals:
+    """All label values come from bounded enums, never customer identifiers."""
+
+    def __init__(self):
+        self.registry = CollectorRegistry()
+        kw = {"registry": self.registry, "namespace": "ai_router"}
+        self.requests = Counter(
+            "http_requests",
+            "Completed HTTP exchanges",
+            ["operation", "status_class"],
+            **kw,
+        )
+        self.rejected = Counter(
+            "rejections", "Pre-admission HTTP failures", ["family"], **kw
+        )
+        self.db_errors = Counter(
+            "database_errors", "Database failures during requests", **kw
+        )
+        self.disconnects = Counter(
+            "client_disconnects", "Observed HTTP client disconnects", ["stage"], **kw
+        )
+        self.upstream_limits = Counter(
+            "upstream_limits", "Dispatched calls returning 429", ["role"], **kw
+        )
+        self.jobs = Counter("jobs", "Observed terminal jobs", ["outcome", "mode"], **kw)
+        self.calls = Counter(
+            "calls", "Dispatched provider calls", ["role", "result"], **kw
+        )
+        self.tokens = Counter("tokens", "Reported provider tokens", ["role"], **kw)
+        self.unknown = Counter(
+            "unknown_usage", "Dispatched calls missing total usage", ["role"], **kw
+        )
+        self.retries = Counter("retries", "Extra dispatched answer attempts", **kw)
+        self.decisions = Counter(
+            "decision_cache", "Classifier cache lookups", ["result"], **kw
+        )
+        self.duration = Histogram(
+            "job_duration_seconds",
+            "End-to-end request time",
+            ["outcome"],
+            buckets=BUCKETS,
+            **kw,
+        )
+        self.phase = Histogram(
+            "phase_duration_seconds",
+            "Overlapping phase durations",
+            ["phase"],
+            buckets=BUCKETS,
+            **kw,
+        )
+        self.first = Histogram(
+            "first_output_seconds",
+            "First observed output",
+            ["side"],
+            buckets=BUCKETS,
+            **kw,
+        )
+        self.active = Gauge("active_requests", "In-flight requests", ["protocol"], **kw)
+        self.sessions = Gauge(
+            "websocket_sessions", "Accepted native WebSocket sessions", **kw
+        )
+        self.socket = Counter(
+            "websocket_events", "Native WebSocket lifecycle", ["event"], **kw
+        )
+        self.resets = Counter(
+            "reset_decisions", "Reset gate outcomes", ["outcome"], **kw
+        )
+        self.dropped = Counter(
+            "telemetry_dropped", "Samples not delivered", ["sink"], **kw
+        )
+        self.rejected_spans = Counter(
+            "otlp_rejected_spans", "Spans refused by the collector", **kw
+        )
+        self.ready = Gauge("ready", "Last readiness result", **kw)
+        self.database = Gauge("database_up", "Last background database probe", **kw)
+        self.busy = Gauge("database_connections", "Pool connections", ["state"], **kw)
+        self.leases = Gauge("leases", "Shared reservations", ["state"], **kw)
+        self.worker = Gauge(
+            "worker_timestamp_seconds", "Latest worker progress", ["task"], **kw
+        )
+        self.feeds = Gauge(
+            "feed_age_ratio",
+            "Feed age over its configured refresh interval",
+            ["feed"],
+            **kw,
+        )
+        self.recovered = Gauge(
+            "interrupted_jobs", "Cumulative abandoned jobs retired by the worker", **kw
+        )
+        # Seed error series used by increase() so the first event is visible.
+        for sink in ("observer", "delivery", "otlp"):
+            self.dropped.labels(sink)
+        for result in ("unknown", "noCredit"):
+            self.resets.labels(result)
+        for op in ("chat", "decision"):
+            self.requests.labels(op, "5xx")
+
+    def record(self, outcome, elapsed, stream, report, steps, first):
+        self.jobs.labels(outcome, "stream" if stream else "json").inc()
+        self.duration.labels(outcome).observe(elapsed)
+        if first is not None:
+            self.first.labels("client").observe(first / 1000)
+        self.retries.inc(report.get("retries", 0))
+        if report.get("decision_cache") in ("hit", "miss"):
+            self.decisions.labels(report["decision_cache"]).inc()
+        for step in steps:
+            if step["name"] in PHASES:
+                self.phase.labels(step["name"]).observe(step["duration_ms"] / 1000)
+        for call in report["attempts"] + report["auxiliary"]:
+            role = call.get("role", "answer")
+            if role not in ROLES or not call.get("dispatched"):
+                continue
+            self.calls.labels(
+                role, "success" if call.get("success") else "failed"
+            ).inc()
+            if call.get("status") == 429:
+                self.upstream_limits.labels(role).inc()
+            if call.get("tokens") is None:
+                self.unknown.labels(role).inc()
+            else:
+                self.tokens.labels(role).inc(call["tokens"])
+            delay = call.get("dispatch_ms", 0)
+            if "first_ms" in call:
+                self.first.labels("provider").observe(
+                    max(0, call["first_ms"] - delay) / 1000
+                )
+            self.phase.labels(role).observe(max(0, call["latency_ms"] - delay) / 1000)
+
+
+# An unsuccessful delivery observation can never undo accounting or resurrect a
+# deleted credential. Each batch is one statement, off the response path.
+DELIVERIES = text("""
+    UPDATE requestlog AS r SET delivery = d.info
+    FROM jsonb_to_recordset(CAST(:batch AS jsonb))
+        AS d(owner text, trace_id text, info jsonb)
+    WHERE r.owner = d.owner AND r.trace_id = d.trace_id AND r.delivery IS NULL
+""")
+
+
+def save_deliveries(engine, batch):
+    with engine.begin() as conn:
+        conn.execute(DELIVERIES, {"batch": json.dumps(batch, allow_nan=False)})
+
+
+def otlp_spans_v1(timeline, report, elapsed, outcome):
+    """OTLP/HTTP JSON. Serialize only router-generated IDs and known span fields."""
+    trace = report["trace_id"]
+    root = secrets.token_hex(8)
+
+    def span(name, start, duration, *, client=False, failed=False, parent=True):
+        value = {
+            "traceId": trace,
+            "spanId": secrets.token_hex(8) if parent else root,
+            "name": name,
+            "kind": 3 if client else 1 if parent else 2,
+            "startTimeUnixNano": str(timeline.unix_ns + start * 1_000_000),
+            "endTimeUnixNano": str(timeline.unix_ns + (start + duration) * 1_000_000),
+            "status": {"code": 2 if failed else 0},
+        }
+        if parent:
+            value["parentSpanId"] = root
+        return value
+
+    spans = [
+        span(
+            "ai_router.request", 0, elapsed, failed=outcome != "completed", parent=False
+        )
+    ]
+    for row in timeline.steps:
+        if row["name"] in PHASES:
+            spans.append(
+                span("ai_router." + row["name"], row["start_ms"], row["duration_ms"])
+            )
+    for link in timeline.calls:
+        role = link["role"]
+        if role not in ROLES:
+            continue
+        call = report["attempts" if role == "answer" else "auxiliary"][link["index"]]
+        if not call.get("dispatched"):
+            continue
+        offset = call.get("dispatch_ms", 0)
+        item = span(
+            "chat",
+            link["start_ms"] + offset,
+            max(0, call["latency_ms"] - offset),
+            client=True,
+            failed=not call.get("success"),
+        )
+        item["attributes"] = [
+            {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+            {"key": "ai_router.role", "value": {"stringValue": role}},
+        ]
+        for key, aliases in (
+            ("input", ("input_tokens", "prompt_tokens")),
+            ("output", ("output_tokens", "completion_tokens")),
+        ):
+            usage = call.get("usage", {})
+            count = usage.get(aliases[0], usage.get(aliases[1]))
+            if type(count) is int:
+                item["attributes"].append(
+                    {
+                        "key": "gen_ai.usage." + key + "_tokens",
+                        "value": {"intValue": str(count)},
+                    }
+                )
+        spans.append(item)
+    return spans
+
+
+class Observer:
+    def __init__(self, engine, settings=None):
+        self.engine = engine
+        self.settings = settings or MonitoringSettings()
+        self.started = time.time()
+        self.signals = Signals()
+        self.running = False
+        self._queues()
+
+    def _queues(self):
+        self.deliveries = asyncio.Queue(maxsize=1024)
+        self.traces = asyncio.Queue(maxsize=128)
+
+    def finish(self, scope, status, sent, first, error):
+        job = scope.get("execution")
+        operation = {
+            "/v1/chat/completions": "chat",
+            "/v1/chat/completions/validate": "preflight",
+            "/v1/models": "models",
+            "/v1/systemone": "decision",
+            "/v1/feedback": "feedback",
+            "/v1/traces": "traces",
+        }.get(scope["path"], "workspace")
+        self.signals.requests.labels(operation, f"{status // 100}xx").inc()
+        if error == "configuration_unavailable":
+            self.signals.db_errors.inc()
+        if not job or not job.registered:
+            if status >= 400 and operation in ("chat", "decision"):
+                self.signals.rejected.labels(error_family(status, error)).inc()
+            return
+        clock = job.timeline
+        elapsed = clock.offset()
+        report = job.report
+        outcome = report["outcome"]
+        if outcome == "pending":
+            outcome = "failed"
+        if outcome == "completed" and (not sent or status != 200):
+            outcome = "failed" if error or status != 200 else "cancelled"
+        output = first if status == 200 else None
+        self.signals.record(
+            outcome, elapsed / 1000, clock.streaming, report, clock.steps, output
+        )
+        if not self.running:
+            return
+        info = {
+            "sent": sent,
+            "status": status,
+            "elapsed_ms": elapsed,
+            "first_ms": output,
+            "outcome": outcome,
+            "trailing_steps": clock.steps[clock.saved_steps :],
+        }
+        if error and outcome != "completed":
+            info["error"] = error
+        try:
+            self.deliveries.put_nowait(
+                {"owner": job.meter.owner, "trace_id": report["trace_id"], "info": info}
+            )
+        except asyncio.QueueFull:
+            self.signals.dropped.labels("delivery").inc()
+        if (
+            self.settings.otel_exporter_otlp_traces_endpoint
+            and int(report["trace_id"][:16], 16)
+            < self.settings.otel_traces_sampler_arg * 2**64
+        ):
+            try:
+                self.traces.put_nowait(otlp_spans_v1(clock, report, elapsed, outcome))
+            except asyncio.QueueFull:
+                self.signals.dropped.labels("otlp").inc()
+
+    async def _drain(self, queue, sink, send):
+        last_log = -float("inf")
+        while True:
+            batch = [await queue.get()]
+            try:
+                # Amortize connection checkout and JSON encoding at low
+                # volume, but drain immediately while a backlog exists.
+                if queue.qsize() < 63:
+                    await asyncio.sleep(0.2)
+                while len(batch) < 64 and not queue.empty():
+                    batch.append(queue.get_nowait())
+                await send(batch)
+            except Exception as exc:  # noqa: BLE001 - sink boundary
+                # Keep draining after malformed collector responses. CancelledError
+                # is a BaseException and still terminates the task on shutdown.
+                self.signals.dropped.labels(sink).inc(len(batch))
+                if time.monotonic() - last_log >= 60:
+                    LOG.warning(
+                        "Monitoring batch dropped (%s, %s)", sink, type(exc).__name__
+                    )
+                    last_log = time.monotonic()
+            finally:
+                for _ in batch:
+                    queue.task_done()
+
+    async def _save(self, batch):
+        await asyncio.to_thread(save_deliveries, self.engine, batch)
+
+    async def _export(self, batch):
+        payload = {
+            "resourceSpans": [
+                {
+                    "resource": {
+                        "attributes": [
+                            {
+                                "key": "service.name",
+                                "value": {"stringValue": "ai-router"},
+                            }
+                        ]
+                    },
+                    "scopeSpans": [
+                        {
+                            "scope": {"name": "ai-router", "version": "1"},
+                            "spans": [span for job in batch for span in job],
+                        }
+                    ],
+                }
+            ]
+        }
+        async with (
+            asyncio.timeout(3),
+            self.client.stream(
+                "POST",
+                self.settings.otel_exporter_otlp_traces_endpoint,
+                json=payload,
+                headers={"Accept-Encoding": "identity"},
+            ) as response,
+        ):
+            response.raise_for_status()
+            # A collector may report dropped spans in a successful response.
+            body = bytearray()
+            async for piece in response.aiter_raw():
+                if len(body) + len(piece) > 8192:
+                    raise ValueError("oversized acknowledgement")
+                body.extend(piece)
+            if body:
+                partial = json.loads(body).get("partialSuccess") or {}
+                count = int(partial.get("rejectedSpans", 0))
+                if count > 0:
+                    self.signals.rejected_spans.inc(count)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(self, app):
+        if self.engine is None:
+            yield
+            return
+        self._queues()
+        self.running = True
+        tasks = [
+            asyncio.create_task(self._drain(self.deliveries, "delivery", self._save))
+        ]
+        if self.settings.otel_exporter_otlp_traces_endpoint:
+            self.client = httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, timeout=2
+            )
+            tasks.append(
+                asyncio.create_task(self._drain(self.traces, "otlp", self._export))
+            )
+        if self.settings.metrics_token.get_secret_value():
+            tasks.append(asyncio.create_task(self._sample()))
+        try:
+            yield
+        finally:
+            self.running = False
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    asyncio.gather(self.deliveries.join(), self.traces.join()), 2
+                )
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if self.settings.otel_exporter_otlp_traces_endpoint:
+                await self.client.aclose()
+
+    def sample(self, config):
+        now = time.time()
+        signals = self.signals
+        pool = self.engine.pool
+        if hasattr(pool, "checkedout"):
+            signals.busy.labels("in_use").set(pool.checkedout())
+            signals.busy.labels("idle").set(pool.checkedin())
+            signals.busy.labels("limit").set(db.POOL_SIZE + db.POOL_OVERFLOW)
+        with self.engine.connect() as conn:
+            stats = conn.execute(
+                text("""
+                SELECT count(*) FILTER (WHERE expires > :now),
+                       count(*) FILTER (WHERE expires > 0 AND expires < :expired)
+                FROM admissionlease
+            """),
+                {"now": now, "expired": now - 60},
+            ).one()
+            signals.leases.labels("active").set(stats[0])
+            signals.leases.labels("overdue").set(stats[1])
+            worker = conn.execute(
+                text(
+                    "SELECT heartbeat, cleanup, interrupted FROM workerstatus WHERE name='metadata'"
+                )
+            ).first()
+            signals.worker.labels("heartbeat").set(worker[0] if worker else 0)
+            signals.worker.labels("cleanup").set(worker[1] if worker else 0)
+            signals.recovered.set(worker[2] if worker else 0)
+            if config.metadata_public_sync:
+                times = dict(
+                    conn.execute(
+                        text(
+                            "SELECT key, checked FROM publicfeed WHERE key IN ('openrouter','models.dev')"
+                        )
+                    ).all()
+                )
+                for key, period in (
+                    ("openrouter", config.metadata_catalog_seconds),
+                    ("models.dev", config.metadata_models_dev_seconds),
+                ):
+                    signals.feeds.labels(key).set(
+                        max(0, now - times.get(key, self.started)) / period
+                    )
+            else:
+                signals.feeds.clear()
+        signals.database.set(1)
+
+    async def _sample(self):
+        config = SyncSettings()
+        while True:
+            try:
+                await asyncio.to_thread(self.sample, config)
+            except (SQLAlchemyError, OSError, TimeoutError):
+                self.signals.database.set(0)
+            await asyncio.sleep(15)
+
+    def mount(self, api):
+        secret = self.settings.metrics_token.get_secret_value()
+        if not secret:
+            return
+
+        @api.get("/metrics", include_in_schema=False)
+        def metrics(request: Request):
+            auth = request.headers.getlist("authorization")
+            headers = {"Cache-Control": "no-store"}
+            if len(auth) != 1 or not hmac.compare_digest(
+                auth[0].encode(), ("Bearer " + secret).encode()
+            ):
+                return Response(
+                    status_code=401, headers={**headers, "WWW-Authenticate": "Bearer"}
+                )
+            return Response(
+                generate_latest(self.signals.registry),
+                headers={**headers, "Content-Type": CONTENT_TYPE_LATEST},
+            )

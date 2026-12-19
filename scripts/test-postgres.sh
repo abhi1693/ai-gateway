@@ -7,6 +7,9 @@ if [[ ${1:-} == --profile ]]; then
   shift
   target=backend/tests/profile_router.py
   set -- -s -q "$@"
+elif [[ ${1:-} == --browser ]]; then
+  shift
+  target=backend/tests/monitoring_browser.py
 fi
 export PGHOST=127.0.0.1 PGDATABASE=postgres PGUSER=postgres
 DB_PASSWORD=$(openssl rand -hex 24)

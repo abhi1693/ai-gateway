@@ -1,12 +1,14 @@
 """Authorize each API request before entering its owner's isolated router."""
 
 import asyncio
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 
 import database as db
 import httpx
 import intent
+import timeline
 from chat_protocol import failure
 from completions import Admission
 from cryptography.fernet import InvalidToken
@@ -60,6 +62,9 @@ def resolve(engine, headers):
     if len(values) != 1 or not values[0].startswith("Bearer air_"):
         return None
     with engine.connect() as connection:
+        # A single read has its own PostgreSQL snapshot. Avoid a separate
+        # BEGIN/ROLLBACK round trip. Admission still locks and rechecks grants.
+        connection.execution_options(isolation_level="AUTOCOMMIT")
         token = connection.execute(
             AUTHORIZATION, {"digest": db.digest(values[0][7:])}
         ).first()
@@ -106,11 +111,13 @@ class Router:
         self.admissions.pop(owner)
 
     async def __call__(self, scope, receive, send):
-
+        start = time.monotonic()
         try:
             result = await asyncio.to_thread(resolve, self.engine, Headers(scope=scope))
         except SQLAlchemyError:
             return await deny(scope, receive, send, 503, "configuration_unavailable")
+        finally:
+            timeline.mark(scope, "authorization", start)
         if not result:
             return await deny(scope, receive, send, 401, "invalid_api_key")
         await self.dispatch(scope, receive, send, *result)
