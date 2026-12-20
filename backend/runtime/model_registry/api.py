@@ -7,14 +7,18 @@ import database as db
 from async_work import compute
 from fastapi import Response
 from providers import Method
+from pydantic import TypeAdapter
 from settings import FeaturePolicy, Strict
 from sqlalchemy import Text, cast, text
 from sqlalchemy.orm import load_only
 
+from .local import LocalModel, local_inventories, local_listings
 from .measurements import Activity, workspace_activity
 from .resolve import adapter, bindings
 from .schema import Channel, Facts, Profile
 from .workflows import AccountModel, MediaWorkflow, media_paths, private_access
+
+LOCAL_MODELS = TypeAdapter(list[LocalModel])
 
 
 class RegisteredProvider(Profile):
@@ -56,6 +60,7 @@ class WorkspaceCatalog(Strict):
     revision: str
     accounts: dict[str, list[AccountModel]]
     activity: dict[str, list[Activity]]
+    local_models: list[LocalModel]
 
 
 def document(revision, published, profiles, rows, choices):
@@ -131,7 +136,10 @@ async def overlay(engine, owner):
             owner,
             options=[
                 load_only(
-                    db.Workspace.config, db.Workspace.connection_ids, db.Workspace.rules
+                    db.Workspace.identity,
+                    db.Workspace.config,
+                    db.Workspace.connection_ids,
+                    db.Workspace.rules,
                 )
             ],
         )
@@ -152,6 +160,7 @@ async def overlay(engine, owner):
                 )
             )
         ).all()
+        local = await local_inventories(session, row.identity, owner)
         metrics = await workspace_activity(session, owner, int(time.time()))
 
     def match():
@@ -170,7 +179,12 @@ async def overlay(engine, owner):
                     private_access(row, link, name, model, checked, info, policy)
                 )
         return (
-            WorkspaceCatalog(revision=revision, accounts=items, activity=metrics)
+            WorkspaceCatalog(
+                revision=revision,
+                accounts=items,
+                activity=metrics,
+                local_models=local_listings(local),
+            )
             .model_dump_json()
             .encode()
         )
@@ -220,6 +234,20 @@ def install(api, engine, account_session, workspace_session, choices):
             ).all()
         body = await compute(document, revision, published, profiles, rows, choices)
         cached = revision, body
+        return Response(body, media_type="application/json", headers=headers)
+
+    @api.get(
+        "/api/account/catalog/local",
+        operation_id="getAccountLocalModels",
+        response_model=list[LocalModel],
+    )
+    async def account_local(user=account_session):
+        async with db.AsyncSession(engine) as session:
+            inventories = await local_inventories(session, user["identity"])
+        # Release the DB connection before decoding and serializing inventories.
+        body = await compute(
+            lambda: LOCAL_MODELS.dump_json(local_listings(inventories))
+        )
         return Response(body, media_type="application/json", headers=headers)
 
     @api.get(

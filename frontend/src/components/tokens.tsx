@@ -64,7 +64,9 @@ function Editor({
   const [models, setModels] = useState<string[] | null>(policy?.models ?? null);
   const [query, setQuery] = useState("");
   const choosing = models !== null;
-  const modelsQuery = useListModels({ query: { enabled: choosing } });
+  const modelsQuery = useListModels(undefined, {
+    query: { enabled: choosing },
+  });
   const { data: catalog, isError: failed } = modelsQuery;
   const create = useCreateToken({ request: options });
   const update = useUpdateToken({ request: options });

@@ -892,7 +892,7 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
   const [source, setSource] = useState(false);
   const [mask, setMask] = useState(false);
   const [options, setOptions] = useState<ImageSettings>({});
-  const catalog = useListModels({
+  const catalog = useListModels(undefined, {
     query: { enabled: image, refetchOnWindowFocus: false },
   });
   const members = new Set(

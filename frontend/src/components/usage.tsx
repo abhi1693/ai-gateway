@@ -2,10 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { poll } from "@/lib/api/polling";
-import { Progress } from "@/ui/atoms";
+import { Activity, Gauge } from "lucide-react";
+import { Link, Progress } from "@/ui/atoms";
+import { DetailSection } from "@/ui/templates/detail";
+import { requestLink } from "./monitoring/links";
 import { quotaLabel } from "./quota";
 import {
   useGetProviderUsage,
+  type Quota,
   type UsageWindow,
   type Totals,
 } from "../lib/api/generated";
@@ -57,104 +61,131 @@ function Limit({ item, now }: { item: UsageWindow; now: number }) {
       {used != null && !expired && (
         <Progress label={title + " remaining"} value={100 - used} />
       )}
-      {limit != null && <span>Limit {limit.toLocaleString()}</span>}
-      <span>
+      <small>
+        {limit != null && "Limit " + limit.toLocaleString() + " · "}
         {resets_at
           ? reset(resets_at, now) + " · " + date(resets_at)
           : "Reset time not reported"}
-      </span>
+      </small>
     </div>
   );
 }
 
-function Activity({ title, totals }: { title: string; totals: Totals }) {
+export function AccountLimits({
+  quota,
+  subscription,
+}: {
+  quota?: Quota | null;
+  subscription: boolean;
+}) {
+  const [now, tick] = useState(() => Date.now() / 1000);
+  const hasResets = quota?.windows.some((w) => w.resets_at);
+  useEffect(() => {
+    if (!hasResets) return;
+    const timer = setInterval(() => tick(Date.now() / 1000), 15000);
+    return () => clearInterval(timer);
+  }, [hasResets]);
   return (
-    <div>
-      <b>{title}</b>
-      <div>
-        {totals.requests?.toLocaleString()} requests ·{" "}
-        {totals.tokens?.toLocaleString()} reported tokens
-      </div>
-      {!!totals.unreported && (
-        <span>
-          Missing token counts for {totals.unreported.toLocaleString()} requests
-        </span>
+    <DetailSection
+      title="Account limits"
+      icon={Gauge}
+      action={quota?.plan && <span>{quota.plan.toUpperCase()}</span>}
+    >
+      {quota?.ordinary_usage_allowed === false && (
+        <strong>Provider reports ordinary usage is unavailable.</strong>
       )}
-    </div>
+      {quota?.windows.length ? (
+        <div className="usage-grid">
+          {quota.windows.map((w, i) => (
+            <Limit key={i} item={w} now={now} />
+          ))}
+        </div>
+      ) : (
+        <p className="detail-note">
+          {subscription
+            ? "Account limits are unavailable. Check the provider account or try again."
+            : "No rate limits reported. Limits appear when the provider returns them with a request."}
+        </p>
+      )}
+      {quota && (
+        <div className="detail-foot">
+          <small>
+            {quota.model && "Reported for " + quota.model + " · "}Checked{" "}
+            {date(quota.checked_at)}
+          </small>
+          {quota.reset_credits != null && (
+            <span>Reset credits available · {quota.reset_credits}</span>
+          )}
+        </div>
+      )}
+    </DetailSection>
+  );
+}
+
+function UsageRow({ title, totals }: { title: string; totals: Totals }) {
+  return (
+    <tr>
+      <th scope="row">{title}</th>
+      <td>{totals.requests?.toLocaleString()}</td>
+      <td>
+        {totals.tokens?.toLocaleString()}
+        {!!totals.unreported && (
+          <small>
+            {totals.unreported.toLocaleString()} requests missing token counts
+          </small>
+        )}
+      </td>
+    </tr>
   );
 }
 
 export function ConnectionUsage({ name }: { name: string }) {
-  const { data, isError, dataUpdatedAt } = useGetProviderUsage(name, {
-    query: poll(60_000),
-  });
-  const [now, tick] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    const timer = setInterval(() => tick(Date.now() / 1000), 15000);
-    return () => clearInterval(timer);
-  }, []);
-  const q = data?.quota;
+  const { data, isError } = useGetProviderUsage(name, { query: poll(60_000) });
   return (
-    <section className="connection-usage" aria-label="Usage and limits">
-      <div className="usage-line">
-        <h2>Usage and limits</h2>
-      </div>
-      {!data && !isError && <small role="status">Loading usage…</small>}
-      {isError ? (
-        <span role="alert">Usage is temporarily unavailable.</span>
-      ) : (
-        data && (
-          <>
-            {q && (
-              <div className="usage-line">
-                <span>
-                  {q.source === "headers"
-                    ? "Last reported for " + q.model
-                    : [q.plan?.toUpperCase(), "Account limits"]
-                        .filter(Boolean)
-                        .join(" · ")}{" "}
-                  · {date(q.checked_at)}
-                </span>
-                {q.reset_credits != null && (
-                  <b>Reset credits available · {q.reset_credits}</b>
-                )}
-              </div>
-            )}
-            {q?.ordinary_usage_allowed === false && (
-              <b>Provider reports ordinary usage is unavailable.</b>
-            )}
-            {q?.windows.length ? (
-              <div className="usage-grid">
-                {q.windows.map((w, i) => (
-                  <Limit
-                    key={i}
-                    item={w}
-                    now={Math.max(now, dataUpdatedAt / 1000)}
-                  />
-                ))}
-              </div>
-            ) : (
-              <span>
-                {data.subscription
-                  ? "Account limits are unavailable. Check the provider account or try again."
-                  : "No rate limits reported. Limits appear when the provider returns them with a request."}
-              </span>
-            )}
-            <div className="usage-line">
-              <b>Inference traffic through this router · UTC</b>
-              <span>
-                {data.last_used
-                  ? "Last used " + date(data.last_used)
-                  : "No recorded requests"}
-              </span>
-            </div>
-            <div className="usage-grid">
-              <Activity title="Today" totals={data.day} />
-              <Activity title="This month" totals={data.month} />
-            </div>
-          </>
-        )
+    <>
+      {data && (
+        <AccountLimits quota={data.quota} subscription={data.subscription} />
       )}
-    </section>
+      <DetailSection
+        title="Workspace usage"
+        icon={Activity}
+        action={
+          <Link href={requestLink({ connection: name })}>View requests</Link>
+        }
+      >
+        {isError && (
+          <p role="alert">
+            Usage is temporarily unavailable.
+            {data && " Showing the last report."}
+          </p>
+        )}
+        {!data && !isError && <small role="status">Loading usage…</small>}
+        {data && (
+          <>
+            <table
+              className="usage-table"
+              aria-label="Requests through this router"
+            >
+              <thead>
+                <tr>
+                  <th scope="col">Period (UTC)</th>
+                  <th scope="col">Requests</th>
+                  <th scope="col">Reported tokens</th>
+                </tr>
+              </thead>
+              <tbody>
+                <UsageRow title="Today" totals={data.day} />
+                <UsageRow title="This month" totals={data.month} />
+              </tbody>
+            </table>
+            <small className="detail-updated">
+              {data.last_used
+                ? "Last used " + date(data.last_used)
+                : "No recorded requests"}
+            </small>
+          </>
+        )}
+      </DetailSection>
+    </>
   );
 }

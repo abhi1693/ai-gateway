@@ -1,5 +1,6 @@
 "use client";
 
+import { DetailHeader } from "@/ui/templates/detail";
 import { ArrowUpRight } from "lucide-react";
 import { Link, Badge } from "@/ui/atoms";
 import { CopyField } from "@/ui/molecules/fields";
@@ -299,8 +300,17 @@ function PathDetails({ ctx, offer }: { ctx: CatalogContext; offer: Offer }) {
       <RetirementNotice ctx={ctx} offer={offer} />
       <div className="catalog-columns">
         <div>
-          <CopyField label="Upstream ID" value={offer.upstream_id} />
           <dl className="catalog-specs">
+            <div>
+              <dt>Upstream ID</dt>
+              <dd>
+                <CopyField
+                  inline
+                  label="Upstream ID"
+                  value={offer.upstream_id}
+                />
+              </dd>
+            </div>
             {specs.map(([k, v]) =>
               v ? (
                 <div key={k}>
@@ -350,47 +360,53 @@ export function ActivityTable({
       <h2>
         Workspace performance <small>Last 7 days · complete hours</small>
       </h2>
-      <Table
-        compact
-        label="workspace measurements"
-        rows={rows}
-        empty="No measured calls for these offerings in completed hours."
-        columns={[
-          {
-            label: "Provider",
-            value: (r) =>
-              providerName(ctx, r.offer.provider) + " · " + access(r.offer),
-          },
-          { label: "Upstream ID", value: (r) => r.offer.upstream_id },
-          {
-            label: "Task",
-            value: (r) =>
-              operations[r.value.operation as keyof typeof operations] ??
-              r.value.operation,
-          },
-          { label: "Role", value: (r) => r.value.role },
-          { label: "Calls", value: (r) => r.value.calls },
-          { label: "Succeeded", value: (r) => r.value.successes },
-          {
-            label: "Average",
-            value: (r) => r.value.average_ms,
-            render: (r) => number(r.value.average_ms) + " ms",
-          },
-          {
-            label: "P95 estimate",
-            value: (r) => r.value.p95_upper_ms ?? Infinity,
-            render: (r) =>
-              r.value.p95_upper_ms
-                ? "≤ " + number(r.value.p95_upper_ms) + " ms"
-                : "> 10 min",
-          },
-          {
-            label: "Through",
-            value: (r) => r.value.through,
-            render: (r) => shortDate(r.value.through),
-          },
-        ]}
-      />
+      {!rows.length ? (
+        <p className="catalog-muted">
+          No measured calls for these offerings in completed hours.
+        </p>
+      ) : (
+        <Table
+          compact
+          label="workspace measurements"
+          rows={rows}
+          empty="No measured calls for these offerings in completed hours."
+          columns={[
+            {
+              label: "Provider",
+              value: (r) =>
+                providerName(ctx, r.offer.provider) + " · " + access(r.offer),
+            },
+            { label: "Upstream ID", value: (r) => r.offer.upstream_id },
+            {
+              label: "Task",
+              value: (r) =>
+                operations[r.value.operation as keyof typeof operations] ??
+                r.value.operation,
+            },
+            { label: "Role", value: (r) => r.value.role },
+            { label: "Calls", value: (r) => r.value.calls },
+            { label: "Succeeded", value: (r) => r.value.successes },
+            {
+              label: "Average",
+              value: (r) => r.value.average_ms,
+              render: (r) => number(r.value.average_ms) + " ms",
+            },
+            {
+              label: "P95 estimate",
+              value: (r) => r.value.p95_upper_ms ?? Infinity,
+              render: (r) =>
+                r.value.p95_upper_ms
+                  ? "≤ " + number(r.value.p95_upper_ms) + " ms"
+                  : "> 10 min",
+            },
+            {
+              label: "Through",
+              value: (r) => r.value.through,
+              render: (r) => shortDate(r.value.through),
+            },
+          ]}
+        />
+      )}
     </section>
   );
 }
@@ -403,13 +419,13 @@ export function ModelProfile({
 }) {
   return (
     <>
-      <div className="catalog-heading">
-        <div>
-          <h2>{model.name}</h2>
-          <code>{model.canonical_id}</code>
-        </div>
+      <DetailHeader
+        back={{ href: page(ctx, "models"), label: "All models" }}
+        title={model.name}
+      >
+        <code>{model.canonical_id}</code>
         {model.released && <span>Released {reviewed(model.released)}</span>}
-      </div>
+      </DetailHeader>
       <p className="catalog-intro">{model.description}</p>
       {ctx.workspace && (
         <p className="catalog-muted">

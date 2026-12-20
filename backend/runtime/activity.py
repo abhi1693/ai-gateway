@@ -52,6 +52,14 @@ class ModelActivity(ActivityGroup):
     trend: list[ModelPoint]
 
 
+class ModelTotal(ModelPoint):
+    name: str
+    completed: int
+    calls: int
+    reported: int
+    priced: int
+
+
 class ActivityReport(Strict):
     as_of: float
     start: float
@@ -59,6 +67,7 @@ class ActivityReport(Strict):
     previous: Usage | None
     trend: list[UsagePoint]
     models: list[ModelActivity]
+    model_totals: list[ModelTotal]
     tokens: list[ActivityGroup]
     workspaces: list[ActivityGroup]
 
@@ -111,29 +120,30 @@ class Activity:
         for token, c in usage["tokens"].items():
             self.tokens[(owner, token)].update(c)
 
-    def model_groups(self, measure):
-        keys = rank(self.models, measure)
+    def model_groups(self, keys):
         # Retain all usage in the chart while bounding the number of series.
-        visible = keys[:8]
+        visible = [(key, self.models[key], self.series[key]) for key in keys[:8]]
         if len(keys) > 8:
-            visible.append(None)
+            remainder = Counter()
+            trend = defaultdict(Counter)
             for key in keys[8:]:
-                self.models[None].update(self.models[key])
+                remainder.update(self.models[key])
                 for bucket, c in self.series[key].items():
-                    self.series[None][bucket].update(c)
-        for key in visible:
+                    trend[bucket].update(c)
+            visible.append((None, remainder, trend))
+        for key, counts, series in visible:
             yield ModelActivity(
                 name=key or "Other models",
                 id=key,
                 workspace_id=None,
-                **numbers(self.models[key]),
+                **numbers(counts),
                 trend=[
                     ModelPoint(
                         requests=c["requests"],
                         tokens=c["tokens"],
                         estimated_usd=c["cost"] if c["priced"] else None,
                     )
-                    for c in (self.series[key][b] for b in self.buckets)
+                    for c in (series[b] for b in self.buckets)
                 ],
             )
 
@@ -221,6 +231,7 @@ async def report(
             if top
             else {}
         )
+    models = rank(result.models, measure)
     return ActivityReport(
         as_of=now,
         start=start,
@@ -229,7 +240,23 @@ async def report(
         if result.previous["requests"]
         else None,
         trend=[UsagePoint(start=b, **numbers(result.trend[b])) for b in result.buckets],
-        models=list(result.model_groups(measure)),
+        models=list(result.model_groups(models)),
+        # A low-volume model can disappear into the chart's remainder. Keep
+        # its exact totals available without sending a time series per model.
+        model_totals=[
+            ModelTotal(
+                name=name,
+                requests=c["requests"],
+                completed=c["completed"],
+                calls=c["calls"],
+                reported=c["reported"],
+                tokens=c["tokens"],
+                priced=c["priced"],
+                estimated_usd=c["cost"] if c["priced"] else None,
+            )
+            for name in models
+            for c in (result.models[name],)
+        ],
         tokens=[
             ActivityGroup(
                 name=labels[key],

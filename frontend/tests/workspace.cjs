@@ -13,6 +13,10 @@ const origin = "https://router.invalid";
 const now = Date.parse("2026-12-18T10:30:00Z") / 1000;
 const id = "gpt-6.3-astra";
 const key = Buffer.from(JSON.stringify(["personal", id])).toString("base64url");
+const modelUrl = (account, name) =>
+  "/models/" +
+  Buffer.from(JSON.stringify([account, name])).toString("base64url");
+const longModel = "provider/collection/" + "a".repeat(80) + ":latest";
 const catalog = [
   ["openai", "OpenAI", ["oauth", "api_key"], "https://api.openai.com/v1"],
   [
@@ -61,9 +65,13 @@ const empty = {
   features: {},
   feature_defaults: {
     streaming: true,
-    web_search: false,
+    web_search: true,
     structured_output: true,
     reasoning_effort: true,
+    image_generation: true,
+    image_editing: true,
+    image_mask: true,
+    image_references: true,
   },
   projects: {},
   native_projects: [],
@@ -151,7 +159,25 @@ function models(data) {
     })),
     ...Object.keys(data.providers).map((n) => ({
       source: "provider/" + n,
+      ...(n === "lab" && {
+        insights: {
+          "tinyllama:latest": {
+            subscription: false,
+            values: {},
+            sources: {},
+            times: { Provider: now },
+            overrides: {},
+            stale: [],
+            endpoints: {},
+            windows: {},
+          },
+        },
+      }),
       models: {
+        ...(n === "lab" && {
+          "tinyllama:latest": "listed",
+          [longModel]: "listed",
+        }),
         [n === "decisions"
           ? "jev-latest"
           : n === "lab"
@@ -218,6 +244,8 @@ async function capture(browser, width, height) {
   await p.clock.setFixedTime(new Date(now * 1000));
   p.setDefaultTimeout(4500);
   let data = null;
+  const connectionTests = [],
+    catalogReads = [];
   const observe = monitoring.fixture(now);
   p.on("pageerror", (e) => errors.push(e.message));
   await ctx.route("**/*", async (r) => {
@@ -261,6 +289,24 @@ async function capture(browser, width, height) {
             },
           })
         : r.fulfill({ status: 401, json: { detail: "Sign in" } });
+    if (s === "/api/workspace/connections/test") {
+      assert.equal(req.method(), "POST");
+      assert.equal(req.headers()["x-csrf-token"], "synthetic");
+      assert.equal(req.headers()["x-workspace-id"], empty.owner);
+      const body = req.postDataJSON();
+      connectionTests.push(body);
+      if (body.settings?.api_key === "rejected")
+        return r.fulfill({
+          status: 502,
+          json: {
+            detail:
+              "Provider returned HTTP 401. Check the credentials and model listing permissions.",
+          },
+        });
+      return r.fulfill({
+        json: { models: body.account === "east" ? 0 : 1, duration_ms: 36 },
+      });
+    }
     if (s.startsWith("/api/workspace"))
       assert.equal(req.headers()["x-workspace-id"], empty.owner);
     if (
@@ -270,6 +316,9 @@ async function capture(browser, width, height) {
     ) {
       if (req.postDataJSON().api_key !== "synthetic-only") return reject();
       assert(!Object.hasOwn(req.postDataJSON(), "base_url"));
+      assert.deepEqual(req.postDataJSON().defaults, { web_search: true });
+      assert.equal(req.postDataJSON().video_generation, true);
+      assert.equal(req.postDataJSON().revision, data.revision);
       data = {
         ...data,
         providers: { openai: connection("openai") },
@@ -277,12 +326,14 @@ async function capture(browser, width, height) {
       };
       return r.fulfill({ json: { revision: 2 } });
     }
-    if (req.method() === "PUT" && s === "/api/workspace/providers/east") {
-      assert(!Object.hasOwn(req.postDataJSON(), "base_url"));
+    if (req.method() === "PATCH" && s === "/api/workspace/connections/east") {
+      assert.equal(req.postDataJSON().name, "east");
+      assert(!Object.hasOwn(req.postDataJSON().settings, "base_url"));
       return r.fulfill({ json: { revision: ++data.revision } });
     }
-    if (req.method() === "PUT" && s === "/api/workspace/providers/lab") {
-      const url = req.postDataJSON().base_url;
+    if (req.method() === "PATCH" && s === "/api/workspace/connections/lab") {
+      assert.equal(req.postDataJSON().name, "lab");
+      const url = req.postDataJSON().settings.base_url;
       assert.equal(url, "http://inference.lan:11434/v1");
       data.providers.lab.base_url = url;
       return r.fulfill({ json: { revision: ++data.revision } });
@@ -520,10 +571,22 @@ async function capture(browser, width, height) {
       });
     if (s === "/api/workspace/catalog" && data)
       return r.fulfill({
-        json: { revision: "sample", accounts: {}, activity: {} },
+        json: {
+          revision: "sample",
+          accounts: {},
+          activity: {},
+          local_models: [],
+        },
       });
-    if (s === "/api/workspace/models" && data)
-      return r.fulfill({ json: models(data) });
+    if (s === "/api/workspace/models" && data) {
+      const accounts = u.searchParams.getAll("account");
+      catalogReads.push(accounts);
+      return r.fulfill({
+        json: models(data).filter(
+          (c) => !accounts.length || accounts.includes(c.source.split("/")[1]),
+        ),
+      });
+    }
     if (/^\/api\/workspace\/providers\/\w+\/usage$/.test(s) && data)
       return r.fulfill({ json: usage(s.includes("/personal/")) });
     if (s === "/favicon.ico") return r.fulfill({ status: 204 });
@@ -621,13 +684,43 @@ async function capture(browser, width, height) {
   await link("Provider accounts").click();
   await snap("02-add", link("Manage OpenAI accounts"));
   await link("Manage OpenAI accounts").click();
-  await snap("03-method", link("Add with OAuth"));
-  await link("Add API key").click();
+  await snap("03-method", link("Add account"));
+  await link("Add account").click();
+  await button(/^API key/).click();
   await snap("04-credentials", p.locator("input[name=key]"));
   const endpoint = p.locator('input[name="base_url"]');
   assert.equal(await endpoint.inputValue(), "https://api.openai.com/v1");
   assert.equal(await endpoint.isEditable(), false);
-  await p.locator("input[name=key]").fill("synthetic-only");
+  const testConnection = button(/^Test connection$/);
+  const secret = p.locator("input[name=key]");
+  const providerFields = async () =>
+    p
+      .locator(".provider-editor")
+      .evaluate((form) =>
+        [...form.elements].map((el) => el.name).filter(Boolean),
+      );
+  await testConnection.click();
+  assert.equal(connectionTests.length, 0);
+  await secret.fill("rejected");
+  await testConnection.click();
+  await p.getByText(/Provider returned HTTP 401/).waitFor();
+  await secret.fill("synthetic-only");
+  assert.equal(await p.getByText(/Provider returned HTTP 401/).count(), 0);
+  await testConnection.click();
+  const passed = text("Connected · 1 model · 36 ms");
+  await passed.waitFor();
+  assert.deepEqual(connectionTests.at(-1), {
+    settings: {
+      provider_id: "openai",
+      method: "api_key",
+      api_key: "synthetic-only",
+      concurrency: 8,
+    },
+  });
+  assert.equal(data.revision, 1);
+  await p.locator("select[name=web_search]").selectOption("allow");
+  assert(await p.getByLabel("Enable OpenAI-hosted video").isChecked());
+  assert.equal(await passed.count(), 0);
   await button(/^Connect OpenAI/).click();
   await snap("05-connected", text("No recorded requests"));
   await link("View models").click();
@@ -646,12 +739,20 @@ async function capture(browser, width, height) {
   );
   assert.equal(history.searchParams.get("period"), "7d");
   await go("/providers/connections?provider=openai");
-  await snap("08-filter", link("personal"));
-  assert.equal(await p.locator("tbody tr").count(), 2);
+  const supported = p.getByRole("table", { name: "supported models" });
+  const accountRows = p
+    .getByRole("table", { name: "provider accounts" })
+    .locator("tbody tr");
+  await snap("08-filter", supported);
+  assert.equal(await accountRows.count(), 2);
+  assert.equal(await link(id).count(), 2);
+  assert.equal(await supported.getByText("Disabled").count(), 1);
+  assert.deepEqual(catalogReads.at(-1), ["personal", "research"]);
   await go("/providers/connections");
   await snap("provider-directory", link("Manage Groq accounts"));
   await link("Manage Groq accounts").click();
-  await snap("09-connections", link("east"));
+  await snap("09-connections", supported);
+  assert.deepEqual(catalogReads.at(-1), ["east", "west"]);
   assert(
     await p
       .locator("tbody .square:visible")
@@ -659,7 +760,7 @@ async function capture(browser, width, height) {
         items.every((x) => x.getBoundingClientRect().width >= 36),
       ),
   );
-  if (width >= 1440) assert.deepEqual(shots.at(-1).rows, [48, 48]);
+  if (width >= 1440) assert.deepEqual(shots.at(-1).rows.slice(0, 2), [48, 48]);
   const trigger = button("Disconnect east?");
   await trigger.click();
   const modal = p.getByRole("dialog");
@@ -670,7 +771,22 @@ async function capture(browser, width, height) {
   assert(await trigger.evaluate((el) => el === document.activeElement));
   await go("/providers/connections?provider=openai");
   await link("personal").click();
+  await supported.waitFor();
   await snap("10-detail", text("8%"));
+  assert.deepEqual(catalogReads.at(-1), ["personal"]);
+  await testConnection.click();
+  await passed.waitFor();
+  assert.deepEqual(connectionTests.at(-1), { account: "personal" });
+  assert.equal(await p.locator("h1").innerText(), "personal");
+  assert.equal(
+    await link("View models").getAttribute("href"),
+    prefix + "/models?provider=personal",
+  );
+  await p
+    .getByRole("cell", { name: /136,000.*2 requests missing token counts/ })
+    .waitFor();
+  await button("Disconnect personal?").click();
+  await modal.getByRole("button", { name: "Cancel" }).click();
   assert.deepEqual(
     await p
       .locator("progress")
@@ -731,14 +847,62 @@ async function capture(browser, width, height) {
   await p.keyboard.press("Escape");
   assert.equal(await providerFilter.inputValue(), "personal");
   await p.locator('a[href="' + prefix + "/models/" + key + '"]').click();
-  await snap("13-routes", p.locator("input[readonly]").last());
+  await snap("13-routes", button("Copy pool model ID"));
+  assert.equal(await p.locator("h1").innerText(), id);
+  assert.equal(
+    new URL(
+      await link("New job").getAttribute("href"),
+      origin,
+    ).searchParams.get("target"),
+    "provider/personal/" + id,
+  );
+  await text("provider/personal/" + id).waitFor();
+  await text("pool/openai/" + id).waitFor();
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value) => {
+          window.copied = value;
+        },
+      },
+    });
+  });
+  await button("Copy pool model ID").click();
+  await text("Copied.").waitFor({ state: "attached" });
+  assert.equal(await p.evaluate(() => window.copied), "pool/openai/" + id);
   await p.getByText("410 ms", { exact: true }).waitFor();
+  await text("Latency, token usage and cost").click();
+  await text("Rate limited").waitFor();
   await p.getByLabel("Measurement window").selectOption("5m");
   await p.getByText("No requests recorded in this window.").waitFor();
-  assert.equal(
-    await p.locator("input[readonly]").last().inputValue(),
-    "pool/openai/" + id,
+  await go(modelUrl("lab", "tinyllama:latest"));
+  await snap("model-local", text("provider/lab/tinyllama:latest"));
+  await text("No specifications reported for this model.").waitFor();
+  assert.equal(await button("Copy pool model ID").count(), 0);
+  assert.equal(await link("Create image job").count(), 0);
+  await go(modelUrl("lab", longModel));
+  await snap("model-long", text("provider/lab/" + longModel));
+  assert(
+    await p
+      .locator(".copy-line code")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.execCommand = (name) => {
+      if (name !== "copy") return false;
+      window.copied = window.getSelection().toString();
+      return true;
+    };
+  });
+  await button("Copy direct model ID").click();
+  assert.equal(
+    await p.evaluate(() => window.copied),
+    "provider/lab/" + longModel,
+  );
+  await go(modelUrl("research", id));
+  await text("Disabled").first().waitFor();
+  assert.equal(await link("New job").count(), 0);
   for (const [url, ready] of [
     ["pools", "tbody a"],
     ["pools/openai", ".facts"],
@@ -776,20 +940,81 @@ async function capture(browser, width, height) {
       );
     }
   }
+  await go("/providers/connections?provider=ollama");
+  await snap("provider-accounts-local", link("tinyllama:latest"));
+  assert.deepEqual(catalogReads.at(-1), ["lab"]);
+  assert.equal(await link("Add account").count(), 1);
+  assert.equal(await link("Add without key").count(), 0);
+  assert.equal(await link("Add API key").count(), 0);
+  await link("Add account").click();
+  await secret.waitFor();
+  const newFields = await providerFields();
+  assert.equal(await secret.getAttribute("required"), null);
+  await endpoint.fill("http://inference.lan:11434/v1");
+  await testConnection.click();
+  await snap("provider-add-local", passed);
+  assert.deepEqual(connectionTests.at(-1), {
+    settings: {
+      provider_id: "ollama",
+      method: "keyless",
+      base_url: "http://inference.lan:11434/v1",
+      concurrency: 8,
+    },
+  });
+  await endpoint.fill("https://secure.lan/v1");
+  await secret.fill("draft-key");
+  await testConnection.click();
+  await passed.waitFor();
+  assert.equal(connectionTests.at(-1).settings.method, "api_key");
+  assert.equal(connectionTests.at(-1).settings.api_key, "draft-key");
+  assert.equal(Object.keys(data.providers).length, 3);
   await go("/providers/connections/provider-east/edit");
   assert.equal(await endpoint.inputValue(), "https://api.groq.com/openai/v1");
   assert.equal(await endpoint.isEditable(), false);
+  await testConnection.click();
+  await text("Connected · No models returned · 36 ms").waitFor();
+  assert.deepEqual(connectionTests.at(-1), {
+    account: "east",
+    settings: { provider_id: "groq", method: "api_key", concurrency: 8 },
+  });
   await button("Save changes").click();
   await link("Edit east").waitFor();
   await go("/providers/connections/provider-lab/edit");
+  const editName = p.getByLabel("Account name", { exact: true });
+  await editName.fill("east");
+  await text(
+    "This account name is already in use in this workspace.",
+  ).waitFor();
+  assert(await editName.evaluate((field) => !field.checkValidity()));
+  await editName.fill("lab");
+  assert(await editName.evaluate((field) => field.checkValidity()));
   assert.equal(
     await endpoint.inputValue(),
     "http://inference.internal:11434/v1",
   );
   assert(await endpoint.isEditable());
+  assert.deepEqual(await providerFields(), newFields);
   await endpoint.fill("http://inference.lan:11434/v1");
+  await testConnection.click();
+  await snap("provider-edit-local", passed);
+  assert.equal(connectionTests.at(-1).account, "lab");
+  assert.equal(connectionTests.at(-1).settings.method, "keyless");
   await button("Save changes").click();
   await text("http://inference.lan:11434/v1").waitFor();
+  await snap("provider-local", text("No recorded requests"));
+  data.providers.lab.has_key = true;
+  data.providers.lab.base_url = "https://secure.lan/v1";
+  await go("/providers/connections/provider-lab/edit");
+  await testConnection.click();
+  await passed.waitFor();
+  assert.equal(connectionTests.at(-1).settings.method, "api_key");
+  assert(!Object.hasOwn(connectionTests.at(-1).settings, "api_key"));
+  await endpoint.fill("https://new.lan/v1");
+  assert(await secret.evaluate((el) => el.required));
+  await p.getByLabel("Remove saved API key").check();
+  await testConnection.click();
+  await passed.waitFor();
+  assert.equal(connectionTests.at(-1).settings.method, "keyless");
   await go("/providers/connections/add?provider=ollama&method=keyless");
   assert.equal(await endpoint.inputValue(), "");
   assert(await endpoint.isEditable());

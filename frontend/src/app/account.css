@@ -19,6 +19,41 @@
 .usage-report {
   container: report / inline-size;
 }
+.model-breakdown-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--support);
+  margin-top: var(--space-3);
+}
+.model-breakdown {
+  scroll-margin-top: var(--space-4);
+}
+.model-breakdown h2 {
+  margin-bottom: var(--space-3);
+}
+@container results (width < 380px) {
+  .model-breakdown .pager {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7.6rem auto auto;
+    gap: var(--space-1);
+  }
+  .model-breakdown .pager .ui-select {
+    width: 100%;
+  }
+  .model-breakdown .pager select {
+    padding-left: var(--space-2);
+    font-size: 0.8125rem;
+  }
+}
+@container results (width < 310px) {
+  .model-breakdown .pager > span:first-child {
+    grid-column: 1/-1;
+  }
+  .model-breakdown .pager .ui-select {
+    grid-column: 2;
+  }
+}
 .profile-identity {
   gap: var(--space-3);
 }
@@ -312,10 +347,11 @@
 }
 .chart-tooltip {
   position: absolute;
-  top: 3px;
-  left: 3px;
-  max-width: 78%;
-  padding: 8px 12px;
+  width: max-content;
+  max-width: min(22rem, 100cqi);
+  padding: 7px 10px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -323,16 +359,24 @@
   pointer-events: none;
   z-index: 2;
 }
-.chart-tooltip.align-end {
-  right: 3px;
-  left: auto;
+.chart-tooltip strong {
+  display: block;
+  margin-bottom: 3px;
 }
 .chart-tooltip div {
-  display: flex;
-  gap: var(--space-3);
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
 }
-.chart-tooltip div span,
+.chart-tooltip div span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chart-tooltip b {
+  margin-left: var(--space-2);
+}
 .usage-chart figcaption span {
   display: flex;
   gap: 5px;

@@ -148,12 +148,10 @@ class Aggregate:
                 elif call.get("structured"):
                     c["unchecked"] += 1
             usage = call.get("usage") or {}
-            c["cached_input_tokens"] += usage.get("prompt_tokens_details", {}).get(
-                "cached_tokens", 0
-            )
-            c["reasoning_tokens"] += usage.get("completion_tokens_details", {}).get(
-                "reasoning_tokens", 0
-            )
+            prompt = usage.get("prompt_tokens_details") or {}
+            completion = usage.get("completion_tokens_details") or {}
+            c["cached_input_tokens"] += prompt.get("cached_tokens") or 0
+            c["reasoning_tokens"] += completion.get("reasoning_tokens") or 0
             if "dispatch_ms" in call:
                 upstream += max(0, call["latency_ms"] - call["dispatch_ms"])
                 if role == "answer" and "first_ms" in call:

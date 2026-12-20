@@ -8,13 +8,19 @@ from pathlib import Path
 import database as db
 import httpx
 from browser_support import run_browser
+from settings import Provider
 from test_workspace import ISSUER
+
+import catalog
+
+LOCAL = "qwen3:4b-instruct-2507-q4_K_M"
 
 
 def workspaces(origin, idp):
     with httpx.Client(base_url=origin, trust_env=False) as c:
         assert idp.login(c, "workspace-owner", register=True).status_code == 303
         first = c.headers["X-Workspace-ID"]
+        assert LOCAL in c.get("/api/workspace/models").json()[0]["models"]
         subprocess.run(
             ["node", "tests/account-browser.cjs"],
             cwd=Path(__file__).resolve().parents[2] / "frontend",
@@ -31,13 +37,53 @@ def workspaces(origin, idp):
 
 async def test_account_browser(storage, monkeypatch):
     def offline(request):
+        if (
+            request.method == "GET"
+            and str(request.url) == "https://studio-local.test/v1/models"
+        ):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": LOCAL},
+                        {
+                            "id": "gemma3:1b",
+                            "context_length": 8192,
+                            "capabilities": {"structured_outputs": True},
+                        },
+                        {"id": "gemma2:2b"},
+                    ]
+                },
+            )
+        if (
+            request.method == "GET"
+            and request.url == "https://api.openai.com/v1/models"
+        ):
+            if (
+                request.headers.get("authorization")
+                != "Bearer synthetic-for-local-test"
+            ):
+                return httpx.Response(401, json={"error": "never forward credentials"})
+            return httpx.Response(200, json={"data": [{"id": "studio-demo"}]})
         raise AssertionError("Unexpected external request")
 
+    monkeypatch.setattr(
+        catalog, "provider_transport", lambda *_: httpx.MockTransport(offline)
+    )
     now = time.time()
     async with db.AsyncSession(storage) as session, session.begin():
         who = db.identity(ISSUER, "workspace-owner")
         owner = await db.workspace_for_login(session, who, register=True)
         owner.registered_at = int(now) - 21 * 86400
+        owner.config = {
+            **owner.config,
+            "providers": {
+                "lab": Provider(
+                    provider_id="ollama", base_url="https://studio-local.test/v1"
+                ).model_dump()
+            },
+        }
+        owner.rules = {"lab": {"gemma2:2b": False}}
         for i, name in enumerate(("Publishing", "Research")):
             session.add(
                 db.ApiToken(
@@ -54,6 +100,17 @@ async def test_account_browser(storage, monkeypatch):
         await session.flush()
         for i in range(90):
             model = ("gpt-5-mini", "gemini-2.5-pro", "grok-4")[i % 3]
+            if 4 <= i <= 9:
+                model = (
+                    "deepseek-chat",
+                    "mistral-small",
+                    "llama-3.3",
+                    "nova-lite",
+                    "gpt-4.1-mini",
+                    "qwen-plus",
+                )[i - 4]
+            if i in (2, 11):
+                model = LOCAL
             cost = (i % 9 + 1) * 0.006 if i % 3 != 2 else None
             success = i % 13 != 7
             output = (i * 53) % 290 + 50
@@ -73,6 +130,16 @@ async def test_account_browser(storage, monkeypatch):
                 "status": 200 if success else 502,
                 "success": success,
             }
+            if model == LOCAL:
+                success = i == 2
+                call.update(
+                    success=success,
+                    status=200 if success else 502,
+                    tokens=41 if success else None,
+                    usage={"prompt_tokens": 25, "completion_tokens": 16}
+                    if success
+                    else None,
+                )
             session.add(
                 db.RequestLog(
                     owner=owner.id,
@@ -86,7 +153,9 @@ async def test_account_browser(storage, monkeypatch):
                             {
                                 "index": 0,
                                 "role": "answer",
-                                "connection": ("primary", "studio", "xai")[i % 3],
+                                "connection": "lab"
+                                if model == LOCAL
+                                else ("primary", "studio", "xai")[i % 3],
                                 "start_ms": 12,
                             }
                         ],
@@ -95,7 +164,7 @@ async def test_account_browser(storage, monkeypatch):
                     data={
                         "outcome": "completed" if success else "failed",
                         "status": 200 if success else 502,
-                        "total_tokens": prompt + output,
+                        "total_tokens": call["tokens"],
                         "usage_estimate_usd": cost,
                         "attempts": [call],
                     },
@@ -108,7 +177,7 @@ async def test_account_browser(storage, monkeypatch):
     await run_browser(
         storage,
         monkeypatch,
-        ["openai", "openrouter", "gemini", "xai"],
+        ["openai", "openrouter", "gemini", "xai", "ollama"],
         offline,
         workspaces,
     )

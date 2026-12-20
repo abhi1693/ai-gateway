@@ -16,6 +16,7 @@ import {
   type Context,
 } from "../workspace";
 import { Button, Icon, Link } from "@/ui/atoms";
+import { Table } from "@/ui/organisms/table";
 import { seriesColor, Sparkline, UsageChart } from "@/ui/organisms/usage-chart";
 import { workspaceHref } from "@/lib/navigation";
 import {
@@ -278,8 +279,85 @@ function ModelChart({
           kind="model"
           scope={filters}
         />
+        {!profile && data.model_totals.length > 0 && (
+          <Link className="model-breakdown-link" href="#model-activity">
+            View all model activity ({data.model_totals.length})
+            <Icon icon={ChevronRight} />
+          </Link>
+        )}
       </div>
     </div>
+  );
+}
+
+function ModelBreakdown({
+  data,
+  filters,
+}: {
+  data: ActivityReport;
+  filters: Filters;
+}) {
+  if (!data.model_totals.length) return null;
+  return (
+    <section className="account-panel model-breakdown" id="model-activity">
+      <h2>
+        Model activity <small>({data.model_totals.length})</small>
+      </h2>
+      <Table
+        label="model activity"
+        rows={data.model_totals}
+        rowId={(m) => m.name}
+        empty="No matching models."
+        columns={[
+          {
+            label: "Model",
+            value: (m) => m.name,
+            render: (m) => (
+              <Link href={requestLink({ ...filters, model: m.name })}>
+                {m.name}
+              </Link>
+            ),
+          },
+          { label: "Requests", value: (m) => m.requests },
+          { label: "Completed", value: (m) => m.completed },
+          { label: "Provider calls", value: (m) => m.calls },
+          {
+            label: "Tokens",
+            value: (m) => (m.reported ? m.tokens : -1),
+            render: (m) =>
+              m.reported ? (
+                <>
+                  {number(m.tokens)}
+                  {m.reported < m.calls && (
+                    <small>
+                      {number(m.reported)} of {number(m.calls)} calls reported
+                    </small>
+                  )}
+                </>
+              ) : (
+                "Not reported"
+              ),
+          },
+          {
+            label: "Estimated cost",
+            value: (m) => m.estimated_usd ?? -1,
+            render: (m) =>
+              m.estimated_usd === null ? (
+                "Unpriced"
+              ) : (
+                <>
+                  {price(m.estimated_usd)}
+                  {m.priced < m.calls && (
+                    <small>
+                      {number(m.priced)} of {number(m.calls)} calls priced
+                    </small>
+                  )}
+                </>
+              ),
+          },
+        ]}
+      />
+    </section>
   );
 }
 
@@ -546,6 +624,7 @@ export function Report({
                     profile={false}
                   />
                 </section>
+                <ModelBreakdown data={data} filters={filters} />
                 <div className="activity-grid">
                   <section className="account-panel">
                     <h2>Top API tokens</h2>

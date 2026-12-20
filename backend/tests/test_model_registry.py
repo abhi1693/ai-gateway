@@ -276,11 +276,93 @@ def test_authenticated_catalog_is_workspace_independent(storage):
                 "revision": document.revision,
                 "accounts": {},
                 "activity": {},
+                "local_models": [],
             }
             assert view.headers["cache-control"] == "no-store"
         client.headers[SCOPE] = "a" * 32
         assert client.get("/api/workspace/catalog").status_code == 404
         assert client.get("/api/account/catalog").content == response.content
+
+
+async def test_local_catalog_follows_owned_workspaces_and_current_rules(storage):
+    model = "lab/qwen3:4b-q4_K_M"
+    path = "/api/account/catalog/local"
+    idp = IdP()
+    with app(storage, idp) as c:
+        assert c.get(path).status_code == 401
+        idp.login(c, "other-owner", register=True)
+        other = c.headers[SCOPE]
+        idp.login(c, "local-owner", register=True)
+        first = c.headers[SCOPE]
+        second = create(c)["id"]
+        public = c.get("/api/account/catalog").content
+        assert c.get(path).json() == []
+        async with AsyncSession(storage) as session, session.begin():
+            for owner, ids in [
+                (first, ["ollama", "vllm"]),
+                (second, ["lmstudio"]),
+                (other, ["ollama"]),
+            ]:
+                row = await session.get(db.Workspace, owner)
+                row.config = {
+                    **row.config,
+                    "providers": {
+                        provider: {
+                            "provider_id": provider,
+                            "base_url": "https://private-endpoint.test/v1",
+                        }
+                        for provider in ids
+                    },
+                }
+                if owner == first:
+                    row.rules = {"vllm": {model: False}}
+                for name in [*ids, "removed"]:
+                    session.add(
+                        db.InventorySnapshot(
+                            owner=owner,
+                            name=name,
+                            checked=123,
+                            data={
+                                "models": {
+                                    model
+                                    if owner != other
+                                    else "foreign-model": "listed",
+                                    "invisible": "hidden",
+                                },
+                                "facts": {
+                                    model: {"context": 4096, "private": "secret"}
+                                },
+                            },
+                        )
+                    )
+        response = c.get(path)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        models = response.json()
+        assert len(models) == 3
+        assert {(m["workspace_id"], m["provider"], m["enabled"]) for m in models} == {
+            (first, "ollama", True),
+            (first, "vllm", False),
+            (second, "lmstudio", True),
+        }
+        assert all(m["model"] == model and m["context"] == 4096 for m in models)
+        assert all(m["inputs"] is None and m["reasoning"] is None for m in models)
+        assert "private-endpoint" not in response.text and "secret" not in response.text
+        assert (
+            model.encode() not in public
+            and c.get("/api/account/catalog").content == public
+        )
+        for owner in (first, second):
+            workspace = c.get("/api/workspace/catalog", headers={SCOPE: owner}).json()
+            assert not workspace["accounts"] and not workspace["activity"]
+            assert workspace["local_models"] == [
+                m for m in models if m["workspace_id"] == owner
+            ]
+        assert (
+            c.get("/api/workspace/catalog", headers={SCOPE: other}).status_code == 404
+        )
+        idp.login(c, "other-owner")
+        assert [m["model"] for m in c.get(path).json()] == ["foreign-model"]
 
 
 def provider(url=OPENAI_BASE):
@@ -300,7 +382,7 @@ async def test_rename_is_stable_and_recreation_is_new(storage):
         await s.refresh(row)
         revision = row.revision
         before = row.connection_ids["before"]
-    await db.rename_connection(
+    await db.update_connection(
         storage,
         {"owner": "local", "identity": "owner"},
         "before",

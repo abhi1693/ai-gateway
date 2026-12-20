@@ -1,8 +1,8 @@
 "use client";
 import { visit, replacePage, scopedHref, localPage } from "@/lib/navigation";
-import { requestLink } from "./monitoring/links";
+import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
 import { NewJob } from "./jobs/links";
-import { Button, Link, Input, Label } from "@/ui/atoms";
+import { Button, Link } from "@/ui/atoms";
 
 import {
   ProviderIcon,
@@ -12,26 +12,18 @@ import {
   href,
   type Connection,
 } from "./connections";
-import { Field } from "@/ui/molecules/fields";
+import { PageHeader } from "@/ui/templates/workspace-layout";
+import { ProviderForm, SavedConnectionCheck } from "./provider-form";
+import { ProviderModels } from "./provider-models";
+import { CopyField } from "@/ui/molecules/fields";
 import { ConnectionUsage } from "./usage";
 import { Features } from "./features";
 import { useState, useRef, useEffect } from "react";
-import { ArrowLeft, ArrowRight, KeyRound, Link2 } from "lucide-react";
-import {
-  Confirm,
-  Edit,
-  Facts,
-  Missing,
-  recordId,
-  type View,
-} from "./resources";
+import { ArrowRight, KeyRound, Link2, Plug } from "lucide-react";
+import { Confirm, Edit, Missing, recordId, type View } from "./resources";
 import { SubscriptionForm } from "@/components/subscriptions";
-import { Workspace, Panel, type Context } from "@/components/workspace";
+import { Workspace, type Context } from "@/components/workspace";
 import {
-  useRenameConnection,
-  useSetVideoGeneration,
-  useCreateProvider,
-  useUpdateProvider,
   useDeleteProvider,
   useDisconnectSubscription,
   type ProviderChoice,
@@ -41,11 +33,11 @@ import {
 import {
   ProviderDirectory,
   ProviderAccounts,
-  ProviderActions,
+  authMethods,
+  authLabel,
   methodDescription,
   providerGroups,
   groupHref,
-  methodLabels as labels,
 } from "./provider-directory";
 type Selection = {
   provider: ProviderChoice;
@@ -53,43 +45,23 @@ type Selection = {
   editing?: string;
 };
 
-function Connect({
-  ctx,
-  initial,
-  onLock,
-}: {
-  ctx: Context;
-  initial?: Selection;
-  onLock?: (locked: boolean) => void;
-}) {
-  const { data, run, busy, options } = ctx;
-  const create = useCreateProvider({ request: options });
-  const update = useUpdateProvider({ request: options });
+function Connect({ ctx, initial }: { ctx: Context; initial?: Selection }) {
+  const { data, busy } = ctx;
   const [selected, select] = useState<Selection | undefined>(initial);
   const [locked, lock] = useState(false);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const chooser = useRef<HTMLHeadingElement>(null);
   function change(next?: Selection) {
-    setUrlInput(undefined);
     select(next);
     requestAnimationFrame(() => {
       (next ? heading : chooser).current?.focus();
     });
   }
-  const { provider, method, editing } = selected ?? {};
-  const current =
-    editing && method !== "oauth" ? data.providers[editing] : undefined;
-
-  const fixedUrl = !provider?.local;
-  const [urlInput, setUrlInput] = useState<string>();
-  const endpoint = fixedUrl
-    ? (provider?.base_url ?? "")
-    : (urlInput ?? current?.base_url ?? provider.base_url ?? "");
-  const changed =
-    !!current &&
-    endpoint.trim().replace(/\/+$/, "") !==
-      current.base_url.replace(/\/+$/, "");
+  const { provider, editing } = selected ?? {};
+  const methods = provider ? authMethods(provider) : [];
+  const method =
+    selected?.method ?? (methods.length === 1 ? methods[0] : undefined);
   const used = new Set([
     ...Object.keys(data.providers),
     ...data.subscriptions,
@@ -102,198 +74,101 @@ function Connect({
     <>
       {!provider ? (
         <section className="catalog">
-          <h2 ref={chooser} tabIndex={-1}>
-            Choose a provider
-          </h2>
+          <DetailHeader
+            heading={chooser}
+            title="Choose a provider"
+            back={{
+              href: "/providers/connections",
+              label: "Provider accounts",
+            }}
+          />
           <ProviderDirectory
             data={data}
-            choose={(item) =>
-              change({
-                provider: item,
-                method: item.methods.length === 1 ? item.methods[0] : undefined,
-              })
-            }
+            choose={(item) => change({ provider: item })}
           />
         </section>
       ) : (
-        <section className="panel connect-panel">
-          {!editing && (
-            <Button
-              className="back"
-              disabled={locked || busy}
-              onClick={() =>
-                initial
-                  ? visit(groupHref(provider.id))
-                  : change(
-                      method && !editing && provider.methods.length > 1
-                        ? { provider }
-                        : undefined,
-                    )
-              }
-            >
-              <ArrowLeft />
-              Back
-            </Button>
-          )}
-          <h2 ref={heading} tabIndex={-1}>
-            <ProviderIcon id={provider.id} />
-            {editing
-              ? method === "oauth"
-                ? "Reconnect "
-                : "Edit "
-              : "Connect "}
-            {provider.name}
-          </h2>
-          {!method ? (
-            <>
-              <p>How would you like to connect?</p>
-              <div className="methods">
-                {provider.methods.map((m) => (
-                  <Button
-                    key={m}
-                    onClick={() => change({ provider, method: m })}
-                  >
-                    {m === "api_key" ? <KeyRound /> : <Link2 />}
-                    <span className="provider-label">
-                      {labels[m]}
-                      <small>{methodDescription(provider.id, m)}</small>
-                    </span>
-                    <ArrowRight />
-                  </Button>
-                ))}
-              </div>
-            </>
-          ) : method === "oauth" ? (
-            <SubscriptionForm
-              key={provider.id + ":" + (editing ?? "new")}
-              provider={provider.id}
-              {...ctx}
-              reconnect={editing}
-              initialName={suggestion}
-              onLock={onLock ?? lock}
-            />
-          ) : (
-            <form
-              key={provider.id + "-" + method + "-" + editing}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const form = e.currentTarget;
-                const fields = new FormData(form);
-                const name = String(fields.get("name"));
-                const key = String(fields.get("key") ?? "").trim();
-                const body = {
-                  provider_id: provider.id,
-                  base_url: fixedUrl ? undefined : endpoint.trim(),
-                  method,
-                  api_key: key || undefined,
-                  concurrency: Number(fields.get("limit")),
-                };
-                void run(
-                  async () => {
-                    const mutation = editing ? update : create;
-                    try {
-                      await mutation.mutateAsync({ name, data: body });
-                    } finally {
-                      mutation.reset();
-                    }
-                    form.reset();
-                    visit("/providers/connections/provider-" + name);
-                  },
-                  editing ? "Provider account updated." : "Provider connected.",
-                );
-              }}
-            >
-              <Field label="Account name">
-                {(props) => (
-                  <Input
-                    {...props}
-                    required
-                    name="name"
-                    defaultValue={editing ?? suggestion}
-                    readOnly={!!editing}
-                    maxLength={48}
-                    pattern="[a-zA-Z0-9_\-]+"
-                  />
-                )}
-              </Field>
-              <Label className="wide">
-                API base URL
-                <Input
-                  type="url"
-                  required={!fixedUrl}
-                  readOnly={fixedUrl}
-                  name="base_url"
-                  value={endpoint}
-                  onChange={
-                    fixedUrl ? undefined : (e) => setUrlInput(e.target.value)
+        <>
+          <DetailHeader
+            heading={heading}
+            icon={<ProviderIcon id={provider.id} />}
+            title={
+              editing ? "Edit " + editing : "Add " + provider.name + " account"
+            }
+            back={
+              editing
+                ? {
+                    href:
+                      "/providers/connections/" +
+                      (method === "oauth" && provider.id === "openai"
+                        ? "codex-"
+                        : "provider-") +
+                      editing,
+                    label: editing,
                   }
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={2048}
-                  placeholder={
-                    method === "api_key"
-                      ? "https://inference.example.com/v1"
-                      : "http://ollama:11434/v1"
+                : {
+                    label:
+                      method && methods.length > 1
+                        ? "Back"
+                        : initial
+                          ? provider.name + " accounts"
+                          : "Providers",
+                    disabled: locked || busy,
+                    onClick: () =>
+                      method && methods.length > 1
+                        ? change({ provider })
+                        : initial
+                          ? visit(groupHref(provider.id))
+                          : change(),
                   }
-                />
-                <small>
-                  {fixedUrl ? (
-                    "The provider catalog sets this URL."
-                  ) : (
-                    <>
-                      Enter a base URL the router can reach, without /models or
-                      /chat/completions. Private hosts require operator
-                      approval.{" "}
-                      {method === "api_key" && "API keys require HTTPS."}
-                    </>
-                  )}
-                </small>
-              </Label>
-              {method === "api_key" && (
-                <Label>
-                  API key
-                  <Input
-                    key={endpoint}
-                    required={!current?.has_key || changed}
-                    type="password"
-                    name="key"
-                    autoComplete="new-password"
-                    placeholder={
-                      current?.has_key && !changed
-                        ? "Leave blank to keep your key"
-                        : "Paste your API key"
-                    }
-                  />
-                </Label>
+            }
+          >
+            {editing && <span>{provider.name}</span>}
+            {method &&
+              (methods.length > 1 || (editing && method === "oauth")) && (
+                <span>{authLabel(provider, method)}</span>
               )}
-              {changed && current?.has_key && (
-                <small className="wide">
-                  Enter a new key for this URL. The saved key stays bound to the
-                  previous URL until you save.
-                </small>
-              )}
-              <details className="wide">
-                <summary>Advanced settings</summary>
-                <Label>
-                  Concurrent requests
-                  <Input
-                    type="number"
-                    name="limit"
-                    min={1}
-                    max={256}
-                    required
-                    defaultValue={current?.concurrency ?? 8}
-                  />
-                </Label>
-              </details>
-              <div className="actions wide">
-                <Button type="submit" variant="primary" disabled={busy}>
-                  {editing ? "Save changes" : "Connect " + provider.name}
-                </Button>
-              </div>
-            </form>
-          )}
-        </section>
+          </DetailHeader>
+          <section className={method ? "connect-full" : "connect-panel"}>
+            {!method ? (
+              <>
+                <p>How would you like to connect?</p>
+                <div className="methods">
+                  {methods.map((m) => (
+                    <Button
+                      key={m}
+                      onClick={() => change({ provider, method: m })}
+                    >
+                      {m === "api_key" ? <KeyRound /> : <Link2 />}
+                      <span className="provider-label">
+                        {authLabel(provider, m)}
+                        <small>{methodDescription(provider.id, m)}</small>
+                      </span>
+                      <ArrowRight />
+                    </Button>
+                  ))}
+                </div>
+              </>
+            ) : method === "oauth" ? (
+              <SubscriptionForm
+                key={provider.id + ":" + (editing ?? "new")}
+                provider={provider.id}
+                {...ctx}
+                reconnect={editing}
+                initialName={suggestion}
+                onLock={lock}
+              />
+            ) : (
+              <ProviderForm
+                key={provider.id + "-" + (editing ?? "new")}
+                ctx={ctx}
+                provider={provider}
+                editing={editing}
+                suggestion={suggestion}
+              />
+            )}
+          </section>
+        </>
       )}
     </>
   );
@@ -304,9 +179,6 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
 
   const remove = useDeleteProvider({ request: options });
   const disconnect = useDisconnectSubscription({ request: options });
-  const rename = useRenameConnection({ request: options });
-  const videos = useSetVideoGeneration({ request: options });
-  const [locked, lock] = useState(false);
   const [failed, setFailed] = useState("");
   useEffect(() => {
     if (view !== "list") return;
@@ -329,7 +201,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return (
       <div className="actions">
         {!compact && c.id !== "typesafe" && (
-          <NewJob target={"provider/" + c.name} />
+          <NewJob variant="primary" target={"provider/" + c.name} />
         )}
         <Edit href={href(c)} name={c.name} compact={compact} />
         {c.kind !== "managed" && (
@@ -377,7 +249,17 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             actions={(c) => actions(c, true)}
           />
         ) : (
-          <ProviderDirectory data={data} />
+          <>
+            <PageHeader
+              title="Provider accounts"
+              action={
+                <Link variant="secondary" href="/providers">
+                  Provider catalog
+                </Link>
+              }
+            />
+            <ProviderDirectory data={data} />
+          </>
         )}
       </>
     );
@@ -398,181 +280,108 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         (!data.pins[n] || details || data.pins[n] === c.name),
     );
     return (
-      <section className="panel">
-        <div className="record-head">
-          <Link className="identity" href={groupHref(c.id)}>
-            <ProviderIcon id={c.id} />
-            {c.brand}
-          </Link>
-          {actions(c)}
-        </div>
-        <div className="job-actions">
-          <Link href={requestLink({ connection: c.name })}>View requests</Link>
-          <Link href={"/models?provider=" + route}>View models</Link>
-        </div>
-        <ConnectionUsage name={c.name} />
-        <Facts
-          items={[
-            ["Authentication", c.auth],
-            ...(details
-              ? [["API base URL", details.base_url] as [string, string]]
-              : []),
-            ["X-AI-Provider", <code key="id">{route}</code>],
-            [
-              "Pool",
-              group ? (
-                <Link key="group" href={"/pools/" + group}>
-                  {group}
-                </Link>
-              ) : (
-                "None"
-              ),
-            ],
-            [
-              "Concurrent requests",
-              details?.concurrency ?? "Managed by worker",
-            ],
-            ["Named projects", projects.join(", ") || "None"],
-            ["Disabled models", data.disabled[route]?.length ?? 0],
-            ...(details?.video_generation != null
-              ? [
+      <>
+        <DetailHeader
+          title={c.name}
+          icon={<ProviderIcon id={c.id} />}
+          back={{ href: groupHref(c.id), label: c.brand + " accounts" }}
+          actions={actions(c)}
+        >
+          <span>{c.brand}</span>
+          <span>{c.auth}</span>
+        </DetailHeader>
+        <div className="detail-layout">
+          <div className="detail-stack">
+            <ConnectionUsage name={route} />
+            <ProviderModels accounts={[c]} data={data} individual />
+          </div>
+          <div className="detail-stack">
+            <DetailSection title="Connection settings" icon={Plug}>
+              <DetailList
+                items={[
+                  ...(details
+                    ? [
+                        [
+                          "API base URL",
+                          <CopyField
+                            inline
+                            key="url"
+                            label="API base URL"
+                            value={details.base_url}
+                          />,
+                        ] as [string, React.ReactNode],
+                      ]
+                    : []),
                   [
-                    "Video generation",
-                    details.video_generation ? "Enabled" : "Disabled",
-                  ] as [string, string],
-                ]
-              : []),
-          ]}
-        />
-        <Features ctx={ctx} name={route} />
-      </section>
+                    "X-AI-Provider",
+                    <CopyField
+                      inline
+                      key="id"
+                      label="X-AI-Provider"
+                      value={route}
+                    />,
+                  ],
+                  [
+                    "Pool",
+                    group ? (
+                      <Link key="group" href={"/pools/" + group}>
+                        {group}
+                      </Link>
+                    ) : (
+                      "None"
+                    ),
+                  ],
+                  [
+                    "Concurrent requests",
+                    details?.concurrency ?? "Managed by worker",
+                  ],
+                  ["Named projects", projects.join(", ") || "None"],
+                  ["Disabled models", data.disabled[route]?.length ?? 0],
+                  ...(details?.video_generation != null
+                    ? [
+                        [
+                          "Video generation",
+                          details.video_generation ? "Enabled" : "Disabled",
+                        ] as [string, string],
+                      ]
+                    : []),
+                ]}
+              />
+              <SavedConnectionCheck ctx={ctx} account={c.name} />
+            </DetailSection>
+            <Features ctx={ctx} name={route} />
+          </div>
+        </div>
+      </>
     );
   }
-  if (c.kind === "managed") return <Features ctx={ctx} name={c.name} edit />;
-  return (
-    <>
-      <Features ctx={ctx} name={c.name} edit />
-      {details?.video_generation != null && (
-        <Panel title="Video generation">
-          <p>
-            {c.id === "openai"
-              ? "For video requests, compatible models such as GPT-6.3 Astra can create an animation in an OpenAI-hosted container. OpenAI bills for the model and container. Ordinary chat stays unchanged."
-              : "Include OpenRouter’s text-to-video models in this provider account. Generating a video can incur charges. These models require explicit video output and can’t be used with token budgets."}
-          </p>
-          <form
-            key={String(details.video_generation)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              const enabled = new FormData(e.currentTarget).has("enabled");
-              if (enabled === details.video_generation) return;
-              void run(
-                () =>
-                  videos.mutateAsync({
-                    name: c.name,
-                    data: { revision: data.revision, enabled },
-                  }),
-                enabled
-                  ? "Video generation enabled."
-                  : "Video generation disabled.",
-              );
-            }}
-          >
-            <Label className="check wide">
-              <Input
-                type="checkbox"
-                name="enabled"
-                disabled={busy || locked}
-                defaultChecked={details.video_generation}
-              />
-              {c.id === "openai"
-                ? "Enable OpenAI-hosted video"
-                : "Enable text-to-video models"}
-            </Label>
-            <div className="actions wide">
-              <Button variant="primary" disabled={locked || busy}>
-                Save video settings
-              </Button>
-            </div>
-          </form>
-        </Panel>
-      )}
-      <Panel title="Account name">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const name = String(new FormData(e.currentTarget).get("name"));
-            if (name === c.name) return;
-            void run(async () => {
-              await rename.mutateAsync({
-                name: c.name,
-                data: {
-                  name,
-                  subscription: subscription(c),
-                  revision: data.revision,
-                },
-              });
-              replacePage(href({ ...c, name }));
-            }, "Provider account renamed.");
-          }}
-        >
-          <Label>
-            Name
-            <Input
-              required
-              name="name"
-              disabled={locked || busy}
-              defaultValue={c.name}
-              pattern="[a-zA-Z0-9_\-]+"
-              maxLength={48}
-            />
-          </Label>
-          <div className="actions">
-            <Link href={href(c)} variant="secondary">
-              Cancel
-            </Link>
-            <Button variant="primary" disabled={locked || busy}>
-              Rename
-            </Button>
-          </div>
-          {details && (
-            <small className="wide">
-              Update clients that send X-AI-Provider: {c.name} after renaming.
-            </small>
-          )}
-        </form>
-      </Panel>
-      {choice && choice.methods.includes(c.kind) ? (
-        <Connect
-          ctx={ctx}
-          initial={{ provider: choice, method: c.kind, editing: c.name }}
-          onLock={lock}
+  if (c.kind === "managed")
+    return (
+      <>
+        <DetailHeader
+          back={{ href: href(c), label: c.name }}
+          title={"Edit " + c.name}
+          icon={<ProviderIcon id={c.id} />}
         />
-      ) : (
-        <p>Account settings are unavailable for this provider.</p>
-      )}
-    </>
+        <SavedConnectionCheck ctx={ctx} account={c.name} />
+        <Features ctx={ctx} name={c.name} edit />
+      </>
+    );
+  return choice && choice.methods.includes(c.kind) ? (
+    <Connect
+      ctx={ctx}
+      initial={{ provider: choice, method: c.kind, editing: c.name }}
+    />
+  ) : (
+    <p>Account settings are unavailable for this provider.</p>
   );
 }
 export function Providers({ view }: { view: View }) {
   const pages = {
-    list: (data: Context["data"]) => {
-      const id = new URLSearchParams(location.search).get("provider");
-      const group = id && providerGroups(data).find((group) => group.id === id);
-      return group
-        ? {
-            title: group.name,
-            icon: <ProviderIcon id={group.id} />,
-            action: (
-              <div className="catalog-account-actions">
-                {group.choice && !group.id.startsWith("custom-") && (
-                  <Link href={"/providers/" + group.id}>Provider catalog</Link>
-                )}
-                <ProviderActions group={group} />
-              </div>
-            ),
-          }
-        : "Provider accounts";
-    },
+    list: (data: Context["data"]) =>
+      providerGroups(data).find(
+        (g) => g.id === new URLSearchParams(location.search).get("provider"),
+      )?.name ?? "Provider accounts",
     add: "Add account",
     edit: (data: Context["data"]) => {
       const c = getConnections(data).find(
@@ -585,17 +394,7 @@ export function Providers({ view }: { view: View }) {
       "Account details",
   };
   return (
-    <Workspace
-      title="Provider accounts"
-      page={pages[view]}
-      action={
-        view === "list" ? (
-          <Link variant="secondary" href="/providers">
-            Provider catalog
-          </Link>
-        ) : undefined
-      }
-    >
+    <Workspace title="Provider accounts" page={pages[view]} customHeader>
       {(ctx) => <Body ctx={ctx} view={view} />}
     </Workspace>
   );

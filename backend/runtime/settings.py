@@ -121,10 +121,16 @@ FEATURE_DEFAULTS = FeatureFlags(
     image_references=True,
     image_mask=True,
     structured_output=True,
-    web_search=False,
+    web_search=True,
     streaming=True,
     reasoning_effort=True,
 )
+
+
+class AccountDefaults(Strict):
+    revision: int
+    flags: FeatureFlags
+    video_generation: bool | None = None
 
 
 class FeaturePolicy(Strict):

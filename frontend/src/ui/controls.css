@@ -438,27 +438,6 @@ dialog p {
   }
 }
 
-.connection-usage {
-  margin: var(--space-4) 0;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-  display: grid;
-  gap: 0.9rem;
-  font-size: 0.9rem;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.usage-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-.connection-usage span {
-  color: var(--muted);
-  font-size: 0.83rem;
-}
 .usage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));

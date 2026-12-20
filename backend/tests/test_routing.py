@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from service import Router
-from settings import Route, Settings
+from settings import FeatureFlags, FeaturePolicy, Route, Settings
 from sqlmodel.ext.asyncio.session import AsyncSession
 from token_policy import Policy
 
@@ -276,6 +276,8 @@ def test_cross_provider_subscription_and_pinned_account():
         "windows": [{"used_percent": 100, "resets_at": time.time() + 3600}],
     }
     assert choose()[0].connection == "cloud"
+    assert choose(web_search_options={})[0].connection == "cloud"
+    cfg.features["cloud"] = FeaturePolicy(defaults=FeatureFlags(web_search=False))
     assert all(r.status == "excluded" for r in choose(web_search_options={}))
 
 

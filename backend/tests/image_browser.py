@@ -86,6 +86,8 @@ async def test_image_browser(storage, monkeypatch):
     def send(req):
         if req.url.host == "openrouter.ai":
             assert req.method == "GET"
+            if req.url.path == "/api/v1/videos/models":
+                return httpx.Response(200, json={"data": []})
             if req.url.path == "/api/v1/images/models":
                 return httpx.Response(200, json={"data": [ROW]})
             assert req.url.path == "/api/v1/models/user"

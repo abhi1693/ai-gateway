@@ -27,10 +27,10 @@ def connect(origin, idp):
             timeout=60,
             check=True,
         )
-        assert (
-            c.get("/api/workspace").json()["providers"]["studio"]["oauth"]
-            == "openrouter"
-        )
+        providers = c.get("/api/workspace").json()["providers"]
+        assert set(providers) == {"design"}
+        assert providers["design"]["oauth"] == "openrouter"
+        assert providers["design"]["video_generation"] is False
 
 
 async def test_openrouter_browser(storage, monkeypatch):

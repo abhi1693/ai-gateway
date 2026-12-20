@@ -1,5 +1,6 @@
 import type {
   Facts,
+  LocalModel,
   ModelRegistry,
   Price,
   PublishedOffering,
@@ -10,6 +11,7 @@ import type {
 
 export type CatalogContext = {
   registry: ModelRegistry;
+  localModels?: LocalModel[];
   workspace?: WorkspaceInfo;
   inventory?: WorkspaceCatalog;
 };

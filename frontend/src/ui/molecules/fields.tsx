@@ -1,5 +1,6 @@
 "use client";
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -7,7 +8,7 @@ import {
   type ComponentProps,
 } from "react";
 import { Copy, Search, ChevronDown, Check } from "lucide-react";
-import { Button, Icon, Input, Label, Textarea } from "../atoms";
+import { Button, Icon, IconButton, Input, Label, Textarea } from "../atoms";
 
 export function Field({
   label,
@@ -181,29 +182,48 @@ export function CopyField({
   children,
   autoFocus = false,
   multiline = false,
+  inline = false,
 }: {
   label: string;
   value: string;
   children?: ReactNode;
   autoFocus?: boolean;
   multiline?: boolean;
+  inline?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const code = useRef<HTMLElement>(null);
   const [feedback, setFeedback] = useState("");
+  useEffect(() => {
+    if (!inline || !feedback) return;
+    const id = setTimeout(() => setFeedback(""), 3000);
+    return () => clearTimeout(id);
+  }, [inline, feedback]);
   async function copy() {
-    const field = multiline ? textarea.current : input.current;
-    if (!field) return;
     try {
       await navigator.clipboard.writeText(value);
       setFeedback("Copied.");
       return;
     } catch {}
-    field.focus();
-    field.select();
-    field.setSelectionRange(0, value.length);
+    const field = multiline ? textarea.current : input.current;
+    if (code.current) {
+      const range = document.createRange();
+      range.selectNodeContents(code.current);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    } else if (field) {
+      field.focus();
+      field.select();
+      field.setSelectionRange(0, value.length);
+    }
     try {
-      if (document.activeElement === field && document.execCommand("copy")) {
+      const selected = code.current
+        ? window.getSelection()?.toString() === value
+        : field && document.activeElement === field;
+      if (selected && document.execCommand("copy")) {
+        if (code.current) window.getSelection()?.removeAllRanges();
         setFeedback("Copied.");
         return;
       }
@@ -212,6 +232,24 @@ export function CopyField({
       "Copy was blocked. Use Ctrl+C, ⌘C or your device’s Copy action.",
     );
   }
+  if (inline)
+    return (
+      <div className="copy-line">
+        <code ref={code}>{value}</code>
+        <IconButton
+          variant="quiet"
+          icon={feedback === "Copied." ? Check : Copy}
+          label={"Copy " + label}
+          onClick={copy}
+        />
+        <small
+          className={feedback === "Copied." ? "sr-only" : undefined}
+          aria-live="polite"
+        >
+          {feedback}
+        </small>
+      </div>
+    );
   return (
     <div>
       <div className={multiline ? "secret multiline" : "secret"}>

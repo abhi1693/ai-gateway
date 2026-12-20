@@ -1,13 +1,17 @@
 import { useState } from "react";
-import { Button, Input, Label, Select } from "@/ui/atoms";
+import { Button, Input, Label, Link, Select } from "@/ui/atoms";
 import {
   useSaveModelMetadata,
   type Insight,
-  type Quota,
   type Overrides,
 } from "@/lib/api/generated";
 import { Panel, type Context } from "./workspace";
-import { Facts } from "./resources";
+import { Activity, SlidersHorizontal } from "lucide-react";
+import {
+  DetailList,
+  DetailSection,
+  type DetailItem,
+} from "@/ui/templates/detail";
 import { imageSummary } from "./image-features";
 
 export function display(value?: number | boolean | null, unit = "") {
@@ -29,7 +33,11 @@ export function price(info?: Insight) {
     return "—";
   return usd(info.values.input_usd) + " / " + usd(info.values.output_usd);
 }
-const date = (at: number) => new Date(at * 1000).toLocaleString();
+const date = (at: number) =>
+  new Date(at * 1000).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 const fields = {
   context: "Context tokens",
   input: "Max input tokens",
@@ -46,206 +54,223 @@ const fields = {
   coding_agent_index: "Coding agent index",
   decision_index: "Decision index",
 };
+function specifications(info: Insight) {
+  const items: DetailItem[] = [];
+  for (const [key, label] of Object.entries(fields)) {
+    const value = info.values[key];
+    if (value == null) continue;
+    items.push([
+      label,
+      <span key={key}>
+        {key.endsWith("_usd") ? usd(value) : display(value)}
+        {info.sources[key] && <small>{info.sources[key]}</small>}
+      </span>,
+    ]);
+  }
+  for (const kind of ["input", "output"]) {
+    const modes = Object.keys(info.values).filter(
+      (k) => k.startsWith(kind + "_") && info.values[k] === true,
+    );
+    if (modes.length)
+      items.push([
+        kind === "input" ? "Input formats" : "Output formats",
+        <span key={kind}>
+          {modes.map((k) => k.slice(kind.length + 1)).join(", ")}
+          <small>
+            {[
+              ...new Set(modes.map((k) => info.sources[k]).filter(Boolean)),
+            ].join(", ")}
+          </small>
+        </span>,
+      ]);
+  }
+  const image = info.image_profile;
+  if (image)
+    items.push(
+      ["Image capabilities", imageSummary(image)],
+      [
+        "Size or aspect ratio",
+        image.image_aspect_ratios?.join(", ") ||
+          image.image_sizes.map((s) => s.replace("x", " × ")).join(", ") ||
+          "Model default",
+      ],
+      ["Image quality", image.image_qualities.join(", ") || "Model default"],
+      [
+        "Input images",
+        (image.image_max_inputs ?? 0) > 0
+          ? (image.image_min_inputs ?? 0) +
+            "–" +
+            image.image_max_inputs +
+            " including the source"
+          : "Text only",
+      ],
+    );
+  if (info.reasoning_efforts)
+    items.push([
+      "Reasoning levels",
+      info.reasoning_efforts.join(", ") || "No explicit levels",
+    ]);
+  return items;
+}
+
 export function ModelInsights({
   info,
-  quota,
+  requests,
 }: {
-  info: Insight;
-  quota?: Quota | null;
+  info?: Insight;
+  requests: string;
 }) {
   const [period, setPeriod] = useState("24h");
-  const stats = info.windows[period];
+  const stats = info?.windows[period];
+  const items = info ? specifications(info) : [];
+  const endpoints = Object.entries(info?.endpoints ?? {});
+  const updated = Object.entries(info?.times ?? {});
   return (
     <>
-      <h3>Model specifications</h3>
-      <Facts
-        items={Object.entries(fields)
-          .filter(
-            ([key]) =>
-              info.values[key] != null || ["context", "output"].includes(key),
+      <DetailSection
+        title="Specifications"
+        icon={SlidersHorizontal}
+        action={
+          info?.model_id && (
+            <Link href={"/models/catalog/" + info.model_id}>
+              Model specifications
+            </Link>
           )
-          .map(([key, label]) => [
-            label,
-            <span key={key}>
-              {key.endsWith("_usd")
-                ? usd(info.values[key])
-                : display(info.values[key])}{" "}
-              {info.sources[key] && <small>{info.sources[key]}</small>}
-            </span>,
-          ])}
-      />
-      <Facts
-        items={["input", "output"].flatMap((kind): [string, string][] => {
-          const modes = Object.keys(info.values).filter(
-            (k) => k.startsWith(kind + "_") && info.values[k] === true,
-          );
-          return modes.length
-            ? [
-                [
-                  kind === "input" ? "Input formats" : "Output formats",
-                  modes.map((k) => k.slice(kind.length + 1)).join(", ") +
-                    " · " +
-                    info.sources[modes[0]],
-                ],
-              ]
-            : [];
-        })}
-      />
-      {info.image_profile && (
-        <Facts
-          items={[
-            [
-              "Image capabilities",
-              imageSummary(info.image_profile) +
-                (info.stale.includes("Provider") ? " · stale" : ""),
-            ],
-            [
-              "Size or aspect ratio",
-              info.image_profile.image_aspect_ratios?.join(", ") ||
-                info.image_profile.image_sizes
-                  .map((s) => s.replace("x", " × "))
-                  .join(", ") ||
-                "Model default",
-            ],
-            [
-              "Image quality",
-              info.image_profile.image_qualities.join(", ") || "Model default",
-            ],
-            [
-              "Input images",
-              (info.image_profile.image_max_inputs ?? 0) > 0
-                ? (info.image_profile.image_min_inputs ?? 0) +
-                  "–" +
-                  info.image_profile.image_max_inputs +
-                  " including the source"
-                : "Text only",
-            ],
-          ]}
-        />
-      )}
-      {info.reasoning_efforts && (
-        <Facts
-          items={[
-            [
-              "Reasoning levels",
-              (info.reasoning_efforts.join(", ") || "No explicit levels") +
-                (info.stale.includes("Provider") ? " · stale" : ""),
-            ],
-          ]}
-        />
-      )}
-      {info.subscription && (
-        <p>Subscription usage counts against the account quota.</p>
-      )}
-      {quota && (
-        <>
-          <h3>Provider account quota</h3>
-          <small>
-            Checked {date(quota.checked_at)}{" "}
-            {quota.model && " · " + quota.model}
-          </small>
-          <Facts
-            items={quota.windows.map((w, i) => [
-              w.label + " · " + (w.minutes ? w.minutes + " min" : i + 1),
-              (w.used_percent != null
-                ? display(100 - w.used_percent, "%")
-                : display(w.remaining)) +
-                " remaining" +
-                (w.resets_at ? " · resets " + date(w.resets_at) : ""),
-            ])}
-          />
-        </>
-      )}
-      <div className="record-head">
-        <h3>Workspace performance</h3>
-        <Select
-          aria-label="Measurement window"
-          value={period}
-          onChange={(e) => setPeriod(e.target.value)}
-        >
-          {["5m", "1h", "24h", "7d", "30d"].map((p) => (
-            <option key={p}>{p}</option>
-          ))}
-        </Select>
-      </div>
-      {stats ? (
-        <>
-          <Facts
-            items={[
-              ["Requests", display(stats.requests)],
-              ["Successful", display(stats.success_pct, "%")],
-              ["Mean duration", display(stats.duration_ms, " ms")],
-              ["Mean time to first token", display(stats.first_ms, " ms")],
-              ["Mean time before dispatch", display(stats.dispatch_ms, " ms")],
-              [
-                "Output per second",
-                display(stats.output_per_second, " tokens"),
-              ],
-              ["Rate limited", display(stats.limited)],
-              ["Timeouts", display(stats.timeouts)],
-              [
-                "Reported input / output",
-                display(stats.input_tokens) +
-                  " / " +
-                  display(stats.output_tokens),
-              ],
-              [
-                "Structured output validity",
-                display(stats.structured_valid_pct, "%"),
-              ],
-              [
-                "Checked / invalid / unchecked",
-                [stats.checked, stats.invalid, stats.unchecked]
-                  .map((v) => display(v))
-                  .join(" / "),
-              ],
-              ["Estimated cost", usd(stats.estimate_usd)],
-            ]}
-          />
-          <small>
-            Throughput includes request overhead. Estimates use current base
-            prices and require complete token counts. Discounts, cache rates and
-            extra fees may change the bill.
-          </small>
-        </>
-      ) : (
-        <p>No requests recorded in this window.</p>
-      )}
-      {Object.keys(info.endpoints).length > 0 && (
-        <details>
-          <summary>
-            OpenRouter endpoint comparisons ·{" "}
-            {Object.keys(info.endpoints).length}
-          </summary>
-          <p>
-            External observations over 30 minutes. These rates apply through
-            OpenRouter.
+        }
+      >
+        {info?.stale.length ? (
+          <p className="detail-note">
+            Stale data from {info.stale.join(", ")}.
           </p>
-          {Object.entries(info.endpoints).map(([name, v]) => (
-            <section key={name}>
-              <h4>{name}</h4>
-              <Facts
+        ) : null}
+        {items.length ? (
+          <DetailList items={items} />
+        ) : (
+          <p className="detail-note">
+            No specifications reported for this model.
+          </p>
+        )}
+        {info?.subscription && (
+          <p className="detail-note">
+            Subscription usage counts against the account quota.
+          </p>
+        )}
+        {updated.length > 0 && (
+          <small className="detail-updated">
+            Last updated ·{" "}
+            {updated.map(([source, at]) => source + " " + date(at)).join(" · ")}
+          </small>
+        )}
+        {endpoints.length > 0 && (
+          <details className="detail-more">
+            <summary>
+              OpenRouter endpoint comparisons · {endpoints.length}
+            </summary>
+            <p className="detail-note">
+              External observations over 30 minutes. These rates apply through
+              OpenRouter.
+            </p>
+            {endpoints.map(([name, v]) => (
+              <section key={name}>
+                <h3>{name}</h3>
+                <DetailList
+                  items={[
+                    [
+                      "Input / output per 1M",
+                      usd(v.input_usd) + " / " + usd(v.output_usd),
+                    ],
+                    ["Uptime", display(v.uptime_30m, "%")],
+                    ["Median latency", display(v.latency_p50, " s")],
+                    [
+                      "Median throughput",
+                      display(v.throughput_p50, " tokens/s"),
+                    ],
+                  ]}
+                />
+              </section>
+            ))}
+          </details>
+        )}
+      </DetailSection>
+      <DetailSection
+        title="Workspace performance"
+        icon={Activity}
+        action={
+          <div className="detail-actions">
+            <Link href={requests}>View requests</Link>
+            {info && (
+              <Select
+                aria-label="Measurement window"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+              >
+                {["5m", "1h", "24h", "7d", "30d"].map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </Select>
+            )}
+          </div>
+        }
+      >
+        {stats ? (
+          <>
+            <DetailList
+              metrics
+              items={[
+                ["Requests", display(stats.requests)],
+                ["Successful", display(stats.success_pct, "%")],
+                ["Mean duration", display(stats.duration_ms, " ms")],
+                ["First token", display(stats.first_ms, " ms")],
+              ]}
+            />
+            <details className="detail-more">
+              <summary>Latency, token usage and cost</summary>
+              <DetailList
                 items={[
                   [
-                    "Input / output per 1M",
-                    usd(v.input_usd) + " / " + usd(v.output_usd),
+                    "Mean time before dispatch",
+                    display(stats.dispatch_ms, " ms"),
                   ],
-                  ["Uptime", display(v.uptime_30m, "%")],
-                  ["Median latency", display(v.latency_p50, " s")],
-                  ["Median throughput", display(v.throughput_p50, " tokens/s")],
+                  [
+                    "Output per second",
+                    display(stats.output_per_second, " tokens"),
+                  ],
+                  ["Rate limited", display(stats.limited)],
+                  ["Timeouts", display(stats.timeouts)],
+                  [
+                    "Reported input / output",
+                    display(stats.input_tokens) +
+                      " / " +
+                      display(stats.output_tokens),
+                  ],
+                  [
+                    "Structured output validity",
+                    display(stats.structured_valid_pct, "%"),
+                  ],
+                  [
+                    "Checked / invalid / unchecked",
+                    [stats.checked, stats.invalid, stats.unchecked]
+                      .map((v) => display(v))
+                      .join(" / "),
+                  ],
+                  ["Estimated cost", usd(stats.estimate_usd)],
                 ]}
               />
-            </section>
-          ))}
-        </details>
-      )}
-      <h3>Last updated</h3>
-      <Facts
-        items={Object.entries(info.times).map(([label, at]) => [
-          label,
-          date(at) + (info.stale.includes(label) ? " · Stale" : ""),
-        ])}
-      />
+              <p className="detail-note">
+                Throughput includes request overhead. Estimates use current base
+                prices and require complete token counts. Discounts, cache rates
+                and extra fees may change the bill.
+              </p>
+            </details>
+          </>
+        ) : (
+          <p className="detail-note">
+            {info
+              ? "No requests recorded in this window."
+              : "Performance data is unavailable."}
+          </p>
+        )}
+      </DetailSection>
     </>
   );
 }

@@ -13,7 +13,9 @@ This directory is the installation's reviewed source for public provider and mod
 
 A model can have several listings. A subscription and an API billed by usage remain separate even if they use the same model ID. The router never matches on a display name or an approximate model ID. It removes Google's `models/` resource prefix for lookup only. Renaming a connection keeps its private identity. Deleting and recreating it allocates a new one.
 
-The account catalog is independent of provider credentials. Each workspace adds its own observations and direct account availability. Models served from custom URLs and self-hosted endpoints stay in the workspace. An exact match on a trusted provider can rule out a known incompatible operation. A model missing from the reviewed list can still be used when its connected account and adapter support it. A new public entry never grants access, creates a credential, changes an endpoint or installs an adapter.
+The reviewed catalog is independent of provider credentials. Each workspace adds its own observations and direct account availability. Its owner can also browse self-hosted inventories across their workspaces in the account's Models and Providers views. These private listings stay out of the shared catalog, its cache and installation-wide measurements. A local model ID matching a public listing never inherits the public listing's rates or capabilities.
+
+An exact match on a trusted provider can rule out a known incompatible operation. A model missing from the reviewed list can still be used when its connected account and adapter support it. A new public entry never grants access, creates a credential, changes an endpoint or installs an adapter.
 
 ## Edit the catalog
 

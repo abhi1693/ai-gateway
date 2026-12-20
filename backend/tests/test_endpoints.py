@@ -33,6 +33,26 @@ async def test_reject_unsafe_destinations(monkeypatch, url):
         await validate_destination(url)
 
 
+async def test_approved_default_ports_stay_port_scoped(monkeypatch):
+    monkeypatch.setenv(
+        "PROVIDER_PRIVATE_HOSTS",
+        '["192.168.20.10:443","192.168.20.11:80","[fc00::10]:443","llm.test:443"]',
+    )
+    await validate_destination("https://192.168.20.10/v1")
+    await validate_destination("https://192.168.20.10:443/v1")
+    await validate_destination("http://192.168.20.11/v1")
+    await validate_destination("https://[fc00::10]/v1")
+    await validate_destination("https://llm.test/v1")
+    for url in [
+        "http://192.168.20.10/v1",
+        "https://192.168.20.10:444/v1",
+        "https://192.168.20.11/v1",
+        "https://[fc00::10]:8443/v1",
+    ]:
+        with pytest.raises(ValueError):
+            await validate_destination(url)
+
+
 async def test_recheck_and_pin_host(monkeypatch):
     monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", "[]")
     address = "8.8.8.8"

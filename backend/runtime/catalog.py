@@ -475,7 +475,15 @@ class Cache:
             return self.models
 
 
-async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
+async def inventory(cfg, row=None, accounts=(), engine=None, facts=None, *, names=None):
+    # Scope before resolving credentials or contacting any upstream.
+    providers = {
+        name: p for name, p in cfg.providers.items() if names is None or name in names
+    }
+    subscriptions = (
+        cfg.accounts.keys() if names is None else cfg.accounts.keys() & names
+    )
+
     def details(name):
         return facts.setdefault(name, {}) if facts is not None else None
 
@@ -503,7 +511,7 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
     def connections():
         return {
             name: connection(p, credential(engine, row, name))
-            for name, p in cfg.providers.items()
+            for name, p in providers.items()
         }
 
     keys = await compute(connections) if row else {}
@@ -524,10 +532,10 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
             if row
             else http_models(p),
         )
-        for name, p in cfg.providers.items()
+        for name, p in providers.items()
     ]
     for account in accounts:
-        if account.name in cfg.accounts:
+        if account.name in subscriptions:
             jobs.append(
                 check(
                     "codex/" + account.name,
@@ -535,7 +543,7 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
                 )
             )
     results = list(await asyncio.gather(*jobs))
-    for name in cfg.accounts.keys() - {account.name for account in accounts}:
+    for name in subscriptions - {account.name for account in accounts}:
         results.append({"source": "codex/" + name, "error": "worker unavailable"})
     return results
 

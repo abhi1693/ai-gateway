@@ -481,7 +481,7 @@ def call_details(row):
         for index, item in enumerate(group):
             role = item.get("role", "answer")
             link = links.get((role, index), {})
-            usage = item.get("usage", {})
+            usage = item.get("usage") or {}
             start = link.get("start_ms")
             offset = item.get("dispatch_ms", 0)
             duration = item.get("latency_ms")
@@ -520,10 +520,10 @@ def call_details(row):
                     output_tokens=usage.get(
                         "completion_tokens", usage.get("output_tokens")
                     ),
-                    cached_tokens=usage.get("prompt_tokens_details", {}).get(
+                    cached_tokens=(usage.get("prompt_tokens_details") or {}).get(
                         "cached_tokens"
                     ),
-                    reasoning_tokens=usage.get("completion_tokens_details", {}).get(
+                    reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(
                         "reasoning_tokens"
                     ),
                 )

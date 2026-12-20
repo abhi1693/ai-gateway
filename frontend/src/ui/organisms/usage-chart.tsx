@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 export type Series = {
   label: string;
@@ -34,6 +34,62 @@ export function Sparkline({ values }: { values: (number | null)[] }) {
   );
 }
 
+function useChartTooltip(index: number | null) {
+  const interval = useRef<HTMLDivElement>(null);
+  const tooltip = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const anchor = interval.current;
+    const tip = tooltip.current;
+    const plot = tip?.parentElement;
+    const chart = plot?.parentElement;
+    if (!anchor || !tip || !plot || !chart) return;
+
+    const place = () => {
+      const bar = anchor.getBoundingClientRect();
+      const visible = bar.bottom > 0 && bar.top < window.innerHeight;
+      tip.style.visibility = visible ? "visible" : "hidden";
+      if (!visible) return;
+
+      const bounds = plot.getBoundingClientRect();
+      const { width, height } = tip.getBoundingClientRect();
+      const gap = 8;
+      const right = bar.right + gap;
+      const left = bar.left - gap - width;
+      let x = right + width <= bounds.right ? right : left;
+      let y = bar.top + (bar.height - height) / 2;
+
+      // Above or below the bars we can also use the space over the scale.
+      if (x < bounds.left) {
+        const frame =
+          width > bounds.width ? chart.getBoundingClientRect() : bounds;
+        const centered = bar.left + (bar.width - width) / 2;
+        x = Math.max(frame.left, Math.min(centered, frame.right - width));
+        const above = bar.top - height - gap;
+        y = above >= gap ? above : bar.bottom + gap;
+      }
+      y = Math.max(gap, Math.min(y, window.innerHeight - height - gap));
+      tip.style.left = x - bounds.left + "px";
+      tip.style.top = y - bounds.top + "px";
+    };
+
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(plot);
+    observer.observe(anchor);
+    observer.observe(tip);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [index]);
+
+  return { interval, tooltip };
+}
+
 /** A zero-based, stacked plot. The same interval data is available by mouse, touch and keyboard. */
 export function UsageChart({
   name,
@@ -62,6 +118,7 @@ export function UsageChart({
   const rounded = Math.ceil(max / power) * power;
   const ceiling = monetary ? rounded : Math.ceil(rounded / ticks) * ticks;
   const index = active != null && active < labels.length ? active : null;
+  const { interval, tooltip } = useChartTooltip(index);
   const describe = (i: number) =>
     fullLabels[i] +
     ". " +
@@ -83,7 +140,9 @@ export function UsageChart({
         </div>
         <div
           className="plot-area"
-          onMouseLeave={() => setActive(null)}
+          onPointerLeave={(e) => {
+            if (e.pointerType !== "touch") setActive(null);
+          }}
           onBlur={() => setActive(null)}
         >
           {Array.from({ length: ticks }, (_, i) => (
@@ -97,11 +156,14 @@ export function UsageChart({
             <div
               key={i}
               className="chart-interval"
+              ref={index === i ? interval : null}
               role="img"
               tabIndex={i === (index ?? 0) ? 0 : -1}
               aria-label={describe(i)}
               data-active={index === i}
-              onMouseEnter={() => setActive(i)}
+              onPointerEnter={(e) => {
+                if (e.pointerType !== "touch") setActive(i);
+              }}
               onClick={() => setActive(i)}
               onFocus={() => setActive(i)}
               onKeyDown={(e) => {
@@ -150,20 +212,12 @@ export function UsageChart({
             </div>
           ))}
           {index != null && (
-            <div
-              className={
-                "chart-tooltip " +
-                (index < labels.length / 2 ? "align-end" : "")
-              }
-              aria-hidden
-            >
+            <div className="chart-tooltip" ref={tooltip} aria-hidden>
               <strong>{fullLabels[index]}</strong>
               {series.map((s, j) => (
                 <div key={j}>
-                  <span>
-                    <i style={{ background: seriesColor(s.color ?? j) }} />
-                    {s.label}
-                  </span>
+                  <i style={{ background: seriesColor(s.color ?? j) }} />
+                  <span>{s.label}</span>
                   <b>
                     {s.values[index] == null ? "—" : format(s.values[index])}
                   </b>

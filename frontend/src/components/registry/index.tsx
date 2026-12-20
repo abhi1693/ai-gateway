@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { DetailHeader } from "@/ui/templates/detail";
+import { ProviderModels } from "../provider-models";
 import { Link, Select } from "@/ui/atoms";
 import { Table } from "@/ui/organisms/table";
 import {
+  useGetAccountLocalModels,
   useGetModelRegistry,
   useGetWorkspaceCatalog,
   type WorkspaceInfo,
@@ -15,7 +17,8 @@ import { Account, Workspace } from "../workspace";
 import { ProviderIcon } from "../connections";
 import {
   groupHref,
-  methodLabels,
+  authMethods,
+  authLabel,
   providerGroups,
   ProviderActions,
 } from "../provider-directory";
@@ -38,7 +41,9 @@ const kinds = {
   local: "Self-hosted",
 };
 const methods = (provider: RegisteredProvider) =>
-  provider.methods.map((m) => methodLabels[m]).join(" · ") || "Disabled here";
+  authMethods(provider)
+    .map((m) => authLabel(provider, m))
+    .join(" · ") || "Disabled here";
 function offersFor(ctx: CatalogContext, id: string) {
   return ctx.registry.models
     .flatMap((m) => m.offerings)
@@ -51,16 +56,18 @@ function ProviderList({ ctx }: { ctx: CatalogContext }) {
     .filter((p) => !kind || kind === p.kind)
     .map((p) => {
       const offerings = offersFor(ctx, p.id);
+      const local = ctx.localModels?.filter((m) => m.provider === p.id) ?? [];
       const models = ctx.registry.models.filter((m) =>
         m.offerings.some((o) => o.provider === p.id),
       );
       const group = groups.find((g) => g.id === p.id);
       return {
         ...p,
-        models: models.length,
-        tasks: distinct(
-          offerings.flatMap(paths).map((p) => operations[p.operation]),
-        ).sort(),
+        models: models.length + local.length,
+        tasks: distinct([
+          ...offerings.flatMap(paths).map((p) => operations[p.operation]),
+          ...(local.length ? [operations.chat] : []),
+        ]),
         group,
       };
     });
@@ -104,20 +111,27 @@ function ProviderList({ ctx }: { ctx: CatalogContext }) {
           {
             label: "Tasks",
             value: (p) => p.tasks.join(", "),
-            render: (p) => (
-              <span className="catalog-tasks">
-                {p.tasks.length
-                  ? p.tasks.join(", ")
-                  : "Depends on your endpoint"}
-              </span>
-            ),
+            render: (p) =>
+              p.tasks.length > 2 ? (
+                <details className="catalog-tasks">
+                  <summary>
+                    {p.tasks.slice(0, 2).join(", ")}{" "}
+                    <span>+{p.tasks.length - 2}</span>
+                  </summary>
+                  {p.tasks.slice(2).join(", ")}
+                </details>
+              ) : (
+                <span className="catalog-tasks">
+                  {p.tasks.join(", ") || "Depends on your endpoint"}
+                </span>
+              ),
           },
           {
             label: "Models",
             value: (p) => p.models,
             render: (p) => (
               <Link href={page(ctx, "providers", p.id)}>
-                {p.kind === "local" ? "Local catalog" : p.models}
+                {p.kind === "local" && !p.models ? "Local catalog" : p.models}
               </Link>
             ),
           },
@@ -153,41 +167,48 @@ function ProviderProfile({
   provider: RegisteredProvider;
 }) {
   const offers = offersFor(ctx, p.id);
+  const hasLocal = ctx.localModels?.some((m) => m.provider === p.id);
   const group =
     ctx.workspace && providerGroups(ctx.workspace).find((g) => g.id === p.id);
   return (
     <>
-      <div className="catalog-heading">
-        <h2 className="catalog-brand">
-          <ProviderIcon id={p.id} />
-          {p.name}
-        </h2>
-        {group && (
-          <div className="catalog-account-actions">
-            <Link href={groupHref(p.id)}>
-              Manage accounts ({group.accounts.length})
-            </Link>
-            <ProviderActions group={group} />
-          </div>
-        )}
-      </div>
-      <p className="catalog-intro">{p.description}</p>
-      <div className="catalog-sources">
+      <DetailHeader
+        back={{ href: page(ctx, "providers"), label: "All providers" }}
+        title={p.name}
+        icon={<ProviderIcon id={p.id} />}
+        actions={
+          group && (
+            <>
+              {!!group.accounts.length && (
+                <Link href={groupHref(p.id)}>
+                  Manage accounts ({group.accounts.length})
+                </Link>
+              )}
+              <ProviderActions group={group} />
+            </>
+          )
+        }
+      >
         <span>{kinds[p.kind]}</span>
         <span>{methods(p)}</span>
+      </DetailHeader>
+      <p className="catalog-intro">{p.description}</p>
+      <div className="catalog-sources">
         <External href={p.docs}>Documentation</External>
         <External href={p.homepage}>Website</External>
         {p.status && <External href={p.status}>Service status</External>}
       </div>
-      {offers.length ? (
+      {offers.length || (!ctx.workspace && hasLocal) ? (
         <>
           <ModelTable ctx={ctx} provider={p.id} />
           <ActivityTable ctx={ctx} offers={offers} />
         </>
+      ) : ctx.workspace && group?.accounts.length ? (
+        <ProviderModels accounts={group.accounts} data={ctx.workspace} />
       ) : (
         <p className="catalog-local">
-          Models come from the configured endpoint and stay private to its
-          workspace.{" "}
+          Models appear here after a successful inventory refresh in a workspace
+          you own.{" "}
           {ctx.workspace && (
             <Link href="/models?view=workspace">View workspace models</Link>
           )}
@@ -206,6 +227,19 @@ export function CatalogContent({
   view: View;
 }) {
   const registry = useGetModelRegistry({ query: poll(300000) });
+  const id =
+    typeof window !== "undefined"
+      ? location.pathname.split("/").at(-1)
+      : undefined;
+  const provider = registry.data?.providers.find((p) => p.id === id);
+  const includeLocal =
+    !workspace &&
+    (view === "models" ||
+      view === "providers" ||
+      (view === "provider" && provider?.kind === "local"));
+  const local = useGetAccountLocalModels({
+    query: { enabled: includeLocal, ...poll(60000) },
+  });
   const inventory = useGetWorkspaceCatalog({
     query: { enabled: !!workspace, ...poll(60000) },
   });
@@ -234,19 +268,23 @@ export function CatalogContent({
     registry: registry.data,
     workspace,
     inventory: workspace && !mismatch ? inventory.data : undefined,
+    localModels: workspace
+      ? inventory.data?.local_models
+      : includeLocal
+        ? local.data
+        : undefined,
   };
-  const id = location.pathname.split("/").at(-1);
-  const provider = ctx.registry.providers.find((p) => p.id === id);
   const model = ctx.registry.models.find((m) => m.id === id);
-  const detail = view === "model" || view === "provider";
   const list = view === "model" ? "models" : "providers";
   return (
     <div className="catalog-view">
-      {detail && (
-        <Link className="catalog-back" href={page(ctx, list)}>
-          <ArrowLeft />
-          All {list}
-        </Link>
+      {includeLocal && local.isPending && (
+        <p role="status">Checking self-hosted models…</p>
+      )}
+      {includeLocal && local.isError && (
+        <p role="alert">
+          Couldn’t refresh self-hosted models from your workspaces.
+        </p>
       )}
       {workspace && (mismatch || inventory.isError || !inventory.data) && (
         <p role="status">
@@ -275,7 +313,7 @@ export function CatalogContent({
           <Missing href={page(ctx, list)} />
         ))}
       <footer className="catalog-meta">
-        Catalog updated {shortDate(ctx.registry.published)} ·{" "}
+        Public catalog updated {shortDate(ctx.registry.published)} ·{" "}
         {ctx.registry.revision.slice(0, 8)}
       </footer>
     </div>
@@ -286,12 +324,13 @@ export function AccountCatalog({ view }: { view: View }) {
   const services = view === "providers" || view === "provider";
   return (
     <Account
+      customHeader={view === "model" || view === "provider"}
       title={services ? "Providers" : "Models"}
       description={
         view === "providers"
           ? "Browse services and sign-in options before adding an account to a workspace."
           : view === "models"
-            ? "Compare published model specifications. Access depends on the accounts and rules in each workspace."
+            ? "Browse published models and self-hosted models from your workspaces."
             : undefined
       }
     >
@@ -306,6 +345,7 @@ export function WorkspaceCatalogPage({
 }) {
   return (
     <Workspace
+      customHeader={view === "model" || view === "provider"}
       title={view === "model" ? "Models" : "Provider accounts"}
       page={view === "model" ? undefined : "Provider catalog"}
     >

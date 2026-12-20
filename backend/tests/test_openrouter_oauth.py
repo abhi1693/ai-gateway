@@ -90,7 +90,7 @@ def test_redirect_binds_original_workspace_even_when_other_tab_changes_default(s
         callback = {"state": state, "code": "grant"}
         assert (
             c.get(CALLBACK, params=callback).headers["location"]
-            == "/w/" + first + "/models?provider=studio"
+            == "/w/" + first + "/providers/connections/provider-studio"
         )
         assert c.get(CALLBACK, params=callback).status_code == 404
         assert c.get("/api/workspace").json()["providers"] == {}
@@ -148,6 +148,7 @@ async def test_openrouter_lan_keeps_address_private_and_exchanges_code_once(stor
         assert calls == ["single-use-approval"]
         workspace = c.get("/api/workspace")
         assert workspace.json()["providers"]["studio"]["oauth"] == "openrouter"
+        assert workspace.json()["providers"]["studio"]["video_generation"] is True
         assert "synthetic-credential" not in workspace.text + result.text
         async with AsyncSession(storage) as s:
             row = await s.get(db.Workspace, info["owner"])

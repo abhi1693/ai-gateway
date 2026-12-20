@@ -24,6 +24,23 @@ import type {
 } from '@tanstack/react-query';
 
 import { request } from './request';
+export interface FeatureFlags {
+  image_editing?: boolean | null;
+  image_generation?: boolean | null;
+  image_mask?: boolean | null;
+  image_references?: boolean | null;
+  reasoning_effort?: boolean | null;
+  streaming?: boolean | null;
+  structured_output?: boolean | null;
+  web_search?: boolean | null;
+}
+
+export interface AccountDefaults {
+  flags: FeatureFlags;
+  revision: number;
+  video_generation?: boolean | null;
+}
+
 export interface SignedInAccount {
   email: string | null;
   expires: number;
@@ -196,6 +213,17 @@ export interface Usage {
   tokens: number;
 }
 
+export interface ModelTotal {
+  calls: number;
+  completed: number;
+  estimated_usd: number | null;
+  name: string;
+  priced: number;
+  reported: number;
+  requests: number;
+  tokens: number;
+}
+
 export interface ModelPoint {
   estimated_usd: number | null;
   requests: number;
@@ -246,6 +274,7 @@ export interface UsagePoint {
 export interface ActivityReport {
   as_of: number;
   current: Usage;
+  model_totals: ModelTotal[];
   models: ModelActivity[];
   previous: Usage | null;
   start: number;
@@ -534,11 +563,46 @@ export interface Check {
   value?: string | number | boolean | null;
 }
 
-export interface ConnectionRename {
+export interface ConnectionReport {
+  duration_ms: number;
+  models: number;
+}
+
+export type ProviderCredentialsMethod = typeof ProviderCredentialsMethod[keyof typeof ProviderCredentialsMethod];
+
+
+export const ProviderCredentialsMethod = {
+  api_key: 'api_key',
+  keyless: 'keyless',
+} as const;
+
+export interface ProviderCredentials {
+  api_key?: string | null;
+  /** Local providers accept a custom URL or their configured default. Omit this field for other providers. A different URL is rejected. */
+  base_url?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 256
+     */
+  concurrency?: number;
+  method: ProviderCredentialsMethod;
+  /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
+  provider_id: string;
+}
+
+export interface ConnectionTest {
+  account?: string | null;
+  settings?: ProviderCredentials | null;
+}
+
+export interface ConnectionUpdate {
+  defaults?: FeatureFlags | null;
   /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
   name: string;
   revision: number;
+  settings?: ProviderCredentials | null;
   subscription: boolean;
+  video_generation?: boolean | null;
 }
 
 export interface ContinueJob {
@@ -845,21 +909,11 @@ export interface Facts {
   tier?: string | null;
 }
 
-export interface FeatureFlags {
-  image_editing?: boolean | null;
-  image_generation?: boolean | null;
-  image_mask?: boolean | null;
-  image_references?: boolean | null;
-  reasoning_effort?: boolean | null;
-  streaming?: boolean | null;
-  structured_output?: boolean | null;
-  web_search?: boolean | null;
-}
-
 export interface FeatureChange {
   flags: FeatureFlags;
   model?: string | null;
   revision: number;
+  video_generation?: boolean | null;
 }
 
 export type FeaturePolicyModels = {[key: string]: FeatureFlags};
@@ -870,6 +924,7 @@ export interface FeaturePolicy {
 }
 
 export interface GoogleProject {
+  preferences?: AccountDefaults | null;
   /** @pattern ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ */
   project: string;
 }
@@ -983,6 +1038,30 @@ export interface Latencies {
   p95_ms: number | null;
   p99_ms: number | null;
   samples: number;
+}
+
+export type LocalModelProvider = typeof LocalModelProvider[keyof typeof LocalModelProvider];
+
+
+export const LocalModelProvider = {
+  ollama: 'ollama',
+  vllm: 'vllm',
+  lmstudio: 'lmstudio',
+} as const;
+
+export interface LocalModel {
+  account: string;
+  checked: number;
+  context: number | null;
+  enabled: boolean;
+  inputs: string[] | null;
+  model: string;
+  outputs: string[] | null;
+  provider: LocalModelProvider;
+  reasoning: boolean | null;
+  structured: boolean | null;
+  workspace: string;
+  workspace_id: string;
 }
 
 export type MediaWorkflowMethod = typeof MediaWorkflowMethod[keyof typeof MediaWorkflowMethod];
@@ -1299,10 +1378,13 @@ export interface ProviderInput {
      * @maximum 256
      */
   concurrency?: number;
+  defaults?: FeatureFlags | null;
   method: ProviderInputMethod;
   projects?: string[] | null;
   /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
   provider_id: string;
+  revision?: number | null;
+  video_generation?: boolean | null;
 }
 
 export interface Totals {
@@ -1706,6 +1788,7 @@ export type WorkspaceCatalogActivity = {[key: string]: Activity[]};
 export interface WorkspaceCatalog {
   accounts: WorkspaceCatalogAccounts;
   activity: WorkspaceCatalogActivity;
+  local_models: LocalModel[];
   revision: string;
 }
 
@@ -2115,6 +2198,11 @@ export const ListWorkspaceLogsValidation = {
   unchecked: 'unchecked',
 } as const;
 
+export type ListModelsParams = {
+  /** Only refresh these provider accounts in the current workspace. */
+  account?: string[] | null;
+};
+
 export type GetMonitoringParams = {
   period?: GetMonitoringPeriod;
   mode?: GetMonitoringMode;
@@ -2508,6 +2596,108 @@ export function useGetModelRegistry<TData = Awaited<ReturnType<typeof getModelRe
   const queryOptions = getGetModelRegistryQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getModelRegistry>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAccountLocalModelsUrl = () => {
+
+
+
+
+  return `/api/account/catalog/local`
+}
+
+/**
+ * @summary Account Local
+ */
+export const getAccountLocalModels = async ( options?: Parameters<typeof request>[1]): Promise<LocalModel[]> => {
+
+  return request<LocalModel[]>(getGetAccountLocalModelsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountLocalModelsQueryKey = () => {
+    const queryKey = [
+    `/api/account/catalog/local`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountLocalModels>>, unknown>;
+    }
+
+
+export const getGetAccountLocalModelsQueryOptions = <TData = Awaited<ReturnType<typeof getAccountLocalModels>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLocalModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountLocalModelsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountLocalModels>>> = ({ signal }) => getAccountLocalModels({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountLocalModels>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLocalModels>>, TError> }
+}
+
+export type GetAccountLocalModelsQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountLocalModels>>>
+export type GetAccountLocalModelsQueryError = unknown
+
+
+/** @summary Account Local */
+export function useGetAccountLocalModels<TData = Awaited<ReturnType<typeof getAccountLocalModels>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLocalModels>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountLocalModels>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountLocalModels>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLocalModels>>, TError> }
+/** @summary Account Local */
+export function useGetAccountLocalModels<TData = Awaited<ReturnType<typeof getAccountLocalModels>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLocalModels>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountLocalModels>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountLocalModels>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLocalModels>>, TError> }
+/** @summary Account Local */
+export function useGetAccountLocalModels<TData = Awaited<ReturnType<typeof getAccountLocalModels>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLocalModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLocalModels>>, TError> }
+/** @summary Account Local */
+export function useGetAccountLocalModels<TData = Awaited<ReturnType<typeof getAccountLocalModels>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLocalModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLocalModels>>, TError> } {
+
+  const queryOptions = getGetAccountLocalModelsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLocalModels>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3450,26 +3640,26 @@ export function useGetWorkspaceCatalog<TData = Awaited<ReturnType<typeof getWork
 
 
 
-export const getRenameConnectionUrl = (name: string,) => {
+export const getTestConnectionUrl = () => {
 
 
 
 
-  return `/api/workspace/connections/${name}`
+  return `/api/workspace/connections/test`
 }
 
 /**
- * @summary Rename Connection
+ * Read the model catalog using a draft or an existing account. No inference.
+ * @summary Test Connection
  */
-export const renameConnection = async (name: string,
-    connectionRename: ConnectionRename, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+export const testConnection = async (connectionTest: ConnectionTest, options?: Parameters<typeof request>[1]): Promise<ConnectionReport> => {
 
-  return request<Revision>(getRenameConnectionUrl(name),
+  return request<ConnectionReport>(getTestConnectionUrl(),
   {
     ...options,
-    method: 'PATCH',
+    method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(connectionRename)
+    body: JSON.stringify(connectionTest)
   }
 );}
 
@@ -3477,13 +3667,13 @@ export const renameConnection = async (name: string,
 
 
 
-export const getRenameConnectionMutationKey = () => ['renameConnection'] as const;
+export const getTestConnectionMutationKey = () => ['testConnection'] as const;
 
-export const getRenameConnectionMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameConnection>>, TError,RenameConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof renameConnection>>, TError,RenameConnectionMutationVariables, TContext> => {
+export const getTestConnectionMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testConnection>>, TError,TestConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof testConnection>>, TError,TestConnectionMutationVariables, TContext> => {
 
-const mutationKey = getRenameConnectionMutationKey();
+const mutationKey = getTestConnectionMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -3493,10 +3683,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof renameConnection>>, RenameConnectionMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testConnection>>, TestConnectionMutationVariables> = (props) => {
+          const {data} = props ?? {};
 
-          return  renameConnection(name,data,requestOptions)
+          return  testConnection(data,requestOptions)
         }
 
 
@@ -3506,21 +3696,97 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type RenameConnectionMutationResult = NonNullable<Awaited<ReturnType<typeof renameConnection>>>
-    export type RenameConnectionMutationBody = ConnectionRename
-    export type RenameConnectionMutationError = HTTPValidationError
-    export type RenameConnectionMutationVariables = {name: string;data: ConnectionRename}
+    export type TestConnectionMutationResult = NonNullable<Awaited<ReturnType<typeof testConnection>>>
+    export type TestConnectionMutationBody = ConnectionTest
+    export type TestConnectionMutationError = HTTPValidationError
+    export type TestConnectionMutationVariables = {data: ConnectionTest}
 
-    /** @summary Rename Connection */
-export const useRenameConnection = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameConnection>>, TError,RenameConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+    /**
+ * Read the model catalog using a draft or an existing account. No inference.
+ * @summary Test Connection
+ */
+export const useTestConnection = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testConnection>>, TError,TestConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof renameConnection>>,
+        Awaited<ReturnType<typeof testConnection>>,
         TError,
-        RenameConnectionMutationVariables,
+        TestConnectionMutationVariables,
         TContext
       > => {
-      return useMutation(getRenameConnectionMutationOptions(options), queryClient);
+      return useMutation(getTestConnectionMutationOptions(options), queryClient);
+    }
+
+export const getUpdateConnectionUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/connections/${name}`
+}
+
+/**
+ * @summary Update Connection
+ */
+export const updateConnection = async (name: string,
+    connectionUpdate: ConnectionUpdate, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getUpdateConnectionUrl(name),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(connectionUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateConnectionMutationKey = () => ['updateConnection'] as const;
+
+export const getUpdateConnectionMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateConnection>>, TError,UpdateConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateConnection>>, TError,UpdateConnectionMutationVariables, TContext> => {
+
+const mutationKey = getUpdateConnectionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateConnection>>, UpdateConnectionMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  updateConnection(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateConnectionMutationResult = NonNullable<Awaited<ReturnType<typeof updateConnection>>>
+    export type UpdateConnectionMutationBody = ConnectionUpdate
+    export type UpdateConnectionMutationError = HTTPValidationError
+    export type UpdateConnectionMutationVariables = {name: string;data: ConnectionUpdate}
+
+    /** @summary Update Connection */
+export const useUpdateConnection = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateConnection>>, TError,UpdateConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateConnection>>,
+        TError,
+        UpdateConnectionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateConnectionMutationOptions(options), queryClient);
     }
 
 export const getCancelSubscriptionUrl = (attempt: string,) => {
@@ -4917,20 +5183,35 @@ export function useGetWorkspaceLog<TData = Awaited<ReturnType<typeof getWorkspac
 
 
 
-export const getListModelsUrl = () => {
+export const getListModelsUrl = (params?: ListModelsParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["account"];
 
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
-  return `/api/workspace/models`
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/models?${stringifiedParams}` : `/api/workspace/models`
 }
 
 /**
  * @summary Models
  */
-export const listModels = async ( options?: Parameters<typeof request>[1]): Promise<Catalog[]> => {
+export const listModels = async (params?: ListModelsParams, options?: Parameters<typeof request>[1]): Promise<Catalog[]> => {
 
-  return request<Catalog[]>(getListModelsUrl(),
+  return request<Catalog[]>(getListModelsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -4943,24 +5224,24 @@ export const listModels = async ( options?: Parameters<typeof request>[1]): Prom
 
 
 
-export const getListModelsQueryKey = () => {
+export const getListModelsQueryKey = (params?: ListModelsParams,) => {
     const queryKey = [
-    `/api/workspace/models`
+    `/api/workspace/models`, ...(params ? [params] : [])
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listModels>>, unknown>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listModels>>, HTTPValidationError>;
     }
 
 
-export const getListModelsQueryOptions = <TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
+export const getListModelsQueryOptions = <TData = Awaited<ReturnType<typeof listModels>>, TError = HTTPValidationError>(params?: ListModelsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListModelsQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getListModelsQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listModels>>> = ({ signal }) => listModels({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listModels>>> = ({ signal }) => listModels(params, { signal, ...requestOptions });
 
 
 
@@ -4970,12 +5251,12 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListModelsQueryResult = NonNullable<Awaited<ReturnType<typeof listModels>>>
-export type ListModelsQueryError = unknown
+export type ListModelsQueryError = HTTPValidationError
 
 
 /** @summary Models */
-export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> & Pick<
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = HTTPValidationError>(
+ params: undefined |  ListModelsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listModels>>,
           TError,
@@ -4985,8 +5266,8 @@ export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TE
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listModels>>, TError> }
 /** @summary Models */
-export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> & Pick<
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = HTTPValidationError>(
+ params?: ListModelsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listModels>>,
           TError,
@@ -4996,17 +5277,17 @@ export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TE
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listModels>>, TError> }
 /** @summary Models */
-export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = HTTPValidationError>(
+ params?: ListModelsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listModels>>, TError> }
 /** @summary Models */
-export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = unknown>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
+export function useListModels<TData = Awaited<ReturnType<typeof listModels>>, TError = HTTPValidationError>(
+ params?: ListModelsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listModels>>, TError> } {
 
-  const queryOptions = getListModelsQueryOptions(options)
+  const queryOptions = getListModelsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listModels>>, TError> };
 
@@ -5283,14 +5564,15 @@ export const getStartOpenRouterUrl = (name: string,) => {
 /**
  * @summary Openrouter
  */
-export const startOpenRouter = async (name: string, options?: Parameters<typeof request>[1]): Promise<OpenRouterAuthorization> => {
+export const startOpenRouter = async (name: string,
+    accountDefaultsNull?: AccountDefaults | null, options?: Parameters<typeof request>[1]): Promise<OpenRouterAuthorization> => {
 
   return request<OpenRouterAuthorization>(getStartOpenRouterUrl(name),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(accountDefaultsNull)
   }
 );}
 
@@ -5315,9 +5597,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof startOpenRouter>>, StartOpenRouterMutationVariables> = (props) => {
-          const {name} = props ?? {};
+          const {name,data} = props ?? {};
 
-          return  startOpenRouter(name,requestOptions)
+          return  startOpenRouter(name,data,requestOptions)
         }
 
 
@@ -5328,9 +5610,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type StartOpenRouterMutationResult = NonNullable<Awaited<ReturnType<typeof startOpenRouter>>>
-
+    export type StartOpenRouterMutationBody = AccountDefaults | null | undefined
     export type StartOpenRouterMutationError = HTTPValidationError
-    export type StartOpenRouterMutationVariables = {name: string}
+    export type StartOpenRouterMutationVariables = {name: string;data?: AccountDefaults | null}
 
     /** @summary Openrouter */
 export const useStartOpenRouter = <TError = HTTPValidationError,
@@ -6764,14 +7046,15 @@ export const getStartSubscriptionUrl = (name: string,) => {
 /**
  * @summary Begin
  */
-export const startSubscription = async (name: string, options?: Parameters<typeof request>[1]): Promise<Challenge> => {
+export const startSubscription = async (name: string,
+    accountDefaultsNull?: AccountDefaults | null, options?: Parameters<typeof request>[1]): Promise<Challenge> => {
 
   return request<Challenge>(getStartSubscriptionUrl(name),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(accountDefaultsNull)
   }
 );}
 
@@ -6796,9 +7079,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof startSubscription>>, StartSubscriptionMutationVariables> = (props) => {
-          const {name} = props ?? {};
+          const {name,data} = props ?? {};
 
-          return  startSubscription(name,requestOptions)
+          return  startSubscription(name,data,requestOptions)
         }
 
 
@@ -6809,9 +7092,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type StartSubscriptionMutationResult = NonNullable<Awaited<ReturnType<typeof startSubscription>>>
-
+    export type StartSubscriptionMutationBody = AccountDefaults | null | undefined
     export type StartSubscriptionMutationError = HTTPValidationError
-    export type StartSubscriptionMutationVariables = {name: string}
+    export type StartSubscriptionMutationVariables = {name: string;data?: AccountDefaults | null}
 
     /** @summary Begin */
 export const useStartSubscription = <TError = HTTPValidationError,
@@ -7415,14 +7698,15 @@ export const getStartGrokUrl = (name: string,) => {
 /**
  * @summary Grok
  */
-export const startGrok = async (name: string, options?: Parameters<typeof request>[1]): Promise<Challenge> => {
+export const startGrok = async (name: string,
+    accountDefaultsNull?: AccountDefaults | null, options?: Parameters<typeof request>[1]): Promise<Challenge> => {
 
   return request<Challenge>(getStartGrokUrl(name),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(accountDefaultsNull)
   }
 );}
 
@@ -7447,9 +7731,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof startGrok>>, StartGrokMutationVariables> = (props) => {
-          const {name} = props ?? {};
+          const {name,data} = props ?? {};
 
-          return  startGrok(name,requestOptions)
+          return  startGrok(name,data,requestOptions)
         }
 
 
@@ -7460,9 +7744,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type StartGrokMutationResult = NonNullable<Awaited<ReturnType<typeof startGrok>>>
-
+    export type StartGrokMutationBody = AccountDefaults | null | undefined
     export type StartGrokMutationError = HTTPValidationError
-    export type StartGrokMutationVariables = {name: string}
+    export type StartGrokMutationVariables = {name: string;data?: AccountDefaults | null}
 
     /** @summary Grok */
 export const useStartGrok = <TError = HTTPValidationError,

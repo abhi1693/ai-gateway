@@ -238,24 +238,23 @@
 .combo [aria-selected="true"] svg {
   margin-left: auto;
 }
-.usage-line:first-child {
-  justify-content: flex-start;
-  gap: var(--space-6);
-}
-.usage-grid {
-  gap: var(--space-8);
-}
 .usage-card {
   display: grid;
   align-content: start;
-  gap: var(--space-2);
-  font-size: 1.05rem;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--support);
+}
+.usage-card b {
+  color: var(--ink);
+  font-weight: 550;
 }
 .usage-card strong {
-  font-size: clamp(2.5rem, 4.1vw, 3.9rem);
-  font-weight: 620;
-  letter-spacing: -0.04em;
-  line-height: 1.16;
+  color: var(--ink);
+  font-size: 1.65rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.18;
 }
 .usage-card progress {
   appearance: none;
@@ -263,7 +262,8 @@
   border-radius: 16px;
   overflow: hidden;
   width: 100%;
-  height: 14px;
+  height: 8px;
+  margin: var(--space-1) 0;
   accent-color: var(--action);
   background: var(--line);
 }
@@ -279,9 +279,6 @@
 }
 .usage-card progress.near-limit {
   accent-color: var(--warning);
-}
-.usage-card span {
-  font-size: 0.95rem;
 }
 .traffic {
   font-size: 1.08rem;
@@ -439,16 +436,8 @@
     padding-inline: 12px;
     font-size: var(--support);
   }
-  .usage-line:first-child {
-    gap: var(--space-2);
-    justify-content: space-between;
-  }
   .combo ul {
     width: 100%;
-  }
-  .usage-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-6);
   }
 }
 .combo > input[aria-expanded="true"] + svg {

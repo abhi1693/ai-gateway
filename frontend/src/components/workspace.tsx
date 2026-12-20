@@ -60,7 +60,7 @@ type Session = {
 };
 export type Context = Session & { data: WorkspaceInfo };
 export type AccountContext = Session & { data: AccountInfo };
-type Common = { description?: string };
+type Common = { description?: string; customHeader?: boolean };
 type AccountProps = Common & {
   title: (typeof sections)[number][0];
   page?: string;
@@ -220,18 +220,20 @@ function Shell(
       }))}
     >
       {switcher.dialog}
-      <PageHeader
-        title={heading}
-        parent={heading !== title ? parent : undefined}
-        icon={typeof resolved === "object" && resolved.icon}
-        action={
-          typeof resolved === "object"
-            ? resolved.action
-            : typeof action === "function"
-              ? data && action(data)
-              : action
-        }
-      />
+      {!props.customHeader && (
+        <PageHeader
+          title={heading}
+          parent={heading !== title ? parent : undefined}
+          icon={typeof resolved === "object" && resolved.icon}
+          action={
+            typeof resolved === "object"
+              ? resolved.action
+              : typeof action === "function"
+                ? data && action(data)
+                : action
+          }
+        />
+      )}
       {description && <p>{description}</p>}
       <div role="alert">{error}</div>
       <div role="status">{notice || switcher.notice}</div>

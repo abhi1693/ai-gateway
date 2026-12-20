@@ -97,12 +97,36 @@ async function run({ origin, workspace, cookies }) {
       .filter({ hasText: /new code/i })
       .waitFor();
     assert(!(await p.locator("body").innerText()).includes("private-detail"));
+    const search = p.locator('select[name="web_search"]');
+    assert.equal(
+      await search.locator("option:checked").innerText(),
+      "Inherit · Allowed",
+    );
+    await search.selectOption("block");
     await begin();
     await submit("signed-grant");
-    await p.waitForURL(site + "/models?provider=studio");
+    await p.waitForURL(site + "/providers/connections/provider-studio");
     await p.setViewportSize({ width: 1366, height: 900 });
     await p.goto(site + "/providers/connections/provider-studio/edit");
-    assert.equal(await p.getByLabel("Account name").isEditable(), false);
+    assert(await p.getByLabel("Account name").isEditable());
+    assert.equal(await search.inputValue(), "block");
+    await button("Test connection").click();
+    await p.getByText(/Connected · No models returned/).waitFor();
+    await search.selectOption("");
+    await p.getByLabel("Enable text-to-video models").uncheck();
+    await p.getByLabel("Account name").fill("design");
+    assert(await button("Continue with OpenRouter").isDisabled());
+    await p.getByLabel("Account name").press("Enter");
+
+    await p.waitForURL(site + "/providers/connections/provider-design");
+    await p.goto(site + "/providers/connections/provider-design/edit");
+    assert.equal(await search.inputValue(), "");
+    assert(!(await p.getByLabel("Enable text-to-video models").isChecked()));
+    if (process.env.BROWSER_ARTIFACTS)
+      await p.screenshot({
+        path: process.env.BROWSER_ARTIFACTS + "/oauth-account-edit.png",
+        fullPage: true,
+      });
     await begin();
     if (process.env.BROWSER_ARTIFACTS)
       await p.screenshot({
@@ -110,7 +134,7 @@ async function run({ origin, workspace, cookies }) {
         fullPage: true,
       });
     await submit("replacement-grant");
-    await p.waitForURL(site + "/models?provider=studio");
+    await p.waitForURL(site + "/providers/connections/provider-design");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

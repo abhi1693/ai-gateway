@@ -1,5 +1,7 @@
 "use client";
-import { Button, Select, Label } from "@/ui/atoms";
+import { Check, Minus, ShieldCheck, Workflow } from "lucide-react";
+import { DetailList, DetailSection } from "@/ui/templates/detail";
+import { Button, Icon, Select, Label } from "@/ui/atoms";
 
 import { useSaveFeatures, type FeatureFlags } from "@/lib/api/generated";
 import { Panel, type Context } from "./workspace";
@@ -42,11 +44,16 @@ export function Features({
   const save = useSaveFeatures({ request: options });
   if (data.providers[name]?.provider_id === "typesafe")
     return edit ? null : (
-      <Facts
-        items={[
-          ["Decision endpoint", <code key="endpoint">POST /v1/systemone</code>],
-        ]}
-      />
+      <DetailSection title="Decision API" icon={Workflow}>
+        <DetailList
+          items={[
+            [
+              "Decision endpoint",
+              <code key="endpoint">POST /v1/systemone</code>,
+            ],
+          ]}
+        />
+      </DetailSection>
     );
   const policy = Object.hasOwn(data.features, name)
     ? data.features[name]
@@ -60,14 +67,48 @@ export function Features({
     const effective = Object.fromEntries(
       keys.map((key) => [key, flags?.[key] ?? base(key)]),
     );
+    const overrides = keys.some((k) => flags?.[k] != null);
     return (
-      <Facts
-        items={keys.map((k) => [
-          labels[k],
-          dependency(k, effective) ??
-            status(effective[k]) + (flags?.[k] == null ? " · inherited" : ""),
-        ])}
-      />
+      <DetailSection
+        title={model ? "Workspace permissions" : "Default permissions"}
+        icon={ShieldCheck}
+      >
+        <p className="detail-note">
+          {model
+            ? overrides
+              ? "Unmarked settings come from the provider account."
+              : "All settings come from the provider account."
+            : "Models inherit these settings unless they have an override."}{" "}
+          Allowed features still require model support.
+        </p>
+        <dl className="permission-list">
+          {keys.map((k) => {
+            const reason = dependency(k, effective);
+            const allowed = !reason && effective[k];
+            return (
+              <div key={k}>
+                <dt>
+                  {labels[k]}
+                  {flags?.[k] != null && <small>Override</small>}
+                </dt>
+                <dd data-allowed={allowed}>
+                  <Icon icon={allowed ? Check : Minus} />
+                  {status(allowed)}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+        {effective.image_generation === false ? (
+          <p className="detail-note">
+            Image output is required for editing, references and masks.
+          </p>
+        ) : effective.image_editing === false ? (
+          <p className="detail-note">
+            Source image editing is required for masks.
+          </p>
+        ) : null}
+      </DetailSection>
     );
   }
   return (
@@ -116,11 +157,13 @@ export function readFeatures(form: FormData) {
 }
 
 export function FeatureFields({
+  compact = false,
   flags,
   base,
   busy,
 }: {
   flags?: FeatureFlags;
+  compact?: boolean;
   base?: (key: keyof FeatureFlags) => boolean;
   busy: boolean;
 }) {
@@ -146,15 +189,15 @@ export function FeatureFields({
           </Select>
         </Label>
       ))}
+      {!compact && (
+        <small className="wide">
+          Image output is required for generation and edits. Masks also require
+          source image editing. Only models with matching capabilities can run a
+          job.
+        </small>
+      )}
       <small className="wide">
-        Image output is required for generation and edits. Masks also require
-        source image editing. Only models with matching capabilities can run a
-        job.
-      </small>
-      <small className="wide">
-        Web search lets clients request hosted search with{" "}
-        <code>web_search_options</code>. Searches may share queries externally
-        and incur charges.
+        Web search may share queries with external services and incur charges.
       </small>
     </>
   );

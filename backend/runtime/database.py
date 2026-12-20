@@ -469,6 +469,75 @@ async def issue(db, user, label, project, policy=None):
         return {"token": value, "id": token.id}
 
 
+def set_video(raw, name, enabled):
+    provider = raw["providers"].get(name)
+    if not provider or not Provider.model_validate(provider).video_available:
+        raise ValueError("Video unavailable for this connection")
+    provider["video_generation"] = enabled
+
+
+def set_features(raw, name, change, model=None):
+    from catalog import model_id
+
+    features = raw.setdefault("features", {})
+    policy = features.setdefault(name, {})
+    flags = change.model_dump(exclude_none=True)
+    target, key = policy, "defaults"
+    if model is not None:
+        target, key = (
+            policy.setdefault("models", {}),
+            model_id(model),
+        )
+    if flags:
+        target[key] = flags
+    else:
+        target.pop(key, None)
+    if not policy.get("models"):
+        policy.pop("models", None)
+    if not policy:
+        features.pop(name)
+
+
+async def store_provider(s, row, raw, name, provider, method, key):
+    """Apply an API-key or keyless draft to the locked workspace."""
+    providers = raw["providers"]
+    old = providers.get(name, {})
+    creds = dict(row.credentials)
+    item = Provider.model_validate(provider)
+    if item.oauth or old.get("oauth"):
+        raise ValueError("Use OAuth to reconnect")
+    if method and old:
+        if old["provider_id"] != item.provider_id:
+            raise ValueError("Provider cannot be changed")
+        if old["base_url"] != item.base_url and method == "api_key" and not key:
+            raise ConnectionConflict(
+                "Enter a new API key when changing the API base URL."
+            )
+    if method == "api_key" and not key and name not in creds:
+        raise ValueError("API key required")
+    if method and old:
+        item.token_field = old["token_field"]
+    if item.base_url != old.get("base_url") or key is not None:
+        creds.pop(name, None)
+        await clear_quota(s, row.id, name)
+    if key:
+        if (
+            not item.base_url.startswith("https://")
+            or not key.isascii()
+            or not key.isprintable()
+            or " " in key
+        ):
+            raise ValueError("Invalid provider credential")
+        creds[name] = seal(row.id, name, item.base_url, key)
+    if item.video_available:
+        if not old:
+            item.video_generation = True
+        elif old.get("base_url") == item.base_url:
+            item.video_generation = old.get("video_generation", False)
+    providers[name] = item.model_dump()
+    row.credentials = creds
+
+
 async def mutate(
     db,
     owner,
@@ -485,6 +554,8 @@ async def mutate(
     route=None,
     members=None,
     pool_features=None,
+    defaults=None,
+    video_generation=None,
     revision=None,
 ):
     from catalog import model_id
@@ -592,32 +663,15 @@ async def mutate(
                 raise ValueError("Unknown provider")
             if row.revision != feature_change.revision:
                 raise ConnectionConflict("Workspace changed. Reload before saving.")
-            features = raw.setdefault("features", {})
-            policy = features.setdefault(name, {})
-            flags = feature_change.flags.model_dump(exclude_none=True)
-            target, key = policy, "defaults"
-            if feature_change.model is not None:
-                target, key = (
-                    policy.setdefault("models", {}),
-                    model_id(feature_change.model),
-                )
-            if flags:
-                target[key] = flags
-            else:
-                target.pop(key, None)
-            if not policy.get("models"):
-                policy.pop("models", None)
-            if not policy:
-                features.pop(name)
+            if feature_change.video_generation is not None:
+                if feature_change.model is not None:
+                    raise ValueError("Video is an account setting")
+                set_video(raw, name, feature_change.video_generation)
+            set_features(raw, name, feature_change.flags, feature_change.model)
         elif action in ("enable_video", "disable_video"):
             if revision != row.revision:
                 raise ConnectionConflict("Workspace changed. Reload before saving.")
-            if (
-                name not in providers
-                or not Provider.model_validate(providers[name]).video_available
-            ):
-                raise ValueError("Video unavailable for this connection")
-            providers[name]["video_generation"] = action == "enable_video"
+            set_video(raw, name, action == "enable_video")
         elif action in ("enable", "disable", "reset"):
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")
@@ -633,51 +687,28 @@ async def mutate(
                 raise ValueError("Provider conflict")
             if action == "add" and name in raw["accounts"]:
                 raise ValueError("Connection name already in use")
-            old = providers.get(name, {})
-            creds = dict(row.credentials)
             if action == "remove":
+                creds = dict(row.credentials)
                 check_unpooled(raw, name)
                 await adjust_grants(s, owner, "provider/" + name)
                 del providers[name]
                 raw.get("features", {}).pop(name, None)
                 creds.pop(name, None)
+                row.credentials = creds
                 row.rules = {k: v for k, v in row.rules.items() if k != name}
                 projects = []
             else:
-                item = Provider.model_validate(provider)
-                if item.oauth or old.get("oauth"):
-                    raise ValueError("Use OAuth to reconnect")
-                if method and old:
-                    if old["provider_id"] != item.provider_id:
-                        raise ValueError("Provider cannot be changed")
-                    if (
-                        old["base_url"] != item.base_url
-                        and method == "api_key"
-                        and not key
-                    ):
-                        raise ConnectionConflict(
-                            "Enter a new API key when changing the API base URL."
-                        )
-                if method == "api_key" and not key and name not in creds:
-                    raise ValueError("API key required")
-                if method and old:
-                    item.token_field = old["token_field"]
-                if item.base_url != old.get("base_url") or key is not None:
-                    creds.pop(name, None)
-                    await clear_quota(s, owner, name)
-                if key:
-                    if (
-                        not item.base_url.startswith("https://")
-                        or not key.isascii()
-                        or not key.isprintable()
-                        or " " in key
-                    ):
-                        raise ValueError("Invalid provider credential")
-                    creds[name] = seal(owner, name, item.base_url, key)
-                if item.video_available and old.get("base_url") == item.base_url:
-                    item.video_generation = old.get("video_generation", False)
-                providers[name] = item.model_dump()
-            row.credentials = creds
+                if (
+                    revision is not None
+                    or defaults is not None
+                    or video_generation is not None
+                ) and revision != row.revision:
+                    raise ConnectionConflict("Workspace changed. Reload before saving.")
+                await store_provider(s, row, raw, name, provider, method, key)
+                if video_generation is not None:
+                    set_video(raw, name, video_generation)
+                if defaults is not None:
+                    set_features(raw, name, defaults)
             if projects is not None:
                 if set(projects) - raw["projects"].keys():
                     raise ValueError("Unknown project")
@@ -713,8 +744,79 @@ def check_unpooled(raw, name):
         raise ConnectionConflict("Remove this connection from its pool first.")
 
 
-async def rename_connection(engine, user, name, replacement, revision, subscription):
-    """Change a routing name and every workspace reference in one transaction."""
+async def move_connection(session, row, raw, name, replacement, subscription):
+    """Move a routing name and all its references within the caller's transaction."""
+    accounts, providers = raw["accounts"], raw["providers"]
+    if replacement in accounts or replacement in providers or replacement == "codex":
+        raise ConnectionConflict("Choose a unique name. The name codex is reserved.")
+    if subscription:
+        accounts[replacement] = accounts.pop(name)
+        for project in raw["projects"].values():
+            if project.get("pin") == name:
+                project["pin"] = replacement
+    else:
+        if providers[name].get("oauth") and await session.scalar(
+            select(OAuthRefresh.name).where(
+                OAuthRefresh.owner == row.id,
+                OAuthRefresh.name == name,
+                OAuthRefresh.expires > func.clock_timestamp(),
+            )
+        ):
+            raise ConnectionConflict("Provider credentials are refreshing. Try again.")
+        if name in row.credentials:
+            key = read_key(row, name)
+            creds = dict(row.credentials)
+            del creds[name]
+            creds[replacement] = seal(
+                row.id, replacement, providers[name]["base_url"], key
+            )
+            row.credentials = creds
+        providers[replacement] = providers.pop(name)
+        for project in raw["projects"].values():
+            project["providers"] = [
+                replacement if p == name else p for p in project["providers"]
+            ]
+    features = raw.get("features", {})
+    if name in features:
+        features[replacement] = features.pop(name)
+    if name in row.rules:
+        rules = dict(row.rules)
+        rules[replacement] = rules.pop(name)
+        row.rules = rules
+    for route in raw.get("routes", {}).values():
+        for role in ("decision", "evaluator"):
+            if (route.get(role) or {}).get("connection") == name:
+                route[role]["connection"] = replacement
+        route["connections"] = [
+            replacement if n == name else n for n in route["connections"]
+        ]
+    for group in raw.get("pools", {}).values():
+        if name in group:
+            group[group.index(name)] = replacement
+    prefix = "codex/" if subscription else "provider/"
+    await adjust_grants(session, row.id, prefix + name, prefix + replacement)
+    if name in row.connection_ids:
+        row.connection_ids = {
+            **row.connection_ids,
+            replacement: row.connection_ids[name],
+        }
+
+
+async def update_connection(
+    engine,
+    user,
+    name,
+    replacement,
+    revision,
+    subscription,
+    *,
+    provider=None,
+    method=None,
+    key=None,
+    defaults=None,
+    video_generation=None,
+):
+    """Commit the account name, credentials and permissions as one revision."""
     async with AsyncSession(engine) as session, session.begin():
         row = await session.get(Workspace, user["owner"], with_for_update=True)
         if not row or row.identity != user["identity"] or not row.registered_at:
@@ -722,72 +824,19 @@ async def rename_connection(engine, user, name, replacement, revision, subscript
         if row.revision != revision:
             raise ConnectionConflict("Workspace changed. Refresh and try again.")
         raw = json.loads(json.dumps(row.config))
-        accounts, providers = raw["accounts"], raw["providers"]
-        if (
-            replacement in accounts
-            or replacement in providers
-            or replacement == "codex"
-        ):
-            raise ConnectionConflict(
-                "Choose a unique name. The name codex is reserved."
-            )
         if subscription:
-            if not accounts.get(name, {}).get("home_id"):
-                raise ConnectionConflict("Subscription cannot be renamed.")
-            accounts[replacement] = accounts.pop(name)
-            for project in raw["projects"].values():
-                if project.get("pin") == name:
-                    project["pin"] = replacement
-        else:
-            if name not in providers:
-                raise ConnectionConflict("Connection no longer exists.")
-            if providers[name].get("oauth") and await session.scalar(
-                select(OAuthRefresh.name).where(
-                    OAuthRefresh.owner == row.id,
-                    OAuthRefresh.name == name,
-                    OAuthRefresh.expires > func.clock_timestamp(),
-                )
-            ):
-                raise ConnectionConflict(
-                    "Provider credentials are refreshing. Try again."
-                )
-            if name in row.credentials:
-                key = read_key(row, name)
-                creds = dict(row.credentials)
-                del creds[name]
-                creds[replacement] = seal(
-                    row.id, replacement, providers[name]["base_url"], key
-                )
-                row.credentials = creds
-            providers[replacement] = providers.pop(name)
-            for project in raw["projects"].values():
-                project["providers"] = [
-                    replacement if p == name else p for p in project["providers"]
-                ]
-        features = raw.get("features", {})
-        if name in features:
-            features[replacement] = features.pop(name)
-        if name in row.rules:
-            rules = dict(row.rules)
-            rules[replacement] = rules.pop(name)
-            row.rules = rules
-        for route in raw.get("routes", {}).values():
-            for role in ("decision", "evaluator"):
-                if (route.get(role) or {}).get("connection") == name:
-                    route[role]["connection"] = replacement
-            route["connections"] = [
-                replacement if n == name else n for n in route["connections"]
-            ]
-        for group in raw.get("pools", {}).values():
-            if name in group:
-                group[group.index(name)] = replacement
-        prefix = "codex/" if subscription else "provider/"
-        await adjust_grants(session, row.id, prefix + name, prefix + replacement)
-        if name in row.connection_ids:
-            row.connection_ids = {
-                **row.connection_ids,
-                replacement: row.connection_ids[name],
-            }
+            if not raw["accounts"].get(name, {}).get("home_id") or provider is not None:
+                raise ConnectionConflict("Subscription settings are unavailable.")
+        elif name not in raw["providers"]:
+            raise ConnectionConflict("Connection no longer exists.")
+        if replacement != name:
+            await move_connection(session, row, raw, name, replacement, subscription)
+        if provider is not None:
+            await store_provider(session, row, raw, replacement, provider, method, key)
+        if defaults is not None:
+            set_features(raw, replacement, defaults)
+        if video_generation is not None:
+            set_video(raw, replacement, video_generation)
         row.config = raw
         configuration(row)
         row.revision += 1

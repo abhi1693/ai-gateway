@@ -806,9 +806,11 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
         def headers():
             return {"origin": ORIGIN, "X-CSRF-Token": config()["csrf_token"]}
 
-        def begin(name):
+        def begin(name, preferences=None):
             response = client.post(
-                "/api/workspace/subscriptions/" + name + "/login", headers=headers()
+                "/api/workspace/subscriptions/" + name + "/login",
+                headers=headers(),
+                json=preferences,
             )
             assert response.headers["cache-control"] == "no-store"
             return "/api/workspace/device-logins/" + response.json()["attempt"]
@@ -823,8 +825,16 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
         assert not config()["codex"] and not workers.pools
         assert client.delete(pending, headers=headers()).status_code == 204
         assert not created[0].exists()
-        first = begin("personal")
+        preferences = {"revision": config()["revision"], "flags": {"web_search": False}}
+        first = begin("personal", preferences)
         assert client.post(first, headers=headers()).json()["status"] == "connected"
+        assert config()["features"]["personal"]["defaults"]["web_search"] is False
+        assert (
+            client.post(
+                endpoint + "/login", headers=headers(), json=preferences
+            ).status_code
+            == 409
+        )
         assert client.post(first, headers=headers()).status_code == 404
         assert config()["subscriptions"] == ["personal"]
         assert "FAKE-1234" not in str(config())
@@ -841,7 +851,7 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
                 },
             }
 
-        def rename(old, new):
+        def rename(old, new, **changes):
             return client.patch(
                 "/api/workspace/connections/" + old,
                 headers=headers(),
@@ -849,11 +859,19 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
                     "name": new,
                     "revision": config()["revision"],
                     "subscription": True,
+                    **changes,
                 },
             )
 
         assert rename("personal", "codex").status_code == 409
-        assert rename("personal", "primary").is_success
+        before = config()["revision"]
+        assert rename("personal", "primary", video_generation=True).status_code == 400
+        assert config()["revision"] == before
+        assert account.name == "personal" and account.home == created[1]
+        assert rename("personal", "primary", defaults={"streaming": False}).is_success
+        assert config()["revision"] == before + 1
+        assert config()["features"]["primary"]["defaults"]["streaming"] is False
+        assert "personal" not in config()["features"]
         assert config()["subscriptions"] == ["primary"]
         assert account.name == "primary" and account.home == created[1]
         assert (await db.worker_configs(storage))[owner].projects[
@@ -962,7 +980,12 @@ async def test_delegated_provider(storage, monkeypatch, kind):
         ) == ["oauth", "api_key"]
         headers = {"origin": ORIGIN, "X-CSRF-Token": config["csrf_token"]}
         path = f"/api/workspace/{kind}/my/login"
-        body = {"project": "cloud-project"} if kind == "gemini" else None
+        preferences = {"revision": config["revision"], "flags": {"streaming": False}}
+        body = (
+            {"project": "cloud-project", "preferences": preferences}
+            if kind == "gemini"
+            else preferences
+        )
         assert client.post(path, json=body).status_code == 403
         result = client.post(path, headers=headers, json=body)
         assert "secret" not in result.text
@@ -976,7 +999,9 @@ async def test_delegated_provider(storage, monkeypatch, kind):
             )
             assert (
                 client.get(oauth.CALLBACK, params=args).headers["location"]
-                == "/w/" + client.headers["X-Workspace-ID"] + "/models?provider=my"
+                == "/w/"
+                + client.headers["X-Workspace-ID"]
+                + "/providers/connections/provider-my"
             )
             assert client.get(oauth.CALLBACK, params=args).status_code == 404
         else:
@@ -990,6 +1015,7 @@ async def test_delegated_provider(storage, monkeypatch, kind):
         info = client.get("/api/workspace")
         assert "secret" not in info.text
         assert info.json()["providers"]["my"]["oauth"] == kind
+        assert info.json()["features"]["my"]["defaults"]["streaming"] is False
         async with AsyncSession(storage) as session:
             row = await session.get(db.Workspace, config["owner"])
             if kind == "xai":
@@ -1023,6 +1049,7 @@ async def test_delegated_provider(storage, monkeypatch, kind):
             "name": "renamed",
             "revision": info.json()["revision"],
             "subscription": False,
+            "defaults": {"streaming": False},
         }
         assert client.patch(path, json=body).status_code == 403
         assert client.patch(path, headers=headers, json=body).is_success
@@ -1030,6 +1057,7 @@ async def test_delegated_provider(storage, monkeypatch, kind):
         async with AsyncSession(storage) as session:
             row = await session.get(db.Workspace, config["owner"])
             assert "my" not in row.credentials
+            assert row.config["features"]["renamed"]["defaults"] == {"streaming": False}
             assert (await oauth.credential(storage, row, "renamed")())[
                 "Authorization"
             ] == "Bearer replacement"
@@ -1061,9 +1089,18 @@ async def test_rename_provider_grants_and_rules(storage):
             row.config = {
                 **row.config,
                 "projects": {"app": {"providers": ["old"], "codex": False}},
+                "pools": {"pair": ["old", "existing"]},
+                "routes": {"direct": {"connections": ["old"]}},
+                "features": {"old": {"models": {"restricted": {"web_search": False}}}},
             }
             row.rules = {"old": {"hidden": False}}
-            body = {"name": "new", "subscription": False, "revision": row.revision}
+            body = {
+                "name": "new",
+                "subscription": False,
+                "revision": row.revision,
+                "settings": {**PROVIDER, "concurrency": 2},
+                "defaults": {"streaming": False},
+            }
         path = "/api/workspace/connections/old"
         assert (
             client.patch(
@@ -1071,13 +1108,23 @@ async def test_rename_provider_grants_and_rules(storage):
             ).status_code
             == 409
         )
+        unchanged = client.get("/api/workspace").json()
+        assert unchanged["revision"] == body["revision"]
+        assert unchanged["providers"]["old"]["concurrency"] == 8
+        assert unchanged["pools"]["pair"] == ["old", "existing"]
         assert client.patch(path, headers=headers, json=body).is_success
         async with AsyncSession(storage) as session:
             row = await session.get(db.Workspace, data["owner"])
             assert db.read_key(row, "new") == "test-key"
             assert db.read_key(row, "old") is None
             assert row.disabled == {"new": ["hidden"]}
-            assert db.configuration(row).projects["app"].providers == ["new"]
+            config = db.configuration(row)
+            assert config.projects["app"].providers == ["new"]
+            assert config.pools["pair"] == ["new", "existing"]
+            assert config.routes["direct"].connections == ["new"]
+            assert config.providers["new"].concurrency == 2
+            assert config.features["new"].defaults.streaming is False
+            assert config.features["new"].models["restricted"].web_search is False
 
 
 @pytest.mark.parametrize("stream", [True, False])
@@ -1358,7 +1405,12 @@ async def test_openrouter_authorization(storage):
         headers = {"origin": ORIGIN, "X-CSRF-Token": info["csrf_token"]}
         path = "/api/workspace/openrouter/work/login"
         assert c.post(path).status_code == 403
-        url = urlsplit(c.post(path, headers=headers).json()["url"])
+        settings = {
+            "flags": {"web_search": False},
+            "video_generation": True,
+            "revision": info["revision"],
+        }
+        url = urlsplit(c.post(path, headers=headers, json=settings).json()["url"])
         assert url.netloc == "openrouter.ai" and url.path == "/auth"
         params = parse_qs(url.query)
         assert params["callback_url"] == [ORIGIN + callback]
@@ -1373,12 +1425,16 @@ async def test_openrouter_authorization(storage):
         )
         assert (
             c.get(callback, params=args).headers["location"]
-            == "/w/" + c.headers["X-Workspace-ID"] + "/models?provider=work"
+            == "/w/"
+            + c.headers["X-Workspace-ID"]
+            + "/providers/connections/provider-work"
         )
         assert c.get(callback, params=args).status_code == 404
         response = c.get("/api/workspace")
         assert "synthetic-secret" not in response.text
         assert response.json()["providers"]["work"]["oauth"] == "openrouter"
+        assert response.json()["providers"]["work"]["video_generation"] is True
+        assert response.json()["features"]["work"]["defaults"]["web_search"] is False
         async with AsyncSession(storage) as session:
             row = await session.get(db.Workspace, info["owner"])
             assert "synthetic-secret" not in row.credentials["work"]
@@ -1639,6 +1695,274 @@ async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
         assert "second-key" not in str(saved)
 
 
+async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
+    storage, monkeypatch
+):
+    import catalog
+
+    monkeypatch.setenv(
+        "PROVIDER_PRIVATE_HOSTS",
+        '["192.168.23.50:11434","192.168.23.10:443","192.168.23.11:443"]',
+    )
+    idp = IdP()
+    api = workspace_app(
+        storage,
+        Login(
+            issuer=ISSUER,
+            origin=ORIGIN,
+            client_id="client",
+            allowed_endpoints=["ollama", "openai"],
+        ),
+        httpx.MockTransport(idp),
+    )
+    calls = []
+
+    def serve(request):
+        assert request.method == "GET" and request.url.path == "/v1/models"
+        key = request.headers.get("authorization")
+        calls.append((request.url.host, key))
+        if key == "Bearer expired":
+            return httpx.Response(401, json={"message": "private-detail"})
+        if key == "Bearer timeout":
+            raise httpx.ReadTimeout("private-detail")
+        if key == "Bearer invalid":
+            return httpx.Response(200, text="private-detail")
+        if key == "Bearer redirect":
+            return httpx.Response(
+                302, headers={"Location": "https://other.example/v1/models"}
+            )
+        return httpx.Response(
+            200, json={"data": [{"id": "demo"}] if key != "Bearer empty" else []}
+        )
+
+    real = catalog.http_models
+
+    async def lookup(*args, **kwargs):
+        return await real(*args, transport=httpx.MockTransport(serve), **kwargs)
+
+    monkeypatch.setattr(catalog, "http_models", lookup)
+    path = "/api/workspace/connections/test"
+    local = {
+        "provider_id": "ollama",
+        "method": "keyless",
+        "base_url": "http://192.168.23.50:11434/v1",
+    }
+    hosted = {"provider_id": "openai", "method": "api_key", "api_key": "working"}
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        assert c.post(path, json={"settings": local}).status_code == 401
+        idp.login(c, "owner", register=True)
+        state = c.get("/api/workspace").json()
+        headers = {"origin": ORIGIN, "X-CSRF-Token": state["csrf_token"]}
+
+        def check(settings=None, account=None):
+            return c.post(
+                path, headers=headers, json={"account": account, "settings": settings}
+            )
+
+        assert c.post(path, json={"settings": local}).status_code == 403
+        assert check().status_code == 422
+        assert check(account="missing").status_code == 404
+        assert check({**hosted, "api_key": None}).status_code == 400
+        assert (
+            check({**hosted, "base_url": "https://other.example/v1"}).status_code == 422
+        )
+        assert check({**local, "api_key": "unexpected"}).status_code == 400
+        assert (
+            check({**local, "method": "api_key", "api_key": "unsafe"}).status_code
+            == 422
+        )
+        for base_url in [
+            "http://192.168.23.50:1111/v1",
+            "http://169.254.169.254/v1",
+            local["base_url"] + "?secret=draft",
+        ]:
+            assert check({**local, "base_url": base_url}).status_code == 422
+        assert calls == []
+        ok = check(local)
+        assert ok.status_code == 200 and ok.headers["cache-control"] == "no-store"
+        assert ok.json()["models"] == 1 and ok.json()["duration_ms"] >= 0
+        assert set(ok.json()) == {"models", "duration_ms"}
+        assert calls == [("192.168.23.50", None)]
+        assert check(hosted).status_code == 200
+        assert calls[-1] == ("api.openai.com", "Bearer working")
+        assert check({**hosted, "api_key": "empty"}).json()["models"] == 0
+        for key, code in (
+            ("expired", 502),
+            ("timeout", 504),
+            ("invalid", 502),
+            ("redirect", 502),
+        ):
+            failed = check({**hosted, "api_key": key})
+            assert (
+                failed.status_code == code
+                and "private-detail" not in failed.text
+                and key not in failed.text
+            )
+            assert calls[-1] == ("api.openai.com", "Bearer " + key)
+        after = c.get("/api/workspace").json()
+        assert after["revision"] == state["revision"] and not after["providers"]
+
+        root = "/api/workspace/providers/"
+        secure = {**local, "method": "api_key", "base_url": "https://192.168.23.10/v1"}
+        assert c.post(
+            root + "lab", headers=headers, json={**secure, "api_key": "original"}
+        ).is_success
+        assert c.post(root + "cloud", headers=headers, json=hosted).is_success
+        assert c.get("/api/workspace").json()["providers"]["cloud"]["video_generation"]
+        calls.clear()
+        assert check(secure, "lab").is_success
+        assert calls == [("192.168.23.10", "Bearer original")]
+        moved = {**secure, "base_url": "https://192.168.23.11/v1"}
+        assert check(moved, "lab").status_code == 422
+        assert check(hosted, "lab").status_code == 409
+        assert len(calls) == 1
+        assert check({**moved, "api_key": "replacement"}, "lab").is_success
+        assert calls[-1] == ("192.168.23.11", "Bearer replacement")
+        assert check(local, "lab").is_success
+        assert calls[-1] == ("192.168.23.50", None)
+        assert check(account="lab").is_success
+        assert calls[-1] == ("192.168.23.10", "Bearer original")
+        calls.clear()
+        assert c.get("/api/workspace/models?account=missing").status_code == 404
+        assert (
+            c.get("/api/workspace/models?account=lab&account=missing").status_code
+            == 404
+        )
+        assert not calls
+        only = c.get("/api/workspace/models?account=lab")
+        assert only.status_code == 200
+        assert [item["source"] for item in only.json()] == ["provider/lab"]
+        assert calls == [("192.168.23.10", "Bearer original")]
+        both = c.get("/api/workspace/models?account=lab&account=cloud")
+        assert {item["source"] for item in both.json()} == {
+            "provider/lab",
+            "provider/cloud",
+        }
+        # A rename must not bypass the endpoint binding on a retained key.
+        original = c.get("/api/workspace").json()
+        patch = "/api/workspace/connections/lab"
+        edit = {
+            "name": "local-new",
+            "revision": original["revision"],
+            "subscription": False,
+            "settings": moved,
+            "defaults": {"streaming": False},
+        }
+        assert c.patch(patch, headers=headers, json=edit).status_code == 409
+        failed = c.get("/api/workspace").json()
+        for field in ("revision", "providers", "features"):
+            assert failed[field] == original[field]
+        assert check(account="lab").is_success
+        assert calls[-1] == ("192.168.23.10", "Bearer original")
+        assert c.patch(
+            patch, headers=headers, json={**edit, "settings": local}
+        ).is_success
+        saved = c.get("/api/workspace").json()
+        assert "lab" not in saved["providers"]
+        assert not saved["providers"]["local-new"]["has_key"]
+        assert saved["features"]["local-new"]["defaults"]["streaming"] is False
+        assert check(account="local-new").is_success and calls[-1] == (
+            "192.168.23.50",
+            None,
+        )
+        calls.clear()
+        idp.login(c, "other", register=True)
+        headers["X-CSRF-Token"] = c.get("/api/workspace").json()["csrf_token"]
+        assert check(account="local-new").status_code == 404
+        assert c.get("/api/workspace/models?account=local-new").status_code == 404
+        assert not calls
+
+
+async def test_connection_form_permissions_and_video_are_atomic(storage):
+    idp = IdP()
+    api = workspace_app(
+        storage,
+        Login(
+            issuer=ISSUER,
+            origin=ORIGIN,
+            client_id="client",
+            allowed_endpoints=["openai", "groq"],
+        ),
+        httpx.MockTransport(idp),
+    )
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        idp.login(c, "owner", register=True)
+        before = c.get("/api/workspace").json()
+        headers = {"origin": ORIGIN, "X-CSRF-Token": before["csrf_token"]}
+        path = "/api/workspace/providers/studio"
+        draft = {
+            "provider_id": "openai",
+            "method": "api_key",
+            "concurrency": 4,
+            "defaults": {"web_search": True, "streaming": False},
+            "video_generation": True,
+            "revision": before["revision"],
+        }
+        assert (
+            c.post(
+                path,
+                headers=headers,
+                json={**draft, "provider_id": "groq", "api_key": "bad"},
+            ).status_code
+            == 400
+        )
+        assert c.post(
+            path, headers=headers, json={**draft, "api_key": "first"}
+        ).is_success
+        saved = c.get("/api/workspace").json()
+        assert saved["revision"] == before["revision"] + 1
+        assert saved["providers"]["studio"]["video_generation"]
+        assert saved["features"]["studio"]["defaults"]["web_search"]
+        assert not saved["features"]["studio"]["defaults"]["streaming"]
+        edit = {**draft, "defaults": {}, "video_generation": False, "concurrency": 12}
+        assert c.put(path, headers=headers, json=edit).status_code == 409
+        assert c.get("/api/workspace").json()["features"] == saved["features"]
+        assert c.put(
+            path, headers=headers, json={**edit, "revision": saved["revision"]}
+        ).is_success
+        changed = c.get("/api/workspace").json()
+        assert changed["revision"] == saved["revision"] + 1
+        assert changed["providers"]["studio"]["concurrency"] == 12
+        assert not changed["providers"]["studio"]["video_generation"]
+        assert "studio" not in changed["features"]
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, before["owner"])
+            assert db.read_key(row, "studio") == "first"
+            identifier = row.connection_ids["studio"]
+
+        # The account editor submits one PATCH for the name, credentials and defaults.
+        path = "/api/workspace/connections/studio"
+        patch = {
+            "name": "production",
+            "subscription": False,
+            "settings": {
+                "provider_id": "openai",
+                "method": "api_key",
+                "concurrency": 3,
+            },
+            "defaults": {"web_search": False},
+            "video_generation": True,
+            "revision": changed["revision"],
+        }
+        assert (
+            c.patch(path, headers=headers, json={**patch, "name": "codex"}).status_code
+            == 409
+        )
+        assert c.patch(path, headers=headers, json=patch).is_success
+        assert c.patch(path, headers=headers, json=patch).status_code == 409
+        renamed = c.get("/api/workspace").json()
+        assert renamed["revision"] == changed["revision"] + 1
+        assert "studio" not in renamed["providers"]
+        assert renamed["providers"]["production"]["concurrency"] == 3
+        assert renamed["providers"]["production"]["video_generation"]
+        assert renamed["features"]["production"]["defaults"]["web_search"] is False
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, before["owner"])
+            assert row.connection_ids == {"production": identifier}
+            assert db.read_key(row, "production") == "first"
+            assert db.read_key(row, "studio") is None
+
+
 async def test_provider_usage_scope_and_read_only_limits(storage):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -1701,6 +2025,23 @@ async def test_provider_usage_scope_and_read_only_limits(storage):
         (entry,) = catalog.json()
         assert entry["models"] == {"test-model": "listed"}
         assert entry["quota"] == report
+        account.rpc.reset_mock()
+        account.rpc.return_value = {
+            "data": [{"id": "visible"}, {"id": "secret", "hidden": True}]
+        }
+        headers = {
+            "origin": ORIGIN,
+            "X-CSRF-Token": c.get("/api/workspace").json()["csrf_token"],
+        }
+        result = c.post(
+            "/api/workspace/connections/test",
+            headers=headers,
+            json={"account": "personal"},
+        )
+        assert result.status_code == 200 and result.json()["models"] == 1
+        account.rpc.assert_awaited_once_with(
+            "model/list", {"includeHidden": True, "cursor": None}
+        )
         account.usage_until = 0
         account.rpc.side_effect = TimeoutError
         assert c.get(path).json()["quota"] is None

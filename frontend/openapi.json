@@ -1,6 +1,35 @@
 {
   "components": {
     "schemas": {
+      "AccountDefaults": {
+        "additionalProperties": false,
+        "properties": {
+          "flags": {
+            "$ref": "#/components/schemas/FeatureFlags"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "video_generation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Generation"
+          }
+        },
+        "required": [
+          "revision",
+          "flags"
+        ],
+        "title": "AccountDefaults",
+        "type": "object"
+      },
       "AccountInfo": {
         "additionalProperties": false,
         "properties": {
@@ -465,6 +494,13 @@
           "current": {
             "$ref": "#/components/schemas/Usage"
           },
+          "model_totals": {
+            "items": {
+              "$ref": "#/components/schemas/ModelTotal"
+            },
+            "title": "Model Totals",
+            "type": "array"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/ModelActivity"
@@ -515,6 +551,7 @@
           "previous",
           "trend",
           "models",
+          "model_totals",
           "tokens",
           "workspaces"
         ],
@@ -1306,9 +1343,67 @@
         "title": "Check",
         "type": "object"
       },
-      "ConnectionRename": {
+      "ConnectionReport": {
         "additionalProperties": false,
         "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "models": {
+            "title": "Models",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "models",
+          "duration_ms"
+        ],
+        "title": "ConnectionReport",
+        "type": "object"
+      },
+      "ConnectionTest": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderCredentials"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ConnectionTest",
+        "type": "object"
+      },
+      "ConnectionUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeatureFlags"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "pattern": "^[a-zA-Z0-9_-]{1,48}$",
             "title": "Name",
@@ -1318,9 +1413,30 @@
             "title": "Revision",
             "type": "integer"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderCredentials"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subscription": {
             "title": "Subscription",
             "type": "boolean"
+          },
+          "video_generation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Generation"
           }
         },
         "required": [
@@ -1328,7 +1444,7 @@
           "revision",
           "subscription"
         ],
-        "title": "ConnectionRename",
+        "title": "ConnectionUpdate",
         "type": "object"
       },
       "ContinueJob": {
@@ -1891,6 +2007,17 @@
           "revision": {
             "title": "Revision",
             "type": "integer"
+          },
+          "video_generation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Generation"
           }
         },
         "required": [
@@ -2016,6 +2143,16 @@
       "GoogleProject": {
         "additionalProperties": false,
         "properties": {
+          "preferences": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "project": {
             "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$",
             "title": "Project",
@@ -2879,6 +3016,121 @@
         "title": "Latencies",
         "type": "object"
       },
+      "LocalModel": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputs"
+          },
+          "provider": {
+            "enum": [
+              "ollama",
+              "vllm",
+              "lmstudio"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "structured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Structured"
+          },
+          "workspace": {
+            "title": "Workspace",
+            "type": "string"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "workspace",
+          "provider",
+          "account",
+          "model",
+          "checked",
+          "enabled",
+          "context",
+          "inputs",
+          "outputs",
+          "structured",
+          "reasoning"
+        ],
+        "title": "LocalModel",
+        "type": "object"
+      },
       "LogEntry": {
         "additionalProperties": false,
         "properties": {
@@ -3674,6 +3926,62 @@
           "models"
         ],
         "title": "ModelRegistry",
+        "type": "object"
+      },
+      "ModelTotal": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "priced": {
+            "title": "Priced",
+            "type": "integer"
+          },
+          "reported": {
+            "title": "Reported",
+            "type": "integer"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "tokens",
+          "estimated_usd",
+          "name",
+          "completed",
+          "calls",
+          "reported",
+          "priced"
+        ],
+        "title": "ModelTotal",
         "type": "object"
       },
       "MonitoringTotals": {
@@ -4605,6 +4913,64 @@
         "title": "ProviderChoice",
         "type": "object"
       },
+      "ProviderCredentials": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Local providers accept a custom URL or their configured default. Omit this field for other providers. A different URL is rejected.",
+            "title": "Base Url"
+          },
+          "concurrency": {
+            "default": 8,
+            "maximum": 256.0,
+            "minimum": 1.0,
+            "title": "Concurrency",
+            "type": "integer"
+          },
+          "method": {
+            "enum": [
+              "api_key",
+              "keyless"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "provider_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+            "title": "Provider Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "method"
+        ],
+        "title": "ProviderCredentials",
+        "type": "object"
+      },
       "ProviderError": {
         "additionalProperties": false,
         "properties": {
@@ -4804,6 +5170,16 @@
             "title": "Concurrency",
             "type": "integer"
           },
+          "defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeatureFlags"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "method": {
             "enum": [
               "api_key",
@@ -4831,6 +5207,28 @@
             "pattern": "^[a-zA-Z0-9_-]{1,48}$",
             "title": "Provider Id",
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "video_generation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Generation"
           }
         },
         "required": [
@@ -7166,6 +7564,13 @@
             "title": "Activity",
             "type": "object"
           },
+          "local_models": {
+            "items": {
+              "$ref": "#/components/schemas/LocalModel"
+            },
+            "title": "Local Models",
+            "type": "array"
+          },
           "revision": {
             "title": "Revision",
             "type": "string"
@@ -7174,7 +7579,8 @@
         "required": [
           "revision",
           "accounts",
-          "activity"
+          "activity",
+          "local_models"
         ],
         "title": "WorkspaceCatalog",
         "type": "object"
@@ -7823,6 +8229,28 @@
           }
         },
         "summary": "Catalog"
+      }
+    },
+    "/api/account/catalog/local": {
+      "get": {
+        "operationId": "getAccountLocalModels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LocalModel"
+                  },
+                  "title": "Response Getaccountlocalmodels",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Account Local"
       }
     },
     "/api/account/logs": {
@@ -8594,9 +9022,48 @@
         "summary": "Workspace"
       }
     },
+    "/api/workspace/connections/test": {
+      "post": {
+        "description": "Read the model catalog using a draft or an existing account. No inference.",
+        "operationId": "testConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Connection"
+      }
+    },
     "/api/workspace/connections/{name}": {
       "patch": {
-        "operationId": "renameConnection",
+        "operationId": "updateConnection",
         "parameters": [
           {
             "in": "path",
@@ -8613,7 +9080,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConnectionRename"
+                "$ref": "#/components/schemas/ConnectionUpdate"
               }
             }
           },
@@ -8641,7 +9108,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Rename Connection"
+        "summary": "Update Connection"
       }
     },
     "/api/workspace/device-logins/{attempt}": {
@@ -9808,6 +10275,31 @@
     "/api/workspace/models": {
       "get": {
         "operationId": "listModels",
+        "parameters": [
+          {
+            "description": "Only refresh these provider accounts in the current workspace.",
+            "in": "query",
+            "name": "account",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                    "type": "string"
+                  },
+                  "maxItems": 128,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only refresh these provider accounts in the current workspace.",
+              "title": "Account"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -9822,6 +10314,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Models"
@@ -9976,6 +10478,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AccountDefaults"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Preferences"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -10868,6 +11387,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AccountDefaults"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Preferences"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -11257,6 +11793,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AccountDefaults"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Preferences"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

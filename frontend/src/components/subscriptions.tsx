@@ -3,8 +3,18 @@ import { visit } from "@/lib/navigation";
 import { Button, Link, Input, Label } from "@/ui/atoms";
 
 import { useEffect, useState } from "react";
-import { ExternalLink, Link2 } from "lucide-react";
+import { ExternalLink, Link2, Plug } from "lucide-react";
 import { type Context } from "./workspace";
+import { DetailSection } from "@/ui/templates/detail";
+import {
+  AccountName,
+  useAccountUpdate,
+  ProviderPermissions,
+  SavedConnectionCheck,
+  VideoField,
+} from "./provider-form";
+import { groupHref } from "./provider-directory";
+import { readFeatures } from "./features";
 import { ApiError } from "@/lib/api/request";
 import {
   useStartOpenRouter,
@@ -18,6 +28,7 @@ import {
   useCheckSubscription,
   useCancelSubscription,
   type Challenge,
+  type AccountDefaults,
 } from "@/lib/api/generated";
 
 type Attempt = Challenge & { name: string };
@@ -51,7 +62,7 @@ function OpenRouterCodeForm({
         onClose();
       } else {
         await complete.mutateAsync({ data: { attempt, code } });
-        visit("/models?provider=" + encodeURIComponent(name));
+        visit("/providers/connections/provider-" + encodeURIComponent(name));
       }
     } catch (e) {
       if (e instanceof ApiError) {
@@ -129,6 +140,7 @@ export function SubscriptionForm({
   data,
   options,
   busy,
+  run,
   reconnect,
   initialName,
   onLock,
@@ -161,6 +173,14 @@ export function SubscriptionForm({
   const [paused, setPaused] = useState(false);
   const [checking, setChecking] = useState(false);
   const auth = { request: options };
+  const update = useAccountUpdate({ options, data, run });
+  const [draft, setDraft] = useState<AccountDefaults>();
+  const renaming = !!reconnect && reconnect !== name;
+  const target = reconnect
+    ? "/providers/connections/" +
+      (grok || google || openrouter ? "provider-" : "codex-") +
+      reconnect
+    : groupHref(provider);
   const router = useStartOpenRouter({ ...auth, mutation: { gcTime: 0 } });
   const gemini = useStartGemini(auth);
   const xai = useStartGrok(auth);
@@ -171,13 +191,31 @@ export function SubscriptionForm({
   const cancelGrok = useCancelGrok(auth);
   const cancelSubscription = useCancelSubscription(auth);
 
-  async function begin(label: string) {
+  function preferencesFor(form: HTMLFormElement): AccountDefaults {
+    const fields = new FormData(form);
+    return {
+      revision: data.revision,
+      flags: readFeatures(fields),
+      video_generation: openrouter ? fields.has("video_generation") : undefined,
+    };
+  }
+
+  async function begin(label: string, preferences: AccountDefaults) {
+    if (renaming) return;
+    if (google && !project) {
+      setError("Enter the Google Cloud project ID to reauthorize.");
+      return;
+    }
+    setDraft(preferences);
     setStarting(true);
     setError("");
     setPaused(false);
     try {
       if (openrouter) {
-        const { attempt, url } = await router.mutateAsync({ name: label });
+        const { attempt, url } = await router.mutateAsync({
+          name: label,
+          data: preferences,
+        });
         router.reset();
         if (attempt) setApproval({ attempt, url });
         else visit(url);
@@ -186,13 +224,14 @@ export function SubscriptionForm({
       if (google) {
         const result = await gemini.mutateAsync({
           name: label,
-          data: { project },
+          data: { project, preferences },
         });
         visit(result.url);
         return;
       }
       const challenge = await (grok ? xai : chatgpt).mutateAsync({
         name: label,
+        data: preferences,
       });
       setPending({ ...challenge, name: label });
     } catch (e) {
@@ -216,7 +255,11 @@ export function SubscriptionForm({
         const result = await poll({ attempt });
         if (stopped) return;
         if (result.status === "connected") {
-          visit("/models?provider=" + encodeURIComponent(pending!.name));
+          visit(
+            "/providers/connections/" +
+              (grok ? "provider-" : "codex-") +
+              encodeURIComponent(pending!.name),
+          );
           return;
         }
         timer = setTimeout(() => check(attempt), 3000);
@@ -321,73 +364,151 @@ export function SubscriptionForm({
           {!paused && <small role="status">Waiting for authorization…</small>}
         </div>
       ) : (
-        <>
-          <p>
-            {openrouter
-              ? "Approve a new API key on OpenRouter. Choose a credit limit and expiration there. Your OpenRouter balance pays for requests."
-              : google
-                ? "Use your Google Cloud project for Gemini API quota and billing."
-                : grok
-                  ? "Connect an eligible Grok subscription. The approval screen may say Grok Build."
-                  : "Use your ChatGPT subscription through Codex. No API key is needed."}
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (
-                (!reconnect &&
-                  (data.subscriptions.includes(name) ||
-                    Object.hasOwn(data.providers, name))) ||
-                data.managed_accounts.includes(name)
-              ) {
-                setError(
-                  "Choose another name or reconnect the existing account.",
-                );
-                return;
-              }
-              void begin(name);
-            }}
-          >
-            <Label>
-              Account name
-              <Input
-                readOnly={!!reconnect}
-                required
-                maxLength={48}
-                pattern="[a-zA-Z0-9_\-]+"
-                placeholder="e.g. personal"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Label>
-            {google && (
-              <Label>
-                Google Cloud project ID
-                <Input
-                  required
-                  value={project}
-                  onChange={(e) => setProject(e.target.value)}
-                  pattern="[a-z][a-z0-9\-]{4,28}[a-z0-9]"
-                  placeholder="my-cloud-project"
+        <form
+          className="provider-editor"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (starting || busy) return;
+            const preferences = preferencesFor(e.currentTarget);
+            if (reconnect) {
+              setError("");
+              void update(reconnect, {
+                name,
+                subscription: provider === "openai",
+                defaults: preferences.flags,
+                video_generation: preferences.video_generation,
+              });
+              return;
+            }
+            void begin(name, preferences);
+          }}
+        >
+          <div className="detail-layout">
+            <DetailSection title="Connection" icon={Plug}>
+              <p className="auth-info">
+                {reconnect
+                  ? "Changing the name or permissions keeps your current authorization."
+                  : openrouter
+                    ? "Approve a new API key on OpenRouter. Choose a credit limit and expiration there. Your OpenRouter balance pays for requests."
+                    : google
+                      ? "Use your Google Cloud project for Gemini API quota and billing."
+                      : grok
+                        ? "Connect an eligible Grok subscription. The approval screen may say Grok Build."
+                        : "Use your ChatGPT subscription through Codex. No API key is needed."}
+              </p>
+              <div className="provider-fields">
+                <AccountName
+                  data={data}
+                  name={name}
+                  editing={reconnect}
+                  onChange={setName}
+                  disabled={busy || starting}
                 />
-              </Label>
+                {google && (
+                  <Label className="wide">
+                    Google Cloud project ID
+                    <Input
+                      required={!reconnect}
+                      disabled={busy || starting || renaming}
+                      value={project}
+                      onChange={(e) => setProject(e.target.value)}
+                      pattern="[a-z][a-z0-9\-]{4,28}[a-z0-9]"
+                      placeholder="my-cloud-project"
+                    />
+                  </Label>
+                )}
+
+                {openrouter && (
+                  <VideoField
+                    provider={provider}
+                    current={
+                      draft?.video_generation ??
+                      (reconnect
+                        ? data.providers[reconnect]?.video_generation
+                        : undefined)
+                    }
+                    disabled={busy || starting}
+                  />
+                )}
+                {reconnect && (
+                  <div className="wide auth-choice">
+                    <Button
+                      type="button"
+                      disabled={busy || starting || renaming}
+                      onClick={(event) => {
+                        const form = event.currentTarget.form;
+                        if (form?.reportValidity())
+                          void begin(reconnect, preferencesFor(form));
+                      }}
+                    >
+                      <Link2 />
+                      {starting ? "Starting…" : "Continue with " + brand}
+                    </Button>
+                    <small>
+                      {renaming
+                        ? "Save the new name before reauthorizing."
+                        : google
+                          ? "Use Continue with Google to change your Cloud project."
+                          : "Use this to renew your authorization and apply these settings."}
+                    </small>
+                  </div>
+                )}
+              </div>
+              <small className="auth-help">
+                {" "}
+                {openrouter
+                  ? "Disconnecting removes the saved key here. Revoke unused keys on OpenRouter."
+                  : google
+                    ? "Enable the Generative Language API in this project. Google requests Cloud access."
+                    : grok
+                      ? "Approve the device code only on xAI’s site."
+                      : "Enable device code authorization in ChatGPT security settings if prompted."}{" "}
+                Your workspace’s personal tokens can use connected accounts.
+              </small>
+              {reconnect ? (
+                <SavedConnectionCheck
+                  ctx={{ options, busy }}
+                  account={reconnect}
+                  disabled={starting}
+                />
+              ) : (
+                <p className="detail-more detail-note">
+                  Authorize your account first. You can test the connection on
+                  the account page.
+                </p>
+              )}
+            </DetailSection>
+            <ProviderPermissions
+              account={reconnect}
+              data={data}
+              draft={draft?.flags}
+              disabled={busy || starting}
+            />
+          </div>
+          <div className="actions">
+            <Link href={target} variant="secondary">
+              Cancel
+            </Link>
+            {reconnect ? (
+              <Button
+                variant="primary"
+                type="submit"
+                disabled={busy || starting}
+              >
+                Save changes
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={busy || starting}
+              >
+                <Link2 />
+                {starting ? "Starting…" : "Continue with " + brand}
+              </Button>
             )}
-            <Button variant="primary" disabled={busy || starting}>
-              <Link2 />
-              {starting ? "Starting…" : "Continue with " + brand}
-            </Button>
-            <small className="wide">
-              {openrouter
-                ? "Disconnecting removes the saved key here. Revoke unused keys on OpenRouter."
-                : google
-                  ? "Enable the Generative Language API in this project. Google requests Cloud access."
-                  : grok
-                    ? "Approve the device code only on xAI’s site."
-                    : "Enable device code authorization in ChatGPT security settings if prompted."}{" "}
-              Your workspace’s personal tokens can use connected accounts.
-            </small>
-          </form>
-        </>
+          </div>
+        </form>
       )}
     </>
   );

@@ -67,6 +67,15 @@ def validate_url(value, config):
     return url
 
 
+def approved_host(url, approved):
+    # HTTPX omits the scheme's default port from netloc. An approval for
+    # host:443 must still match HTTPS, without authorizing other ports.
+    host = f"[{url.host}]" if ":" in url.host else url.host
+    port = url.port or (443 if url.scheme == "https" else 80)
+    allowed = {url.host, host, f"{host}:{port}"}
+    return any(entry.lower() in allowed for entry in approved)
+
+
 def check_address(url, address, approved):
     ip = ip_address(address)
     if ip.version == 6 and ip.ipv4_mapped:
@@ -81,12 +90,9 @@ def check_address(url, address, approved):
     ):
         raise ValueError
     if any(ip in network for network in PRIVATE):
+        if approved_host(url, approved):
+            return
         for entry in approved:
-            if (
-                url.host == entry.lower()
-                or url.netloc.decode().lower() == entry.lower()
-            ):
-                return
             if "/" in entry and ip in ip_network(entry):
                 return
         raise ValueError
@@ -112,7 +118,7 @@ async def validate_destination(value):
         ip = ip_address(url.host)
     except ValueError:
         approved = approved_hosts(value, config)
-        if url.host in approved or url.netloc.decode() in approved:
+        if approved_host(url, approved):
             # Explicitly configured servers may be offline during setup.
             return
         async with asyncio.timeout(5):

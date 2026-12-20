@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ChevronRight, Link2, KeyRound, Server } from "lucide-react";
+import { ChevronRight, Plus, Plug } from "lucide-react";
 import type { ProviderChoice, WorkspaceInfo } from "@/lib/api/generated";
 import { Button, Link, Badge } from "@/ui/atoms";
+import { DetailHeader, DetailSection } from "@/ui/templates/detail";
+import { ProviderModels, PublishedModels } from "./provider-models";
 import { SearchField } from "@/ui/molecules/fields";
 import { Table } from "@/ui/organisms/table";
 import {
@@ -18,6 +20,19 @@ export const methodLabels = {
   api_key: "API key",
   keyless: "No key",
 };
+export function authMethods(provider: Pick<ProviderChoice, "methods">) {
+  return provider.methods.filter(
+    (m) => m !== "keyless" || !provider.methods.includes("api_key"),
+  );
+}
+export function authLabel(
+  provider: Pick<ProviderChoice, "methods">,
+  method: keyof typeof methodLabels,
+) {
+  return method === "api_key" && provider.methods.includes("keyless")
+    ? "API key optional"
+    : methodLabels[method];
+}
 const base = "/providers/connections";
 export const groupHref = (id: string) =>
   base + "?provider=" + encodeURIComponent(id);
@@ -109,9 +124,13 @@ export function ProviderDirectory({
                       <ProviderIcon id={id} />
                       <span className="directory-name">{name}</span>
                       <span className="directory-methods">
-                        {choice?.methods
-                          .map((m) => methodLabels[m])
-                          .join(" · ") || "Managed by operator"}
+                        {!choose && accounts.length
+                          ? accounts.map((a) => a.name).join(", ")
+                          : choice
+                            ? authMethods(choice)
+                                .map((m) => authLabel(choice, m))
+                                .join(" · ") || "Managed by operator"
+                            : "Managed by operator"}
                       </span>
                       <span className="directory-count">
                         {accounts.length ? (
@@ -159,34 +178,13 @@ export function ProviderActions({ group }: { group: Group }) {
   const { choice, id } = group;
   if (!choice?.methods.length) return null;
   return (
-    <div className="actions provider-setup">
-      {choice.methods.map((m, i) => (
-        <Link
-          key={m}
-          variant={i === 0 ? "primary" : "secondary"}
-          href={
-            base + "/add?provider=" + encodeURIComponent(id) + "&method=" + m
-          }
-        >
-          {m === "oauth" ? (
-            <>
-              <Link2 />
-              Add with OAuth
-            </>
-          ) : m === "api_key" ? (
-            <>
-              <KeyRound />
-              Add API key
-            </>
-          ) : (
-            <>
-              <Server />
-              Add without key
-            </>
-          )}
-        </Link>
-      ))}
-    </div>
+    <Link
+      variant="primary"
+      href={base + "/add?provider=" + encodeURIComponent(id)}
+    >
+      <Plus />
+      Add account
+    </Link>
   );
 }
 
@@ -212,57 +210,92 @@ export function ProviderAccounts({
   actions: (account: Connection) => ReactNode;
 }) {
   const { id, accounts, choice } = group;
+  const catalog = choice && !id.startsWith("custom-");
+  const pool = (c: Connection) =>
+    Object.entries(data.pools).find(([, members]) =>
+      members.includes(c.name),
+    )?.[0];
   return (
-    <div className="provider-group">
-      {!accounts.length && (
-        <section className="account-panel">
-          <h2>No accounts connected</h2>
-          <dl className="method-help">
-            {choice?.methods.map((m) => (
-              <div key={m}>
-                <dt>{methodLabels[m]}</dt>
-                <dd>{methodDescription(id, m)}.</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      )}
-      {accounts.length > 0 && (
-        <Table
-          compact
-          label="provider accounts"
-          rows={accounts}
-          rowId={(c) => c.name}
-          empty="No matching accounts."
-          columns={[
-            {
-              label: "Account",
-              value: (c) => c.name,
-              render: (c) => <Link href={href(c)}>{c.name}</Link>,
-            },
-            { label: "Authentication", value: (c) => c.auth },
-            {
-              label: "Pool",
-              value: (c) =>
-                Object.entries(data.pools).find(([, members]) =>
-                  members.includes(c.name),
-                )?.[0] ?? "—",
-            },
-            {
-              label: "Models",
-              render: (c) =>
-                c.id === "typesafe" ? (
-                  "Decision models"
-                ) : (
-                  <Link href={"/models?provider=" + encodeURIComponent(c.name)}>
-                    View models
-                  </Link>
-                ),
-            },
-            { label: "Actions", rowAction: true, render: actions },
-          ]}
-        />
-      )}
-    </div>
+    <>
+      <DetailHeader
+        title={group.name}
+        icon={<ProviderIcon id={id} />}
+        back={{ href: base, label: "Provider accounts" }}
+        actions={<ProviderActions group={group} />}
+      >
+        {choice?.local && <span>Self-hosted</span>}
+        {choice && (
+          <span>
+            {authMethods(choice)
+              .map((m) => authLabel(choice, m))
+              .join(" · ")}
+          </span>
+        )}
+        {catalog && <Link href={"/providers/" + id}>Provider catalog</Link>}
+      </DetailHeader>
+      <div className="detail-stack">
+        <DetailSection
+          title="Accounts"
+          icon={Plug}
+          action={
+            accounts.length > 0 && <span>{accounts.length} connected</span>
+          }
+        >
+          {!accounts.length ? (
+            <>
+              <h3>No accounts connected</h3>
+              <p className="detail-note">
+                Add an account to use {group.name} models in this workspace.
+              </p>
+            </>
+          ) : (
+            <Table
+              compact
+              label="provider accounts"
+              rows={accounts}
+              rowId={(c) => c.name}
+              empty="No matching accounts."
+              columns={[
+                {
+                  label: "Account",
+                  value: (c) => c.name,
+                  render: (c) => <Link href={href(c)}>{c.name}</Link>,
+                },
+                ...(choice?.local
+                  ? [
+                      {
+                        label: "API base URL",
+                        value: (c: Connection) =>
+                          data.providers[c.name]?.base_url ?? "—",
+                      },
+                    ]
+                  : []),
+                { label: "Authentication", value: (c) => c.auth },
+                ...(accounts.some(pool)
+                  ? [
+                      {
+                        label: "Pool",
+                        value: (c: Connection) => pool(c) ?? "—",
+                        render: (c: Connection) =>
+                          pool(c) ? (
+                            <Link href={"/pools/" + pool(c)}>{pool(c)}</Link>
+                          ) : (
+                            "—"
+                          ),
+                      },
+                    ]
+                  : []),
+                { label: "Actions", rowAction: true, render: actions },
+              ]}
+            />
+          )}
+        </DetailSection>
+        {accounts.length ? (
+          <ProviderModels accounts={accounts} data={data} />
+        ) : catalog && !choice.local ? (
+          <PublishedModels data={data} provider={id} />
+        ) : null}
+      </div>
+    </>
   );
 }

@@ -13,12 +13,7 @@
   font-size: 1.1rem;
 }
 .catalog-view
-  :is(
-    .catalog-heading,
-    .catalog-result-head,
-    .catalog-path-head,
-    .catalog-rates > div
-  ),
+  :is(.catalog-result-head, .catalog-path-head, .catalog-rates > div),
 .catalog-account-actions,
 .catalog-tabs,
 .catalog-sources,
@@ -29,8 +24,7 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
-.catalog-view
-  :is(.catalog-heading, .catalog-result-head, .catalog-rates > div) {
+.catalog-view :is(.catalog-result-head, .catalog-rates > div) {
   justify-content: space-between;
 }
 .catalog-result-head {
@@ -44,8 +38,6 @@
 }
 .catalog-view .catalog-muted,
 .catalog-prices p,
-.catalog-heading > span,
-.catalog-heading code,
 .catalog-meta,
 .catalog-view small,
 .catalog-sources {
@@ -64,7 +56,6 @@
   border-bottom: 1px solid var(--line);
   padding-bottom: var(--space-4);
 }
-.catalog-view .catalog-back,
 .catalog-view .catalog-external,
 .catalog-view .catalog-brand,
 .catalog-services a,
@@ -75,21 +66,18 @@
   align-items: center;
   gap: var(--space-2);
 }
-.catalog-view .catalog-back,
 .catalog-view .catalog-external {
   font-size: var(--support);
   gap: var(--space-1);
   text-decoration: none;
 }
-.catalog-view .catalog-back {
-  margin: 0 0 var(--space-3);
-}
+
 .catalog-view a:not(.button):hover,
 .catalog-tabs a:hover {
   text-decoration: underline;
   color: var(--action);
 }
-.catalog-view :is(.catalog-back, .catalog-external, .catalog-modes) svg {
+.catalog-view :is(.catalog-external, .catalog-modes) svg {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
@@ -458,4 +446,16 @@
     padding-left: var(--space-1);
     padding-right: 1.4rem;
   }
+}
+
+.catalog-tasks summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.catalog-tasks summary span {
+  color: var(--action);
+  font-weight: 600;
+}
+.catalog-tasks[open] summary {
+  margin-bottom: var(--space-1);
 }

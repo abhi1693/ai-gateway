@@ -13,7 +13,7 @@ from async_work import decode, file_io
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pool import Account
-from settings import Name, Strict
+from settings import AccountDefaults, Name, Strict
 from sqlmodel.ext.asyncio.session import AsyncSession
 from websockets.asyncio.client import connect
 
@@ -36,6 +36,7 @@ class Pending:
     account: Account
     login: asyncio.Task
     expiry: asyncio.TimerHandle
+    preferences: AccountDefaults | None = None
 
 
 async def authorize(account, challenge):
@@ -92,11 +93,16 @@ async def authorize(account, challenge):
             raise ValueError("Subscription sign-in incomplete")
 
 
-async def check_capacity(engine, user, name):
+async def check_capacity(engine, user, name, preferences=None):
     async with AsyncSession(engine) as session:
         row = await session.get(db.Workspace, user["owner"])
         if not row or row.identity != user["identity"] or row.registered_at is None:
             raise HTTPException(401, "Sign in required")
+        if preferences is not None:
+            if preferences.video_generation is not None:
+                raise HTTPException(422, "Video is unavailable for this connection.")
+            if preferences.revision != row.revision:
+                raise HTTPException(409, "Workspace changed. Reload before connecting.")
         if name in row.config["providers"] or name == "codex":
             raise HTTPException(409, "Connection name already in use")
         accounts = row.config["accounts"]
@@ -106,11 +112,13 @@ async def check_capacity(engine, user, name):
             raise HTTPException(409, "Workspace account limit reached.")
 
 
-async def save(engine, user, name, home_id):
+async def save(engine, user, name, home_id, preferences=None):
     async with AsyncSession(engine) as session, session.begin():
         row = await session.get(db.Workspace, user["owner"], with_for_update=True)
         if not row or row.identity != user["identity"] or row.registered_at is None:
             raise HTTPException(401, "Sign in required")
+        if preferences and preferences.revision != row.revision:
+            raise HTTPException(409, "Workspace changed. Start authorization again.")
         accounts = dict(row.config["accounts"])
         if home_id and (name in row.config["providers"] or name == "codex"):
             raise HTTPException(409, "Connection name already in use")
@@ -130,6 +138,8 @@ async def save(engine, user, name, home_id):
             await db.clear_quota(session, row.id, name)
             accounts[name] = {"auth": "chatgpt", "home_id": home_id}
         row.config = {**row.config, "accounts": accounts}
+        if preferences:
+            db.set_features(row.config, name, preferences.flags)
         if home_id is None:
             row.config.get("features", {}).pop(name, None)
             row.rules = {k: v for k, v in row.rules.items() if k != name}
@@ -181,10 +191,10 @@ class Subscriptions:
             await self.discard(item)
         self.pending.clear()
 
-    async def begin(self, user, name):
+    async def begin(self, user, name, preferences=None):
         owner = user["owner"]
         async with self.lock(owner):
-            await check_capacity(self.engine, user, name)
+            await check_capacity(self.engine, user, name, preferences)
             if owner in self.pending:
                 old = self.pending[owner]
                 if old.session != user["csrf"]:
@@ -214,7 +224,7 @@ class Subscriptions:
                     url, code = challenge.result()
                 timer = loop.call_later(900, self.schedule_expiry, owner, attempt)
                 self.pending[owner] = Pending(
-                    name, user["csrf"], attempt, account, login, timer
+                    name, user["csrf"], attempt, account, login, timer, preferences
                 )
                 return Challenge(attempt=attempt, verification_url=url, code=code)
             except BaseException as exc:
@@ -255,7 +265,11 @@ class Subscriptions:
                 )
             try:
                 auto_reset = await save(
-                    self.engine, user, item.name, item.account.home.name
+                    self.engine,
+                    user,
+                    item.name,
+                    item.account.home.name,
+                    item.preferences,
                 )
             except HTTPException:
                 await self.discard(self.pending.pop(owner))
@@ -265,7 +279,9 @@ class Subscriptions:
             await self.workers.replace(owner, item.name, item.account, auto_reset)
             return Progress(status="connected")
 
-    async def rename(self, user, name, replacement, revision, subscription):
+    async def update_connection(
+        self, user, name, replacement, revision, subscription, **changes
+    ):
         owner = user["owner"]
         async with self.lock(owner):
             pending = self.pending.get(owner)
@@ -273,7 +289,8 @@ class Subscriptions:
                 raise HTTPException(
                     409, "Finish or cancel the pending device login first."
                 )
-            if subscription:
+            rename_worker = subscription and name != replacement
+            if rename_worker:
                 pool = self.workers.pools.get(owner)
                 account = (
                     next((a for a in pool.accounts if a.name == name), None)
@@ -282,15 +299,16 @@ class Subscriptions:
                 )
                 if not account:
                     raise HTTPException(409, "Subscription worker unavailable.")
-            result = await db.rename_connection(
+            result = await db.update_connection(
                 self.engine,
                 user,
                 name,
                 replacement,
                 revision,
                 subscription,
+                **changes,
             )
-            if subscription:
+            if rename_worker:
                 account.name = replacement
                 await self.workers.publish()
             return result
@@ -315,8 +333,10 @@ def routes(api, session, subscriptions):
         operation_id="startSubscription",
         response_model=Challenge,
     )
-    async def begin(name: Name, user=session):
-        challenge = await manager().begin(user, name)
+    async def begin(
+        name: Name, preferences: AccountDefaults | None = None, user=session
+    ):
+        challenge = await manager().begin(user, name, preferences)
         return JSONResponse(
             challenge.model_dump(), headers={"Cache-Control": "no-store"}
         )

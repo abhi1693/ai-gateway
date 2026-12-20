@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from model_facts import GROK_BASELINE, GROK_FEED, SyncSettings, grok_version
 from providers import BUILTINS, GROK_PROXY
 from pydantic import Field, SecretStr
-from settings import Environment, Name, Provider, Strict
+from settings import AccountDefaults, Environment, Name, Provider, Strict
 from sqlalchemy import delete, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -70,6 +70,7 @@ class Clients(Environment):
 
 
 class GoogleProject(Strict):
+    preferences: AccountDefaults | None = None
     project: str = Field(pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 
 
@@ -345,6 +346,7 @@ class Attempt:
     after: float = 0
     polling: bool = False
     manual: bool = False
+    preferences: AccountDefaults | None = None
 
 
 def validate(row, name, kind):
@@ -380,10 +382,17 @@ async def save(engine, user, attempt, kind, data):
             base_url=url,
             oauth=kind,
             video_generation=bool(
-                kind == "openrouter" and previous.get("video_generation")
+                kind == "openrouter"
+                and (not previous or previous.get("video_generation"))
             ),
         ).model_dump()
         row.config = {**row.config, "providers": providers}
+        if attempt.preferences:
+            db.set_features(row.config, attempt.name, attempt.preferences.flags)
+            if attempt.preferences.video_generation is not None:
+                db.set_video(
+                    row.config, attempt.name, attempt.preferences.video_generation
+                )
         row.credentials = {
             **row.credentials,
             attempt.name: db.seal(row.id, attempt.name, url, key),
@@ -438,10 +447,17 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 break
         raise HTTPException(404, "Authorization expired. Start again.")
 
-    async def begin(user, name, kind, secret, ttl, **kwargs):
+    async def begin(user, name, kind, secret, ttl, *, preferences=None, **kwargs):
         owner = user["owner"]
         current = await revision(owner, name, kind)
-        flow = Attempt(name, user["csrf"], current, secret, **kwargs)
+        if preferences:
+            if preferences.revision != current:
+                raise HTTPException(409, "Workspace changed. Reload before connecting.")
+            if preferences.video_generation is not None and kind != "openrouter":
+                raise HTTPException(422, "Video is unavailable for this connection.")
+        flow = Attempt(
+            name, user["csrf"], current, secret, preferences=preferences, **kwargs
+        )
         state = secrets.token_urlsafe(32)
         key = (owner, kind)
         pending[key] = (state, flow)
@@ -465,7 +481,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         response_model=OpenRouterAuthorization,
         operation_id="startOpenRouter",
     )
-    async def openrouter(name: Name, user=session):
+    async def openrouter(
+        name: Name, preferences: AccountDefaults | None = None, user=session
+    ):
         if "openrouter" not in entries:
             raise HTTPException(403, "OpenRouter authorization unavailable")
         # OpenRouter accepts HTTPS callbacks and two local HTTP hosts. A LAN
@@ -476,7 +494,15 @@ def routes(api, session, account_session, engine, entries, clients, transport):
             "127.0.0.1",
         )
         verifier = secrets.token_urlsafe(48)
-        state = await begin(user, name, "openrouter", verifier, 600, manual=manual)
+        state = await begin(
+            user,
+            name,
+            "openrouter",
+            verifier,
+            600,
+            manual=manual,
+            preferences=preferences,
+        )
         params = {
             "code_challenge_method": "S256",
             "code_challenge": challenge(verifier),
@@ -569,7 +595,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 headers=PRIVATE,
             )
         return RedirectResponse(
-            prefix + "/models?provider=" + flow.name, 303, headers=PRIVATE
+            prefix + "/providers/connections/provider-" + flow.name,
+            303,
+            headers=PRIVATE,
         )
 
     @api.post(
@@ -581,7 +609,15 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         if "gemini" not in entries or not clients.google_enabled:
             raise HTTPException(403, "Google authorization unavailable")
         verifier = secrets.token_urlsafe(48)
-        state = await begin(user, name, "gemini", verifier, 600, project=body.project)
+        state = await begin(
+            user,
+            name,
+            "gemini",
+            verifier,
+            600,
+            project=body.project,
+            preferences=body.preferences,
+        )
         params = {
             "client_id": clients.gemini_oauth_client_id,
             "redirect_uri": user["origin"] + CALLBACK,
@@ -626,7 +662,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 prefix + "/providers/connections?oauth=failed", 303, headers=PRIVATE
             )
         return RedirectResponse(
-            prefix + "/models?provider=" + flow.name, 303, headers=PRIVATE
+            prefix + "/providers/connections/provider-" + flow.name,
+            303,
+            headers=PRIVATE,
         )
 
     @api.post(
@@ -634,7 +672,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         response_model=Challenge,
         operation_id="startGrok",
     )
-    async def grok(name: Name, user=session):
+    async def grok(
+        name: Name, preferences: AccountDefaults | None = None, user=session
+    ):
         if "xai" not in entries:
             raise HTTPException(403, "Grok authorization unavailable")
         try:
@@ -666,6 +706,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 "xai",
                 clean(data["device_code"]),
                 ttl,
+                preferences=preferences,
                 interval=interval,
                 after=time.monotonic() + interval,
             )

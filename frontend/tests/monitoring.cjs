@@ -125,6 +125,7 @@ function fixture(now) {
           trend,
           workspaces: [],
           models: [{ ...current, id: job.model, name: job.model, trend }],
+          model_totals: [{ ...current, name: job.model }],
           tokens: [{ ...current, id: job.token_id, name: job.token_label }],
         },
       });
@@ -160,6 +161,15 @@ function fixture(now) {
 async function check(p, { go, link, button, text, snap, width }) {
   if (width <= 900) await button("Open menu").click();
   await link("Overview").click();
+  const breakdown = p.locator("#model-activity");
+  await snap("overview-models", breakdown.getByRole("table"));
+  const positions = await breakdown
+    .locator(".pager button")
+    .evaluateAll((buttons) =>
+      buttons.map((b) => b.getBoundingClientRect().top),
+    );
+  assert.equal(positions.length, 2);
+  assert.equal(positions[0], positions[1], "Keep model page controls together");
   for (const tab of ["Provider health", "Diagnostics", "Explore"])
     assert.equal(await button(tab).count(), 0);
   await button("Trends").click();

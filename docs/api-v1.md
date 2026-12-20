@@ -123,7 +123,7 @@ Route simulation checks requested capabilities and counts without uploading file
 
 Choose a target from `GET /v1/models?purpose=video`. Use one user prompt. Omit prior turns, web search, streaming, sampling and reasoning options. Require `"modalities":["video"]` explicitly. The API never starts a hosted container based on prompt wording. The Jobs form can suggest video or ask you to choose an output.
 
-For a direct OpenAI API key, turn on **Enable OpenAI-hosted video** on the connection and refresh. A supported model can offer several variants on the same ID. Look for `video_backend: "openai_hosted"` and `video` in that variant’s `output_modalities`. Ordinary chat still uses the chat endpoint. The example assumes a connection named `studio`. Substitute an ID returned for your token.
+New direct OpenAI API key and OpenRouter accounts enable video by default. Existing accounts keep their settings. For a direct OpenAI API key, check **Enable OpenAI-hosted video** on the account and refresh after changes. A supported model can offer several variants on the same ID. Look for `video_backend: "openai_hosted"` and `video` in that variant’s `output_modalities`. Ordinary chat still uses the chat endpoint. The example assumes a connection named `studio`. Substitute an ID returned for your token.
 
 ```json
 {
@@ -141,7 +141,7 @@ OpenAI reports token counts in `usage`. The token budget covers reported tokens.
 
 If OpenAI hits the token limit while writing its final message, the router checks for a finished MP4 only after a successful shell command. The same file validation applies. Refusals and content filtering stop delivery. A missing result at the token limit returns `hosted_video_token_limit`. The adapter never submits another render automatically. Check the trace before restarting a paid job.
 
-For the [OpenRouter video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation), turn on **Enable text-to-video models** on the connection and refresh the catalog. The variant shows `video_backend: "openrouter"`.
+For the [OpenRouter video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation), check **Enable text-to-video models** on the account and refresh the catalog after changes. The variant shows `video_backend: "openrouter"`.
 
 ```json
 {

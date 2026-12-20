@@ -1,4 +1,4 @@
-import type { AccountModel, Facts } from "@/lib/api/generated";
+import type { AccountModel, Facts, LocalModel } from "@/lib/api/generated";
 import { accounts, media, type CatalogContext, type Offer } from "./format";
 
 export const features = {
@@ -26,10 +26,40 @@ export const blank: Filter = {
   feature: "",
   scope: "",
 };
-type Path = Pick<
+export type Path = Pick<
   Facts,
   "operation" | "inputs" | "outputs" | keyof typeof features
 >;
+
+// The self-hosted adapters discover chat listings. Missing capability
+// metadata must not imply support for a requested input or feature.
+export function localPath(model: LocalModel): Path {
+  return {
+    operation: "chat",
+    inputs: model.inputs ?? [],
+    outputs: model.outputs ?? [],
+    reasoning: model.reasoning,
+    structured: model.structured,
+  };
+}
+
+function matchesPath(p: Path, f: Filter) {
+  return (
+    (!f.task || p.operation === f.task) &&
+    (!f.input || media(p.inputs).includes(f.input)) &&
+    (!f.output || media(p.outputs).includes(f.output)) &&
+    (!f.feature || p[f.feature as keyof typeof features] === true)
+  );
+}
+
+export function matchLocal(model: LocalModel, f: Filter) {
+  return (
+    (!f.service || f.service === model.provider) &&
+    f.scope !== "subscription" &&
+    (f.scope !== "workspace" || model.enabled) &&
+    matchesPath(localPath(model), f)
+  );
+}
 
 export function paths(offer: Offer): Path[] {
   const all: Path[] = [offer.facts];
@@ -83,6 +113,7 @@ export function match(
 ): MatchingOffer[] {
   if (
     (f.service && f.service !== o.provider) ||
+    f.scope === "local" ||
     (f.scope === "supported" && !o.implemented) ||
     (f.scope === "subscription" && o.channel !== "subscription") ||
     (f.scope === "api" && o.channel !== "api")
@@ -98,10 +129,7 @@ export function match(
   // on a single enabled account that offers that path.
   const matches = paths(o).filter(
     (p) =>
-      (!f.task || p.operation === f.task) &&
-      (!f.input || media(p.inputs).includes(f.input)) &&
-      (!f.output || media(p.outputs).includes(f.output)) &&
-      (!f.feature || p[f.feature as keyof typeof features] === true) &&
+      matchesPath(p, f) &&
       (f.scope !== "workspace" || candidates.some((a) => permitted(a, p, f))),
   );
   if (!matches.length) return [];

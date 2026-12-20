@@ -26,13 +26,15 @@ export function NewJob({
   target,
   image,
   children = "New job",
+  variant = "secondary",
 }: {
   target: string;
   image?: SimulationImage;
   children?: string;
+  variant?: "primary" | "secondary";
 }) {
   return (
-    <Link variant="secondary" href={jobLink(target, image)}>
+    <Link variant={variant} href={jobLink(target, image)}>
       <Icon icon={Plus} />
       {children}
     </Link>

@@ -2,14 +2,20 @@
 
 import { useState } from "react";
 import { SlidersHorizontal, ArrowRight } from "lucide-react";
+import { workspaceHref } from "@/lib/navigation";
+import type { LocalModel } from "@/lib/api/generated";
 import { Button, Badge, Link, Select, Label } from "@/ui/atoms";
 import { Table } from "@/ui/organisms/table";
 import { ProviderIcon } from "../connections";
+import { modelKey } from "../model-link";
 import {
   blank,
   features,
+  localPath,
   match,
+  matchLocal,
   paths,
+  type Path,
   type MatchingOffer,
   type Filter,
 } from "./filters";
@@ -21,18 +27,41 @@ import {
   operations,
   page,
   providerName,
+  shortDate,
   textRate,
   usd,
   units,
   type CatalogContext,
-  type Model,
 } from "./format";
 
-type Row = Omit<Model, "offerings"> & { offerings: MatchingOffer[] };
-function service(ctx: CatalogContext, m: Row) {
-  return distinct(m.offerings.map((o) => o.provider)).map((id) =>
-    providerName(ctx, id),
-  );
+type Row = {
+  id: string;
+  name: string;
+  href: string;
+  subtitle: string;
+  family?: string | null;
+  providers: string[];
+  paths: Path[];
+  context: number;
+  offerings: MatchingOffer[];
+  local?: LocalModel;
+};
+
+function localRow(ctx: CatalogContext, local: LocalModel): Row {
+  const key = modelKey(local.account, local.model);
+  return {
+    id: local.workspace_id + "/" + key,
+    name: local.model,
+    href: workspaceHref(local.workspace_id, "/models/" + key),
+    subtitle: ctx.workspace
+      ? local.account
+      : local.workspace + " · " + local.account,
+    providers: [local.provider],
+    paths: [localPath(local)],
+    context: local.context ?? 0,
+    offerings: [],
+    local,
+  };
 }
 function rate(o: MatchingOffer) {
   if (!o.matches.some((p) => p.operation === o.facts.operation)) return;
@@ -108,6 +137,7 @@ function cap(offers: MatchingOffer[]) {
   );
 }
 function availability(ctx: CatalogContext, row: Row) {
+  if (row.local) return row.local.enabled ? "Enabled" : "Disabled";
   if (ctx.workspace && !ctx.inventory) return "Checking";
   const enabled = row.offerings
     .flatMap((o) => o.listed)
@@ -145,16 +175,33 @@ export function ModelTable({
   function update(field: keyof Filter, value: string) {
     setFilters((f) => ({ ...f, [field]: value }));
   }
-  const rows: Row[] = [];
+  const local = (ctx.localModels ?? []).filter(
+    (m) => !provider || m.provider === provider,
+  );
+  const rows = local
+    .filter((m) => matchLocal(m, filters))
+    .map((m) => localRow(ctx, m));
   for (const model of ctx.registry.models) {
     const offers = model.offerings.flatMap((o) => match(ctx, o, filters));
-    if (offers.length) rows.push({ ...model, offerings: offers });
+    if (offers.length)
+      rows.push({
+        id: model.id,
+        name: model.name,
+        family: model.family,
+        href: page(ctx, "models", model.id),
+        subtitle: model.canonical_id,
+        offerings: offers,
+        providers: distinct(offers.map((o) => o.provider)),
+        paths: offers.flatMap((o) => o.matches),
+        context: cap(offers),
+      });
   }
   const all = ctx.registry.models
     .flatMap((m) => m.offerings)
     .filter((o) => !provider || o.provider === provider);
+  const availablePaths = [...all.flatMap(paths), ...local.map(localPath)];
   const choices = (key: "inputs" | "outputs") =>
-    media(all.flatMap(paths).flatMap((p) => p[key])).sort();
+    media(availablePaths.flatMap((p) => p[key])).sort();
   const reset = () => setFilters({ ...blank, service: provider ?? "" });
   const filtered = Object.entries(filters).some(
     ([k, v]) => v && !(k === "service" && provider),
@@ -232,7 +279,11 @@ export function ModelTable({
               >
                 <option value="">All providers</option>
                 {ctx.registry.providers
-                  .filter((p) => all.some((o) => o.provider === p.id))
+                  .filter(
+                    (p) =>
+                      all.some((o) => o.provider === p.id) ||
+                      local.some((m) => m.provider === p.id),
+                  )
                   .map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -248,7 +299,7 @@ export function ModelTable({
               <option value="">All tasks</option>
               {Object.entries(operations)
                 .filter(([op]) =>
-                  all.some((o) => paths(o).some((p) => p.operation === op)),
+                  availablePaths.some((p) => p.operation === op),
                 )
                 .sort((a, b) => a[1].localeCompare(b[1]))
                 .map(([op, label]) => (
@@ -265,6 +316,7 @@ export function ModelTable({
               <option value="">All access</option>
               {ctx.workspace && <option value="workspace">Enabled here</option>}
               <option value="supported">Router supported</option>
+              {!!local.length && <option value="local">Self-hosted</option>}
               <option value="api">API</option>
               <option value="subscription">Subscription</option>
             </Select>
@@ -284,14 +336,14 @@ export function ModelTable({
             value: (m) =>
               [
                 m.name,
-                m.canonical_id,
+                m.subtitle,
                 m.family,
                 ...m.offerings.map((o) => o.upstream_id),
               ].join(" "),
             render: (m) => (
               <div className="catalog-name">
-                <Link href={page(ctx, "models", m.id)}>{m.name}</Link>
-                <small>{m.canonical_id}</small>
+                <Link href={m.href}>{m.name}</Link>
+                <small>{m.subtitle}</small>
                 {m.offerings.some((o) => o.facts.retirement) && (
                   <small className="catalog-retiring">
                     {m.offerings.every((o) => o.facts.retirement)
@@ -306,17 +358,16 @@ export function ModelTable({
             ? [
                 {
                   label: "Provider",
-                  value: (m: Row) => service(ctx, m).join(", "),
+                  value: (m: Row) =>
+                    m.providers.map((id) => providerName(ctx, id)).join(", "),
                   render: (m: Row) => (
                     <div className="catalog-services">
-                      {distinct(m.offerings.map((o) => o.provider)).map(
-                        (id) => (
-                          <Link href={page(ctx, "providers", id)} key={id}>
-                            <ProviderIcon id={id} />
-                            {providerName(ctx, id)}
-                          </Link>
-                        ),
-                      )}
+                      {m.providers.map((id) => (
+                        <Link href={page(ctx, "providers", id)} key={id}>
+                          <ProviderIcon id={id} />
+                          {providerName(ctx, id)}
+                        </Link>
+                      ))}
                     </div>
                   ),
                 },
@@ -325,32 +376,32 @@ export function ModelTable({
           {
             label: "Task",
             value: (m) =>
-              distinct(
-                m.offerings.flatMap((o) =>
-                  o.matches.map((p) => operations[p.operation]),
-                ),
-              ).join(", "),
+              distinct(m.paths.map((p) => operations[p.operation])).join(", "),
           },
           {
             label: "Input and output",
             render: (m) => (
               <div className="catalog-io">
                 {distinct(
-                  m.offerings.flatMap((o) =>
-                    o.matches.map((p) =>
-                      [
-                        media(p.inputs).map(format).join(", "),
-                        media(p.outputs).map(format).join(", "),
-                      ].join("|"),
-                    ),
+                  m.paths.map((p) =>
+                    [
+                      media(p.inputs).map(format).join(", "),
+                      media(p.outputs).map(format).join(", "),
+                    ].join("|"),
                   ),
                 ).map((pair) => {
                   const [inputs, outputs] = pair.split("|");
+                  if (!inputs && !outputs)
+                    return (
+                      <span className="catalog-muted" key={pair}>
+                        Not reported
+                      </span>
+                    );
                   return (
                     <span className="catalog-modes" key={pair}>
-                      <span>{inputs}</span>
+                      <span>{inputs || "—"}</span>
                       <ArrowRight aria-hidden />
-                      <span>{outputs}</span>
+                      <span>{outputs || "—"}</span>
                     </span>
                   );
                 })}
@@ -359,24 +410,34 @@ export function ModelTable({
           },
           {
             label: "Context",
-            value: (m) => cap(m.offerings),
-            render: (m) => (cap(m.offerings) ? number(cap(m.offerings)) : "—"),
+            value: (m) => m.context,
+            render: (m) => (m.context ? number(m.context) : "—"),
           },
           {
             label: "API price (USD)",
-            render: (m) => <PricePair offers={m.offerings} />,
+            render: (m) =>
+              m.local ? (
+                <span className="catalog-muted">Self-hosted</span>
+              ) : (
+                <PricePair offers={m.offerings} />
+              ),
           },
           {
-            label: ctx.workspace ? "Workspace" : "Router",
+            label: "Access",
             value: (m) => availability(ctx, m),
-            render: (m) => <OfferingState ctx={ctx} row={m} />,
+            render: (m) => (
+              <>
+                <OfferingState ctx={ctx} row={m} />
+                {m.local && <small>Checked {shortDate(m.local.checked)}</small>}
+              </>
+            ),
           },
         ]}
       />
       <small className="catalog-note">
-        Context shows the largest matching window. Prices show standard USD
-        rates. An asterisk marks variable pricing. Open a model for all rates
-        and limits.
+        {scope === "local" || (local.length > 0 && !all.length)
+          ? "Each row shows a model from a provider account’s last successful check. Select a model to open it in its workspace."
+          : "Context shows the largest matching window. Prices show standard USD rates. An asterisk marks variable pricing. Open a model for all rates and limits."}
       </small>
     </div>
   );

@@ -1,7 +1,8 @@
 """Account and workspace pages and APIs for signed-in users."""
 
 from itertools import batched
-from typing import Literal
+from time import monotonic
+from typing import Annotated, Literal
 
 import accounts
 import analytics
@@ -26,6 +27,7 @@ from providers import ProviderChoice, catalog, definition
 from pydantic import Field, SecretStr, TypeAdapter
 from settings import (
     FEATURE_DEFAULTS,
+    AccountDefaults,
     FeatureFlags,
     FeaturePolicy,
     Name,
@@ -38,8 +40,10 @@ from telemetry import Observer
 from token_policy import Policy, TokenState
 from web import mount_pages
 
+import catalog as discovery
 
-class ProviderInput(Strict):
+
+class ProviderCredentials(Strict):
     base_url: str | None = Field(
         default=None,
         min_length=1,
@@ -53,7 +57,23 @@ class ProviderInput(Strict):
     concurrency: int = Field(default=8, ge=1, le=256)
     method: Literal["api_key", "keyless"]
     api_key: SecretStr | None = None
+
+
+class ProviderInput(ProviderCredentials):
     projects: list[Name] | None = None
+    revision: int | None = None
+    defaults: FeatureFlags | None = None
+    video_generation: bool | None = None
+
+
+class ConnectionTest(Strict):
+    account: Name | None = None
+    settings: ProviderCredentials | None = None
+
+
+class ConnectionReport(Strict):
+    models: int
+    duration_ms: int
 
 
 class Switch(Strict):
@@ -111,10 +131,8 @@ class PoolChange(Strict):
     members: list[Name] = Field(min_length=2, max_length=64)
 
 
-class FeatureChange(Strict):
-    revision: int
+class FeatureChange(AccountDefaults):
     model: str | None = None
-    flags: FeatureFlags
 
 
 class RouteChange(Strict):
@@ -208,10 +226,13 @@ class TokenLabel(Strict):
     name: str = Field(min_length=1, max_length=100)
 
 
-class ConnectionRename(Strict):
+class ConnectionUpdate(Strict):
     name: Name
     revision: int
     subscription: bool
+    settings: ProviderCredentials | None = None
+    defaults: FeatureFlags | None = None
+    video_generation: bool | None = None
 
 
 class Revision(Strict):
@@ -344,12 +365,24 @@ def workspace_app(
         operation_id="listModels",
         response_model=list[Catalog],
     )
-    async def models(user=session):
+    async def models(
+        user=session,
+        account: Annotated[
+            list[Name] | None,
+            Query(
+                max_length=128,
+                description="Only refresh these provider accounts in the current workspace.",
+            ),
+        ] = None,
+    ):
         async with db.AsyncSession(engine) as session:
             row = await db.require_workspace(session, user["owner"])
         pool = (pools or {}).get(row.id)
         items = await model_insights.refresh(
-            engine, row, list(pool.accounts) if pool else []
+            engine,
+            row,
+            list(pool.accounts) if pool else [],
+            names=set(account) if account is not None else None,
         )
         return await catalogs_response(items)
 
@@ -490,17 +523,7 @@ def workspace_app(
     async def save_features(name: Name, body: FeatureChange, user=session):
         return await run(user, "features", name=name, feature_change=body)
 
-    @api.post(
-        "/api/workspace/providers/{name}",
-        operation_id="createProvider",
-        response_model=Revision,
-    )
-    @api.put(
-        "/api/workspace/providers/{name}",
-        operation_id="updateProvider",
-        response_model=Revision,
-    )
-    async def save(request: Request, name: Name, body: ProviderInput, user=session):
+    async def prepare_provider(body: ProviderCredentials, *, creating: bool):
         selected = next((p for p in choices if p.id == body.provider_id), None)
         if not selected or body.method not in selected.methods:
             raise HTTPException(403, "Provider or authentication method unavailable")
@@ -516,8 +539,10 @@ def workspace_app(
             if key:
                 raise HTTPException(400, "This connection does not accept a key")
             key = ""
-        elif key == "" or (request.method == "POST" and key is None):
+        elif key == "" or (creating and key is None):
             raise HTTPException(400, "An API key is required")
+        if key and (not key.isascii() or not key.isprintable() or " " in key):
+            raise HTTPException(422, "Enter a valid API key without spaces.")
         if body.method == "api_key" and not url.startswith("https://"):
             raise HTTPException(422, "API keys require HTTPS.")
         try:
@@ -534,8 +559,107 @@ def workspace_app(
         except (ValueError, httpx.InvalidURL, OSError):
             raise HTTPException(
                 422,
-                "Use a reachable public HTTPS or approved private API base URL without credentials, queries or fragments.",
+                "Use a public HTTPS or approved private URL without credentials, queries or fragments. "
+                "For a private server, check that its host and port are approved in "
+                "PROVIDER_PRIVATE_HOSTS. Restart Compose Watch after changing .env.",
             ) from None
+        return provider, key
+
+    @api.post(
+        "/api/workspace/connections/test",
+        operation_id="testConnection",
+        response_model=ConnectionReport,
+    )
+    async def test_connection(body: ConnectionTest, response: Response, user=session):
+        """Read the model catalog using a draft or an existing account. No inference."""
+        response.headers["Cache-Control"] = "no-store"
+        name, settings = body.account, body.settings
+        async with db.AsyncSession(engine) as db_session:
+            row = await db.require_workspace(db_session, user["owner"])
+        existing = row.config["providers"].get(name)
+        subscription = name in row.config["accounts"]
+        if name and not (existing or subscription):
+            raise HTTPException(404, "Provider account not found.")
+        if settings:
+            if name and (
+                not existing
+                or existing.get("oauth")
+                or existing["provider_id"] != settings.provider_id
+            ):
+                raise HTTPException(
+                    409, "Provider account changed. Reload before testing."
+                )
+            provider, key = await prepare_provider(settings, creating=name is None)
+            if key is None:
+                # A masked key never travels through the form or to a replacement host.
+                if (
+                    not existing
+                    or existing["base_url"] != provider.base_url
+                    or name not in row.credentials
+                ):
+                    raise HTTPException(422, "Enter a new API key for this URL.")
+                key = await compute(db.read_key, row, name)
+        elif existing:
+            provider = Provider.model_validate(existing)
+            key = await compute(provider_oauth.credential, engine, row, name)
+        elif not subscription:
+            raise HTTPException(422, "Provide connection settings or a saved account.")
+        start = monotonic()
+        try:
+            if subscription:
+                pool = (pools or {}).get(row.id)
+                account = (
+                    next((a for a in pool.accounts if a.name == name), None)
+                    if pool
+                    else None
+                )
+                if not account:
+                    raise HTTPException(
+                        503, "This account is unavailable. Reconnect it and try again."
+                    )
+                models = await discovery.codex_models(account)
+            else:
+                credentials = discovery.connection(provider, key or None)
+                models = await discovery.http_models(provider, credentials=credentials)
+        except discovery.CatalogError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status in (401, 403):
+                hint = "Check the credentials and model listing permissions."
+            elif status == 429:
+                hint = "Rate limit reached. Try again later."
+            else:
+                hint = "Check the API base URL and model listing endpoint."
+            raise HTTPException(
+                502, f"Provider returned HTTP {status}. {hint}"
+            ) from None
+        except (TimeoutError, httpx.TimeoutException):
+            raise HTTPException(
+                504, "The provider timed out. Check connectivity and try again."
+            ) from None
+        except discovery.ERRORS:
+            raise HTTPException(
+                502,
+                "Could not read the model catalog. Check the endpoint, credentials and network access.",
+            ) from None
+        return ConnectionReport(
+            models=sum(v != "hidden" for v in models.values()),
+            duration_ms=round((monotonic() - start) * 1000),
+        )
+
+    @api.post(
+        "/api/workspace/providers/{name}",
+        operation_id="createProvider",
+        response_model=Revision,
+    )
+    @api.put(
+        "/api/workspace/providers/{name}",
+        operation_id="updateProvider",
+        response_model=Revision,
+    )
+    async def save(request: Request, name: Name, body: ProviderInput, user=session):
+        provider, key = await prepare_provider(body, creating=request.method == "POST")
         return await run(
             user,
             "add" if request.method == "POST" else "update",
@@ -544,35 +668,37 @@ def workspace_app(
             key=key,
             method=body.method,
             projects=body.projects,
+            revision=body.revision,
+            defaults=body.defaults,
+            video_generation=body.video_generation,
         )
 
     @api.patch(
         "/api/workspace/connections/{name}",
-        operation_id="renameConnection",
+        operation_id="updateConnection",
         response_model=Revision,
     )
-    async def rename_connection(name: Name, body: ConnectionRename, user=session):
-
+    async def update_connection(name: Name, body: ConnectionUpdate, user=session):
+        changes = {"defaults": body.defaults, "video_generation": body.video_generation}
+        if body.settings is not None:
+            if body.subscription:
+                raise HTTPException(422, "Subscriptions use device login.")
+            provider, key = await prepare_provider(body.settings, creating=False)
+            changes.update(provider=provider, method=body.settings.method, key=key)
+        args = user, name, body.name, body.revision, body.subscription
         try:
             if subscriptions:
-                revision = await subscriptions.rename(
-                    user, name, body.name, body.revision, body.subscription
-                )
-            elif body.subscription:
+                revision = await subscriptions.update_connection(*args, **changes)
+            elif body.subscription and name != body.name:
                 raise HTTPException(503, "Subscription worker unavailable.")
             else:
-                revision = await db.rename_connection(
-                    engine,
-                    user,
-                    name,
-                    body.name,
-                    body.revision,
-                    False,
-                )
+                revision = await db.update_connection(engine, *args, **changes)
         except db.ConnectionConflict as exc:
             raise HTTPException(409, str(exc)) from None
         except ValueError:
-            raise HTTPException(409, "Could not rename connection.") from None
+            raise HTTPException(
+                400, "Check this account’s provider and permissions."
+            ) from None
         return Revision(revision=revision)
 
     @api.delete(

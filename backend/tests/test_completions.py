@@ -845,7 +845,8 @@ def test_explicit_pool_and_feature_routing():
                     "reasoning_effort": False,
                 },
                 "models": {"private-model": {"web_search": True}},
-            }
+            },
+            "b": {"defaults": {"web_search": False}},
         },
         projects={"one": {"providers": ["a", "b"]}, "two": {"providers": ["b"]}},
     )
@@ -1024,11 +1025,13 @@ def test_pool_features_all_models_and_direct_requests():
             for route in (None, "pool/team"):
                 assert post(model, route, response_format=fmt).status_code == 403
         assert post("second", "pool/team", web_search_options={}).status_code == 403
-        assert post("first", "b", web_search_options={}).status_code == 403
+        assert post("second", "b", web_search_options={}).status_code == 403
         assert not sent
         assert post("first", web_search_options={}).status_code == 200
         assert post("first", "a", response_format=fmt).status_code == 200
         assert sent == ["Bearer second", "Bearer first"]
+        assert post("first", "b", web_search_options={}).status_code == 200
+        assert sent[-1] == "Bearer second"
 
 
 def test_chatgpt_pool_features():
@@ -1295,7 +1298,7 @@ def test_codex_reasoning_levels_per_account(ledger):
         }
         assert "max_tokens" not in options["common_parameters"]
         assert "stream" in options["common_parameters"]
-        assert "web_search_options" not in options["common_parameters"]
+        assert "web_search_options" in options["common_parameters"]
         direct = client.options(
             CHAT, headers=AUTH, params={"model": "provider/a/m"}
         ).json()

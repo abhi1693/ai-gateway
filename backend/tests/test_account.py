@@ -382,7 +382,9 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
         a = account(c)["workspaces"][0]["id"]
         b = create(c)["id"]
 
-        async def journal(owner, model, index, hours, cost=None, evaluation=False):
+        async def journal(
+            owner, model, index, hours, cost=None, evaluation=False, *, details=True
+        ):
             tid = f"{index:032x}"
             item = {
                 "dispatched": True,
@@ -392,7 +394,10 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
                     "prompt_tokens": 80,
                     "completion_tokens": 20,
                     "prompt_tokens_details": {"cached_tokens": 30},
-                },
+                    "completion_tokens_details": None,
+                }
+                if details
+                else None,
                 "usage_estimate_usd": cost,
                 "latency_ms": 450,
                 "success": True,
@@ -518,6 +523,13 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
         # A low volume model can be responsible for the most spend.
         for i in range(20, 32):
             await journal(b, "model-" + str(i), i, 1, cost=i / 100)
+        await journal(b, "qwen3:4b-test", 33, 2)
+        await rollups.refresh(storage, int(now))
+        local_trace = await journal(b, "qwen3:4b-test", 34, 0.001, details=False)
+        rows = c.get(logs, params={"model": "qwen3:4b-test"}).json()["items"]
+        assert len(rows) == 2 and rows[0]["trace_id"] == local_trace
+        assert rows[0]["calls"][0]["input_tokens"] is None
+        assert c.get(logs + "/" + local_trace).json()["calls"][0]["tokens"] == 100
         for path in ["/api/account/activity", "/api/workspace/activity"]:
             response = c.get(path + "?measure=estimated_usd", headers={SCOPE: b})
             assert response.status_code == 200
@@ -525,6 +537,24 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
             assert ranked["models"][0]["name"] == "model-31"
             assert ranked["tokens"][0]["id"] == f"{31:032x}"
             assert ranked["models"][-1]["id"] is None
+            assert len(ranked["models"]) == 9
+            assert not any(m["id"] == "qwen3:4b-test" for m in ranked["models"])
+            totals = {m["name"]: m for m in ranked["model_totals"]}
+            assert "Other models" not in totals
+            assert "private-model" not in totals
+            assert totals["qwen3:4b-test"] == {
+                "name": "qwen3:4b-test",
+                "requests": 2,
+                "completed": 2,
+                "calls": 2,
+                "tokens": 200,
+                "reported": 2,
+                "priced": 0,
+                "estimated_usd": None,
+            }
+            assert (
+                sum(m["tokens"] for m in totals.values()) == ranked["current"]["tokens"]
+            )
             assert (
                 sum(m["tokens"] for m in ranked["models"])
                 == ranked["current"]["tokens"]
