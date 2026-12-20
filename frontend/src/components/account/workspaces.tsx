@@ -124,8 +124,8 @@ function WorkspaceDialog({
           <>
             <p>
               This permanently deletes <strong>{item.name}</strong>, revokes its
-              API tokens and removes its provider credentials, routes, jobs and
-              logs. This cannot be undone.
+              API tokens and removes its provider credentials, routes, jobs,
+              Playground chats, attached files and logs. This cannot be undone.
             </p>
             <Field
               label="Workspace name"

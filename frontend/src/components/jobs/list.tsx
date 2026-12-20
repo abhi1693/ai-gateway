@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, MessagesSquare } from "lucide-react";
 import { nextPoll, poll } from "@/lib/api/polling";
 import {
   getListWorkspaceJobsQueryKey,
@@ -116,9 +116,8 @@ function JobList({ ctx }: { ctx: Context }) {
           </option>
         ))}
       </Select>
-      <Link variant="primary" className="add-record" href="/jobs/add">
-        <Icon icon={Plus} />
-        New job
+      <Link variant="primary" className="add-record" href="/playground">
+        <Icon icon={MessagesSquare} /> Open Playground
       </Link>
     </div>
   );
@@ -140,7 +139,7 @@ function JobList({ ctx }: { ctx: Context }) {
           ? "Loading jobs…"
           : status || token || term
             ? "No jobs match these filters."
-            : "No jobs yet. Queue a job here or submit one through the API."
+            : "No background jobs yet. Jobs submitted through the API will appear here."
       }
       pager={
         data && total > 0 ? (

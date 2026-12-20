@@ -9,7 +9,7 @@ module.exports = async function checkPageSpacing(page, name) {
       const frame = main.getBoundingClientRect();
       const content = main.querySelector(".content");
       const header = content
-        .querySelector(".page-header")
+        .querySelector(".page-header, .pg-top")
         .getBoundingClientRect();
       const blocks = [...content.children].filter(
         (el) => el.offsetHeight && !el.matches("dialog"),

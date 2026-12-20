@@ -854,7 +854,7 @@ async function capture(browser, width, height) {
   assert.equal(await p.locator("h1").innerText(), id);
   assert.equal(
     new URL(
-      await link("New job").getAttribute("href"),
+      await link("Open Playground").getAttribute("href"),
       origin,
     ).searchParams.get("target"),
     "provider/personal/" + id,
@@ -882,7 +882,7 @@ async function capture(browser, width, height) {
   await snap("model-local", text("provider/lab/tinyllama:latest"));
   await text("No specifications reported for this model.").waitFor();
   assert.equal(await button("Copy pool model ID").count(), 0);
-  assert.equal(await link("Create image job").count(), 0);
+  assert.equal(await link("Create image").count(), 0);
   await go(modelUrl("lab", longModel));
   await snap("model-long", text("provider/lab/" + longModel));
   assert(
@@ -905,7 +905,7 @@ async function capture(browser, width, height) {
   );
   await go(modelUrl("research", id));
   await text("Disabled").first().waitFor();
-  assert.equal(await link("New job").count(), 0);
+  assert.equal(await link("Open Playground").count(), 0);
   for (const [url, ready] of [
     ["pools", "tbody a"],
     ["pools/openai", ".facts"],

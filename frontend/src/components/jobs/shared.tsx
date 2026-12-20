@@ -1,11 +1,7 @@
 import { visit } from "@/lib/navigation";
 import { useRef, useState } from "react";
 import { CircleStop, RotateCcw } from "lucide-react";
-import type {
-  TokenInfo,
-  WorkspaceJob,
-  WorkspaceJobStatus,
-} from "@/lib/api/generated";
+import type { WorkspaceJob, WorkspaceJobStatus } from "@/lib/api/generated";
 import {
   useRestartWorkspaceJob,
   useCancelWorkspaceJob,
@@ -14,24 +10,9 @@ import {
 import { ApiError } from "@/lib/api/request";
 import { Icon, Label, Link, Select } from "@/ui/atoms";
 import { Confirm } from "@/ui/organisms/confirm";
-import { tokenState } from "../token-state";
+import { availableTokens, newKey, problem } from "../inference";
 import type { Context } from "../workspace";
 import { label, ms } from "../monitoring/shared";
-
-export function newKey() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-    n.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-export function jobTokens(tokens: TokenInfo[]) {
-  const now = Math.floor(Date.now() / 1000);
-  const status = tokens.map((t) => tokenState(t, now));
-  const available = tokens.filter(
-    (_, i) => status[i] === "Active" || status[i] === "Awaiting usage",
-  );
-  return { available, status };
-}
 
 export const pending = (status: WorkspaceJobStatus) =>
   status === "queued" || status === "running" || status === "cancelling";
@@ -64,12 +45,6 @@ export function TokenName({ job }: { job: WorkspaceJob }) {
   );
 }
 
-export function problem(error: unknown) {
-  return error instanceof ApiError
-    ? error.message
-    : "Could not reach AI Gateway. Try again.";
-}
-
 export function JobError({ error }: { error: unknown }) {
   return (
     <p role="alert">
@@ -92,7 +67,7 @@ export function RestartJob(props: JobProps) {
     return (
       <Link
         className={compact ? "button square" : "button"}
-        href={"/jobs/add?restart=" + job.id}
+        href={"/playground?restart=" + job.id}
         aria-label={label}
         title={label}
       >
@@ -106,7 +81,7 @@ export function RestartJob(props: JobProps) {
 
 function RestartDialog({ job, ctx, compact }: JobProps) {
   const { revision, tokens } = ctx.data;
-  const { available } = jobTokens(tokens);
+  const available = availableTokens(tokens);
   const original = available.find((t) => t.id === job.token_id);
   const [tokenId, setTokenId] = useState(job.token_id);
   const token = available.find((t) => t.id === tokenId);

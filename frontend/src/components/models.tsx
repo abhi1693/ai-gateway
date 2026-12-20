@@ -3,7 +3,7 @@ import { CatalogContent, ModelTabs, workspaceModelList } from "./registry";
 import { visit, replacePage } from "@/lib/navigation";
 import { modelKey as key } from "./model-link";
 import { requestLink } from "./monitoring/links";
-import { NewJob } from "./jobs/links";
+import { OpenPlayground } from "./playground/links";
 import { DetailHeader, DetailSection, DetailList } from "@/ui/templates/detail";
 import {
   getConnections,
@@ -223,13 +223,13 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             actions={
               <>
                 {canRun && (
-                  <NewJob
+                  <OpenPlayground
                     variant="primary"
                     target={direct}
                     image={image ? {} : undefined}
                   >
-                    {image ? "Create image job" : "New job"}
-                  </NewJob>
+                    {image ? "Create image" : "Open Playground"}
+                  </OpenPlayground>
                 )}
                 {actions(row)}
               </>
@@ -256,9 +256,9 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                   pooled &&
                   group &&
                   data.pool_features[group]?.image_generation !== false && (
-                    <NewJob target={pooled} image={{}}>
-                      Use pool for image job
-                    </NewJob>
+                    <OpenPlayground target={pooled} image={{}}>
+                      Create image with pool
+                    </OpenPlayground>
                   )
                 }
               >

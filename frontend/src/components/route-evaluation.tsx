@@ -268,8 +268,8 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
           contains, expected_json or require_search for acceptance. Both targets
           must pass the case’s JSON checks. Only the named route receives task
           hints. Results exclude messages and answers. For image requests,
-          acceptance checks delivery only. Use New job to upload images, inspect
-          the result and download it.
+          acceptance checks delivery only. Use Playground to upload images,
+          inspect the result and download it.
         </small>
         {unsupportedBaseline && (
           <small className="wide" role="alert">

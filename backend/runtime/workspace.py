@@ -12,6 +12,7 @@ import evaluation
 import httpx
 import insights as model_insights
 import monitoring
+import playground
 import provider_oauth
 import routing
 import workspace_jobs
@@ -339,6 +340,7 @@ def workspace_app(
     mount_pages(api, account, require)
     monitoring.install(api, session, account_session, engine, pools)
     workspace_jobs.install(api, session, engine, router, require)
+    playground.install(api, session, engine, router, require)
     routes(api, session, subscriptions)
     provider_oauth.routes(
         api, session, account_session, engine, entries, clients, transport

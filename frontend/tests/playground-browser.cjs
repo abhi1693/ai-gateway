@@ -1,0 +1,291 @@
+// Run via scripts/test-postgres.sh --browser against the production export.
+const { chromium } = require("playwright");
+const checkPageSpacing = require("./page-spacing.cjs");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+
+async function run({ origin, workspace, cookies, job }) {
+  const base = origin + "/w/" + workspace;
+  const browser = await chromium.launch({ headless: true, channel: "chrome" });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const foreign = [],
+    errors = [];
+  await context.route("**/*", (route) => {
+    const u = new URL(route.request().url());
+    if (u.origin === origin) return route.continue();
+    foreign.push(u.origin);
+    return route.abort();
+  });
+  await context.addCookies(
+    Object.entries(cookies).map(([name, value]) => ({
+      name,
+      value,
+      url: origin,
+      httpOnly: true,
+      sameSite: "Lax",
+    })),
+  );
+  const p = await context.newPage();
+  p.setDefaultTimeout(8000);
+  p.on("pageerror", (err) => errors.push(err.message));
+  const get = (role, name) => p.getByRole(role, { name, exact: true });
+  const button = (name) => get("button", name);
+  const link = (name) => get("link", name);
+  const choose = async () => {
+    await get("combobox", "Target").click();
+    await get("option", "provider/first/m").click();
+  };
+  const prompt = get("textbox", "Prompt");
+  const waitReady = () =>
+    p.waitForSelector(".pg-send[aria-label='Send message']:enabled");
+  const capture = async (name, width = 1440, height = 900) => {
+    await p.setViewportSize({ width, height });
+    await p.evaluate(() => document.fonts.ready);
+    await checkPageSpacing(p, name);
+    assert(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+      name + " overflow",
+    );
+    if (process.env.BROWSER_ARTIFACTS)
+      await p.screenshot({
+        path: process.env.BROWSER_ARTIFACTS + "/" + name + ".png",
+        fullPage: true,
+      });
+  };
+  try {
+    await p.goto(base + "/jobs");
+    await link("Open Playground").click();
+    await get("heading", "Playground").waitFor();
+    await choose();
+    await capture("playground");
+    const first = "Give me a short example.";
+    await prompt.fill(first);
+    await waitReady();
+    await button("Inspect request").click();
+    await button("Validate").click();
+    await p.getByText(/"valid": true/).waitFor();
+    assert(!p.url().includes("?chat="));
+    await button("Send message").click();
+    await p.waitForURL(/\/playground\?chat=[a-f0-9]{32}$/);
+    const chat = p.url();
+    assert(!chat.includes(first));
+    await link("View trace").waitFor();
+    await p.getByText("A reply 🦊", { exact: true }).waitFor();
+    await button("Messages").click();
+    await button("Add message").click();
+    await get("textbox", "Message 1").fill("Use plain language.");
+    await button("Settings").click();
+    await get("checkbox", "Stream response").uncheck();
+    const second =
+      "Show me a Python function that calculates the average of a list.";
+    await prompt.fill(second);
+    await prompt.press("Enter");
+    await button("Copy code").waitFor();
+    await p.getByText("Turn 2 of 2").waitFor();
+    assert.equal(await p.locator(".pg-markdown table").count(), 1);
+    assert.equal(
+      await p.locator(".pg-markdown img,.pg-markdown script").count(),
+      0,
+    );
+    assert.equal(
+      await link("Documentation").getAttribute("rel"),
+      "noopener noreferrer nofollow",
+    );
+    await button("Response").click();
+    await capture("playground-response");
+    await p.reload();
+    await button("Copy code").waitFor();
+    await p.getByLabel("Temperature", { exact: true }).fill("0.3");
+    await button("Regenerate").click();
+    await p.getByText("Turn 3 of 3").waitFor();
+    await link("Previous turn").click();
+    await p.getByText("Turn 2 of 3").waitFor();
+    await button("Chat history").click();
+    await button("Rename " + first).click();
+    await get("textbox", "Chat name").fill("Python examples");
+    await button("Save chat name").click();
+    await button("Rename Python examples").waitFor();
+    await capture("playground-history");
+    await button("Close history").click();
+    await link("New chat").click();
+    await choose();
+    await prompt.fill("Slow reply");
+    await waitReady();
+    await button("Send message").click();
+    await p.getByText("Started slowly", { exact: true }).waitFor();
+    await button("Stop generating").click();
+    await p.getByText("Generation stopped.", { exact: true }).waitFor();
+    await p.reload();
+    await p.getByText("Generation stopped.", { exact: true }).waitFor();
+    await button("Retry").waitFor();
+    await p.goto(chat);
+    await button("Copy code").waitFor();
+    await capture("playground-narrow", 320, 640);
+    const sendBounds = await button("Send message").boundingBox();
+    const formatBounds = await get("combobox", "Output format").boundingBox();
+    assert(
+      Math.abs(sendBounds.y - formatBounds.y) < 8,
+      "Send wrapped below the controls",
+    );
+    await capture("playground-phone", 390, 844);
+    await button("Inspect request").click();
+    await get("dialog", "Playground inspector").waitFor();
+    await button("Edit JSON").click();
+    await get("textbox", "Request JSON").fill(
+      JSON.stringify({ messages: [{ role: "user", content: "bad" }] }),
+    );
+    await button("Close inspector").click();
+    await button("Send message").click();
+    await button("Retry").waitFor();
+    assert(
+      !(await p.locator("body").innerText()).includes(
+        "sensitive upstream error",
+      ),
+    );
+    await button("Chat history").click();
+    await button("Delete Python examples?").click();
+    await button("Delete chat").click();
+    await p.waitForURL(base + "/playground");
+    await button("Chat history").click();
+    await button("Rename Slow reply").waitFor();
+    assert.equal(await button("Rename Python examples").count(), 0);
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.goto(base + "/playground");
+    await choose();
+    await prompt.fill("Summarize this attachment.");
+    const upload = p.getByLabel("Attachments", { exact: true });
+    await upload.setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Project checkpoint 4298"),
+    });
+    await button("Remove notes.txt").waitFor();
+    await get("combobox", "Output format").selectOption("txt");
+    await waitReady();
+    await button("Inspect request").click();
+    await p
+      .locator(".pg-json pre")
+      .filter({ hasText: /inline file/ })
+      .waitFor();
+    assert(
+      !(await p.locator(".pg-json").innerText()).includes(
+        "UHJvamVjdCBjaGVja3BvaW50IDQyOTg=",
+      ),
+    );
+    await button("Send message").click();
+    const doc = link("Download TXT");
+    await doc.waitFor();
+    await p.reload();
+    await doc.waitFor();
+    assert((await p.locator(".pg-parts").innerText()).includes("notes.txt"));
+    const [download] = await Promise.all([
+      p.waitForEvent("download"),
+      doc.click(),
+    ]);
+    assert.equal(
+      readFileSync(await download.path(), "utf8").trim(),
+      "A reply 🦊",
+    );
+    await capture("playground-document");
+    // Custom Chat Completions JSON can interleave text with file parts. A
+    // subsequent message must not reorder or duplicate the earlier content.
+    await link("New chat").click();
+    await choose();
+    await button("Inspect request").click();
+    await button("Edit JSON").click();
+    const ordered = {
+      role: "user",
+      content: [
+        { type: "text", text: "Read this first." },
+        {
+          type: "file",
+          file: {
+            filename: "input.txt",
+            file_data: Buffer.from("Reference contents").toString("base64"),
+          },
+        },
+        { type: "text", text: "Then summarize it." },
+      ],
+    };
+    await get("textbox", "Request JSON").fill(
+      JSON.stringify({ messages: [ordered] }),
+    );
+    await button("Send message").click();
+    await link("View trace").waitFor();
+    await prompt.fill("Now translate it.");
+    const followUp = p.waitForRequest((r) =>
+      r.url().endsWith("/playground/chat"),
+    );
+    await button("Send message").click();
+    const sent = (await followUp).postDataJSON().request.messages;
+    assert.deepEqual(sent[0], ordered);
+    assert.equal(sent.length, 3);
+    await p.getByText("Turn 2 of 2").waitFor();
+    // Stopping a non-streaming call can precede receipt of the chat ID.
+    await link("New chat").click();
+    await choose();
+    await get("checkbox", "Stream response").uncheck();
+    await prompt.fill("Stop before headers");
+    const pending = p.waitForRequest((r) =>
+      r.url().endsWith("/playground/chat"),
+    );
+    await button("Send message").click();
+    const turn = (await pending).postDataJSON().turn_id;
+    await p.waitForFunction(
+      async (args) => {
+        const res = await fetch(
+          "/api/workspace/playground/chats/" + args.turn,
+          { headers: { "X-Workspace-ID": args.workspace } },
+        );
+        return res.ok && (await res.json()).status === "running";
+      },
+      { turn, workspace },
+      { timeout: 5000 },
+    );
+    await button("Stop generating").click();
+    await p.getByText("Generation stopped.", { exact: true }).waitFor();
+    assert.equal(p.url(), base + "/playground?chat=" + turn);
+    await p.goto(base + "/jobs/" + job);
+    await link("Continue in Playground").waitFor();
+    assert.equal(await get("textbox", "Follow-up").count(), 0);
+    await p.getByText("A job created by a client.", { exact: true }).waitFor();
+    await p.getByText("A reply 🦊", { exact: true }).waitFor();
+    await capture("playground-job");
+    await link("Reuse prompt").click();
+    await prompt.waitFor();
+    assert.equal(await prompt.inputValue(), "A job created by a client.");
+    await p.goto(base + "/jobs/" + job);
+    await link("Continue in Playground").click();
+    await p.getByText("A reply 🦊", { exact: true }).waitFor();
+    assert(
+      !(await p.locator("body").innerText()).includes(
+        "Private system message.",
+      ),
+    );
+    await prompt.fill("Continue that thought.");
+    await waitReady();
+    await button("Send message").click();
+    await link("View trace").waitFor();
+    assert.equal(await p.locator(".pg-message").count(), 4);
+    assert.deepEqual(foreign, []);
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error(errors, (await p.locator("body").innerText()).slice(-1200));
+    if (process.env.BROWSER_ARTIFACTS)
+      await p.screenshot({
+        path: process.env.BROWSER_ARTIFACTS + "/pg-failure.png",
+        fullPage: true,
+      });
+    throw error;
+  } finally {
+    await browser.close();
+  }
+}
+run(JSON.parse(readFileSync(0, "utf8"))).catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

@@ -83,7 +83,7 @@ async function run({
     await select("Image quality", "low");
     await protect.check();
     await button("Simulate").click();
-    const open = get("link", "Create image job with this route");
+    const open = get("link", "Create image with this route");
     await open.waitFor();
     await capture("simulation", 1366);
     await open.click();
@@ -96,7 +96,7 @@ async function run({
     await p
       .getByText(/Source image · 2 references · PNG mask · Pixel protection/)
       .waitFor();
-    assert(await button("Queue job").isDisabled());
+    assert(await button("Send message").isDisabled());
     const poster = file("poster.png", source),
       logofile = file("logo.webp", logo),
       palette = file("palette.jpg", style);
@@ -107,7 +107,7 @@ async function run({
     ]) {
       await upload("source image", animation);
       await p.getByText(/Animated images are unsupported/).waitFor();
-      assert(await button("Queue job").isDisabled());
+      assert(await button("Send message").isDisabled());
       await button("Keep current selection").click();
     }
     await upload("source image", logofile);
@@ -129,11 +129,11 @@ async function run({
     assert.equal(await preview("Reference 2").getAttribute("src"), style);
     await upload("edit mask", poster);
     await p.getByRole("alert").filter({ hasText: "transparent" }).waitFor();
-    assert(await button("Queue job").isDisabled());
+    assert(await button("Send message").isDisabled());
     await upload("edit mask", alpha);
     await preview("Edit mask").waitFor();
     assert(await protect.isChecked());
-    assert(await button("Queue job").isEnabled());
+    assert(await button("Send message").isEnabled());
     await protect.uncheck();
     await select("Image size", "1024x1024");
     await protect.check();
@@ -142,9 +142,9 @@ async function run({
     await protect.uncheck();
     assert.equal(await get("combobox", "Image size").inputValue(), "1024x1024");
     await button("Remove edit mask").click();
-    assert(await button("Queue job").isDisabled());
+    assert(await button("Send message").isDisabled());
     await button("Use different inputs").click();
-    assert(await button("Queue job").isEnabled());
+    assert(await button("Send message").isEnabled());
     await upload("edit mask", alpha);
     await preview("Edit mask").waitFor();
     await upload("edit mask", file("replacement.png", mask));
@@ -168,7 +168,7 @@ async function run({
     await preview("Edit mask").waitFor();
     await get("textbox", "Target").fill("route/plain");
     await p.getByText(/cannot use a mask/).waitFor();
-    assert(await button("Queue job").isDisabled());
+    assert(await button("Send message").isDisabled());
     await get("textbox", "Target").fill("route/art");
     await select("Image size", "1536x864");
     await select("Image quality", "low");
@@ -176,8 +176,8 @@ async function run({
     await capture("edit", 1366);
     await capture("edit-mobile", 360);
     await capture("edit-small", 320);
-    await button("Queue job").click();
-    await p.waitForURL(/\/jobs\/[a-f0-9]{32}$/);
+    await button("Send message").click();
+    await p.waitForURL(/\/playground\?chat=[a-f0-9]{32}$/);
     const image = get("img", "Generated image 1");
     await image.waitFor();
     await p.getByText("Unmasked pixels preserved").waitFor();
@@ -196,7 +196,7 @@ async function run({
     );
     await capture("edited-result", 1366);
     await capture("edited-result-phone", 360);
-    await get("link", "Edit image").click();
+    await button("Edit image").click();
     await preview("Source image").waitFor();
     assert.equal(
       await preview("Source image").getAttribute("src"),
@@ -204,16 +204,16 @@ async function run({
     );
     assert.equal(await get("textbox", "Prompt").inputValue(), "");
     assert.equal(await get("textbox", "Target").inputValue(), "route/art");
-    assert(await button("Queue job").isDisabled());
+    assert(await button("Send message").isDisabled());
     await upload("reference images", [logofile, palette]);
     await preview("Reference 2").waitFor();
     await get("textbox", "Prompt").fill("Refine the badge.");
-    assert(await button("Queue job").isEnabled());
+    assert(await button("Send message").isEnabled());
     assert(!p.url().includes("data:"));
     await p.setViewportSize({ width: 1366, height: 900 });
     for (const [action, id] of [
-      ["Create image job", "provider/one/" + model],
-      ["Use pool for image job", "pool/studio/" + model],
+      ["Create image", "provider/one/" + model],
+      ["Create image with pool", "pool/studio/" + model],
     ]) {
       await p.goto(site + "/models?provider=one");
       await get("link", model).click();
@@ -242,14 +242,14 @@ async function run({
     await listing.getByRole("link", { name: "two", exact: true }).waitFor();
     await capture("catalog-accounts", 1366);
     const one = listing.locator("div").filter({ has: get("link", "one") });
-    await one.getByRole("link", { name: "New job" }).click();
+    await one.getByRole("link", { name: "Open Playground" }).click();
     await button("Add reference images").waitFor();
     assert.equal(
       await get("textbox", "Target").inputValue(),
       "provider/one/" + model,
     );
     assert.equal(await get("combobox", "Output format").inputValue(), "image");
-    assert(await button("Queue job").isDisabled());
+    assert(await button("Send message").isDisabled());
     await p.goto(site + "/models?provider=one");
     await get("link", model).click();
     await get("link", "Model specifications").click();
@@ -262,9 +262,9 @@ async function run({
       ["/pools/studio", "pool/studio"],
     ]) {
       await p.goto(site + path);
-      await get("link", "New job").waitFor();
+      await get("link", "Open Playground").waitFor();
       await capture(scope.split("/")[0], 1366);
-      await get("link", "New job").click();
+      await get("link", "Open Playground").click();
       await p.getByText("Models from " + scope, { exact: true }).waitFor();
       await select("Output format", "image");
       await get("combobox", "Target").click();
@@ -280,10 +280,10 @@ async function run({
       await preview("Source image").waitFor();
       await button("Show all targets").click();
       await preview("Source image").waitFor();
-      assert(await button("Queue job").isDisabled());
+      assert(await button("Send message").isDisabled());
     }
     await p.goto(
-      site + "/jobs/add?imageTarget=provider%2Fnetwork%2Fvendor%2Fphoto",
+      site + "/playground?imageTarget=provider%2Fnetwork%2Fvendor%2Fphoto",
     );
     await select("Image aspect ratio", "16:9");
     await get("textbox", "Prompt").fill("Edit this poster.");
@@ -293,10 +293,10 @@ async function run({
     await p.getByText("Masks are unavailable for this target.").waitFor();
     await upload("reference images", [palette, logofile, poster]);
     await p.getByText(/Too many images for this target/).waitFor();
-    assert(await button("Queue job").isDisabled());
+    assert(await button("Send message").isDisabled());
     await button("Remove reference 3").click();
     await p.getByText(/3 \/ 3 files/).waitFor();
-    assert(await button("Queue job").isEnabled());
+    assert(await button("Send message").isEnabled());
     assert(await button("Add reference images").isDisabled());
     await capture("ratio", 360);
     assert.deepEqual(errors, []);

@@ -1,0 +1,305 @@
+"""Playground uses a real browser session and a synthetic, metered provider."""
+
+import json
+import secrets
+from contextlib import contextmanager
+
+import database as db
+import httpx
+import playground_store as store
+import pytest
+from fastapi.testclient import TestClient
+from service import Router
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from test_account import SCOPE, create, remove
+from test_workspace import ISSUER, ORIGIN, PROVIDER, URL, IdP, Login
+from workspace import workspace_app
+
+ROOT = "/api/workspace/playground"
+CHATS = ROOT + "/chats"
+SEND = ROOT + "/chat"
+
+
+def respond(request):
+    assert request.headers.get("authorization") == "Bearer fixture-secret"
+    assert "cookie" not in request.headers and "x-csrf-token" not in request.headers
+    if request.url.path == "/v1/models":
+        return httpx.Response(200, json={"data": [{"id": "m"}, {"id": "blocked"}]})
+    assert request.url.path == "/v1/chat/completions"
+    body = json.loads(request.content)
+    content = body["messages"][-1]["content"]
+    if content == "bad":
+        return httpx.Response(
+            400, json={"error": {"message": "sensitive upstream error"}}
+        )
+    usage = {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
+    if body.get("stream"):
+        chunks = [
+            {
+                "choices": [
+                    {"index": 0, "delta": {"content": part}, "finish_reason": None}
+                ]
+            }
+            for part in ("A ", "reply 🦊")
+        ]
+        if content != "cut":
+            chunks.extend(
+                [
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                    {"choices": [], "usage": usage},
+                ]
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content="".join("data: " + json.dumps(c) + "\n\n" for c in chunks)
+            + "data: [DONE]\n\n",
+        )
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "A reply 🦊"},
+                    "finish_reason": "stop",
+                },
+            ],
+            "usage": usage,
+        },
+    )
+
+
+@contextmanager
+def signed_in(storage, user="alice", handler=respond):
+    idp = IdP()
+    cfg = Login(
+        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
+    )
+    router = Router(storage, transport=httpx.MockTransport(handler))
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp), router=router)
+    api.mount("/", router)
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        assert c.get(CHATS).status_code == 401
+        assert idp.login(c, user, register=True).status_code == 303
+        c.headers.update(
+            {
+                "origin": ORIGIN,
+                "X-CSRF-Token": c.get("/api/workspace").json()["csrf_token"],
+            }
+        )
+        assert c.post(
+            "/api/workspace/providers/first",
+            json={**PROVIDER, "api_key": "fixture-secret"},
+        ).is_success
+        token = c.post(
+            "/api/workspace/tokens",
+            json={"name": "demo", "project": "_personal", "policy": {"models": ["m"]}},
+        ).json()
+        revision = c.get("/api/workspace").json()["revision"]
+        yield c, {"revision": revision, "token_id": token["id"]}
+
+
+def submission(scope, prompt="A private prompt", stream=False, **kw):
+    return {
+        **scope,
+        "turn_id": secrets.token_hex(16),
+        "request": {
+            "model": "provider/first/m",
+            "messages": [{"role": "user", "content": prompt}],
+            **(
+                {"stream": True, "stream_options": {"include_usage": True}}
+                if stream
+                else {}
+            ),
+        },
+        **kw,
+    }
+
+
+@pytest.mark.parametrize("stream", [True, False])
+async def test_workspace_conversation(storage, stream):
+    with signed_in(storage) as (c, token):
+        body = submission(token, stream=stream)
+        preview = c.post(SEND, json={**body, "validate_only": True})
+        assert preview.status_code == 200 and preview.json()["valid"], preview.text
+        assert c.get(CHATS).json()["items"] == []
+        reply = c.post(SEND, json=body)
+        assert reply.status_code == 200, reply.text
+        assert reply.headers["cache-control"] == "no-store"
+        if stream:
+            assert reply.text.endswith("data: [DONE]\n\n")
+        chat = reply.headers["x-playground-chat"]
+        url = CHATS + "/" + chat
+        data = c.get(url).json()
+        assert data["status"] == "completed" and data["number"] == 1, data
+        assert data["request"] == body["request"]
+        assert data["response"]["choices"][0]["message"]["content"] == "A reply 🦊"
+        assert data["response"]["usage"]["total_tokens"] == 8
+        assert data["trace_id"] == reply.headers["x-ai-trace-id"]
+        assert data["request_id"] == reply.headers["x-request-id"]
+        assert c.get(CHATS).json()["items"][0]["title"] == "A private prompt"
+        assert c.post(SEND, json=body).status_code == 409
+        after = submission(token, "And again", chat_id=chat, head=body["turn_id"])
+        after["request"]["messages"][:0] = [
+            *body["request"]["messages"],
+            data["response"]["choices"][0]["message"],
+        ]
+        receipt = c.post(SEND, json=after, headers={"Prefer": "return=minimal"})
+        assert receipt.status_code == 200
+        assert receipt.headers["preference-applied"] == "return=minimal"
+        assert receipt.json() == {"chat_id": chat, "turn_id": after["turn_id"]}
+        assert c.get(url).json()["number"] == 2
+        assert c.get(url + "?number=1").json()["request"] == body["request"]
+        assert (
+            c.post(SEND, json={**after, "turn_id": secrets.token_hex(16)}).status_code
+            == 409
+        )
+        assert c.patch(url, json={"title": "My scratchpad"}).status_code == 204
+        assert c.get(CHATS).json()["items"][0]["title"] == "My scratchpad"
+        async with AsyncSession(storage) as s:
+            msgs = (await s.exec(select(db.PlaygroundMessage))).all()
+            assert len(msgs) == 3
+            assert all(b"private prompt" not in row.content for row in msgs)
+            assert b"My scratchpad" not in (await s.get(db.PlaygroundChat, chat)).title
+            run = await s.get(db.PlaygroundTurn, body["turn_id"])
+            assert (
+                b"A reply" not in run.response and b"private prompt" not in run.request
+            )
+        with signed_in(storage, "bob") as (other, second):
+            assert other.get(CHATS).json()["items"] == []
+            assert other.get(url).status_code == 404
+            assert other.patch(url, json={"title": "other"}).status_code == 404
+            assert other.delete(url).status_code == 404
+            assert (
+                other.post(
+                    SEND, json=submission(second, chat_id=chat, head=after["turn_id"])
+                ).status_code
+                == 404
+            )
+            assert other.post(SEND, json=submission(token)).status_code == 403
+        assert c.delete(url).status_code == 204
+        assert c.get(url).status_code == 404
+        async with AsyncSession(storage) as s:
+            for model in (db.PlaygroundChat, db.PlaygroundTurn, db.PlaygroundMessage):
+                assert not (await s.exec(select(model))).all()
+
+
+def test_guardrails_and_partial_answers(storage):
+    calls = []
+
+    def track(request):
+        if request.method == "POST":
+            calls.append(request)
+        return respond(request)
+
+    with signed_in(storage, handler=track) as (c, token):
+        body = submission(token)
+        assert (
+            c.post(SEND, json=body, headers={"X-CSRF-Token": "wrong"}).status_code
+            == 403
+        )
+        assert (
+            c.post(SEND, json=body, headers={"X-Workspace-ID": "f" * 32}).status_code
+            == 404
+        )
+        assert (
+            c.post(SEND, json={**body, "revision": token["revision"] - 1}).status_code
+            == 409
+        )
+        assert (
+            c.post(
+                SEND, json={**body, "request": {**body["request"], "api_key": "no"}}
+            ).status_code
+            == 400
+        )
+        assert not c.get(CHATS).json()["items"]
+        body["request"]["model"] = "provider/first/blocked"
+        assert c.post(SEND, json=body).is_error
+        assert not calls
+        for prompt, stream in (("bad", False), ("cut", True)):
+            response = c.post(SEND, json=submission(token, prompt, stream))
+            record = c.get(CHATS + "/" + response.headers["x-playground-chat"]).json()
+            assert record["status"] == "failed"
+            assert record["response"]["error"]["code"]
+            assert "sensitive upstream" not in json.dumps(record)
+            if stream:
+                assert "[DONE]" not in response.text
+                assert (
+                    record["response"]["choices"][0]["message"]["content"]
+                    == "A reply 🦊"
+                )
+        assert len(calls) == 2
+
+
+async def test_same_account_workspaces_have_independent_history(storage):
+    with signed_in(storage) as (c, first):
+        primary = c.headers[SCOPE]
+        secondary = create(c)
+        h = {SCOPE: secondary["id"]}
+        assert c.post(
+            "/api/workspace/providers/first",
+            headers=h,
+            json={**PROVIDER, "api_key": "fixture-secret"},
+        ).is_success
+        token = c.post("/api/workspace/tokens", headers=h, json={"name": "demo"}).json()
+        second = {
+            "token_id": token["id"],
+            "revision": c.get("/api/workspace", headers=h).json()["revision"],
+        }
+        assert c.post(SEND, headers=h, json=submission(first)).status_code == 403
+        assert c.post(SEND, json=submission(second)).status_code == 403
+        body = submission(second)
+        result = c.post(SEND, headers=h, json=body)
+        assert result.status_code == 200
+        chat = result.headers["x-playground-chat"]
+        url = CHATS + "/" + chat
+        assert c.get(CHATS, headers=h).json()["items"][0]["id"] == chat
+        assert c.get(CHATS).json()["items"] == []
+        assert c.get(url).status_code == 404
+        assert c.patch(url, json={"title": "foreign"}).status_code == 404
+        assert c.delete(url).status_code == 404
+        assert (
+            c.post(SEND, json=submission(first, chat_id=chat, head=chat)).status_code
+            == 404
+        )
+        assert c.headers[SCOPE] == primary
+        assert c.get(url, headers=h).json()["request"] == body["request"]
+        assert c.put(
+            "/api/workspace/tokens/" + token["id"] + "/status",
+            headers=h,
+            json={"paused": True},
+        ).is_success
+        assert c.post(SEND, headers=h, json=submission(second)).status_code == 403
+        assert c.get(url, headers=h).status_code == 200
+        assert remove(c, secondary).is_success
+        async with AsyncSession(storage) as s:
+            for table in (db.PlaygroundChat, db.PlaygroundTurn, db.PlaygroundMessage):
+                assert not (await s.exec(select(table))).all()
+
+
+async def test_deleting_a_running_turn_prevents_late_writes(storage):
+    with signed_in(storage) as (c, token):
+        owner = c.headers[SCOPE]
+        body = store.SendChat.model_validate(submission(token))
+        chat = await store.start(storage, owner, body, "first-delivery")
+        url = CHATS + "/" + chat
+        assert c.get(url).json()["status"] == "running"
+        assert (
+            c.post(SEND, json=submission(token, chat_id=chat, head=chat)).status_code
+            == 409
+        )
+        assert c.delete(url).is_success
+        await store.start(storage, owner, body, "later-delivery")
+        await store.finish(
+            storage,
+            owner,
+            chat,
+            body,
+            "first-delivery",
+            {"content": "stale"},
+            status="completed",
+        )
+        assert c.get(url).json()["status"] == "running"
+        assert c.get(url).json()["response"] is None

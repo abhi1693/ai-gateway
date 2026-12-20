@@ -551,3 +551,20 @@ dialog p {
 textarea {
   resize: vertical;
 }
+
+.copy-action {
+  display: inline-flex;
+  position: relative;
+}
+.copy-action small {
+  position: absolute;
+  bottom: 100%;
+  inset-inline-end: 0;
+  white-space: nowrap;
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  border-radius: 6px;
+  color: white;
+  background: var(--forest);
+  z-index: 2;
+}

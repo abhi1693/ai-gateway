@@ -1,0 +1,321 @@
+import type { ChatDetail } from "@/lib/api/generated";
+import { newKey } from "../inference";
+import { artifacts } from "../media/result";
+import { fileSize } from "../media/attachments";
+import type { ImageSettings, VideoSettings } from "../media/attachments";
+
+export type Role = "user" | "assistant" | "system" | "developer";
+export type Part = {
+  type: string;
+  file?: { filename: string; file_data: string };
+  text?: string;
+};
+export type Line = {
+  id: string;
+  role: Role;
+  text: string;
+  parts?: Part[];
+  originalParts?: Part[];
+  name?: string;
+  attachments?: string[];
+  partial?: boolean;
+  model?: string;
+  files?: ReturnType<typeof artifacts>;
+};
+export type Payload = Record<string, unknown>;
+export type Options = {
+  stream: boolean;
+  search: boolean;
+  output: string;
+  voice: string;
+  image: ImageSettings;
+  video: VideoSettings;
+  effort: string;
+  tokens: string;
+  temperature: string;
+  topP: string;
+  seed: string;
+  task: string;
+  routing: string;
+  extra: string;
+};
+export const defaults: Options = {
+  stream: true,
+  search: false,
+  output: "auto",
+  voice: "alloy",
+  image: {},
+  video: {},
+  effort: "",
+  tokens: "",
+  temperature: "",
+  topP: "",
+  seed: "",
+  task: "",
+  routing: "",
+  extra: "",
+};
+export function line(role: Role, text: string, parts?: Part[]): Line {
+  return { id: newKey(), role, text, parts };
+}
+export function record(value: unknown): Payload {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Payload)
+    : {};
+}
+export const str = (value: unknown) => (typeof value === "string" ? value : "");
+export function toWire(m: Line) {
+  return {
+    role: m.role,
+    ...(m.name ? { name: m.name } : {}),
+    // A JSON request may interleave instructions with images. Preserve their
+    // exact order until the user edits this message.
+    content:
+      m.originalParts ??
+      (m.parts?.length
+        ? [...(m.text ? [{ type: "text", text: m.text }] : []), ...m.parts]
+        : m.text),
+  };
+}
+export function toLines(messages: unknown, visibleOnly = false): Line[] {
+  if (!Array.isArray(messages)) return [];
+  return messages.flatMap((m) => {
+    if (
+      !m ||
+      !(
+        visibleOnly
+          ? ["user", "assistant"]
+          : ["user", "assistant", "system", "developer"]
+      ).includes(m.role)
+    )
+      return [];
+    // The optimistic preview can contain unvalidated, user-edited JSON.
+    // Never pass arbitrary objects from a draft to the React renderer.
+    const parts: Part[] =
+      !visibleOnly && Array.isArray(m.content)
+        ? m.content.filter(
+            (part: Part | null) =>
+              typeof part?.type === "string" &&
+              (!part.file || typeof part.file.filename === "string"),
+          )
+        : [];
+    const text = parts.length
+      ? parts
+          .filter((p) => p.type === "text")
+          .map((p) => str(p.text))
+          .join("\n")
+      : str(m.content);
+    const attachments =
+      visibleOnly && Array.isArray(m.attachments)
+        ? m.attachments.map((file: Payload, index: number) => {
+            const label =
+              file.purpose === "source"
+                ? "Source"
+                : file.purpose === "mask"
+                  ? "Edit mask"
+                  : file.purpose === "reference"
+                    ? "Reference " +
+                      (m.attachments[0]?.purpose === "source"
+                        ? index
+                        : index + 1)
+                    : "";
+            return [
+              label,
+              str(file.filename),
+              typeof file.bytes === "number" ? fileSize(file.bytes) : "",
+              file.preserve_unmasked ? "Unmasked pixels preserved" : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+          })
+        : undefined;
+    if (visibleOnly && !text && !attachments?.length) return [];
+    return [
+      {
+        ...line(
+          m.role,
+          text,
+          parts.filter((p) => p.type !== "text"),
+        ),
+        originalParts: parts.length ? parts : undefined,
+        name: str(m.name),
+        attachments,
+      },
+    ];
+  });
+}
+export function responseLine(data: Payload | null, id: string) {
+  if (!data || !Array.isArray(data.choices)) return;
+  const msg = record(data.choices[0]?.message);
+  const text =
+    str(msg.content) || str(msg.refusal) || str(record(msg.audio).transcript);
+  const files = artifacts(id, msg);
+  if (!text && !files.length) return;
+  return { ...line("assistant", text), model: str(data.model), files };
+}
+export function resultLines(d: ChatDetail) {
+  const sent = toLines(d.request.messages);
+  const answer = responseLine(d.response, d.chat.id);
+  return answer
+    ? [...sent, { ...answer, partial: d.status !== "completed" }]
+    : sent;
+}
+export function savedOptions(body: Payload): Options {
+  const {
+    model,
+    messages,
+    stream,
+    stream_options,
+    temperature,
+    seed,
+    max_tokens,
+    max_completion_tokens,
+    top_p,
+    web_search_options,
+    reasoning_effort,
+    task_id,
+    routing_task,
+    audio,
+    video,
+    image,
+    output_file,
+    modalities,
+    ...other
+  } = body;
+  const modes = Array.isArray(modalities) ? modalities : [];
+  const output =
+    str(record(output_file).format) ||
+    str(record(audio).format) ||
+    (modes.includes("image")
+      ? "image"
+      : modes.includes("video")
+        ? "video"
+        : modes.includes("text")
+          ? "text"
+          : "auto");
+  const { action, mask, preserve_unmasked, ...imageOptions } = record(image);
+  return {
+    ...defaults,
+    stream: !!stream,
+    search: !!web_search_options,
+    temperature: String(temperature ?? ""),
+    topP: String(top_p ?? ""),
+    seed: String(seed ?? ""),
+    tokens: String(max_completion_tokens ?? max_tokens ?? ""),
+    effort: str(reasoning_effort),
+    task: str(task_id),
+    routing: str(routing_task),
+    output,
+    voice: str(record(audio).voice) || "alloy",
+    video: record(video),
+    image: imageOptions as ImageSettings,
+    extra: Object.keys(other).length ? JSON.stringify(other, null, 2) : "",
+  };
+}
+
+const optional = new Set([
+  "response_format",
+  "validation_schema",
+  "stop",
+  "presence_penalty",
+  "frequency_penalty",
+  "max_calls",
+  "deadline_ms",
+  "max_tokens_per_call",
+  "max_total_tokens",
+  "max_searches",
+  "max_web_operations",
+  "include_input",
+]);
+export function advanced(value: string): Payload {
+  if (!value.trim()) return {};
+  let obj;
+  try {
+    obj = JSON.parse(value);
+  } catch {
+    throw new Error("Check the advanced options JSON.");
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj))
+    throw new Error("Enter an object for advanced options.");
+  for (const key of Object.keys(obj))
+    if (!optional.has(key))
+      throw new Error("Unsupported advanced field: " + key);
+  return obj;
+}
+
+export function buildRequest(
+  target: string,
+  messages: Line[],
+  opts: Options,
+  stream: boolean,
+  media: Payload = {},
+) {
+  return {
+    model: target.trim(),
+    messages: messages
+      .filter((m) => !m.partial && (m.text.trim() || m.parts?.length))
+      .map(toWire),
+    ...media,
+    ...(stream
+      ? { stream: true, stream_options: { include_usage: true } }
+      : {}),
+    ...(opts.search ? { web_search_options: {} } : {}),
+    ...(opts.effort ? { reasoning_effort: opts.effort } : {}),
+    ...(opts.temperature !== ""
+      ? { temperature: Number(opts.temperature) }
+      : {}),
+    ...(opts.topP !== "" ? { top_p: Number(opts.topP) } : {}),
+    ...(opts.seed !== "" ? { seed: Number(opts.seed) } : {}),
+    ...(opts.tokens ? { max_completion_tokens: Number(opts.tokens) } : {}),
+    ...(opts.task.trim() ? { task_id: opts.task.trim() } : {}),
+    ...(opts.routing.trim() ? { routing_task: opts.routing.trim() } : {}),
+    ...advanced(opts.extra),
+  };
+}
+
+export function regenerate(
+  previous: Payload,
+  next: Payload,
+  settingsChanged: boolean,
+): Payload {
+  if (!settingsChanged) return { ...previous, model: next.model };
+  // Reuse the submitted input (including the original order of multipart
+  // content). Only the parameters edited for this run should change.
+  const request: Payload = { ...next, messages: previous.messages };
+  if (previous.image) {
+    const { action, mask, preserve_unmasked } = record(previous.image);
+    request.image = { action, mask, preserve_unmasked, ...record(next.image) };
+  }
+  if (previous.output_file) request.output_file = previous.output_file;
+  return request;
+}
+
+export function displayJSON(data: unknown) {
+  return JSON.stringify(
+    data,
+    (key, value) => {
+      if (
+        typeof value === "string" &&
+        (["file_data", "b64_json", "data", "mask"].includes(key) ||
+          value.startsWith("data:"))
+      )
+        return (
+          "[inline file · " + value.length.toLocaleString() + " characters]"
+        );
+      return value;
+    },
+    2,
+  );
+}
+
+export function messageProblem(payload: unknown) {
+  const data = record(payload),
+    err = record(data.error);
+  return (
+    str(data.detail) || str(err.message) || str(err.code) || str(data.error)
+  );
+}
+
+export function chatURL(id: string, number?: number) {
+  return "/playground?chat=" + id + (number ? "&turn=" + number : "");
+}

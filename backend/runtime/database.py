@@ -983,8 +983,41 @@ class RequestLog(SQLModel, table=True):
     )
 
 
+class PlaygroundChat(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE")
+    title: bytes
+    updated: float
+    head: str
+    turns: int
+
+
+class PlaygroundMessage(SQLModel, table=True):
+    """Identical history and uploads are stored once per chat."""
+
+    id: str = Field(primary_key=True)
+    chat: str = Field(foreign_key="playgroundchat.id", ondelete="CASCADE")
+    content: bytes
+
+
+class PlaygroundTurn(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    chat: str = Field(foreign_key="playgroundchat.id", ondelete="CASCADE")
+    number: int
+    token_id: str
+    created: float
+    status: str
+    request: bytes
+    response: bytes | None = None
+    duration_ms: int | None = None
+    first_token_ms: int | None = None
+    http_status: int | None = None
+    request_id: str | None = None
+    trace_id: str | None = None
+
+
 class InferenceJob(SQLModel, table=True):
-    """Only the queue stores encrypted content. The request journal stays payload-free."""
+    """Queue inputs and results are encrypted. The request journal stays payload-free."""
 
     id: str = Field(primary_key=True)
     owner: str = Field(foreign_key="workspace.id")

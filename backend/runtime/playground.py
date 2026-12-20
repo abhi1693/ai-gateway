@@ -1,0 +1,434 @@
+"""Session-bound Playground requests go through the same ASGI gateway as clients."""
+
+import asyncio
+import time
+from typing import Literal
+
+import chat_protocol
+import content_files
+import playground_store as store
+from async_work import complete, compute, decode
+from cryptography.fernet import InvalidToken
+from fastapi import HTTPException, Query, Request, Response
+from jobs import PRIVATE
+from providers import ImageProfile
+from pydantic import Field
+from router_json import render
+from settings import Strict
+from sqlalchemy.exc import SQLAlchemyError
+from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.datastructures import Headers
+from workspace_inference import authorized_call, workspace_credential
+
+CHAT = "/v1/chat/completions"
+ROOT = "/api/workspace/playground"
+LIMIT = 32 * 1024**2
+
+
+class TargetVariant(ImageProfile):
+    input_modalities: list[str] | None
+    output_modalities: list[str] | None
+    video_aspect_ratios: list[str]
+    video_durations: list[int]
+    video_backend: Literal["openai_hosted", "openrouter"] | None
+    audio_formats: list[str]
+    web_search: bool
+    parameters: list[str]
+    reasoning_efforts: list[str] | None
+
+
+class TargetCapabilities(Strict):
+    max_files: int = content_files.MAX_FILES
+    max_file_bytes: int = content_files.BYTES_LIMIT
+    image_formats: list[str] = Field(
+        default_factory=lambda: list(content_files.IMAGE_TYPES)
+    )
+    variants: list[TargetVariant]
+    max_output_tokens: int
+
+
+class Completion:
+    """Fold the gateway's normalized SSE frames into an inspectable completion."""
+
+    def __init__(self):
+        self.info = {}
+        self.choices = {}
+        self.size = 0
+        self.done = False
+        self.error = None
+
+    async def event(self, raw):
+        if raw == b"data: [DONE]\n\n":
+            self.done = True
+            return False
+        self.size += len(raw)
+        if self.size > LIMIT:
+            raise OverflowError
+        chunk = await decode(raw.removeprefix(b"data: "))
+        if "error" in chunk:
+            self.error = chunk["error"]
+            return False
+        for key, value in chunk.items():
+            if key not in ("choices", "object"):
+                self.info[key] = value
+        token = False
+        for choice in chunk["choices"]:
+            index = choice["index"]
+            current = self.choices.setdefault(
+                index,
+                {
+                    "index": index,
+                    "message": {"role": "assistant"},
+                    "finish_reason": None,
+                },
+            )
+            for key, value in choice["delta"].items():
+                if key in ("content", "refusal") and isinstance(value, str):
+                    current["message"].setdefault(key, []).append(value)
+                    token |= bool(value)
+                elif key in ("images", "annotations") and isinstance(value, list):
+                    current["message"].setdefault(key, []).extend(value)
+            if choice.get("finish_reason") is not None:
+                current["finish_reason"] = choice["finish_reason"]
+        return token
+
+    def result(self):
+        for choice in self.choices.values():
+            for field in ("content", "refusal"):
+                if parts := choice["message"].get(field):
+                    choice["message"][field] = "".join(parts)
+        return {
+            **self.info,
+            "object": "chat.completion",
+            "choices": list(self.choices.values()),
+            **({"error": self.error} if self.error else {}),
+        }
+
+
+def wire_request(data):
+    raw = render(data)
+    # Bound and validate before persisting arbitrary JSON or allocating message rows.
+    chat_protocol.parse(raw)
+    return raw
+
+
+class GatewayResponse(Response):
+    """Forward SSE immediately, preserving disconnects and committing before DONE."""
+
+    def __init__(self, engine, router, credential, body, wire):
+        super().__init__()
+        self.engine, self.router, self.credential = engine, router, credential
+        self.body_model, self.wire = body, wire
+
+    async def __call__(self, scope, receive, send):
+        body = self.body_model
+        token, workspace = self.credential
+        owner = workspace.id
+        path = CHAT + ("/validate" if body.validate_only else "")
+        headers = [(b"content-type", b"application/json"), (b"host", b"internal")]
+        if not body.validate_only:
+            headers.append(
+                (b"idempotency-key", ("playground-" + body.turn_id).encode())
+            )
+        # Never forward browser headers, credentials, cookies or URL parameters.
+        child = {
+            "type": "http",
+            "asgi": scope.get("asgi", {"version": "3.0"}),
+            "http_version": "1.1",
+            "method": "POST",
+            "path": path,
+            "raw_path": path.encode(),
+            "scheme": "http",
+            "query_string": b"",
+            "root_path": "",
+            "headers": headers,
+            "timeline": scope["timeline"],
+        }
+        sent_request = False
+
+        async def read():
+            nonlocal sent_request
+            if not sent_request:
+                sent_request = True
+                return {"type": "http.request", "body": self.wire, "more_body": False}
+            return await receive()
+
+        if body.validate_only:
+            return await self.router.dispatch(child, read, send, token, workspace)
+
+        request_id = scope["timeline"].id
+        chat = await store.start(self.engine, owner, body, request_id)
+        start = time.monotonic()
+        recorder = Completion()
+        streamed = False
+        first_token_ms = None
+        response = None
+        status = "interrupted"
+        header = None
+        trace_id = None
+        raw = bytearray()
+
+        async def forward(message):
+            nonlocal header, streamed, first_token_ms, trace_id
+            if message["type"] == "http.response.start":
+                values = Headers(raw=message["headers"])
+                trace_id = values.get("x-ai-trace-id")
+                streamed = "text/event-stream" in values.get("content-type", "")
+                header = {
+                    **message,
+                    "headers": [
+                        (k, v)
+                        for k, v in message["headers"]
+                        if k.lower() not in {b"content-length", b"cache-control"}
+                    ]
+                    + [
+                        (b"cache-control", b"no-store"),
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-playground-chat", chat.encode()),
+                        (b"x-playground-turn", body.turn_id.encode()),
+                    ],
+                }
+                if child.get("execution"):
+                    scope["execution"] = child["execution"]
+                if streamed:
+                    await send(header)
+                return
+            part = message.get("body", b"")
+            if not part:
+                return
+            if streamed:
+                if await recorder.event(part) and first_token_ms is None:
+                    first_token_ms = round((time.monotonic() - start) * 1000)
+                if not recorder.done and not recorder.error:
+                    await send({**message, "more_body": True})
+            else:
+                if len(raw) + len(part) > LIMIT:
+                    raise OverflowError
+                raw.extend(part)
+
+        try:
+            await self.router.dispatch(child, read, forward, token, workspace)
+            if streamed:
+                status = (
+                    "failed"
+                    if recorder.error
+                    else "completed"
+                    if recorder.done
+                    else "cancelled"
+                )
+            elif header:
+                response = await decode(raw)
+                status = (
+                    "completed"
+                    if header["status"] == 200
+                    else ("cancelled" if header["status"] == 499 else "failed")
+                )
+        except (OSError, asyncio.CancelledError):
+            status = "cancelled"
+            raise
+        except (ValueError, OverflowError, RecursionError):
+            status = "failed"
+            recorder.error = {
+                "code": "invalid_response",
+                "message": "Invalid or oversized response.",
+            }
+            response = {"error": recorder.error}
+            if not streamed:
+                header = None
+        finally:
+            if streamed:
+                response = await compute(recorder.result)
+            try:
+                await complete(
+                    store.finish(
+                        self.engine,
+                        owner,
+                        chat,
+                        body,
+                        request_id,
+                        response,
+                        status=status,
+                        http_status=header["status"] if header else None,
+                        duration_ms=round((time.monotonic() - start) * 1000),
+                        first_token_ms=first_token_ms,
+                        trace_id=trace_id,
+                    )
+                )
+            except SQLAlchemyError:
+                if not streamed:
+                    raise
+                recorder.error = {
+                    "code": "history_unavailable",
+                    "message": "Could not save this answer. Check usage before retrying.",
+                }
+        if streamed:
+            if recorder.error:
+                end = b"data: " + render({"error": recorder.error}) + b"\n\n"
+            elif recorder.done:
+                end = b"data: [DONE]\n\n"
+            else:
+                end = b""
+            await send({"type": "http.response.body", "body": end})
+        elif header:
+            # The browser reads the committed turn (including metadata) after
+            # delivery. Avoid transferring a large generated file a second time.
+            if (
+                header["status"] == 200
+                and Headers(scope=scope).get("prefer") == "return=minimal"
+            ):
+                header["headers"].append((b"preference-applied", b"return=minimal"))
+                raw = render({"chat_id": chat, "turn_id": body.turn_id})
+            await send(header)
+            await send({"type": "http.response.body", "body": bytes(raw)})
+        else:
+            await chat_protocol.failure(502, "invalid_response")(scope, receive, send)
+
+
+def install(api, session, engine, router, require):
+    @api.get(
+        ROOT + "/targets",
+        operation_id="listPlaygroundTargets",
+        response_model=list[str],
+    )
+    async def targets(
+        response: Response,
+        revision: int,
+        token_id: str = Query(min_length=1, max_length=80),
+        video: bool = False,
+        image: bool = False,
+        source: str | None = Query(
+            None, pattern=r"^(provider|pool)/[a-zA-Z0-9_-]{1,48}$"
+        ),
+        user=session,
+    ):
+        response.headers.update(PRIVATE)
+        data = await authorized_call(
+            engine,
+            router,
+            user,
+            token_id,
+            revision,
+            video=video,
+            image=image,
+            source=source,
+        )
+        order = {"route": 0, "pool": 1, "provider": 2}
+        return sorted(
+            (item["id"] for item in data["data"]),
+            key=lambda name: (order.get(name.partition("/")[0], 3), name.casefold()),
+        )
+
+    @api.get(
+        ROOT + "/capabilities",
+        operation_id="getPlaygroundCapabilities",
+        response_model=TargetCapabilities,
+    )
+    async def capabilities(
+        response: Response,
+        revision: int,
+        token_id: str = Query(min_length=1, max_length=80),
+        target: str = Query(min_length=1, max_length=320),
+        user=session,
+    ):
+        response.headers.update(PRIVATE)
+        data = await authorized_call(
+            engine, router, user, token_id, revision, target=target
+        )
+        project_limit = data["project_max_tokens"]
+        route_limit = data.get("policy", {}).get("limits", {}).get("output_tokens")
+        return TargetCapabilities(
+            max_output_tokens=min(project_limit, route_limit or project_limit),
+            variants=[
+                TargetVariant(
+                    **{k: v[k] for k in ImageProfile.model_fields},
+                    input_modalities=v["input_modalities"],
+                    output_modalities=v["output_modalities"],
+                    video_aspect_ratios=v["video_aspect_ratios"],
+                    video_durations=v["video_durations"],
+                    video_backend=v["video_backend"],
+                    audio_formats=v["audio_formats"],
+                    web_search="web_search_options" in v["parameters"],
+                    parameters=v["parameters"],
+                    reasoning_efforts=v["reasoning_efforts"],
+                )
+                for v in data["variants"]
+            ],
+        )
+
+    @api.post(
+        ROOT + "/chat",
+        operation_id="sendPlaygroundChat",
+        response_model=dict,
+        responses={200: {"content": {"text/event-stream": {}}}},
+        max_body_size=content_files.WIRE_LIMIT + 4096,
+    )
+    async def submit(body: store.SendChat, user=session):
+        credential = await workspace_credential(
+            engine, router, user, body.token_id, body.revision
+        )
+        try:
+            wire = await compute(wire_request, body.request)
+        except OverflowError:
+            return chat_protocol.failure(413, "request_too_large")
+        except content_files.FileProblem as exc:
+            return chat_protocol.failure(400, str(exc))
+        except (TypeError, ValueError, RecursionError):
+            return chat_protocol.failure(400, "invalid_request")
+        return GatewayResponse(engine, router, credential, body, wire)
+
+    @api.get(
+        ROOT + "/chats",
+        operation_id="listPlaygroundChats",
+        response_model=store.ChatHistory,
+    )
+    async def listing(
+        response: Response,
+        user=session,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(40, ge=1, le=100),
+    ):
+        response.headers.update(PRIVATE)
+        try:
+            return await store.history(engine, user["owner"], offset, limit)
+        except InvalidToken:
+            raise HTTPException(
+                503, "Chat history is unavailable.", headers=PRIVATE
+            ) from None
+
+    @api.get(
+        ROOT + "/chats/{chat_id}",
+        operation_id="getPlaygroundChat",
+        response_model=store.ChatDetail,
+    )
+    async def detail(
+        request: Request,
+        chat_id: store.Identifier,
+        number: int | None = Query(None, ge=1),
+        user=session,
+    ):
+        try:
+            data = await store.detail(engine, user["owner"], chat_id, number)
+        except InvalidToken:
+            raise HTTPException(
+                503, "Conversation is unavailable.", headers=PRIVATE
+            ) from None
+        # Check the current browser binding and concurrent deletion after decryption.
+        current = await require(request)
+        async with AsyncSession(engine) as s:
+            await store.get_chat(s, current["owner"], chat_id)
+        return Response(data, media_type="application/json", headers=PRIVATE)
+
+    @api.patch(
+        ROOT + "/chats/{chat_id}",
+        operation_id="renamePlaygroundChat",
+        status_code=204,
+        max_body_size=2048,
+    )
+    async def rename(chat_id: store.Identifier, body: store.RenameChat, user=session):
+        await store.rename(engine, user["owner"], chat_id, body.title)
+
+    @api.delete(
+        ROOT + "/chats/{chat_id}", operation_id="deletePlaygroundChat", status_code=204
+    )
+    async def erase(chat_id: store.Identifier, user=session):
+        await store.remove(engine, user["owner"], chat_id)

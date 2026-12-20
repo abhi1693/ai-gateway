@@ -1,9 +1,9 @@
 "use client";
 import { nextPoll, poll } from "@/lib/api/polling";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, MessagesSquare } from "lucide-react";
 import {
   getGetWorkspaceJobQueryKey,
   getGetWorkspaceJobResultQueryKey,
@@ -28,8 +28,9 @@ import {
   TokenName,
 } from "./shared";
 
-import { Transcript, FollowUp, Files, artifacts } from "./result";
-import { lastPrompt, suggestedOutput } from "./attachments";
+import { toLines, responseLine } from "../playground/model";
+import { JobConversation } from "../playground/thread";
+import { lastPrompt, suggestedOutput } from "../media/attachments";
 
 function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
   const id = job.id,
@@ -44,6 +45,12 @@ function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
       refetchOnWindowFocus: false,
     },
   });
+  const conversation = useMemo(() => {
+    if (!result.data) return [];
+    const messages = toLines(result.data.input_messages, true);
+    const answer = responseLine(result.data, id);
+    return answer ? [...messages, answer] : messages;
+  }, [result.data, id]);
   if (result.isError)
     return (
       <>
@@ -53,14 +60,9 @@ function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
     );
   if (!result.data) return <p role="status">Loading result…</p>;
   const data = result.data;
-  const message = Array.isArray(data.choices) ? data.choices[0]?.message : null;
-  const text =
-    typeof message?.content === "string" && message.content.trim()
-      ? message.content
-      : typeof message?.audio?.transcript === "string"
-        ? message.audio.transcript
-        : "";
-  const items = artifacts(id, message);
+  const answer = conversation.at(-1);
+  const text = answer?.role === "assistant" ? answer.text : "";
+  const items = answer?.files ?? [];
   const hasAnswer = !!text || items.length > 0;
   const json = raw || !hasAnswer;
   const original = lastPrompt(data.input_messages);
@@ -84,7 +86,6 @@ function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
             <option value="json">Full JSON</option>
           </Select>
         )}
-        {typeof data.model === "string" && <small>Model · {data.model}</small>}
         {!!text && !items.length && (
           <small>Text only{automatic ? " · Automatic" : ""}</small>
         )}
@@ -94,8 +95,13 @@ function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
         )}
         {typeof opened === "number" && <small>Pages opened · {opened}</small>}
         {original && (
-          <Link variant="secondary" href={"/jobs/add?from=" + id}>
+          <Link variant="secondary" href={"/playground?from=" + id}>
             Reuse prompt
+          </Link>
+        )}
+        {!previousExport && text && original && (
+          <Link variant="primary" href={"/playground?job=" + id}>
+            <Icon icon={MessagesSquare} /> Continue in Playground
           </Link>
         )}
       </div>
@@ -108,23 +114,16 @@ function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
                 : "Automatic accepted a text answer. Reuse the prompt and select an output format to require a downloadable file."}
             </p>
           )}
-          <Transcript messages={data.input_messages} />
-          <Files jobId={id} items={items} />
+          <JobConversation lines={conversation} jobId={id} />
         </>
       )}
-      {(json || text) && (
+      {json ? (
         <CopyField
-          key={String(json)}
-          label={json ? "Full response" : "Assistant response"}
+          label="Full response"
           multiline
-          value={json ? JSON.stringify(data, null, 2) : text}
+          value={JSON.stringify(data, null, 2)}
         />
-      )}
-      {!json &&
-        !previousExport &&
-        data.requested_output !== "image" &&
-        text &&
-        Array.isArray(data.input_messages) && <FollowUp job={job} ctx={ctx} />}
+      ) : null}
     </div>
   );
 }

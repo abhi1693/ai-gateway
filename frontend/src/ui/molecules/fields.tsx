@@ -176,6 +176,58 @@ export function Combobox({
     </div>
   );
 }
+export function CopyButton({
+  value,
+  label = "Copy message",
+}: {
+  value: string | (() => string);
+  label?: string;
+}) {
+  const [state, show] = useState("");
+  useEffect(() => {
+    if (!state) return;
+    const timer = setTimeout(() => show(""), 2200);
+    return () => clearTimeout(timer);
+  }, [state]);
+  async function copy() {
+    const text = typeof value === "function" ? value() : value;
+    try {
+      await navigator.clipboard.writeText(text);
+      show("Copied");
+    } catch {
+      // Non-TLS LAN deployments have no Clipboard API.
+      const field = document.createElement("textarea");
+      const focused = document.activeElement;
+      field.value = text;
+      field.readOnly = true;
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+      (focused?.closest("dialog") ?? document.body).append(field);
+      field.select();
+      try {
+        show(document.execCommand("copy") ? "Copied" : "Copy failed");
+      } catch {
+        show("Copy failed");
+      } finally {
+        field.remove();
+        if (focused instanceof HTMLElement)
+          focused.focus({ preventScroll: true });
+      }
+    }
+  }
+  return (
+    <span className="copy-action">
+      <IconButton
+        icon={state === "Copied" ? Check : Copy}
+        label={label}
+        variant="quiet"
+        onClick={copy}
+      />
+      {state && <small role="status">{state}</small>}
+    </span>
+  );
+}
+
 export function CopyField({
   label,
   value,

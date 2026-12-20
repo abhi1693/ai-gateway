@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   ListChecks,
   ListFilter,
+  MessagesSquare,
   Plug,
   Server,
   Route,
@@ -40,6 +41,7 @@ const sections = [
 ] as const;
 const links = [
   ["Overview", "/overview", LayoutDashboard],
+  ["Playground", "/playground", MessagesSquare],
   ["Logs", "/logs", ListFilter],
   ["Jobs", "/jobs", ListChecks],
   ["Provider accounts", "/providers/connections", Plug],

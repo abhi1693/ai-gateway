@@ -23,6 +23,10 @@ def mount_pages(api, account, require):
 
     def page(slug):
         async def render(request: Request):
+            if "job_id" in request.path_params and not re.fullmatch(
+                r"[a-f0-9]{32}", request.path_params["job_id"]
+            ):
+                raise HTTPException(404, "Job not found")
             if slug != "index":
                 try:
                     await (
@@ -83,9 +87,9 @@ def mount_pages(api, account, require):
     prefix = "/w/{workspace_id}"
     for url, template in (
         ("/overview", "overview"),
+        ("/playground", "playground"),
         ("/logs", "logs"),
         ("/jobs", "jobs"),
-        ("/jobs/add", "jobs/add"),
         ("/jobs/{job_id}", "jobs/record"),
         ("/logs/{trace_id}", "logs/record"),
     ):

@@ -1,14 +1,14 @@
-import { Plus } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import { Icon, Link } from "@/ui/atoms";
 import {
   SimulationImageQuality,
   type SimulationImage,
 } from "@/lib/api/generated";
-import type { ImageSettings } from "./attachments";
+import type { ImageSettings } from "../media/attachments";
 
 // Only carry public target names and output settings between pages. Prompts,
 // tokens and uploaded images must never end up in URLs or browser history.
-function jobLink(target: string, image?: SimulationImage) {
+function playgroundLink(target: string, image?: SimulationImage) {
   const params = new URLSearchParams({
     [image ? "imageTarget" : "target"]: target,
   });
@@ -19,13 +19,13 @@ function jobLink(target: string, image?: SimulationImage) {
   if (image?.references) params.set("refs", String(image.references));
   if (image?.mask) params.set("mask", "1");
   if (image?.preserve_unmasked) params.set("protect", "1");
-  return "/jobs/add?" + params.toString();
+  return "/playground?" + params.toString();
 }
 
-export function NewJob({
+export function OpenPlayground({
   target,
   image,
-  children = "New job",
+  children = "Open Playground",
   variant = "secondary",
 }: {
   target: string;
@@ -34,14 +34,14 @@ export function NewJob({
   variant?: "primary" | "secondary";
 }) {
   return (
-    <Link variant={variant} href={jobLink(target, image)}>
-      <Icon icon={Plus} />
+    <Link variant={variant} href={playgroundLink(target, image)}>
+      <Icon icon={MessagesSquare} />
       {children}
     </Link>
   );
 }
 
-export type JobDefaults = {
+export type PlaygroundDefaults = {
   image?: boolean;
   settings?: ImageSettings;
   scope?: string;
@@ -54,7 +54,9 @@ export type JobDefaults = {
   };
 };
 
-export function jobDefaults(params: URLSearchParams): JobDefaults {
+export function playgroundDefaults(
+  params: URLSearchParams,
+): PlaygroundDefaults {
   const image = params.has("imageTarget");
   const name = params.get(image ? "imageTarget" : "target") ?? "";
   if (

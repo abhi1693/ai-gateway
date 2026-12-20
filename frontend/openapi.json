@@ -1280,6 +1280,181 @@
         "title": "Change",
         "type": "object"
       },
+      "ChatDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/ChatSummary"
+          },
+          "created": {
+            "title": "Created",
+            "type": "number"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "first_token_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Token Ms"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "request": {
+            "additionalProperties": true,
+            "title": "Request",
+            "type": "object"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          }
+        },
+        "required": [
+          "chat",
+          "number",
+          "token_id",
+          "status",
+          "created",
+          "duration_ms",
+          "first_token_ms",
+          "http_status",
+          "request_id",
+          "trace_id",
+          "request",
+          "response"
+        ],
+        "title": "ChatDetail",
+        "type": "object"
+      },
+      "ChatHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChatSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "title": "ChatHistory",
+        "type": "object"
+      },
+      "ChatSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "head": {
+            "title": "Head",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "turns": {
+            "title": "Turns",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "updated",
+          "head",
+          "turns"
+        ],
+        "title": "ChatSummary",
+        "type": "object"
+      },
       "Check": {
         "additionalProperties": false,
         "properties": {
@@ -1445,40 +1620,6 @@
           "subscription"
         ],
         "title": "ConnectionUpdate",
-        "type": "object"
-      },
-      "ContinueJob": {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "maxLength": 1048576,
-            "minLength": 1,
-            "title": "Content",
-            "type": "string"
-          },
-          "idempotency_key": {
-            "pattern": "^[a-f0-9]{32}$",
-            "title": "Idempotency Key",
-            "type": "string"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          },
-          "token_id": {
-            "maxLength": 80,
-            "minLength": 1,
-            "title": "Token Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "revision",
-          "token_id",
-          "idempotency_key",
-          "content"
-        ],
-        "title": "ContinueJob",
         "type": "object"
       },
       "DecisionModel": {
@@ -2727,209 +2868,6 @@
           "error"
         ],
         "title": "Job",
-        "type": "object"
-      },
-      "JobCapabilities": {
-        "additionalProperties": false,
-        "properties": {
-          "image_formats": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Image Formats",
-            "type": "array"
-          },
-          "max_file_bytes": {
-            "default": 5242880,
-            "title": "Max File Bytes",
-            "type": "integer"
-          },
-          "max_files": {
-            "default": 6,
-            "title": "Max Files",
-            "type": "integer"
-          },
-          "max_output_tokens": {
-            "title": "Max Output Tokens",
-            "type": "integer"
-          },
-          "variants": {
-            "items": {
-              "$ref": "#/components/schemas/JobModalities"
-            },
-            "title": "Variants",
-            "type": "array"
-          }
-        },
-        "required": [
-          "variants",
-          "max_output_tokens"
-        ],
-        "title": "JobCapabilities",
-        "type": "object"
-      },
-      "JobModalities": {
-        "additionalProperties": false,
-        "properties": {
-          "audio_formats": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Audio Formats",
-            "type": "array"
-          },
-          "image_aspect_ratios": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Image Aspect Ratios",
-            "type": "array"
-          },
-          "image_backend": {
-            "anyOf": [
-              {
-                "enum": [
-                  "openai_images",
-                  "openai_responses_image",
-                  "openrouter_images"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Backend"
-          },
-          "image_editing": {
-            "title": "Image Editing",
-            "type": "boolean"
-          },
-          "image_mask": {
-            "title": "Image Mask",
-            "type": "boolean"
-          },
-          "image_max_inputs": {
-            "default": 6,
-            "title": "Image Max Inputs",
-            "type": "integer"
-          },
-          "image_max_pixels": {
-            "default": 33554432,
-            "title": "Image Max Pixels",
-            "type": "integer"
-          },
-          "image_min_edge": {
-            "default": 1,
-            "title": "Image Min Edge",
-            "type": "integer"
-          },
-          "image_min_inputs": {
-            "default": 0,
-            "title": "Image Min Inputs",
-            "type": "integer"
-          },
-          "image_preserve_unmasked": {
-            "default": false,
-            "title": "Image Preserve Unmasked",
-            "type": "boolean"
-          },
-          "image_qualities": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Image Qualities",
-            "type": "array"
-          },
-          "image_references": {
-            "title": "Image References",
-            "type": "boolean"
-          },
-          "image_sizes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Image Sizes",
-            "type": "array"
-          },
-          "input_modalities": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Input Modalities"
-          },
-          "output_modalities": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Output Modalities"
-          },
-          "video_aspect_ratios": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Video Aspect Ratios",
-            "type": "array"
-          },
-          "video_backend": {
-            "anyOf": [
-              {
-                "enum": [
-                  "openai_hosted",
-                  "openrouter"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Video Backend"
-          },
-          "video_durations": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Video Durations",
-            "type": "array"
-          },
-          "web_search": {
-            "title": "Web Search",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "image_backend",
-          "image_sizes",
-          "image_qualities",
-          "image_editing",
-          "image_references",
-          "image_mask",
-          "input_modalities",
-          "output_modalities",
-          "video_aspect_ratios",
-          "video_durations",
-          "video_backend",
-          "audio_formats",
-          "web_search"
-        ],
-        "title": "JobModalities",
         "type": "object"
       },
       "Jobs": {
@@ -5596,6 +5534,22 @@
         "title": "Registration",
         "type": "object"
       },
+      "RenameChat": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "RenameChat",
+        "type": "object"
+      },
       "Report": {
         "additionalProperties": false,
         "properties": {
@@ -6489,6 +6443,68 @@
         "title": "Sample",
         "type": "object"
       },
+      "SendChat": {
+        "additionalProperties": false,
+        "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head"
+          },
+          "request": {
+            "additionalProperties": true,
+            "title": "Request",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "token_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Token Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "validate_only": {
+            "default": false,
+            "title": "Validate Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision",
+          "token_id",
+          "turn_id",
+          "request"
+        ],
+        "title": "SendChat",
+        "type": "object"
+      },
       "SignedInAccount": {
         "additionalProperties": false,
         "properties": {
@@ -6805,46 +6821,6 @@
         "title": "Step",
         "type": "object"
       },
-      "SubmitJob": {
-        "additionalProperties": false,
-        "properties": {
-          "idempotency_key": {
-            "pattern": "^[a-f0-9]{32}$",
-            "title": "Idempotency Key",
-            "type": "string"
-          },
-          "request": {
-            "additionalProperties": true,
-            "title": "Request",
-            "type": "object"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          },
-          "target": {
-            "maxLength": 320,
-            "minLength": 1,
-            "title": "Target",
-            "type": "string"
-          },
-          "token_id": {
-            "maxLength": 80,
-            "minLength": 1,
-            "title": "Token Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "revision",
-          "token_id",
-          "idempotency_key",
-          "target",
-          "request"
-        ],
-        "title": "SubmitJob",
-        "type": "object"
-      },
       "SubmittedJob": {
         "additionalProperties": false,
         "properties": {
@@ -6876,6 +6852,232 @@
           "enabled"
         ],
         "title": "Switch",
+        "type": "object"
+      },
+      "TargetCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "image_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Formats",
+            "type": "array"
+          },
+          "max_file_bytes": {
+            "default": 5242880,
+            "title": "Max File Bytes",
+            "type": "integer"
+          },
+          "max_files": {
+            "default": 6,
+            "title": "Max Files",
+            "type": "integer"
+          },
+          "max_output_tokens": {
+            "title": "Max Output Tokens",
+            "type": "integer"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/TargetVariant"
+            },
+            "title": "Variants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "variants",
+          "max_output_tokens"
+        ],
+        "title": "TargetCapabilities",
+        "type": "object"
+      },
+      "TargetVariant": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Audio Formats",
+            "type": "array"
+          },
+          "image_aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Aspect Ratios",
+            "type": "array"
+          },
+          "image_backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai_images",
+                  "openai_responses_image",
+                  "openrouter_images"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Backend"
+          },
+          "image_editing": {
+            "title": "Image Editing",
+            "type": "boolean"
+          },
+          "image_mask": {
+            "title": "Image Mask",
+            "type": "boolean"
+          },
+          "image_max_inputs": {
+            "default": 6,
+            "title": "Image Max Inputs",
+            "type": "integer"
+          },
+          "image_max_pixels": {
+            "default": 33554432,
+            "title": "Image Max Pixels",
+            "type": "integer"
+          },
+          "image_min_edge": {
+            "default": 1,
+            "title": "Image Min Edge",
+            "type": "integer"
+          },
+          "image_min_inputs": {
+            "default": 0,
+            "title": "Image Min Inputs",
+            "type": "integer"
+          },
+          "image_preserve_unmasked": {
+            "default": false,
+            "title": "Image Preserve Unmasked",
+            "type": "boolean"
+          },
+          "image_qualities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Qualities",
+            "type": "array"
+          },
+          "image_references": {
+            "title": "Image References",
+            "type": "boolean"
+          },
+          "image_sizes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Sizes",
+            "type": "array"
+          },
+          "input_modalities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Modalities"
+          },
+          "output_modalities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Modalities"
+          },
+          "parameters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "reasoning_efforts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Efforts"
+          },
+          "video_aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Video Aspect Ratios",
+            "type": "array"
+          },
+          "video_backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai_hosted",
+                  "openrouter"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Backend"
+          },
+          "video_durations": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Video Durations",
+            "type": "array"
+          },
+          "web_search": {
+            "title": "Web Search",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "image_backend",
+          "image_sizes",
+          "image_qualities",
+          "image_editing",
+          "image_references",
+          "image_mask",
+          "input_modalities",
+          "output_modalities",
+          "video_aspect_ratios",
+          "video_durations",
+          "video_backend",
+          "audio_formats",
+          "web_search",
+          "parameters",
+          "reasoning_efforts"
+        ],
+        "title": "TargetVariant",
         "type": "object"
       },
       "Token": {
@@ -9399,194 +9601,6 @@
           }
         },
         "summary": "Listing"
-      },
-      "post": {
-        "operationId": "submitWorkspaceJob",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SubmitJob"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SubmittedJob"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Submit"
-      }
-    },
-    "/api/workspace/jobs/capabilities": {
-      "get": {
-        "operationId": "getJobCapabilities",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "revision",
-            "required": true,
-            "schema": {
-              "title": "Revision",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token_id",
-            "required": true,
-            "schema": {
-              "maxLength": 80,
-              "minLength": 1,
-              "title": "Token Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "target",
-            "required": true,
-            "schema": {
-              "maxLength": 320,
-              "minLength": 1,
-              "title": "Target",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobCapabilities"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Capabilities"
-      }
-    },
-    "/api/workspace/jobs/targets": {
-      "get": {
-        "operationId": "listJobTargets",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "revision",
-            "required": true,
-            "schema": {
-              "title": "Revision",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token_id",
-            "required": true,
-            "schema": {
-              "maxLength": 80,
-              "minLength": 1,
-              "title": "Token Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "video",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Video",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "image",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Image",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^(provider|pool)/[a-zA-Z0-9_-]{1,48}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "title": "Response Listjobtargets",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Targets"
       }
     },
     "/api/workspace/jobs/{job_id}": {
@@ -9667,56 +9681,6 @@
           }
         },
         "summary": "Cancel"
-      }
-    },
-    "/api/workspace/jobs/{job_id}/continue": {
-      "post": {
-        "operationId": "continueWorkspaceJob",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-f0-9]{32}$",
-              "title": "Job Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ContinueJob"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SubmittedJob"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Follow Up"
       }
     },
     "/api/workspace/jobs/{job_id}/restart": {
@@ -10518,6 +10482,381 @@
           }
         },
         "summary": "Openrouter"
+      }
+    },
+    "/api/workspace/playground/capabilities": {
+      "get": {
+        "operationId": "getPlaygroundCapabilities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "maxLength": 320,
+              "minLength": 1,
+              "title": "Target",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetCapabilities"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capabilities"
+      }
+    },
+    "/api/workspace/playground/chat": {
+      "post": {
+        "operationId": "sendPlaygroundChat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendChat"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sendplaygroundchat",
+                  "type": "object"
+                }
+              },
+              "text/event-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit"
+      }
+    },
+    "/api/workspace/playground/chats": {
+      "get": {
+        "operationId": "listPlaygroundChats",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 40,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Listing"
+      }
+    },
+    "/api/workspace/playground/chats/{chat_id}": {
+      "delete": {
+        "operationId": "deletePlaygroundChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Erase"
+      },
+      "get": {
+        "operationId": "getPlaygroundChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "number",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Detail"
+      },
+      "patch": {
+        "operationId": "renamePlaygroundChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{32}$",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameChat"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename"
+      }
+    },
+    "/api/workspace/playground/targets": {
+      "get": {
+        "operationId": "listPlaygroundTargets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "video",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Video",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "image",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Image",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(provider|pool)/[a-zA-Z0-9_-]{1,48}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Listplaygroundtargets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Targets"
       }
     },
     "/api/workspace/pools/{name}": {

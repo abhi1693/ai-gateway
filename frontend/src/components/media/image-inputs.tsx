@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { ImagePlus, RefreshCw, X } from "lucide-react";
 import { Button, Icon, IconButton, Image, Input, Label } from "@/ui/atoms";
-import type { JobCapabilities, JobModalities } from "@/lib/api/generated";
+import type { TargetCapabilities, TargetVariant } from "@/lib/api/generated";
 import { fileSize, type ImageSettings, type ImageRequest } from "./attachments";
 
 export type Photo = { file: File; url: string; width: number; height: number };
@@ -42,7 +42,7 @@ export function orderedImages({ source, references }: ImageInputs) {
   return source ? [source, ...references] : references;
 }
 
-export function imageConflict(variants: JobModalities[], inputs: ImageInputs) {
+export function imageConflict(variants: TargetVariant[], inputs: ImageInputs) {
   if (inputs.source && !variants.some((v) => v.image_editing))
     return "This target cannot edit a source image. Choose another model or route, or remove the source.";
   if (inputs.references.length && !variants.some((v) => v.image_references))
@@ -296,7 +296,7 @@ function Picker({
   );
 }
 
-export function JobImages({
+export function ImageInputsEditor({
   value,
   onChange,
   capabilities,
@@ -310,8 +310,8 @@ export function JobImages({
 }: {
   value: ImageInputs;
   onChange: (images: ImageInputs) => void;
-  capabilities?: JobCapabilities;
-  variants: JobModalities[];
+  capabilities?: TargetCapabilities;
+  variants: TargetVariant[];
   disabled: boolean;
   onReading: (loading: boolean) => void;
   problem: string;

@@ -539,6 +539,49 @@ export interface Change {
   warnings: string[];
 }
 
+export type ChatDetailRequest = { [key: string]: unknown };
+
+export type ChatDetailResponse = { [key: string]: unknown } | null;
+
+export type ChatDetailStatus = typeof ChatDetailStatus[keyof typeof ChatDetailStatus];
+
+
+export const ChatDetailStatus = {
+  running: 'running',
+  completed: 'completed',
+  failed: 'failed',
+  cancelled: 'cancelled',
+  interrupted: 'interrupted',
+} as const;
+
+export interface ChatSummary {
+  head: string;
+  id: string;
+  title: string;
+  turns: number;
+  updated: number;
+}
+
+export interface ChatDetail {
+  chat: ChatSummary;
+  created: number;
+  duration_ms: number | null;
+  first_token_ms: number | null;
+  http_status: number | null;
+  number: number;
+  request: ChatDetailRequest;
+  request_id: string | null;
+  response: ChatDetailResponse;
+  status: ChatDetailStatus;
+  token_id: string;
+  trace_id: string | null;
+}
+
+export interface ChatHistory {
+  items: ChatSummary[];
+  more: boolean;
+}
+
 export type CheckOperator = typeof CheckOperator[keyof typeof CheckOperator];
 
 
@@ -603,22 +646,6 @@ export interface ConnectionUpdate {
   settings?: ProviderCredentials | null;
   subscription: boolean;
   video_generation?: boolean | null;
-}
-
-export interface ContinueJob {
-  /**
-     * @minLength 1
-     * @maxLength 1048576
-     */
-  content: string;
-  /** @pattern ^[a-f0-9]{32}$ */
-  idempotency_key: string;
-  revision: number;
-  /**
-     * @minLength 1
-     * @maxLength 80
-     */
-  token_id: string;
 }
 
 export interface DecisionModel {
@@ -941,53 +968,6 @@ export interface ValidationError {
 
 export interface HTTPValidationError {
   detail?: ValidationError[];
-}
-
-export type JobModalitiesImageBackend = typeof JobModalitiesImageBackend[keyof typeof JobModalitiesImageBackend] | null;
-
-
-export const JobModalitiesImageBackend = {
-  openai_images: 'openai_images',
-  openai_responses_image: 'openai_responses_image',
-  openrouter_images: 'openrouter_images',
-} as const;
-
-export type JobModalitiesVideoBackend = typeof JobModalitiesVideoBackend[keyof typeof JobModalitiesVideoBackend] | null;
-
-
-export const JobModalitiesVideoBackend = {
-  openai_hosted: 'openai_hosted',
-  openrouter: 'openrouter',
-} as const;
-
-export interface JobModalities {
-  audio_formats: string[];
-  image_aspect_ratios?: string[];
-  image_backend: JobModalitiesImageBackend;
-  image_editing: boolean;
-  image_mask: boolean;
-  image_max_inputs?: number;
-  image_max_pixels?: number;
-  image_min_edge?: number;
-  image_min_inputs?: number;
-  image_preserve_unmasked?: boolean;
-  image_qualities: string[];
-  image_references: boolean;
-  image_sizes: string[];
-  input_modalities: string[] | null;
-  output_modalities: string[] | null;
-  video_aspect_ratios: string[];
-  video_backend: JobModalitiesVideoBackend;
-  video_durations: number[];
-  web_search: boolean;
-}
-
-export interface JobCapabilities {
-  image_formats?: string[];
-  max_file_bytes?: number;
-  max_files?: number;
-  max_output_tokens: number;
-  variants: JobModalities[];
 }
 
 export interface LogEntry {
@@ -1405,6 +1385,14 @@ export interface Registration {
   redirect: string;
 }
 
+export interface RenameChat {
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  title: string;
+}
+
 export type ReportModels = {[key: string]: Metrics};
 
 export type ReportVariants = {[key: string]: Metrics};
@@ -1609,6 +1597,23 @@ export interface RouteChange {
   route: Route;
 }
 
+export type SendChatRequest = { [key: string]: unknown };
+
+export interface SendChat {
+  chat_id?: string | null;
+  head?: string | null;
+  request: SendChatRequest;
+  revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  token_id: string;
+  /** @pattern ^[a-f0-9]{32}$ */
+  turn_id: string;
+  validate_only?: boolean;
+}
+
 export type SimulationImageQuality = typeof SimulationImageQuality[keyof typeof SimulationImageQuality] | null;
 
 
@@ -1658,25 +1663,6 @@ export interface Simulation {
   web_search?: boolean;
 }
 
-export type SubmitJobRequest = { [key: string]: unknown };
-
-export interface SubmitJob {
-  /** @pattern ^[a-f0-9]{32}$ */
-  idempotency_key: string;
-  request: SubmitJobRequest;
-  revision: number;
-  /**
-     * @minLength 1
-     * @maxLength 320
-     */
-  target: string;
-  /**
-     * @minLength 1
-     * @maxLength 80
-     */
-  token_id: string;
-}
-
 export interface SubmittedJob {
   id: string;
 }
@@ -1684,6 +1670,55 @@ export interface SubmittedJob {
 export interface Switch {
   enabled: boolean;
   model: string;
+}
+
+export type TargetVariantImageBackend = typeof TargetVariantImageBackend[keyof typeof TargetVariantImageBackend] | null;
+
+
+export const TargetVariantImageBackend = {
+  openai_images: 'openai_images',
+  openai_responses_image: 'openai_responses_image',
+  openrouter_images: 'openrouter_images',
+} as const;
+
+export type TargetVariantVideoBackend = typeof TargetVariantVideoBackend[keyof typeof TargetVariantVideoBackend] | null;
+
+
+export const TargetVariantVideoBackend = {
+  openai_hosted: 'openai_hosted',
+  openrouter: 'openrouter',
+} as const;
+
+export interface TargetVariant {
+  audio_formats: string[];
+  image_aspect_ratios?: string[];
+  image_backend: TargetVariantImageBackend;
+  image_editing: boolean;
+  image_mask: boolean;
+  image_max_inputs?: number;
+  image_max_pixels?: number;
+  image_min_edge?: number;
+  image_min_inputs?: number;
+  image_preserve_unmasked?: boolean;
+  image_qualities: string[];
+  image_references: boolean;
+  image_sizes: string[];
+  input_modalities: string[] | null;
+  output_modalities: string[] | null;
+  parameters: string[];
+  reasoning_efforts: string[] | null;
+  video_aspect_ratios: string[];
+  video_backend: TargetVariantVideoBackend;
+  video_durations: number[];
+  web_search: boolean;
+}
+
+export interface TargetCapabilities {
+  image_formats?: string[];
+  max_file_bytes?: number;
+  max_files?: number;
+  max_output_tokens: number;
+  variants: TargetVariant[];
 }
 
 export interface Token {
@@ -2085,32 +2120,6 @@ export type ListWorkspaceJobsParams = {
   limit?: number;
 };
 
-export type GetJobCapabilitiesParams = {
-  revision: number;
-  /**
-   * @minLength 1
-   * @maxLength 80
-   */
-  token_id: string;
-  /**
-   * @minLength 1
-   * @maxLength 320
-   */
-  target: string;
-};
-
-export type ListJobTargetsParams = {
-  revision: number;
-  /**
-   * @minLength 1
-   * @maxLength 80
-   */
-  token_id: string;
-  video?: boolean;
-  image?: boolean;
-  source?: string | null;
-};
-
 export type GetWorkspaceJobResult200 = { [key: string]: unknown };
 
 export type ListWorkspaceLogsParams = {
@@ -2225,6 +2234,48 @@ export const GetMonitoringMode = {
   live: 'live',
   evaluation: 'evaluation',
 } as const;
+
+export type GetPlaygroundCapabilitiesParams = {
+  revision: number;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  token_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 320
+   */
+  target: string;
+};
+
+export type SendPlaygroundChat200One = { [key: string]: unknown };
+
+export type ListPlaygroundChatsParams = {
+  /** @minimum 0 */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type GetPlaygroundChatParams = {
+  number?: number | null;
+};
+
+export type ListPlaygroundTargetsParams = {
+  revision: number;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  token_id: string;
+  video?: boolean;
+  image?: boolean;
+  source?: string | null;
+};
 
 export type DeletePoolParams = {
   revision: number;
@@ -4188,296 +4239,6 @@ export function useListWorkspaceJobs<TData = Awaited<ReturnType<typeof listWorks
 
 
 
-export const getSubmitWorkspaceJobUrl = () => {
-
-
-
-
-  return `/api/workspace/jobs`
-}
-
-/**
- * @summary Submit
- */
-export const submitWorkspaceJob = async (submitJob: SubmitJob, options?: Parameters<typeof request>[1]): Promise<SubmittedJob> => {
-
-  return request<SubmittedJob>(getSubmitWorkspaceJobUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(submitJob)
-  }
-);}
-
-
-
-
-
-export const getSubmitWorkspaceJobMutationKey = () => ['submitWorkspaceJob'] as const;
-
-export const getSubmitWorkspaceJobMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof submitWorkspaceJob>>, TError,SubmitWorkspaceJobMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof submitWorkspaceJob>>, TError,SubmitWorkspaceJobMutationVariables, TContext> => {
-
-const mutationKey = getSubmitWorkspaceJobMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof submitWorkspaceJob>>, SubmitWorkspaceJobMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  submitWorkspaceJob(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type SubmitWorkspaceJobMutationResult = NonNullable<Awaited<ReturnType<typeof submitWorkspaceJob>>>
-    export type SubmitWorkspaceJobMutationBody = SubmitJob
-    export type SubmitWorkspaceJobMutationError = HTTPValidationError
-    export type SubmitWorkspaceJobMutationVariables = {data: SubmitJob}
-
-    /** @summary Submit */
-export const useSubmitWorkspaceJob = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof submitWorkspaceJob>>, TError,SubmitWorkspaceJobMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof submitWorkspaceJob>>,
-        TError,
-        SubmitWorkspaceJobMutationVariables,
-        TContext
-      > => {
-      return useMutation(getSubmitWorkspaceJobMutationOptions(options), queryClient);
-    }
-
-export const getGetJobCapabilitiesUrl = (params: GetJobCapabilitiesParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/workspace/jobs/capabilities?${stringifiedParams}` : `/api/workspace/jobs/capabilities`
-}
-
-/**
- * @summary Capabilities
- */
-export const getJobCapabilities = async (params: GetJobCapabilitiesParams, options?: Parameters<typeof request>[1]): Promise<JobCapabilities> => {
-
-  return request<JobCapabilities>(getGetJobCapabilitiesUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetJobCapabilitiesQueryKey = (params?: GetJobCapabilitiesParams,) => {
-    const queryKey = [
-    `/api/workspace/jobs/capabilities`, ...(params ? [params] : [])
-    ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getJobCapabilities>>, HTTPValidationError>;
-    }
-
-
-export const getGetJobCapabilitiesQueryOptions = <TData = Awaited<ReturnType<typeof getJobCapabilities>>, TError = HTTPValidationError>(params: GetJobCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetJobCapabilitiesQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getJobCapabilities>>> = ({ signal }) => getJobCapabilities(params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getJobCapabilities>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getJobCapabilities>>, TError> }
-}
-
-export type GetJobCapabilitiesQueryResult = NonNullable<Awaited<ReturnType<typeof getJobCapabilities>>>
-export type GetJobCapabilitiesQueryError = HTTPValidationError
-
-
-/** @summary Capabilities */
-export function useGetJobCapabilities<TData = Awaited<ReturnType<typeof getJobCapabilities>>, TError = HTTPValidationError>(
- params: GetJobCapabilitiesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobCapabilities>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getJobCapabilities>>,
-          TError,
-          Awaited<ReturnType<typeof getJobCapabilities>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getJobCapabilities>>, TError> }
-/** @summary Capabilities */
-export function useGetJobCapabilities<TData = Awaited<ReturnType<typeof getJobCapabilities>>, TError = HTTPValidationError>(
- params: GetJobCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobCapabilities>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getJobCapabilities>>,
-          TError,
-          Awaited<ReturnType<typeof getJobCapabilities>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getJobCapabilities>>, TError> }
-/** @summary Capabilities */
-export function useGetJobCapabilities<TData = Awaited<ReturnType<typeof getJobCapabilities>>, TError = HTTPValidationError>(
- params: GetJobCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getJobCapabilities>>, TError> }
-/** @summary Capabilities */
-export function useGetJobCapabilities<TData = Awaited<ReturnType<typeof getJobCapabilities>>, TError = HTTPValidationError>(
- params: GetJobCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getJobCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getJobCapabilities>>, TError> } {
-
-  const queryOptions = getGetJobCapabilitiesQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getJobCapabilities>>, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getListJobTargetsUrl = (params: ListJobTargetsParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/workspace/jobs/targets?${stringifiedParams}` : `/api/workspace/jobs/targets`
-}
-
-/**
- * @summary Targets
- */
-export const listJobTargets = async (params: ListJobTargetsParams, options?: Parameters<typeof request>[1]): Promise<string[]> => {
-
-  return request<string[]>(getListJobTargetsUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListJobTargetsQueryKey = (params?: ListJobTargetsParams,) => {
-    const queryKey = [
-    `/api/workspace/jobs/targets`, ...(params ? [params] : [])
-    ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listJobTargets>>, HTTPValidationError>;
-    }
-
-
-export const getListJobTargetsQueryOptions = <TData = Awaited<ReturnType<typeof listJobTargets>>, TError = HTTPValidationError>(params: ListJobTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listJobTargets>>, TError, TData>>, request?: SecondParameter<typeof request>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListJobTargetsQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listJobTargets>>> = ({ signal }) => listJobTargets(params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listJobTargets>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listJobTargets>>, TError> }
-}
-
-export type ListJobTargetsQueryResult = NonNullable<Awaited<ReturnType<typeof listJobTargets>>>
-export type ListJobTargetsQueryError = HTTPValidationError
-
-
-/** @summary Targets */
-export function useListJobTargets<TData = Awaited<ReturnType<typeof listJobTargets>>, TError = HTTPValidationError>(
- params: ListJobTargetsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listJobTargets>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listJobTargets>>,
-          TError,
-          Awaited<ReturnType<typeof listJobTargets>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listJobTargets>>, TError> }
-/** @summary Targets */
-export function useListJobTargets<TData = Awaited<ReturnType<typeof listJobTargets>>, TError = HTTPValidationError>(
- params: ListJobTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listJobTargets>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listJobTargets>>,
-          TError,
-          Awaited<ReturnType<typeof listJobTargets>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listJobTargets>>, TError> }
-/** @summary Targets */
-export function useListJobTargets<TData = Awaited<ReturnType<typeof listJobTargets>>, TError = HTTPValidationError>(
- params: ListJobTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listJobTargets>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listJobTargets>>, TError> }
-/** @summary Targets */
-export function useListJobTargets<TData = Awaited<ReturnType<typeof listJobTargets>>, TError = HTTPValidationError>(
- params: ListJobTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listJobTargets>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listJobTargets>>, TError> } {
-
-  const queryOptions = getListJobTargetsQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listJobTargets>>, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
 export const getGetWorkspaceJobUrl = (jobId: string,) => {
 
 
@@ -4650,79 +4411,6 @@ export const useCancelWorkspaceJob = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getCancelWorkspaceJobMutationOptions(options), queryClient);
-    }
-
-export const getContinueWorkspaceJobUrl = (jobId: string,) => {
-
-
-
-
-  return `/api/workspace/jobs/${jobId}/continue`
-}
-
-/**
- * @summary Follow Up
- */
-export const continueWorkspaceJob = async (jobId: string,
-    continueJob: ContinueJob, options?: Parameters<typeof request>[1]): Promise<SubmittedJob> => {
-
-  return request<SubmittedJob>(getContinueWorkspaceJobUrl(jobId),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(continueJob)
-  }
-);}
-
-
-
-
-
-export const getContinueWorkspaceJobMutationKey = () => ['continueWorkspaceJob'] as const;
-
-export const getContinueWorkspaceJobMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof continueWorkspaceJob>>, TError,ContinueWorkspaceJobMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof continueWorkspaceJob>>, TError,ContinueWorkspaceJobMutationVariables, TContext> => {
-
-const mutationKey = getContinueWorkspaceJobMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof continueWorkspaceJob>>, ContinueWorkspaceJobMutationVariables> = (props) => {
-          const {jobId,data} = props ?? {};
-
-          return  continueWorkspaceJob(jobId,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ContinueWorkspaceJobMutationResult = NonNullable<Awaited<ReturnType<typeof continueWorkspaceJob>>>
-    export type ContinueWorkspaceJobMutationBody = ContinueJob
-    export type ContinueWorkspaceJobMutationError = HTTPValidationError
-    export type ContinueWorkspaceJobMutationVariables = {jobId: string;data: ContinueJob}
-
-    /** @summary Follow Up */
-export const useContinueWorkspaceJob = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof continueWorkspaceJob>>, TError,ContinueWorkspaceJobMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof continueWorkspaceJob>>,
-        TError,
-        ContinueWorkspaceJobMutationVariables,
-        TContext
-      > => {
-      return useMutation(getContinueWorkspaceJobMutationOptions(options), queryClient);
     }
 
 export const getRestartWorkspaceJobUrl = (jobId: string,) => {
@@ -5625,6 +5313,620 @@ export const useStartOpenRouter = <TError = HTTPValidationError,
       > => {
       return useMutation(getStartOpenRouterMutationOptions(options), queryClient);
     }
+
+export const getGetPlaygroundCapabilitiesUrl = (params: GetPlaygroundCapabilitiesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/playground/capabilities?${stringifiedParams}` : `/api/workspace/playground/capabilities`
+}
+
+/**
+ * @summary Capabilities
+ */
+export const getPlaygroundCapabilities = async (params: GetPlaygroundCapabilitiesParams, options?: Parameters<typeof request>[1]): Promise<TargetCapabilities> => {
+
+  return request<TargetCapabilities>(getGetPlaygroundCapabilitiesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPlaygroundCapabilitiesQueryKey = (params?: GetPlaygroundCapabilitiesParams,) => {
+    const queryKey = [
+    `/api/workspace/playground/capabilities`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getPlaygroundCapabilities>>, HTTPValidationError>;
+    }
+
+
+export const getGetPlaygroundCapabilitiesQueryOptions = <TData = Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError = HTTPValidationError>(params: GetPlaygroundCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPlaygroundCapabilitiesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPlaygroundCapabilities>>> = ({ signal }) => getPlaygroundCapabilities(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError> }
+}
+
+export type GetPlaygroundCapabilitiesQueryResult = NonNullable<Awaited<ReturnType<typeof getPlaygroundCapabilities>>>
+export type GetPlaygroundCapabilitiesQueryError = HTTPValidationError
+
+
+/** @summary Capabilities */
+export function useGetPlaygroundCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundCapabilitiesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPlaygroundCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof getPlaygroundCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError> }
+/** @summary Capabilities */
+export function useGetPlaygroundCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPlaygroundCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof getPlaygroundCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError> }
+/** @summary Capabilities */
+export function useGetPlaygroundCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError> }
+/** @summary Capabilities */
+export function useGetPlaygroundCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError> } {
+
+  const queryOptions = getGetPlaygroundCapabilitiesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundCapabilities>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSendPlaygroundChatUrl = () => {
+
+
+
+
+  return `/api/workspace/playground/chat`
+}
+
+/**
+ * @summary Submit
+ */
+export const sendPlaygroundChat = async (sendChat: SendChat, options?: Parameters<typeof request>[1]): Promise<SendPlaygroundChat200One | unknown> => {
+
+  return request<SendPlaygroundChat200One | unknown>(getSendPlaygroundChatUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(sendChat)
+  }
+);}
+
+
+
+
+export const getListPlaygroundChatsUrl = (params?: ListPlaygroundChatsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/playground/chats?${stringifiedParams}` : `/api/workspace/playground/chats`
+}
+
+/**
+ * @summary Listing
+ */
+export const listPlaygroundChats = async (params?: ListPlaygroundChatsParams, options?: Parameters<typeof request>[1]): Promise<ChatHistory> => {
+
+  return request<ChatHistory>(getListPlaygroundChatsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListPlaygroundChatsQueryKey = (params?: ListPlaygroundChatsParams,) => {
+    const queryKey = [
+    `/api/workspace/playground/chats`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, HTTPValidationError>;
+    }
+
+
+export const getListPlaygroundChatsQueryOptions = <TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListPlaygroundChatsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPlaygroundChats>>> = ({ signal }) => listPlaygroundChats(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> }
+}
+
+export type ListPlaygroundChatsQueryResult = NonNullable<Awaited<ReturnType<typeof listPlaygroundChats>>>
+export type ListPlaygroundChatsQueryError = HTTPValidationError
+
+
+/** @summary Listing */
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+ params: undefined |  ListPlaygroundChatsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlaygroundChats>>,
+          TError,
+          Awaited<ReturnType<typeof listPlaygroundChats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> }
+/** @summary Listing */
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+ params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlaygroundChats>>,
+          TError,
+          Awaited<ReturnType<typeof listPlaygroundChats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> }
+/** @summary Listing */
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+ params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> }
+/** @summary Listing */
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+ params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> } {
+
+  const queryOptions = getListPlaygroundChatsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getDeletePlaygroundChatUrl = (chatId: string,) => {
+
+
+
+
+  return `/api/workspace/playground/chats/${chatId}`
+}
+
+/**
+ * @summary Erase
+ */
+export const deletePlaygroundChat = async (chatId: string, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getDeletePlaygroundChatUrl(chatId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeletePlaygroundChatMutationKey = () => ['deletePlaygroundChat'] as const;
+
+export const getDeletePlaygroundChatMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePlaygroundChat>>, TError,DeletePlaygroundChatMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof deletePlaygroundChat>>, TError,DeletePlaygroundChatMutationVariables, TContext> => {
+
+const mutationKey = getDeletePlaygroundChatMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deletePlaygroundChat>>, DeletePlaygroundChatMutationVariables> = (props) => {
+          const {chatId} = props ?? {};
+
+          return  deletePlaygroundChat(chatId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeletePlaygroundChatMutationResult = NonNullable<Awaited<ReturnType<typeof deletePlaygroundChat>>>
+
+    export type DeletePlaygroundChatMutationError = HTTPValidationError
+    export type DeletePlaygroundChatMutationVariables = {chatId: string}
+
+    /** @summary Erase */
+export const useDeletePlaygroundChat = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePlaygroundChat>>, TError,DeletePlaygroundChatMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deletePlaygroundChat>>,
+        TError,
+        DeletePlaygroundChatMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeletePlaygroundChatMutationOptions(options), queryClient);
+    }
+
+export const getGetPlaygroundChatUrl = (chatId: string,
+    params?: GetPlaygroundChatParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/playground/chats/${chatId}?${stringifiedParams}` : `/api/workspace/playground/chats/${chatId}`
+}
+
+/**
+ * @summary Detail
+ */
+export const getPlaygroundChat = async (chatId: string,
+    params?: GetPlaygroundChatParams, options?: Parameters<typeof request>[1]): Promise<ChatDetail> => {
+
+  return request<ChatDetail>(getGetPlaygroundChatUrl(chatId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPlaygroundChatQueryKey = (chatId: string,
+    params?: GetPlaygroundChatParams,) => {
+    const queryKey = [
+    `/api/workspace/playground/chats/${chatId}`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, HTTPValidationError>;
+    }
+
+
+export const getGetPlaygroundChatQueryOptions = <TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(chatId: string,
+    params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPlaygroundChatQueryKey(chatId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPlaygroundChat>>> = ({ signal }) => getPlaygroundChat(chatId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: chatId !== null && chatId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> }
+}
+
+export type GetPlaygroundChatQueryResult = NonNullable<Awaited<ReturnType<typeof getPlaygroundChat>>>
+export type GetPlaygroundChatQueryError = HTTPValidationError
+
+
+/** @summary Detail */
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+ chatId: string,
+    params: undefined |  GetPlaygroundChatParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPlaygroundChat>>,
+          TError,
+          Awaited<ReturnType<typeof getPlaygroundChat>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> }
+/** @summary Detail */
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+ chatId: string,
+    params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPlaygroundChat>>,
+          TError,
+          Awaited<ReturnType<typeof getPlaygroundChat>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> }
+/** @summary Detail */
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+ chatId: string,
+    params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> }
+/** @summary Detail */
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+ chatId: string,
+    params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> } {
+
+  const queryOptions = getGetPlaygroundChatQueryOptions(chatId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRenamePlaygroundChatUrl = (chatId: string,) => {
+
+
+
+
+  return `/api/workspace/playground/chats/${chatId}`
+}
+
+/**
+ * @summary Rename
+ */
+export const renamePlaygroundChat = async (chatId: string,
+    renameChat: RenameChat, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getRenamePlaygroundChatUrl(chatId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(renameChat)
+  }
+);}
+
+
+
+
+
+export const getRenamePlaygroundChatMutationKey = () => ['renamePlaygroundChat'] as const;
+
+export const getRenamePlaygroundChatMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renamePlaygroundChat>>, TError,RenamePlaygroundChatMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof renamePlaygroundChat>>, TError,RenamePlaygroundChatMutationVariables, TContext> => {
+
+const mutationKey = getRenamePlaygroundChatMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof renamePlaygroundChat>>, RenamePlaygroundChatMutationVariables> = (props) => {
+          const {chatId,data} = props ?? {};
+
+          return  renamePlaygroundChat(chatId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RenamePlaygroundChatMutationResult = NonNullable<Awaited<ReturnType<typeof renamePlaygroundChat>>>
+    export type RenamePlaygroundChatMutationBody = RenameChat
+    export type RenamePlaygroundChatMutationError = HTTPValidationError
+    export type RenamePlaygroundChatMutationVariables = {chatId: string;data: RenameChat}
+
+    /** @summary Rename */
+export const useRenamePlaygroundChat = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renamePlaygroundChat>>, TError,RenamePlaygroundChatMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof renamePlaygroundChat>>,
+        TError,
+        RenamePlaygroundChatMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRenamePlaygroundChatMutationOptions(options), queryClient);
+    }
+
+export const getListPlaygroundTargetsUrl = (params: ListPlaygroundTargetsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/playground/targets?${stringifiedParams}` : `/api/workspace/playground/targets`
+}
+
+/**
+ * @summary Targets
+ */
+export const listPlaygroundTargets = async (params: ListPlaygroundTargetsParams, options?: Parameters<typeof request>[1]): Promise<string[]> => {
+
+  return request<string[]>(getListPlaygroundTargetsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListPlaygroundTargetsQueryKey = (params?: ListPlaygroundTargetsParams,) => {
+    const queryKey = [
+    `/api/workspace/playground/targets`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listPlaygroundTargets>>, HTTPValidationError>;
+    }
+
+
+export const getListPlaygroundTargetsQueryOptions = <TData = Awaited<ReturnType<typeof listPlaygroundTargets>>, TError = HTTPValidationError>(params: ListPlaygroundTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundTargets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListPlaygroundTargetsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPlaygroundTargets>>> = ({ signal }) => listPlaygroundTargets(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundTargets>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundTargets>>, TError> }
+}
+
+export type ListPlaygroundTargetsQueryResult = NonNullable<Awaited<ReturnType<typeof listPlaygroundTargets>>>
+export type ListPlaygroundTargetsQueryError = HTTPValidationError
+
+
+/** @summary Targets */
+export function useListPlaygroundTargets<TData = Awaited<ReturnType<typeof listPlaygroundTargets>>, TError = HTTPValidationError>(
+ params: ListPlaygroundTargetsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundTargets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlaygroundTargets>>,
+          TError,
+          Awaited<ReturnType<typeof listPlaygroundTargets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundTargets>>, TError> }
+/** @summary Targets */
+export function useListPlaygroundTargets<TData = Awaited<ReturnType<typeof listPlaygroundTargets>>, TError = HTTPValidationError>(
+ params: ListPlaygroundTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundTargets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlaygroundTargets>>,
+          TError,
+          Awaited<ReturnType<typeof listPlaygroundTargets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundTargets>>, TError> }
+/** @summary Targets */
+export function useListPlaygroundTargets<TData = Awaited<ReturnType<typeof listPlaygroundTargets>>, TError = HTTPValidationError>(
+ params: ListPlaygroundTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundTargets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundTargets>>, TError> }
+/** @summary Targets */
+export function useListPlaygroundTargets<TData = Awaited<ReturnType<typeof listPlaygroundTargets>>, TError = HTTPValidationError>(
+ params: ListPlaygroundTargetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundTargets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundTargets>>, TError> } {
+
+  const queryOptions = getListPlaygroundTargetsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundTargets>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getDeletePoolUrl = (name: string,
     params: DeletePoolParams,) => {

@@ -1,4 +1,4 @@
-"""A synthetic user submits through the actual workspace, queue and provider adapter."""
+"""A synthetic user submits through the actual Playground, history and provider adapter."""
 
 import json
 import subprocess

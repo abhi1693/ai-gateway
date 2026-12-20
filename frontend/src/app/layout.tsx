@@ -6,6 +6,7 @@ import "@/app/features.css";
 import "@/ui/workspace.css";
 import "./monitoring.css";
 import "./jobs.css";
+import "./playground.css";
 import "./account.css";
 import "./registry.css";
 import "@/ui/detail.css";

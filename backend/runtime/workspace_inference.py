@@ -1,0 +1,103 @@
+"""Authorize signed-in workspace access to token-metered inference."""
+
+import content_files
+import httpx
+from async_work import decode
+from fastapi import HTTPException
+from jobs import PRIVATE
+from service import resolve_workspace_token
+from token_policy import Policy
+
+
+async def workspace_credential(engine, router, user, token_id, revision):
+    """Bind a browser request to an active token in the selected workspace."""
+    if router is None:
+        raise HTTPException(503, "Inference unavailable")
+    resolved = await resolve_workspace_token(engine, user["owner"], token_id)
+    if not resolved:
+        raise HTTPException(403, "Choose an active API token from this workspace.")
+    token, workspace = resolved
+    if (
+        token.issued_to != user["identity"]
+        or not Policy.model_validate(token.policy).active()
+    ):
+        raise HTTPException(403, "Choose an active API token from this workspace.")
+    if workspace.revision != revision:
+        raise HTTPException(409, "Workspace changed. Refresh before submitting.")
+    return token, workspace
+
+
+async def authorized_call(
+    engine,
+    router,
+    user,
+    token_id,
+    revision,
+    *,
+    idempotency_key=None,
+    restart_of=None,
+    target=None,
+    video=False,
+    image=False,
+    source=None,
+):
+    """Run target discovery and restarts through the normal gateway without a browser secret."""
+    token, workspace = await workspace_credential(
+        engine, router, user, token_id, revision
+    )
+
+    async def dispatch(scope, receive, send):
+        if restart_of is not None:
+            # Only the authenticated session path supplies this ASGI scope.
+            scope["workspace_job_owner"] = user["owner"]
+        await router.dispatch(scope, receive, send, token, workspace)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=dispatch),
+        base_url="http://internal",
+        trust_env=False,
+    ) as client:
+        if target is not None:
+            response = await client.options(
+                "/v1/chat/completions", params={"model": target}
+            )
+        elif restart_of is None:
+            if video and image:
+                raise HTTPException(400, "Choose one output format.")
+            purpose = "video" if video else "image" if image else None
+            response = await client.get(
+                "/v1/models",
+                params={"purpose": purpose} if purpose else None,
+                headers={"X-AI-Provider": source.removeprefix("provider/")}
+                if source
+                else None,
+            )
+        else:
+            response = await client.post(
+                f"/v1/jobs/{restart_of}/restart",
+                headers={"Idempotency-Key": "workspace-" + idempotency_key},
+            )
+    data = await decode(response.content)
+    if not response.is_success:
+        code = data.get("error", {}).get("code")
+        detail = {
+            **content_files.FILE_ERRORS,
+            "job_not_found": "Job not found",
+            "job_active": "Wait for the job to finish before restarting.",
+            "job_input_unavailable": "The original request is unavailable. Re-enter the input in Playground.",
+            "job_queue_full": "The workspace queue is full. Wait for a job to finish.",
+            "job_queue_stopping": "The queue is stopping. Try again shortly.",
+            "invalid_request": "Check the messages and other Chat Completions fields.",
+            "request_too_large": "Keep text under 1 MiB and attachments under 5 MiB.",
+            "model_catalog_unavailable": "The model catalog is unavailable. Check your connections or enter the target manually.",
+            "route_required": "This token only allows named routes. Choose a route or another token.",
+            "provider_not_found": "This token cannot use that connection or pool. Check access or choose another target.",
+            "idempotency_conflict": "This submission changed. Check Jobs before submitting again.",
+            "workspace_changed": "Workspace changed. Refresh and try again.",
+        }.get(code, "Check the target and the selected token’s permissions.")
+        raise HTTPException(
+            403 if response.status_code == 401 else response.status_code,
+            detail,
+            headers=PRIVATE,
+        )
+    return data

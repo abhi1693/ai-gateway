@@ -1,7 +1,7 @@
 "use client";
 import { visit, replacePage, scopedHref } from "@/lib/navigation";
 import { requestLink } from "./monitoring/links";
-import { NewJob } from "./jobs/links";
+import { OpenPlayground } from "./playground/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
 
 import { FeatureFields, readFeatures, PoolFeatureSummary } from "./features";
@@ -77,7 +77,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   function actions(name: string, compact = false) {
     return (
       <div className="actions">
-        {!compact && !decision && <NewJob target={"pool/" + name} />}
+        {!compact && !decision && <OpenPlayground target={"pool/" + name} />}
         <Edit name={name} href={href(name)} compact={compact} />
         <Confirm
           label="Delete"

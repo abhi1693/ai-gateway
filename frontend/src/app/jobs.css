@@ -1,6 +1,5 @@
 .job-target,
-.job-details,
-.job-form {
+.job-details {
   overflow-wrap: anywhere;
 }
 .grid-frame td .job-target small {
@@ -18,22 +17,9 @@
 .job-restart-token .ui-select {
   width: 100%;
 }
-.job-form .combo,
-.job-form .combo ul {
-  width: 100%;
-}
-.job-form .combo li {
-  overflow-wrap: anywhere;
-}
-.job-form .quiet {
-  padding: var(--space-1) var(--space-2);
-  color: var(--action);
-}
-.job-form textarea,
 .job-result textarea {
   resize: vertical;
 }
-.job-json,
 .job-details input[readonly] {
   font-family: ui-monospace, monospace;
   font-size: var(--support);
@@ -166,13 +152,9 @@
   }
 }
 
-.job-attachments,
-.job-hints {
+.job-attachments {
   display: grid;
   gap: var(--space-2);
-}
-.job-hints:empty {
-  display: none;
 }
 .job-images,
 .job-previews {
@@ -244,8 +226,7 @@
     flex-direction: column;
   }
 }
-.job-attachments ul,
-.job-turns {
+.job-attachments ul {
   list-style: none;
   padding: 0;
   margin: 0;
@@ -277,40 +258,6 @@
 .job-attachments li small {
   white-space: nowrap;
 }
-.job-turns {
-  margin-top: var(--space-4);
-  border-block: 1px solid var(--line);
-}
-.job-turns li {
-  padding: var(--space-3) 0;
-  display: grid;
-  gap: var(--space-2);
-  font-size: var(--support);
-}
-.job-turns li + li {
-  border-top: 1px solid var(--line);
-}
-.job-turns p {
-  white-space: pre-wrap;
-  margin: 0;
-  font-size: 0.95rem;
-  line-height: 1.55;
-  max-height: 32vh;
-  overflow: auto;
-}
-.job-turns small {
-  flex-wrap: wrap;
-}
-.job-reply {
-  margin-top: var(--space-4);
-  gap: var(--space-2);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line);
-}
-.job-reply textarea {
-  min-height: 4.5rem;
-  max-height: 25vh;
-}
 .job-asset,
 .job-asset > * {
   min-width: 0;
@@ -337,35 +284,6 @@
   .job-document figcaption a {
     justify-self: start;
   }
-  .job-form form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.job-form form {
-  align-items: start;
-  row-gap: var(--space-3);
-}
-.job-form .field {
-  min-width: 0;
-}
-.job-form .job-actions {
-  min-width: 0;
-}
-.job-form .job-hints {
-  margin-top: 0;
-}
-.job-form .job-hints small {
-  display: block;
-}
-@media (max-width: 745px) {
-  .job-form form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.panel.job-form:has(> form):not(:has(.token-editor, .route-editor)) {
-  max-width: 900px;
 }
 .job-suggestion {
   display: flex;

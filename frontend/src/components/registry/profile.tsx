@@ -7,7 +7,7 @@ import { CopyField } from "@/ui/molecules/fields";
 import { Table } from "@/ui/organisms/table";
 import { ProviderIcon } from "../connections";
 import { groupHref } from "../provider-directory";
-import { NewJob } from "../jobs/links";
+import { OpenPlayground } from "../playground/links";
 import { modelKey } from "../model-link";
 import {
   access,
@@ -126,7 +126,7 @@ function Availability({ ctx, offer }: { ctx: CatalogContext; offer: Offer }) {
           )}
           <small>Checked {shortDate(item.checked)}</small>
           {item.enabled && offer.facts.operation !== "decision" && (
-            <NewJob
+            <OpenPlayground
               target={"provider/" + item.name + "/" + item.model}
               image={offer.facts.operation === "image" ? {} : undefined}
             />

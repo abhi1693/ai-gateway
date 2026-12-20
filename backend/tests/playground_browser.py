@@ -1,0 +1,150 @@
+"""Exercise the static export, workspace auth, durable history and real gateway together."""
+
+import asyncio
+import json
+import subprocess
+from pathlib import Path
+
+import httpx
+from browser_support import run_browser
+from test_playground import PROVIDER, URL, respond
+
+ARTICLE = """Here is a compact example.
+
+```python
+def average(values):
+    return sum(values) / len(values)
+```
+
+| Input | Result |
+| --- | --- |
+| 2, 6 | **4** |
+
+[Documentation](https://example.org/docs) · ![Remote image](https://invalid.test/tracker.png)
+<script>window.danger=true</script>"""
+
+
+def check_playground(origin, idp):
+    with httpx.Client(base_url=origin, trust_env=False) as client:
+        assert idp.login(client, "writer", register=True).status_code == 303
+        path = "/api/workspace"
+        client.headers.update(
+            {"origin": origin, "X-CSRF-Token": client.get(path).json()["csrf_token"]}
+        )
+        client.post(
+            path + "/providers/first", json={**PROVIDER, "api_key": "fixture-secret"}
+        ).raise_for_status()
+        token = (
+            client.post(
+                path + "/tokens", json={"name": "Studio", "policy": {"models": ["m"]}}
+            )
+            .raise_for_status()
+            .json()["token"]
+        )
+        workspace = client.headers["X-Workspace-ID"]
+        assert client.get(f"/w/{workspace}/jobs/add").status_code == 404
+        # No session POST route. The mounted inference API requires a bearer token.
+        assert client.post(path + "/jobs", json={}).status_code == 401
+        # The browser receives a job ID and a session, never the application key.
+        job = (
+            client.post(
+                "/v1/jobs",
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Idempotency-Key": "browser-api-job",
+                },
+                json={
+                    "model": "provider/first/m",
+                    "messages": [
+                        {"role": "system", "content": "Private system message."},
+                        {"role": "user", "content": "A job created by a client."},
+                    ],
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        subprocess.run(
+            ["node", "tests/playground-browser.cjs"],
+            cwd=Path(__file__).resolve().parents[2] / "frontend",
+            input=json.dumps(
+                {
+                    "origin": origin,
+                    "workspace": workspace,
+                    "job": job["id"],
+                    "cookies": dict(client.cookies),
+                }
+            ),
+            text=True,
+            check=True,
+            timeout=110,
+        )
+
+
+class SlowStream(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b'data: {"choices":[{"index":0,"delta":{"content":"Started slowly"},"finish_reason":null}]}\n\n'
+        await asyncio.sleep(30)
+        yield b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+
+
+async def test_playground_browser(storage, monkeypatch):
+    calls = []
+
+    async def handler(req):
+        response = respond(req)
+        if req.method != "POST":
+            return response
+        body = json.loads(req.content)
+        calls.append(body)
+        content = body["messages"][-1]["content"]
+        if content == "Stop before headers":
+            assert not body.get("stream")
+            await asyncio.sleep(20)
+            return response
+        if content == "Slow reply":
+            assert body["stream"] is True
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, stream=SlowStream()
+            )
+        if (
+            content
+            == "Show me a Python function that calculates the average of a list."
+        ):
+            assert not body.get("stream")
+            result = response.json()
+            result["choices"][0]["message"]["content"] = ARTICLE
+            return httpx.Response(200, json=result)
+        return response
+
+    await run_browser(storage, monkeypatch, [URL], handler, check_playground)
+    source = [
+        c for c in calls if c["messages"][-1]["content"] == "A job created by a client."
+    ]
+    assert len(source) == 1
+    calls = [c for c in calls if c not in source]
+    assert calls[-1]["messages"] == [
+        {"role": "user", "content": "A job created by a client."},
+        {"role": "assistant", "content": "A reply 🦊"},
+        {"role": "user", "content": "Continue that thought."},
+    ]
+    assert calls[0]["stream"] is True
+    assert calls[0]["messages"] == [
+        {"role": "user", "content": "Give me a short example."}
+    ]
+    assert [msg["role"] for msg in calls[1]["messages"]] == [
+        "system",
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert calls[1]["messages"][0]["content"] == "Use plain language."
+    assert calls[2]["messages"] == calls[1]["messages"]
+    assert "temperature" not in calls[1] and calls[2]["temperature"] == 0.3
+    (attachment,) = [
+        call for call in calls if "notes.txt" in call["messages"][-1]["content"]
+    ]
+    assert not attachment.get("stream")
+    assert "notes.txt" in attachment["messages"][-1]["content"]
+    assert "Project checkpoint 4298" in attachment["messages"][-1]["content"]
+    assert sum(c["messages"][-1]["content"] == "Slow reply" for c in calls) == 1

@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { FileText, Paperclip, X } from "lucide-react";
-import type { JobModalities, SimulationImage } from "@/lib/api/generated";
+import type { TargetVariant, SimulationImage } from "@/lib/api/generated";
 import { Button, Icon, IconButton, Input } from "@/ui/atoms";
 
 export const documents: Record<string, string> = {
@@ -88,7 +88,7 @@ export type ImageRequest = ImageSettings & {
 };
 
 export function compatible(
-  variants: JobModalities[] | undefined,
+  variants: TargetVariant[] | undefined,
   files: File[],
   output: string,
   search: boolean,
@@ -144,73 +144,14 @@ export function compatible(
   );
 }
 
-export function supportNote(
-  variants: JobModalities[] | undefined,
-  files: File[],
+export function outputSettings(
   output: string,
-) {
-  if (!variants?.length) return null;
-  const requested = mode(output);
-  if (
-    output === "mp3" &&
-    !compatible(variants, [], output, false) &&
-    compatible(variants, [], "wav", false)
-  )
-    return "This provider returns WAV audio. Select WAV or a model with MP3 output.";
-  const unconfirmed = variants.some(
-    (v) =>
-      (requested === "audio" && !v.output_modalities) ||
-      (!v.input_modalities && files.some((f) => types[ext(f)])),
-  );
-  if (unconfirmed)
-    return "Media support is unconfirmed. The provider may reject this request.";
-  const unsupported = Object.keys(media)
-    .filter(
-      (v, i, all) =>
-        all.findIndex((a) => mode(a) === mode(v)) === i &&
-        !all.some(
-          (other) =>
-            mode(other) === mode(v) && compatible(variants, [], other, false),
-        ),
-    )
-    .map(mode);
-  if (unsupported.length)
-    return (
-      "For " +
-      new Intl.ListFormat("en", { type: "disjunction" }).format(unsupported) +
-      " output, choose another target."
-    );
-  return null;
-}
-
-export async function promptBody(
-  text: string,
-  files: (File | { file: File; url: string })[],
-  output: string,
-  search: boolean,
   voice: string,
   video?: VideoSettings,
   image?: ImageRequest,
 ) {
-  const content = files.length
-    ? [
-        { type: "text", text },
-        ...(await Promise.all(
-          files.map((item) =>
-            "url" in item
-              ? {
-                  type: "file",
-                  file: { filename: item.file.name, file_data: item.url },
-                }
-              : readFile(item),
-          ),
-        )),
-      ]
-    : text;
   const result = mode(output);
   return {
-    messages: [{ role: "user", content }],
-    ...(search ? { web_search_options: {} } : {}),
     ...(output in documents ? { output_file: { format: output } } : {}),
     ...(output === "text" ? { modalities: ["text"] } : {}),
     ...(result !== "text"
@@ -228,7 +169,7 @@ export async function promptBody(
   };
 }
 
-function readFile(file: File) {
+export function readFile(file: File) {
   return new Promise<{
     type: "file";
     file: { filename: string; file_data: string };

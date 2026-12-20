@@ -224,7 +224,7 @@ async function run({ origin, cookies, first }) {
     await p.getByText("Image generation via Codex", { exact: true }).waitFor();
     await link("Workspace performance").click();
     await p.getByText(/No measured calls for these offerings/).waitFor();
-    assert.equal(await link("New job").count(), 0);
+    assert.equal(await link("Open Playground").count(), 0);
     await link("OpenAI").first().click();
     await link("Add account").waitFor();
     await link("Provider accounts").first().click();

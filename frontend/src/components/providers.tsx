@@ -1,7 +1,7 @@
 "use client";
 import { visit, replacePage, scopedHref, localPage } from "@/lib/navigation";
 import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
-import { NewJob } from "./jobs/links";
+import { OpenPlayground } from "./playground/links";
 import { Button, Link } from "@/ui/atoms";
 
 import {
@@ -201,7 +201,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return (
       <div className="actions">
         {!compact && c.id !== "typesafe" && (
-          <NewJob variant="primary" target={"provider/" + c.name} />
+          <OpenPlayground variant="primary" target={"provider/" + c.name} />
         )}
         <Edit href={href(c)} name={c.name} compact={compact} />
         {c.kind !== "managed" && (

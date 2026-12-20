@@ -12,10 +12,11 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export async function request<T>(
+// Share credentials and per-tab workspace binding with streamed responses.
+export async function workspaceFetch(
   url: string,
   options: RequestInit = {},
-): Promise<T> {
+): Promise<Response> {
   const headers = new Headers(options.headers);
   if (
     binding &&
@@ -29,12 +30,19 @@ export async function request<T>(
     if (!id) throw new ApiError(400, "Select a workspace to continue.");
     headers.set("X-Workspace-ID", id);
   }
-  const response = await fetch(url, {
+  return fetch(url, {
     ...options,
     headers,
     credentials: "same-origin",
     cache: "no-store",
   });
+}
+
+export async function request<T>(
+  url: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const response = await workspaceFetch(url, options);
   if (!response.ok) {
     if (binding && response.status === 401 && url.startsWith("/api/")) {
       location.replace("/");

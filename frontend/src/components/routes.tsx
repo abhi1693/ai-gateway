@@ -3,9 +3,9 @@ import { visit, replacePage } from "@/lib/navigation";
 import { useState } from "react";
 import { RouteSections } from "./route-report";
 import { imageSummary } from "./image-features";
-import { ImageOptions } from "./jobs/image-options";
-import { NewJob } from "./jobs/links";
-import type { ImageSettings } from "./jobs/attachments";
+import { ImageOptions } from "./media/image-options";
+import { OpenPlayground } from "./playground/links";
+import type { ImageSettings } from "./media/attachments";
 import {
   Budgets,
   Checks,
@@ -1115,7 +1115,7 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
           <>
             <small className="wide">
               Test the required image capabilities without sending files. Upload
-              the images in Jobs.
+              the images in Playground.
             </small>
             <Label className="check">
               <Input
@@ -1238,9 +1238,12 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
               : "No eligible model"}
           </h3>
           {image && winner && sim.variables?.data.image && (
-            <NewJob target={"route/" + name} image={sim.variables.data.image}>
-              Create image job with this route
-            </NewJob>
+            <OpenPlayground
+              target={"route/" + name}
+              image={sim.variables.data.image}
+            >
+              Create image with this route
+            </OpenPlayground>
           )}
           {assessment && (
             <Facts
@@ -1428,7 +1431,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   function actions(id: string, compact = false) {
     return (
       <div className="actions">
-        {!compact && <NewJob target={"route/" + id} />}
+        {!compact && <OpenPlayground target={"route/" + id} />}
         <Edit href={href(id)} name={id} compact={compact} />
         <Confirm
           compact={compact}

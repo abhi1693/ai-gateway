@@ -188,7 +188,7 @@ Set `"include_input":false` to suppress this projection. SSE streams, job listin
 
 Send `POST /v1/jobs/{id}/continue` with `{"content":"Shorten the second paragraph."}` under the original authorization and a fresh idempotency key. The router creates a **new job** with the original messages, files and settings, followed by the last assistant text or audio transcript and the new user turn. The original result must still be available. Image-only and video-only answers without text have no assistant turn to continue. All limits and permissions are rechecked. Each child job retains its own encrypted copy of the conversation. Erasing a parent result leaves those copies and the parent's encrypted restart input under their own retention rules.
 
-**Reuse prompt** opens an editable draft with only the latest user text and the prior target and token when available. Review the format, web search and files before queuing. **Restart job** instead replays the saved request. Both actions can incur normal provider charges when submitted.
+In the signed-in workspace, **Continue in Playground** copies the visible user and assistant text into a draft. **Reuse prompt** uses just the latest user text. Neither action copies hidden instructions or the original input files. Review the target, token and output format, and reattach any files you need. Sending saves an independent [Playground conversation](../README.md#playground) until deleted. **Restart job** replays the saved request as a background job. Both live and queued requests can incur provider charges.
 
 ## Background inference
 

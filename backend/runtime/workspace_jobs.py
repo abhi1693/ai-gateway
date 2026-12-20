@@ -5,24 +5,20 @@ from typing import Annotated, Literal
 
 import content_files
 import database as db
-import httpx
 import job_store as store
-from async_work import compute, decode
+from async_work import compute
 from chat_protocol import provider_hint
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Path, Query, Request, Response
 from jobs import PRIVATE
 from provider_errors import ProviderError
-from providers import ImageProfile
 from pydantic import Field
-from router_json import render
-from service import resolve_workspace_token
 from settings import Strict
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import defer
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from token_policy import Policy
+from workspace_inference import authorized_call
 
 Job = db.InferenceJob
 JobId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
@@ -69,35 +65,6 @@ class RestartJob(Strict):
     revision: int
     token_id: str = Field(min_length=1, max_length=80)
     idempotency_key: str = Field(pattern=r"^[a-f0-9]{32}$")
-
-
-class ContinueJob(RestartJob):
-    content: str = Field(min_length=1, max_length=content_files.TEXT_LIMIT)
-
-
-class JobModalities(ImageProfile):
-    input_modalities: list[str] | None
-    output_modalities: list[str] | None
-    video_aspect_ratios: list[str]
-    video_durations: list[int]
-    video_backend: Literal["openai_hosted", "openrouter"] | None
-    audio_formats: list[str]
-    web_search: bool
-
-
-class JobCapabilities(Strict):
-    max_files: int = content_files.MAX_FILES
-    max_file_bytes: int = content_files.BYTES_LIMIT
-    image_formats: list[str] = Field(
-        default_factory=lambda: list(content_files.IMAGE_TYPES)
-    )
-    variants: list[JobModalities]
-    max_output_tokens: int
-
-
-class SubmitJob(RestartJob):
-    target: str = Field(min_length=1, max_length=320)
-    request: dict
 
 
 class SubmittedJob(Strict):
@@ -166,127 +133,6 @@ async def one(session, user, job_id, *, lock=False):
     return row
 
 
-async def authorized_call(
-    engine,
-    router,
-    user,
-    token_id,
-    revision,
-    submission=None,
-    *,
-    restart_of=None,
-    previous=None,
-    target=None,
-    video=False,
-    image=False,
-    source=None,
-):
-    """Use the same discovery and submission handlers as the API without a bearer."""
-    if router is None:
-        raise HTTPException(503, "Inference unavailable")
-    resolved = await resolve_workspace_token(engine, user["owner"], token_id)
-    if not resolved:
-        raise HTTPException(403, "Choose an active API token from this workspace.")
-    token, workspace = resolved
-    if (
-        token.issued_to != user["identity"]
-        or not Policy.model_validate(token.policy).active()
-    ):
-        raise HTTPException(403, "Choose an active API token from this workspace.")
-    if workspace.revision != revision:
-        raise HTTPException(409, "Workspace changed. Refresh before submitting.")
-
-    async def dispatch(scope, receive, send):
-        if restart_of is not None:
-            # Only the authenticated session path supplies this ASGI scope.
-            scope["workspace_job_owner"] = user["owner"]
-        await router.dispatch(scope, receive, send, token, workspace)
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=dispatch),
-        base_url="http://internal",
-        trust_env=False,
-    ) as client:
-        if target is not None:
-            response = await client.options(
-                "/v1/chat/completions", params={"model": target}
-            )
-        elif submission is None:
-            if video and image:
-                raise HTTPException(400, "Choose one output format.")
-            purpose = "video" if video else "image" if image else None
-            response = await client.get(
-                "/v1/models",
-                params={"purpose": purpose} if purpose else None,
-                headers={"X-AI-Provider": source.removeprefix("provider/")}
-                if source
-                else None,
-            )
-        elif previous is not None:
-            response = await client.post(
-                f"/v1/jobs/{previous}/continue",
-                content=await compute(render, {"content": submission.content}),
-                headers={
-                    "Idempotency-Key": "workspace-" + submission.idempotency_key,
-                    "Content-Type": "application/json",
-                },
-            )
-        elif restart_of is not None:
-            response = await client.post(
-                f"/v1/jobs/{restart_of}/restart",
-                headers={"Idempotency-Key": "workspace-" + submission.idempotency_key},
-            )
-        else:
-            if submission.request.keys() & {
-                "model",
-                "provider",
-                "pool",
-                "stream_options",
-            } or submission.request.get("stream"):
-                raise HTTPException(
-                    400, "Select a target separately and disable streaming."
-                )
-            try:
-                body = await compute(
-                    render, {**submission.request, "model": submission.target}
-                )
-            except (ValueError, RecursionError, TypeError):
-                raise HTTPException(400, "Check the request JSON.") from None
-            response = await client.post(
-                "/v1/jobs",
-                content=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "Idempotency-Key": "workspace-" + submission.idempotency_key,
-                },
-            )
-    data = await decode(response.content)
-    if not response.is_success:
-        code = data.get("error", {}).get("code")
-        detail = {
-            **content_files.FILE_ERRORS,
-            "job_reply_unavailable": "Continue from a completed job with a text answer or audio transcript.",
-            "job_not_found": "Job not found",
-            "job_active": "Wait for the job to finish before restarting.",
-            "job_input_unavailable": "The original request is unavailable. Start a new job and enter the input again.",
-            "job_queue_full": "The workspace queue is full. Wait for a job to finish.",
-            "job_queue_stopping": "The queue is stopping. Try again shortly.",
-            "invalid_request": "Check the messages and other Chat Completions fields.",
-            "request_too_large": "Keep text under 1 MiB and attachments under 5 MiB.",
-            "model_catalog_unavailable": "The model catalog is unavailable. Check your connections or enter the target manually.",
-            "route_required": "This token only allows named routes. Choose a route or another token.",
-            "provider_not_found": "This token cannot use that connection or pool. Check access or choose another target.",
-            "idempotency_conflict": "This submission changed. Check Jobs before submitting again.",
-            "workspace_changed": "Workspace changed. Refresh and try again.",
-        }.get(code, "Check the target and the selected token’s permissions.")
-        raise HTTPException(
-            403 if response.status_code == 401 else response.status_code,
-            detail,
-            headers=PRIVATE,
-        )
-    return data
-
-
 def install(api, session, engine, router, require):
     path = "/api/workspace/jobs"
 
@@ -345,98 +191,6 @@ def install(api, session, engine, router, require):
             counts=dict(counts),
         )
 
-    @api.get(path + "/targets", operation_id="listJobTargets", response_model=list[str])
-    async def targets(
-        response: Response,
-        revision: int,
-        token_id: str = Query(min_length=1, max_length=80),
-        video: bool = False,
-        image: bool = False,
-        source: str | None = Query(
-            None, pattern=r"^(provider|pool)/[a-zA-Z0-9_-]{1,48}$"
-        ),
-        user=session,
-    ):
-        response.headers.update(PRIVATE)
-        data = await authorized_call(
-            engine,
-            router,
-            user,
-            token_id,
-            revision,
-            video=video,
-            image=image,
-            source=source,
-        )
-        return [item["id"] for item in data["data"]]
-
-    @api.get(
-        path + "/capabilities",
-        operation_id="getJobCapabilities",
-        response_model=JobCapabilities,
-    )
-    async def capabilities(
-        response: Response,
-        revision: int,
-        token_id: str = Query(min_length=1, max_length=80),
-        target: str = Query(min_length=1, max_length=320),
-        user=session,
-    ):
-        response.headers.update(PRIVATE)
-        data = await authorized_call(
-            engine, router, user, token_id, revision, target=target
-        )
-        project_limit = data["project_max_tokens"]
-        route_limit = data.get("policy", {}).get("limits", {}).get("output_tokens")
-        return JobCapabilities(
-            max_output_tokens=min(project_limit, route_limit or project_limit),
-            variants=[
-                JobModalities(
-                    **{k: v[k] for k in ImageProfile.model_fields},
-                    input_modalities=v["input_modalities"],
-                    output_modalities=v["output_modalities"],
-                    video_aspect_ratios=v["video_aspect_ratios"],
-                    video_durations=v["video_durations"],
-                    video_backend=v["video_backend"],
-                    audio_formats=v["audio_formats"],
-                    web_search="web_search_options" in v["parameters"],
-                )
-                for v in data["variants"]
-            ],
-        )
-
-    @api.post(
-        path + "/{job_id}/continue",
-        operation_id="continueWorkspaceJob",
-        response_model=SubmittedJob,
-        status_code=202,
-        max_body_size=content_files.TEXT_LIMIT + 4096,
-    )
-    async def follow_up(
-        response: Response, job_id: JobId, body: ContinueJob, user=session
-    ):
-        response.headers.update(PRIVATE)
-        job = await authorized_call(
-            engine, router, user, body.token_id, body.revision, body, previous=job_id
-        )
-        return SubmittedJob(id=job["id"])
-
-    @api.post(
-        path,
-        operation_id="submitWorkspaceJob",
-        response_model=SubmittedJob,
-        status_code=202,
-        # Bound the browser envelope before FastAPI parses it. The normal job
-        # handler separately enforces file and text limits on the final chat request.
-        max_body_size=content_files.WIRE_LIMIT + 4096,
-    )
-    async def submit(response: Response, body: SubmitJob, user=session):
-        response.headers.update(PRIVATE)
-        job = await authorized_call(
-            engine, router, user, body.token_id, body.revision, body
-        )
-        return SubmittedJob(id=job["id"])
-
     @api.get(
         path + "/{job_id}", operation_id="getWorkspaceJob", response_model=WorkspaceJob
     )
@@ -473,7 +227,13 @@ def install(api, session, engine, router, require):
     ):
         response.headers.update(PRIVATE)
         job = await authorized_call(
-            engine, router, user, body.token_id, body.revision, body, restart_of=job_id
+            engine,
+            router,
+            user,
+            body.token_id,
+            body.revision,
+            idempotency_key=body.idempotency_key,
+            restart_of=job_id,
         )
         return SubmittedJob(id=job["id"])
 
