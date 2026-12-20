@@ -821,7 +821,7 @@ function JobForm({
             )}
             {output in documents && (
               <small>
-                AI Router will create this file from the answer.{" "}
+                AI Gateway will create this file from the answer.{" "}
                 {["xlsx", "tsv", "csv"].includes(output)
                   ? "Ask for a table or JSON rows."
                   : output === "json"

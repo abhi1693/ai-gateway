@@ -1,6 +1,6 @@
 # Reliability and operations
 
-Use this guide when integrating a worker, deploying AI Router or deciding whether a change is safe to release. Start with the [v1 HTTP contract](api-v1.md) for client behavior. The [local setup](../README.md#start-locally) covers deployment settings.
+Use this guide when integrating a worker, deploying AI Gateway or deciding whether a change is safe to release. Start with the [v1 HTTP contract](api-v1.md) for client behavior. The [local setup](../README.md#start-locally) covers deployment settings.
 
 ## Release checks
 
@@ -15,7 +15,7 @@ kubectl kustomize deploy >/dev/null
 uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
 npm --prefix frontend audit --omit=dev --audit-level=high
 npm --prefix backend audit --omit=dev --audit-level=high
-trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 ai-router:check
+trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 ai-gateway:check
 ```
 
 The example benchmark is a dry run. `--preflight` contacts a configured router. `--run` sends potentially billable requests. The workspace browser suite intercepts requests and uses synthetic identities. CI also checks Orval regeneration, executes PostgreSQL tests, builds images and runs `scripts/ci/smoke-codex.sh`, which includes database recovery. Verify each architecture you will ship and record the tested image digest. Check scanner support for the exact OS version and review any unscanned components.

@@ -5,7 +5,7 @@ export function Brand() {
       <span>
         <Waypoints aria-hidden size={24} />
       </span>{" "}
-      AI Router
+      AI Gateway
     </div>
   );
 }

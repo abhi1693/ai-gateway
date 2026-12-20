@@ -10,7 +10,7 @@ import "./account.css";
 import "./registry.css";
 import "@/ui/detail.css";
 export const metadata = {
-  title: "AI Router",
+  title: "AI Gateway",
   description: "Manage your AI providers, model access and API tokens.",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {

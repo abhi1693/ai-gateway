@@ -25,7 +25,7 @@ import { Button, Icon, IconButton, Input, Label } from "@/ui/atoms";
 
 const channel =
   typeof window !== "undefined" && "BroadcastChannel" in window
-    ? new BroadcastChannel("ai-router-session")
+    ? new BroadcastChannel("ai-gateway-session")
     : null;
 
 export function useSessionChanges() {
@@ -250,7 +250,7 @@ function AccountDialog({
         />
       </header>
       <p>
-        Switching changes the active account in every AI Router tab on this
+        Switching changes the active account in every AI Gateway tab on this
         browser.
       </p>
       {registrationRequired && <Registration actions={actions} />}

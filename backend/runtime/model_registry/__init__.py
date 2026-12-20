@@ -1,1 +1,1 @@
-"""Versioned, credential-free model reference data for AI Router."""
+"""Versioned, credential-free model reference data for AI Gateway."""

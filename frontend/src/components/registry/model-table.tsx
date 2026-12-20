@@ -315,7 +315,7 @@ export function ModelTable({
             >
               <option value="">All access</option>
               {ctx.workspace && <option value="workspace">Enabled here</option>}
-              <option value="supported">Router supported</option>
+              <option value="supported">Gateway supported</option>
               {!!local.length && <option value="local">Self-hosted</option>}
               <option value="api">API</option>
               <option value="subscription">Subscription</option>

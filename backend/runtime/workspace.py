@@ -260,7 +260,13 @@ def workspace_app(
             else:
                 yield
 
-    api = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
+    api = FastAPI(
+        title="AI Gateway",
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
     api.state.observer = observer
     api.add_middleware(RequestLog, observer=observer)
     login = login or Login.load()

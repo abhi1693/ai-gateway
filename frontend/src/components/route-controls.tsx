@@ -491,10 +491,10 @@ export function Budgets({ route }: { route?: Route }) {
       ))}
       <small className="wide">
         An output cap excludes Codex. A quota reserve requires current provider
-        limits. Calls include classification, answers and evaluation. The router
-        stops delivery and further calls when reported usage exceeds a limit.
-        Web operations include searches, page opens and finds. Providers may
-        already have charged for the last operation.
+        limits. Calls include classification, answers and evaluation. The
+        gateway stops delivery and further calls when reported usage exceeds a
+        limit. Web operations include searches, page opens and finds. Providers
+        may already have charged for the last operation.
       </small>
       <Label className="check wide">
         <Input

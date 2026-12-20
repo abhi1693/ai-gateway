@@ -164,7 +164,7 @@ export function ConnectionUsage({ name }: { name: string }) {
           <>
             <table
               className="usage-table"
-              aria-label="Requests through this router"
+              aria-label="Requests through this gateway"
             >
               <thead>
                 <tr>

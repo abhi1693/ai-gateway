@@ -35,7 +35,7 @@ ISOLATE = 2 * 1024**2
 
 # DNS and asyncio's default executor remain available during bursts of schema
 # validation or disk traffic. Limiters are independent for each event loop.
-_limits = RunVar("ai_router_limits")
+_limits = RunVar("ai_gateway_limits")
 
 
 def limits():

@@ -139,13 +139,13 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
         scrape = private.get("/metrics", headers={"Authorization": "Bearer " + TOKEN})
         assert scrape.status_code == 200
         assert (
-            'ai_router_jobs_total{mode="json",outcome="completed"} 1.0' in scrape.text
+            'ai_gateway_jobs_total{mode="json",outcome="completed"} 1.0' in scrape.text
         )
-        assert 'ai_router_rejections_total{family="duplicate"} 1.0' in scrape.text
-        assert "ai_router_feed_age_ratio{" not in scrape.text
-        assert "ai_router_catalog_refresh_failed 0.0" in scrape.text
-        assert "ai_router_catalog_offerings " in scrape.text
-        assert 'ai_router_worker_timestamp_seconds{task="catalog"}' in scrape.text
+        assert 'ai_gateway_rejections_total{family="duplicate"} 1.0' in scrape.text
+        assert "ai_gateway_feed_age_ratio{" not in scrape.text
+        assert "ai_gateway_catalog_refresh_failed 0.0" in scrape.text
+        assert "ai_gateway_catalog_offerings " in scrape.text
+        assert 'ai_gateway_worker_timestamp_seconds{task="catalog"}' in scrape.text
         assert trace not in scrape.text and "route/test" not in scrape.text
     logs = " ".join(
         record.message for record in caplog.records if record.name == "router"
@@ -482,7 +482,7 @@ async def test_http_success_and_stream_completion_are_independent(
     )
     assert (
         observer.signals.registry.get_sample_value(
-            "ai_router_jobs_total", {"mode": "stream", "outcome": trace.job.outcome}
+            "ai_gateway_jobs_total", {"mode": "stream", "outcome": trace.job.outcome}
         )
         == 1
     )
@@ -595,7 +595,13 @@ async def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog)
         server.server_close()
         thread.join()
     assert len(received) == 1
-    spans = received[0]["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    resource = received[0]["resourceSpans"][0]
+    attributes = resource["resource"]["attributes"]
+    assert {"key": "service.name", "value": {"stringValue": "ai-gateway"}} in attributes
+    scope = resource["scopeSpans"][0]
+    assert scope["scope"]["name"] == "ai-gateway"
+    spans = scope["spans"]
+    assert spans[0]["name"] == "ai_gateway.request"
     assert all(span["traceId"] == trace for span in spans)
     assert all(span["parentSpanId"] == spans[0]["spanId"] for span in spans[1:])
     chat = next(span for span in spans if span["kind"] == 3)
@@ -605,7 +611,7 @@ async def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog)
     )
     assert (
         observer.signals.registry.get_sample_value(
-            "ai_router_telemetry_dropped_total", {"sink": "otlp"}
+            "ai_gateway_telemetry_dropped_total", {"sink": "otlp"}
         )
         == 1
     )
@@ -676,8 +682,8 @@ async def test_collector_stopping_during_traffic_preserves_accounting(storage):
                     server.close()
                     await server.wait_closed()
     sample = observer.signals.registry.get_sample_value
-    assert sample("ai_router_otlp_rejected_spans_total") == 1
-    assert sample("ai_router_telemetry_dropped_total", {"sink": "otlp"}) == 8
+    assert sample("ai_gateway_otlp_rejected_spans_total") == 1
+    assert sample("ai_gateway_telemetry_dropped_total", {"sink": "otlp"}) == 8
     assert observer.deliveries.empty() and observer.traces.empty()
     totals = (await monitoring.overview(storage, "local")).current
     assert (totals.requests, totals.sent, totals.calls, totals.tokens) == (9, 9, 9, 90)
@@ -706,8 +712,8 @@ async def test_database_unavailable_keeps_private_scrapes_local(storage, monkeyp
             "/metrics", headers={"Authorization": "Bearer " + TOKEN}
         )
         assert scrape.is_success
-        assert "ai_router_ready 0.0" in scrape.text
-        assert 'ai_router_rejections_total{family="database"} 1.0' in scrape.text
+        assert "ai_gateway_ready 0.0" in scrape.text
+        assert 'ai_gateway_rejections_total{family="database"} 1.0' in scrape.text
         assert "private-" not in scrape.text + result.text
     with TestClient(
         health(
@@ -734,7 +740,7 @@ async def test_post_delivery_failure_preserves_settlement(storage, monkeypatch):
         assert result.is_success
     assert (
         observer.signals.registry.get_sample_value(
-            "ai_router_telemetry_dropped_total", {"sink": "delivery"}
+            "ai_gateway_telemetry_dropped_total", {"sink": "delivery"}
         )
         == 1
     )
@@ -791,10 +797,10 @@ def test_bounded_delivery_and_trace_queues_never_block(storage):
         observer.finish({"path": CHAT, "execution": job}, 200, True, 2, None)
     assert observer.deliveries.qsize() == 1024 and observer.traces.qsize() == 128
     count = observer.signals.registry.get_sample_value
-    assert count("ai_router_telemetry_dropped_total", {"sink": "delivery"}) == 6
-    assert count("ai_router_telemetry_dropped_total", {"sink": "otlp"}) == 902
+    assert count("ai_gateway_telemetry_dropped_total", {"sink": "delivery"}) == 6
+    assert count("ai_gateway_telemetry_dropped_total", {"sink": "otlp"}) == 902
     assert (
-        count("ai_router_jobs_total", {"outcome": "completed", "mode": "json"}) == 1030
+        count("ai_gateway_jobs_total", {"outcome": "completed", "mode": "json"}) == 1030
     )
 
 
@@ -834,14 +840,14 @@ def test_socket_sessions_and_gate_outcomes_are_separate_from_jobs(storage, ledge
         for method in ("turn/started", "turn/completed", "turn/completed"):
             assert client.receive_json()["method"] == method
     count = observer.signals.registry.get_sample_value
-    assert count("ai_router_websocket_sessions") == 0
+    assert count("ai_gateway_websocket_sessions") == 0
     assert spends(account) == 1
     for event in ("opened", "closed", "turn_started", "turn_completed", "turn_ended"):
-        assert count("ai_router_websocket_events_total", {"event": event}) == 1
+        assert count("ai_gateway_websocket_events_total", {"event": event}) == 1
     for status in ("reset", "gate_denied"):
-        assert count("ai_router_reset_decisions_total", {"outcome": status}) == 1
+        assert count("ai_gateway_reset_decisions_total", {"outcome": status}) == 1
     assert (
-        count("ai_router_jobs_total", {"mode": "json", "outcome": "completed"}) is None
+        count("ai_gateway_jobs_total", {"mode": "json", "outcome": "completed"}) is None
     )
     assert (
         "private-" not in telemetry.generate_latest(observer.signals.registry).decode()
@@ -866,8 +872,8 @@ async def test_early_disconnect_is_counted_once(storage):
         {"type": "http", "method": "POST", "path": CHAT}, disconnect, send
     )
     count = observer.signals.registry.get_sample_value
-    assert count("ai_router_client_disconnects_total", {"stage": "early"}) == 1
-    assert count("ai_router_active_requests", {"protocol": "http"}) == 0
+    assert count("ai_gateway_client_disconnects_total", {"stage": "early"}) == 1
+    assert count("ai_gateway_active_requests", {"protocol": "http"}) == 0
 
 
 def test_outcome_warnings_need_evidence_and_coverage():

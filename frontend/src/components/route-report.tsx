@@ -62,7 +62,7 @@ function MetricsView({ data }: { data: Report }) {
                 "Latency p50 / p95 / p99",
                 [m.p50_ms, m.p95_ms, m.p99_ms].map(ms).join(" / "),
               ],
-              ["Router overhead p95", ms(m.p95_router_ms)],
+              ["Gateway overhead p95", ms(m.p95_router_ms)],
               [
                 "Structured answers",
                 m.checked +
@@ -99,9 +99,9 @@ function MetricsView({ data }: { data: Report }) {
             ]}
           />
           <small>
-            Latency covers completed requests. Router overhead excludes observed
-            upstream time. Per-acceptance metrics require feedback on every
-            delivered answer. Subscription cost and missing prices remain
+            Latency covers completed requests. Gateway overhead excludes
+            observed upstream time. Per-acceptance metrics require feedback on
+            every delivered answer. Subscription cost and missing prices remain
             unknown.
           </small>
           {Object.keys(data.variants ?? {}).length > 0 && (

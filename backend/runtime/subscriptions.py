@@ -56,7 +56,7 @@ async def authorize(account, challenge):
                     return event["result"]
 
         await send(
-            "initialize", {"clientInfo": {"name": "ai-router", "version": "1"}}, 1
+            "initialize", {"clientInfo": {"name": "ai-gateway", "version": "1"}}, 1
         )
         await result(1)
         await send("initialized", {})

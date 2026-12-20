@@ -78,14 +78,14 @@ if docker logs "$router" 2>&1 | grep -F 'private-smoke-query' >/dev/null; then e
 scrape() {
   docker exec "$router" sh -ec 'curl --fail --silent --max-time 3 -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:4502/metrics'
 }
-scrape | grep -F 'ai_router_ready 1.0' > /dev/null
+scrape | grep -F 'ai_gateway_ready 1.0' > /dev/null
 echo "Both processes recovered from startup outage"
 docker stop "$postgres" >/dev/null
 expect 4502/livez 200
 expect 4502/readyz 503
 expect 4501/v1/models 503
-scrape | grep -F 'ai_router_ready 0.0' > /dev/null
-scrape | grep -E '^ai_router_database_errors_total [1-9]' > /dev/null
+scrape | grep -F 'ai_gateway_ready 0.0' > /dev/null
+scrape | grep -E '^ai_gateway_database_errors_total [1-9]' > /dev/null
 echo "Authenticated metrics stayed available while PostgreSQL was stopped"
 docker start "$postgres" >/dev/null
 start_db

@@ -1,6 +1,10 @@
 # Default ignored files
 /shelf/
 /workspace.xml
+# PyCharm regenerates these with local interpreter paths.
+/*.iml
+/modules.xml
+/misc.xml
 # Markdown personal settings
 /markdown.xml
 # Editor-based HTTP Client requests

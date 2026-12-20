@@ -1,4 +1,4 @@
-# AI Router HTTP contract, v1
+# AI Gateway HTTP contract, v1
 
 A client owns a logical job, its idempotency key and application acceptance. The router authenticates the caller, selects an allowed target, enforces configured checks and records provider usage. Versioning is in the URL. Within v1, clients should accept additional response fields and unfamiliar error codes. Changes to existing field types, required request fields or retry semantics require a compatibility review and migration guidance. The generated workspace client covers browser management endpoints separately.
 

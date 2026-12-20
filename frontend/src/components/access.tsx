@@ -83,7 +83,7 @@ export function Access() {
           </svg>
         </div>
         <div>
-          <h2>One router for your AI providers.</h2>
+          <h2>One gateway for your AI providers.</h2>
           <p>
             Connect endpoints, choose the models your apps can use and issue a
             token for each app.
@@ -96,7 +96,7 @@ export function Access() {
             <ChooseAccount session={account.data} />
           ) : (
             <>
-              <h1>Welcome to AI Router</h1>
+              <h1>Welcome to AI Gateway</h1>
               <p>Sign in to your account or create one.</p>
               <p role="alert">{message}</p>
               <a className="button primary" href="/auth/login">

@@ -584,7 +584,7 @@ def docx_file(text, out):
     from docx import Document
 
     doc = Document()
-    doc.core_properties.author = "AI Router"
+    doc.core_properties.author = "AI Gateway"
     for level, line in blocks(text):
         paragraph = (
             doc.add_heading(level=level)
@@ -659,7 +659,7 @@ def pdf_file(text, out):
         bottomMargin=52,
         leftMargin=52,
         rightMargin=52,
-        author="AI Router",
+        author="AI Gateway",
         title="Response",
     )
     doc.build(items, onFirstPage=footer, onLaterPages=footer)

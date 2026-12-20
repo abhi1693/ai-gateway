@@ -1,6 +1,6 @@
-# AI Router · P1 workspace baseline
+# AI Gateway · P1 workspace baseline
 
-> Historical design reference. See [Account and workspaces](../../../README.md#account-and-workspaces) for current navigation.
+> Historical design reference. Page titles in the saved metrics use the current product name. Layout measurements are from the original capture. See [Account and workspaces](../../../README.md#account-and-workspaces) for current navigation.
 
 18 December 2026 · Current UI at `e2b8d26` · Decisions for design review
 
@@ -80,7 +80,7 @@ The route is visible after three selection actions. Confirming the pool override
 | Connection | One saved account or endpoint | personal, research, lab. Filters listing these names say Connection. |
 | Authentication | How the connection signs in | ChatGPT subscription, API key, OAuth, No key. Explain unfamiliar methods at selection. |
 | API key | A credential used with a provider | Enter it when connecting. Never display a saved key. |
-| API token | A secret issued by AI Router to an application | Create, Pause, Resume, Rotate, Revoke. Explain replacement before rotating. |
+| API token | A secret issued by AI Gateway to an application | Create, Pause, Resume, Rotate, Revoke. Explain replacement before rotating. |
 | Pool | A named set of compatible connections | openai. Removing a pool leaves its members available directly. |
 | Model ID | The exact provider-supplied identifier | gpt-6.3-astra. A provider default requires an explicit provider signal. |
 | Direct route / Pool route | A client-ready string containing the destination and model ID | Preserve the literal prefixes `provider/` and `pool/`. Keep `X-AI-Provider` unchanged. |

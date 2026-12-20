@@ -1,4 +1,4 @@
-# Monitoring AI Router
+# Monitoring AI Gateway
 
 Open [Activity](http://localhost:4501/account/activity) or [Logs](http://localhost:4501/account/logs) to review all of your workspaces together. Use the workspace filter to narrow the account view. Enter a workspace for **Overview** and **Logs** scoped to that workspace. The router, PostgreSQL and the existing metadata worker supply the data. No external service or new credential is required. The operator integrations below are optional and disabled by default.
 
@@ -80,6 +80,8 @@ Leave these variables empty for local-only history. Settings come from the deplo
 
 The numeric metrics endpoint is `GET /metrics` on the **private health listener, port 4502**. A missing token disables the route. A wrong or repeated Authorization header returns 401. Port 4502 stays off Compose host ports and the Kubernetes Service. Restrict private network access to trusted workloads. For Kubernetes, scrape the named health port on each router Pod over a restricted network. For Compose, use a monitoring client attached to the application network. The standard deployment already probes `/readyz`. Run an independent health check if that probe is removed. The readiness gauge reflects the last check.
 
+When upgrading, update the scrape job, alert rules and Grafana dashboard together. The bundled scrape job and OpenTelemetry service use `ai-gateway`. Application metrics use the prefix `ai_gateway_`, and gateway spans use `ai_gateway.`. Custom dashboards and alert receivers that match service names, metric names or alert names need the same changes. Previously collected data retains its original names.
+
 To inspect the private endpoint from the router container without printing the secret, use a shell that reads it inside the container.
 
 ```sh
@@ -89,7 +91,7 @@ docker compose exec -T router sh -ec '
 '
 ```
 
-Match the [Prometheus example](../deploy/monitoring/prometheus.yml) to your private target and mount a file containing **only** the metrics token at `/run/secrets/ai-router-metrics` on the scrape client. Mount [alerts.yml](../deploy/monitoring/alerts.yml) alongside its configuration. Import [grafana.json](../deploy/monitoring/grafana.json) into Grafana and select your Prometheus data source. These examples are excluded from the default deployment. Validate them locally with `bash scripts/check-monitoring.sh` using `jq` and `promtool`.
+Match the [Prometheus example](../deploy/monitoring/prometheus.yml) to your private target and mount a file containing **only** the metrics token at `/run/secrets/ai-gateway-metrics` on the scrape client. Mount [alerts.yml](../deploy/monitoring/alerts.yml) alongside its configuration. Import [grafana.json](../deploy/monitoring/grafana.json) into Grafana and select your Prometheus data source. These examples are excluded from the default deployment. Validate them locally with `bash scripts/check-monitoring.sh` using `jq` and `promtool`.
 
 Process metrics reset on restart. Use rates for counters, aggregate histogram buckets before quantiles and avoid summing database-wide gauges across replicas. Counters for active sockets, accepted sessions and confirmed turn events are separate. Native socket content and unconfirmed turns never become successful chat jobs. Scrapes read memory. Background probes sample PostgreSQL every 15 seconds when metrics are enabled. Feed age is divided by the configured refresh interval, with disabled feeds omitted.
 
@@ -99,7 +101,7 @@ The versioned export adapter creates a root span and phase and call spans. The a
 
 ### Readiness
 
-After two minutes of failed readiness, missing targets or failed scrapes, check private reachability, token configuration, `/livez`, `/readyz`, migration status and `ai_router_database_up`. A 401 on metrics usually means the scrape secret differs. If the listener is unreachable, use an independent probe from the caller's network. Inspect account worker startup when the database is current but readiness still fails. No health check submits a model call.
+After two minutes of failed readiness, missing targets or failed scrapes, check private reachability, token configuration, `/livez`, `/readyz`, migration status and `ai_gateway_database_up`. A 401 on metrics usually means the scrape secret differs. If the listener is unreachable, use an independent probe from the caller's network. Inspect account worker startup when the database is current but readiness still fails. No health check submits a model call.
 
 ### Inference errors
 
@@ -117,23 +119,23 @@ Check worker connectivity, upstream response status, the configured feed schedul
 
 Compare in-use and idle connections, checkout time, admission and settlement query durations, and PostgreSQL wait evidence. High checkout time with little query time suggests pool pressure. Check replica counts and PostgreSQL capacity before increasing connection limits. Keep owner and token locks in place.
 
-The router reserves a separate pool of up to four PostgreSQL connections for delivery batches, inventory, queue claims, heartbeat and metrics. Live and queued inference use the primary pool of up to 15 connections. Budget separately for the metadata worker, migrations and any other services. Compare `ai_router_database_connections` and `ai_router_background_database_connections` by state. Timings for `authorization_query` and `settlement_query` include the query and any lock wait.
+The router reserves a separate pool of up to four PostgreSQL connections for delivery batches, inventory, queue claims, heartbeat and metrics. Live and queued inference use the primary pool of up to 15 connections. Budget separately for the metadata worker, migrations and any other services. Compare `ai_gateway_database_connections` and `ai_gateway_background_database_connections` by state. Timings for `authorization_query` and `settlement_query` include the query and any lock wait.
 
 ### Event loop delay
 
-A monotonic probe wakes every 100 ms while private metrics are enabled. The alert checks p95 scheduling delay over five minutes and fires after five sustained minutes above 10 ms. Check host CPU saturation alongside `ai_router_offload_tasks` for CPU, JSON and file slots in use or waiting. Compare these with the `oauth_refresh`, `quota_refresh`, `pool_selection`, `ranking` and `validation` phases. Several phases can overlap. A slow remote service can produce a long phase even with a responsive event loop.
+A monotonic probe wakes every 100 ms while private metrics are enabled. The alert checks p95 scheduling delay over five minutes and fires after five sustained minutes above 10 ms. Check host CPU saturation alongside `ai_gateway_offload_tasks` for CPU, JSON and file slots in use or waiting. Compare these with the `oauth_refresh`, `quota_refresh`, `pool_selection`, `ranking` and `validation` phases. Several phases can overlap. A slow remote service can produce a long phase even with a responsive event loop.
 
 ### Inference queue
 
-* `ai_router_queue_jobs` and `ai_router_queue_oldest_seconds` describe PostgreSQL state across workspaces. When multiple processes share a database, take the maximum across their samples. An overdue job is also counted under running or cancelling.
-* `ai_router_queue_slots` is process-local. `ai_router_queue_wait_seconds` measures submission to claim, including time waiting for a safe capacity retry. A job can be claimed more than once before admission. Use `ai_router_queue_events_total` to distinguish claims, reschedules, submissions, duplicate submissions and worker outcomes. Use the execution journal for accounting.
-* A stale `ai_router_queue_poll_timestamp_seconds` or an overdue heartbeat calls for checking PostgreSQL connectivity, background pool pressure and router logs. If polling is healthy but oldest wait exceeds two minutes, compare slots in use, project capacity and provider limits. Raising worker concurrency cannot override a token or project limit.
-* A job without a heartbeat for 45 seconds becomes interrupted during cleanup. The router will not replay it. Reconcile the token-scoped status and trace before deciding on another generation. Use `ai_router_background_errors_total` to locate the failing task.
-* HTTP metrics distinguish the resource requests (`queue`) from internal dispatch (`job_execution`). Count admitted executions once via `ai_router_jobs_total`. A GET poll or status stream never counts as a generation.
+* `ai_gateway_queue_jobs` and `ai_gateway_queue_oldest_seconds` describe PostgreSQL state across workspaces. When multiple processes share a database, take the maximum across their samples. An overdue job is also counted under running or cancelling.
+* `ai_gateway_queue_slots` is process-local. `ai_gateway_queue_wait_seconds` measures submission to claim, including time waiting for a safe capacity retry. A job can be claimed more than once before admission. Use `ai_gateway_queue_events_total` to distinguish claims, reschedules, submissions, duplicate submissions and worker outcomes. Use the execution journal for accounting.
+* A stale `ai_gateway_queue_poll_timestamp_seconds` or an overdue heartbeat calls for checking PostgreSQL connectivity, background pool pressure and router logs. If polling is healthy but oldest wait exceeds two minutes, compare slots in use, project capacity and provider limits. Raising worker concurrency cannot override a token or project limit.
+* A job without a heartbeat for 45 seconds becomes interrupted during cleanup. The router will not replay it. Reconcile the token-scoped status and trace before deciding on another generation. Use `ai_gateway_background_errors_total` to locate the failing task.
+* HTTP metrics distinguish the resource requests (`queue`) from internal dispatch (`job_execution`). Count admitted executions once via `ai_gateway_jobs_total`. A GET poll or status stream never counts as a generation.
 
 ### Missing observations
 
-Check `ai_router_telemetry_dropped_total` by sink. Console drops indicate a blocked log sink. The bounded logger discards excess records to keep inference responsive. Delivery drops leave final write state unknown. OTLP drops or rejected spans point to collector reachability, endpoint, response format or backpressure. Lower the trace fraction or disable the endpoint during a prolonged outage. Check the journal for charged work before considering a retry.
+Check `ai_gateway_telemetry_dropped_total` by sink. Console drops indicate a blocked log sink. The bounded logger discards excess records to keep inference responsive. Delivery drops leave final write state unknown. OTLP drops or rejected spans point to collector reachability, endpoint, response format or backpressure. Lower the trace fraction or disable the endpoint during a prolonged outage. Check the journal for charged work before considering a retry.
 
 ### Reset decisions
 

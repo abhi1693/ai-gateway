@@ -15,10 +15,10 @@ const result = await build({
 const asset = (ext) =>
   result.outputFiles.find((f) => f.path.endsWith(ext)).text;
 const path = resolve(
-  process.argv[2] ?? resolve(tmpdir(), "ai-router-controls.html"),
+  process.argv[2] ?? resolve(tmpdir(), "ai-gateway-controls.html"),
 );
 await writeFile(
   path,
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Router · Shared controls</title><style>${asset(".css")}</style><body><div id="root"></div><script>${asset(".js").replaceAll("</script", "<\\/script")}</script></body></html>`,
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Gateway · Shared controls</title><style>${asset(".css")}</style><body><div id="root"></div><script>${asset(".js").replaceAll("</script", "<\\/script")}</script></body></html>`,
 );
 console.log(path);

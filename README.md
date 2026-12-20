@@ -1,4 +1,4 @@
-# AI Router
+# AI Gateway
 
 Self-host OpenAI-compatible chat and isolated Codex workers. Applications choose an exact model ID or a named route. A verified account can manage multiple workspaces. Each API token belongs to exactly one workspace.
 
@@ -11,6 +11,12 @@ See the [v1 client contract](docs/api-v1.md) for an executable Python example, p
 * The Docker build exports separate Next.js documents. FastAPI serves account pages under `/account/` and workspace pages under `/w/<workspace-id>/`. It verifies the session and ownership independently for each protected page and API request. Pages and APIs share port 4501. Use Compose Watch for integrated development.
 
 ## Start locally
+
+Clone [abhi1693/ai-gateway](https://github.com/abhi1693/ai-gateway) or update an existing checkout with `git remote set-url origin https://github.com/abhi1693/ai-gateway`.
+
+**Upgrading an existing installation**
+
+Keep your existing `.env`, including `PGUSER`, `PGDATABASE`, database password and encryption key. Before moving the checkout, find the project name in `docker compose ls` and set `COMPOSE_PROJECT_NAME` to that name in `.env`. Compose uses it to find the existing PostgreSQL and account volumes. Set `AI_GATEWAY_IMAGE` if you use a custom image. The default local tag is `ai-gateway:local`.
 
 Use Docker Compose v2 with Watch support. All deployment settings come from `.env`. Pydantic Settings validates the values. From a new checkout, copy `.env.example` to `.env` with mode 0600 and fill in the following values. Preserve existing credentials on upgrade.
 
@@ -46,7 +52,7 @@ Set `LOG_FORMAT=json` for structured events. Set `LOG_LEVEL=WARNING` or `ERROR` 
 
 Register an OpenID Connect authorization-code client with PKCE S256. Register `http://localhost:4501/auth/callback` and the corresponding callback for each additional origin. Use `OIDC_AUTH_METHOD=none` for a public client. Confidential clients use `client_secret_basic` or `client_secret_post` and `OIDC_CLIENT_SECRET`. Discovery and identity endpoints require HTTPS. Login verifies state, nonce, issuer, audience and the ID token signature. Browser writes require a valid session, matching Origin and CSRF token.
 
-Open [AI Router](http://localhost:4501/) and choose **Sign in** or **Create account**. Registration goes directly to the identity provider. Enable self-registration there for new users. The default `OIDC_REGISTRATION_PROMPT=auto` requests `prompt=create` if advertised, otherwise `prompt=login`. Set `create` for issuers that support signup without advertising it, or `login` for issuers with a shared screen.
+Open [AI Gateway](http://localhost:4501/) and choose **Sign in** or **Create account**. Registration goes directly to the identity provider. Enable self-registration there for new users. The default `OIDC_REGISTRATION_PROMPT=auto` requests `prompt=create` if advertised, otherwise `prompt=login`. Set `create` for issuers that support signup without advertising it, or `login` for issuers with a shared screen.
 
 **Sign in** only opens an already registered account. Both flows require fresh authentication. The issuer must honor `max_age=0` and include a signed `auth_time` at or after the start of the flow. Keep clocks synchronized. The router stores registration intent in a single-use server-side flow. Callback parameters cannot switch sign-in to registration.
 
@@ -59,7 +65,7 @@ After editing Compose or `.env`, stop the old Watch process and start `docker co
 
 Use **Switch account** at the bottom of the sidebar to manage sign-ins on this browser. Choose **Add account** and authenticate with your identity provider. If the identity is new, choose **Create account** to register it explicitly. Use the pencil to label each sign-in, especially when the issuer omits names or email addresses. The label lasts for that sign-in on this browser.
 
-Choose a signed-in account to switch all AI Router tabs on the same origin. Each sign-in keeps its own expiry. Switching rotates the session cookie and CSRF token, clears cached views and opens the selected account’s workspaces. Signing out of the active account opens the chooser if other sign-ins remain. **Sign out of all accounts** ends all AI Router sign-ins on this browser. Provider credentials, API tokens and workspaces stay separate.
+Choose a signed-in account to switch all AI Gateway tabs on the same origin. Each sign-in keeps its own expiry. Switching rotates the session cookie and CSRF token, clears cached views and opens the selected account’s workspaces. Signing out of the active account opens the chooser if other sign-ins remain. **Sign out of all accounts** ends all AI Gateway sign-ins on this browser. Provider credentials, API tokens and workspaces stay separate.
 
 After sign-in, [Workspaces](http://localhost:4501/account/workspaces) lists only the workspaces you own. Registration creates one default workspace. Upgrading keeps the original workspace ID, provider accounts, policies, API tokens, jobs and request history in place.
 
@@ -537,7 +543,7 @@ Do not commit `.env` or share rendered Compose output. Docker administrators can
 
 The router uses PostgreSQL through SQLAlchemy’s async engine, SQLModel AsyncSession and psycopg 3 for all application data, including reset attempts. There is no runtime SQLite fallback. Codex manages its own worker files and diagnostic logs separately.
 
-Fresh installations start at PostgreSQL revision 008. Existing databases at 008 upgrade directly. For an earlier database, first use [the migration build at f65c6b7](https://github.com/abhi1693/ai-router/tree/f65c6b7) with the original account volume to reach 008 and import reset history. Never stamp an older schema as current.
+Fresh installations start at PostgreSQL revision 008. Existing databases at 008 upgrade directly. For an earlier database, first use [the migration build at f65c6b7](https://github.com/abhi1693/ai-gateway/tree/f65c6b7) with the original account volume to reach 008 and import reset history. Never stamp an older schema as current.
 
 Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple accounts can use the same provider. Local provider accounts can each use a different base URL.
 
@@ -575,7 +581,7 @@ docker compose up --build --watch
 
 Keep one router supervisor for Codex worker homes. PostgreSQL leases coordinate project, route and HTTP provider capacity across concurrent requests and router processes. This does not distribute ownership of Codex homes. A crashed process leaves a bounded lease until the request deadline plus one minute. Unsettled budgeted requests remain blocked for the budget period when usage is unknown.
 
-Render the Kubernetes base with `kubectl kustomize deploy`. Supply the same environment values via the `ai-router-env` Secret, with PGHOST pointing to the external PostgreSQL service. The migration init container waits for PostgreSQL. The router listens on port 4501. Internal port 4502 serves `/livez` for process liveness and `/readyz` for database schema and worker readiness. Pin the same image digest for the migration, router and metadata worker containers.
+Render the Kubernetes base with `kubectl kustomize deploy`. Supply the same environment values via the `ai-gateway-env` Secret, with PGHOST pointing to the external PostgreSQL service. The migration init container waits for PostgreSQL. The router listens on port 4501. Internal port 4502 serves `/livez` for process liveness and `/readyz` for database schema and worker readiness. Pin the same image digest for the migration, router and metadata worker containers.
 
 ```sh
 uv sync --project backend --locked --python 3.14
@@ -590,9 +596,9 @@ bash scripts/test-postgres.sh --browser
 uv run --project backend --locked ruff check backend/runtime scripts backend/tests
 npm --prefix backend test
 version=$(node -p "require('./backend/package.json').version")
-docker build --build-arg APP_VERSION="$version" -t ai-router:check .
-arch=$(docker image inspect ai-router:check --format '{{.Architecture}}')
-bash scripts/ci/smoke-codex.sh ai-router:check "$arch" "$version"
+docker build --build-arg APP_VERSION="$version" -t ai-gateway:check .
+arch=$(docker image inspect ai-gateway:check --format '{{.Architecture}}')
+bash scripts/ci/smoke-codex.sh ai-gateway:check "$arch" "$version"
 ```
 
 The browser check runs the static build with synthetic data in headless Chrome. The database test script starts and removes an isolated PostgreSQL 18 container. To run pytest directly, set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `DB_PASSWORD` for a test role with schema creation privileges. Each database test runs in its own temporary schema. CI provides PostgreSQL 18. Docker fixtures use synthetic credentials, an offline model and a disposable database. Keep the Codex CLI pin and npm lock in sync when upgrading.

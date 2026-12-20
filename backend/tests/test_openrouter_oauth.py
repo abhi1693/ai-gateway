@@ -57,6 +57,7 @@ def test_openrouter_loopback_still_redirects(storage, origin):
         grant = c.post(START).json()
         params = parse_qs(urlsplit(grant["url"]).query)
         assert params["callback_url"] == [origin + CALLBACK]
+        assert params["key_label"] == ["AI Gateway"]
         assert not grant.get("attempt")
         # A redirect state cannot be used to submit a code or cancel via the LAN endpoints.
         state = {"attempt": params["state"][0]}
@@ -122,6 +123,7 @@ async def test_openrouter_lan_keeps_address_private_and_exchanges_code_once(stor
         url = urlsplit(grant["url"])
         assert (url.scheme, url.netloc, url.path) == ("https", "openrouter.ai", "/auth")
         params = parse_qs(url.query, keep_blank_values=True)
+        assert params["key_label"] == ["AI Gateway"]
         assert "callback_url" not in params
         assert "state" not in params and "code_verifier" not in params
         assert "192.168" not in grant["url"] and grant["attempt"] not in grant["url"]

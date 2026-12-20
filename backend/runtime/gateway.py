@@ -46,7 +46,7 @@ METHODS = {
 
 
 def app():
-    return FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    return FastAPI(title="AI Gateway", openapi_url=None, docs_url=None, redoc_url=None)
 
 
 def health(accounts, engine, stopping=None, observer=None):
@@ -614,7 +614,7 @@ async def run(stack):
             engine, pools=workers.pools, subscriptions=subscriptions, router=router
         )
         api.mount("/", router)
-        console.log.info("Router listening on port 4501")
+        console.log.info("AI Gateway listening on port 4501")
         servers = [
             listener(api, 4501),
             listener(
@@ -654,7 +654,7 @@ async def run(stack):
         if not stop.is_set():
             raise RuntimeError("Listener or Codex worker stopped")
     finally:
-        console.log.info("Stopping router")
+        console.log.info("Stopping AI Gateway")
         stop.set()
         if router:
             router.jobs.stop()

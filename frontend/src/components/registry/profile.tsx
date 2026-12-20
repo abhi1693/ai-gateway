@@ -81,7 +81,7 @@ function Availability({ ctx, offer }: { ctx: CatalogContext; offer: Offer }) {
   if (!offer.implemented)
     return (
       <p className="catalog-muted">
-        The provider offers this operation. AI Router has no compatible adapter
+        The provider offers this operation. AI Gateway has no compatible adapter
         for it yet.
       </p>
     );
@@ -153,7 +153,7 @@ function MediaPaths({ offer }: { offer: Offer }) {
   if (!offer.media.length) return null;
   return (
     <div className="catalog-workflows">
-      <h4>Media through AI Router</h4>
+      <h4>Media through AI Gateway</h4>
       {offer.media.map((path) => (
         <div key={path.method}>
           <strong>{methodNames[path.method]}</strong>
@@ -294,7 +294,7 @@ function PathDetails({ ctx, offer }: { ctx: CatalogContext; offer: Offer }) {
         </h3>
         {f.status && <Badge muted>{f.status}</Badge>}
         <Badge muted={!offer.implemented}>
-          {offer.implemented ? "Router supported" : "Reference only"}
+          {offer.implemented ? "Gateway supported" : "Reference only"}
         </Badge>
       </div>
       <RetirementNotice ctx={ctx} offer={offer} />

@@ -165,7 +165,7 @@ function stateDescription(job: WorkspaceJob) {
         "."
       );
     case "running":
-      return "The router is processing this request. You can leave this page and return later.";
+      return "The gateway is processing this request. You can leave this page and return later.";
     case "cancelling":
       return "Cancellation requested. Waiting for the worker to stop.";
     case "cancelled":
@@ -275,7 +275,7 @@ function Details({ ctx, id }: { ctx: Context; id: string }) {
                 {job.provider_status != null &&
                   "Provider HTTP " + job.provider_status + " · "}
                 {job.http_status
-                  ? "Router HTTP " + job.http_status + " · "
+                  ? "Gateway HTTP " + job.http_status + " · "
                   : ""}
                 {job.error_code}
                 {job.provider_error?.code && " · " + job.provider_error.code}

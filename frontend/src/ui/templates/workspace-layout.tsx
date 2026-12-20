@@ -115,7 +115,7 @@ export function WorkspaceLayout({
           {workspace && <small>{workspace}</small>}
           {current}
         </span>
-        <Link href={links[0][1]} aria-label="AI Router home">
+        <Link href={links[0][1]} aria-label="AI Gateway home">
           {brand}
         </Link>
       </div>

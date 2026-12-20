@@ -97,7 +97,7 @@ class Signals:
 
     def __init__(self):
         self.registry = CollectorRegistry()
-        kw = {"registry": self.registry, "namespace": "ai_router"}
+        kw = {"registry": self.registry, "namespace": "ai_gateway"}
         self.requests = Counter(
             "http_requests",
             "Completed HTTP exchanges",
@@ -333,13 +333,17 @@ def otlp_spans_v1(timeline, report, elapsed, outcome):
 
     spans = [
         span(
-            "ai_router.request", 0, elapsed, failed=outcome != "completed", parent=False
+            "ai_gateway.request",
+            0,
+            elapsed,
+            failed=outcome != "completed",
+            parent=False,
         )
     ]
     for row in timeline.steps:
         if row["name"] in PHASES:
             spans.append(
-                span("ai_router." + row["name"], row["start_ms"], row["duration_ms"])
+                span("ai_gateway." + row["name"], row["start_ms"], row["duration_ms"])
             )
     for link in timeline.calls:
         role = link["role"]
@@ -358,7 +362,7 @@ def otlp_spans_v1(timeline, report, elapsed, outcome):
         )
         item["attributes"] = [
             {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
-            {"key": "ai_router.role", "value": {"stringValue": role}},
+            {"key": "ai_gateway.role", "value": {"stringValue": role}},
         ]
         for key, aliases in (
             ("input", ("input_tokens", "prompt_tokens")),
@@ -491,13 +495,13 @@ class Observer:
                         "attributes": [
                             {
                                 "key": "service.name",
-                                "value": {"stringValue": "ai-router"},
+                                "value": {"stringValue": "ai-gateway"},
                             }
                         ]
                     },
                     "scopeSpans": [
                         {
-                            "scope": {"name": "ai-router", "version": "1"},
+                            "scope": {"name": "ai-gateway", "version": "1"},
                             "spans": [span for job in batch for span in job],
                         }
                     ],

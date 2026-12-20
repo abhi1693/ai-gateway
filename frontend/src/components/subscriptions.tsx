@@ -238,7 +238,7 @@ export function SubscriptionForm({
       setError(
         e instanceof ApiError
           ? e.message
-          : "Could not reach the router. Try again.",
+          : "Could not reach AI Gateway. Try again.",
       );
     } finally {
       setStarting(false);

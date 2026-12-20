@@ -581,7 +581,7 @@ export function JobImages({
                 source.width +
                 " × " +
                 source.height +
-                "). The router restores the original under opaque mask pixels. On a solid background it also fills transparent output with the surrounding color."
+                "). The gateway restores the original under opaque mask pixels. On a solid background it also fills transparent output with the surrounding color."
               : "Pixel protection requires a target that supports the source dimensions as an output size."}
           </small>
         </>

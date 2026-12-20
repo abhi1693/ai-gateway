@@ -67,7 +67,7 @@ export function TokenName({ job }: { job: WorkspaceJob }) {
 export function problem(error: unknown) {
   return error instanceof ApiError
     ? error.message
-    : "Could not reach AI Router. Try again.";
+    : "Could not reach AI Gateway. Try again.";
 }
 
 export function JobError({ error }: { error: unknown }) {

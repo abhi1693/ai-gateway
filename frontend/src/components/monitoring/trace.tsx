@@ -69,7 +69,7 @@ function Timeline({ data }: { data: Detail }) {
     <section>
       <h2>Timeline</h2>
       <p className="monitor-help">
-        Start times are relative to arrival. Provider calls sit inside router
+        Start times are relative to arrival. Provider calls sit inside gateway
         phases, so durations can overlap. First client output{" "}
         {ms(data.first_output_ms)}.
       </p>
@@ -200,7 +200,7 @@ function CallDetail({
             <small>Provider HTTP {c.provider_status}</small>
           )}
           {c.status != null && c.status !== c.provider_status && (
-            <small>Router status {c.status}</small>
+            <small>Gateway status {c.status}</small>
           )}
         </div>
         <div>
@@ -465,7 +465,7 @@ export function TraceBody({
                         ]
                       : []),
                     [
-                      "Final router write",
+                      "Final gateway write",
                       j.sent == null
                         ? "Unknown"
                         : j.sent
@@ -507,7 +507,7 @@ export function TraceBody({
                   ]}
                 />
                 <p className="monitor-help">
-                  A final router write can be confirmed before a caller
+                  A final gateway write can be confirmed before a caller
                   validates or accepts an answer.
                 </p>
               </section>

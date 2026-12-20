@@ -7,7 +7,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "../out");
 const dest = path.resolve(
-  process.argv[2] || require("node:os").tmpdir() + "/ai-router-workspace",
+  process.argv[2] || require("node:os").tmpdir() + "/ai-gateway-workspace",
 );
 const origin = "https://router.invalid";
 const now = Date.parse("2026-12-18T10:30:00Z") / 1000;
@@ -677,6 +677,9 @@ async function capture(browser, width, height) {
   const button = (name) => p.getByRole("button", { name });
   await go("/");
   await snap("00-access", link("Sign in"));
+  assert.equal(await p.title(), "AI Gateway");
+  await text("Welcome to AI Gateway").waitFor();
+  await text("AI Gateway").waitFor();
   data = { ...empty };
   await go("/overview");
   await snap("01-empty", text("Connect your first provider"));

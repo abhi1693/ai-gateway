@@ -1,4 +1,4 @@
-# AI Router model registry
+# AI Gateway model registry
 
 This directory is the installation's reviewed source for public provider and model specifications. It works offline. Write concise descriptions in your own words, verify facts with the service offering the model and cite its documentation. Keep private endpoints, API keys, OAuth credentials, prompts and workspace names out of these files.
 
@@ -91,7 +91,7 @@ registry stats --group-by offering --days 7
 
 Migration 023 seeds an empty installation from valid files. A broken first install fails before the API starts. Later checks atomically publish one validated revision in PostgreSQL or keep serving the last successful one. Identical content does not create another revision. Duplicate YAML keys, aliases, invalid references, invalid prices and conflicting identities fail validation. Removing or reassigning more than 20% of existing listings requires an explicit `registry refresh --allow-removals` after review. The worker retains the active revision and two other recent revisions.
 
-Use `registry pin REVISION_ID` with an ID from `registry history` to switch to a retained revision and pause automatic updates. Correct the files, run `registry check`, then use `registry resume` and `registry refresh`. The authenticated metrics endpoint includes `ai_router_catalog_refresh_failed`, `ai_router_catalog_offerings` and the worker timestamp for task `catalog`.
+Use `registry pin REVISION_ID` with an ID from `registry history` to switch to a retained revision and pause automatic updates. Correct the files, run `registry check`, then use `registry resume` and `registry refresh`. The authenticated metrics endpoint includes `ai_gateway_catalog_refresh_failed`, `ai_gateway_catalog_offerings` and the worker timestamp for task `catalog`.
 
 ## Measurements and isolation
 

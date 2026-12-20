@@ -572,8 +572,8 @@ class Environment(BaseSettings):
 class DatabaseSettings(Environment):
     pghost: str = Field(default="postgres", min_length=1)
     pgport: int = Field(default=5432, ge=1, le=65535)
-    pguser: str = Field(default="ai_router", min_length=1)
-    pgdatabase: str = Field(default="ai_router", min_length=1)
+    pguser: str = Field(default="ai_gateway", min_length=1)
+    pgdatabase: str = Field(default="ai_gateway", min_length=1)
     db_password: SecretStr = Field(min_length=1)
 
 

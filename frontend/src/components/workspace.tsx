@@ -114,7 +114,7 @@ function Shell(
   function describe(e: unknown) {
     return e instanceof ApiError
       ? e.message
-      : "Could not reach AI Router. Please try again.";
+      : "Could not reach AI Gateway. Please try again.";
   }
   const failure = account.error ?? workspace.error;
   const error = failure ? describe(failure) : actionError;
@@ -129,7 +129,7 @@ function Shell(
     return message;
   }
   useEffect(() => {
-    document.title = [heading, active?.name, "AI Router"]
+    document.title = [heading, active?.name, "AI Gateway"]
       .filter(Boolean)
       .join(" · ");
     function restore(e: PageTransitionEvent) {

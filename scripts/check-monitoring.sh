@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../deploy/monitoring"
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 cp alerts.yml "$temp"
-sed 's|/run/secrets/ai-router-metrics|/dev/null|' prometheus.yml > "$temp/prometheus.yml"
+sed 's|/run/secrets/ai-gateway-metrics|/dev/null|' prometheus.yml > "$temp/prometheus.yml"
 promtool check config "$temp/prometheus.yml"
 promtool test rules alerts.test.yml
 # Make promtool parse every PromQL expression in the dashboard.

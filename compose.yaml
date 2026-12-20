@@ -1,7 +1,7 @@
 # All services using this image must participate in a Watch rebuild.
 # Otherwise Compose can recreate dependencies without starting them.
 x-application: &application
-  image: ${AI_ROUTER_IMAGE:-ai-router:local}
+  image: ${AI_GATEWAY_IMAGE:-ai-gateway:local}
   build: .
   develop:
     watch:
@@ -22,8 +22,8 @@ services:
     # Local administration uses docker compose exec postgres psql -U postgres.
     entrypoint: ["/bin/sh", "/init-postgres.sh"]
     environment:
-      PGUSER: ${PGUSER:-ai_router}
-      PGDATABASE: ${PGDATABASE:-ai_router}
+      PGUSER: ${PGUSER:-ai_gateway}
+      PGDATABASE: ${PGDATABASE:-ai_gateway}
     secrets: [router-db]
     volumes:
       - postgres-data:/var/lib/postgresql
@@ -51,8 +51,8 @@ services:
     environment: &postgres_environment
       PGHOST: ${PGHOST:-postgres}
       PGPORT: ${PGPORT:-5432}
-      PGUSER: ${PGUSER:-ai_router}
-      PGDATABASE: ${PGDATABASE:-ai_router}
+      PGUSER: ${PGUSER:-ai_gateway}
+      PGDATABASE: ${PGDATABASE:-ai_gateway}
       DB_PASSWORD: ${DB_PASSWORD:-}
   worker:
     <<: *application

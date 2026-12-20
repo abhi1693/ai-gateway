@@ -8,8 +8,8 @@
       "pluginName": "Prometheus"
     }
   ],
-  "title": "AI Router operations",
-  "uid": "ai-router-operations",
+  "title": "AI Gateway operations",
+  "uid": "ai-gateway-operations",
   "schemaVersion": 39,
   "version": 2,
   "timezone": "browser",
@@ -43,17 +43,17 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "ai_router_ready{job=\"ai-router\"}",
+          "expr": "ai_gateway_ready{job=\"ai-gateway\"}",
           "legendFormat": "Ready · {{instance}}"
         },
         {
           "refId": "B",
-          "expr": "ai_router_database_up{job=\"ai-router\"}",
+          "expr": "ai_gateway_database_up{job=\"ai-gateway\"}",
           "legendFormat": "PostgreSQL · {{instance}}"
         },
         {
           "refId": "C",
-          "expr": "up{job=\"ai-router\"}",
+          "expr": "up{job=\"ai-gateway\"}",
           "legendFormat": "Scrape · {{instance}}"
         }
       ]
@@ -82,7 +82,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (outcome) (rate(ai_router_jobs_total{job=\"ai-router\"}[5m]))",
+          "expr": "sum by (outcome) (rate(ai_gateway_jobs_total{job=\"ai-gateway\"}[5m]))",
           "legendFormat": "{{outcome}}"
         }
       ]
@@ -111,7 +111,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(ai_router_job_duration_seconds_bucket{job=\"ai-router\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(ai_gateway_job_duration_seconds_bucket{job=\"ai-gateway\"}[5m])))",
           "legendFormat": "{{outcome}}"
         }
       ]
@@ -140,7 +140,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, side) (rate(ai_router_first_output_seconds_bucket{job=\"ai-router\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, side) (rate(ai_gateway_first_output_seconds_bucket{job=\"ai-gateway\"}[5m])))",
           "legendFormat": "{{side}}"
         }
       ]
@@ -169,7 +169,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, phase) (rate(ai_router_phase_duration_seconds_bucket{job=\"ai-router\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, phase) (rate(ai_gateway_phase_duration_seconds_bucket{job=\"ai-gateway\"}[5m])))",
           "legendFormat": "{{phase}}"
         }
       ]
@@ -198,7 +198,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (family) (rate(ai_router_rejections_total{job=\"ai-router\"}[5m]))",
+          "expr": "sum by (family) (rate(ai_gateway_rejections_total{job=\"ai-gateway\"}[5m]))",
           "legendFormat": "{{family}}"
         }
       ]
@@ -227,7 +227,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (role) (rate(ai_router_tokens_total{job=\"ai-router\"}[5m]))",
+          "expr": "sum by (role) (rate(ai_gateway_tokens_total{job=\"ai-gateway\"}[5m]))",
           "legendFormat": "{{role}}"
         }
       ]
@@ -256,12 +256,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (role, result) (rate(ai_router_calls_total{job=\"ai-router\"}[5m]))",
+          "expr": "sum by (role, result) (rate(ai_gateway_calls_total{job=\"ai-gateway\"}[5m]))",
           "legendFormat": "{{role}} · {{result}}"
         },
         {
           "refId": "B",
-          "expr": "sum(rate(ai_router_retries_total{job=\"ai-router\"}[5m]))",
+          "expr": "sum(rate(ai_gateway_retries_total{job=\"ai-gateway\"}[5m]))",
           "legendFormat": "Retries"
         }
       ]
@@ -290,12 +290,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "ai_router_database_connections{job=\"ai-router\",state=\"in_use\"} / ignoring(state) ai_router_database_connections{job=\"ai-router\",state=\"limit\"}",
+          "expr": "ai_gateway_database_connections{job=\"ai-gateway\",state=\"in_use\"} / ignoring(state) ai_gateway_database_connections{job=\"ai-gateway\",state=\"limit\"}",
           "legendFormat": "{{instance}} · inference"
         },
         {
           "refId": "B",
-          "expr": "ai_router_background_database_connections{job=\"ai-router\",state=\"in_use\"} / ignoring(state) ai_router_background_database_connections{job=\"ai-router\",state=\"limit\"}",
+          "expr": "ai_gateway_background_database_connections{job=\"ai-gateway\",state=\"in_use\"} / ignoring(state) ai_gateway_background_database_connections{job=\"ai-gateway\",state=\"limit\"}",
           "legendFormat": "{{instance}} · background"
         }
       ]
@@ -324,12 +324,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (state) (ai_router_leases{job=\"ai-router\"})",
+          "expr": "max by (state) (ai_gateway_leases{job=\"ai-gateway\"})",
           "legendFormat": "Leases · {{state}}"
         },
         {
           "refId": "B",
-          "expr": "sum(ai_router_websocket_sessions{job=\"ai-router\"})",
+          "expr": "sum(ai_gateway_websocket_sessions{job=\"ai-gateway\"})",
           "legendFormat": "WebSockets"
         }
       ]
@@ -358,7 +358,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "time() - max by (task) (ai_router_worker_timestamp_seconds{job=\"ai-router\"} > 0)",
+          "expr": "time() - max by (task) (ai_gateway_worker_timestamp_seconds{job=\"ai-gateway\"} > 0)",
           "legendFormat": "{{task}}"
         }
       ]
@@ -387,7 +387,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (feed) (ai_router_feed_age_ratio{job=\"ai-router\"})",
+          "expr": "max by (feed) (ai_gateway_feed_age_ratio{job=\"ai-gateway\"})",
           "legendFormat": "{{feed}}"
         }
       ]
@@ -416,12 +416,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (role) (increase(ai_router_upstream_limits_total{job=\"ai-router\"}[10m]))",
+          "expr": "sum by (role) (increase(ai_gateway_upstream_limits_total{job=\"ai-gateway\"}[10m]))",
           "legendFormat": "Limited · {{role}}"
         },
         {
           "refId": "B",
-          "expr": "sum by (outcome) (increase(ai_router_reset_decisions_total{job=\"ai-router\"}[10m]))",
+          "expr": "sum by (outcome) (increase(ai_gateway_reset_decisions_total{job=\"ai-gateway\"}[10m]))",
           "legendFormat": "Reset · {{outcome}}"
         }
       ]
@@ -450,12 +450,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (sink) (increase(ai_router_telemetry_dropped_total{job=\"ai-router\"}[10m]))",
+          "expr": "sum by (sink) (increase(ai_gateway_telemetry_dropped_total{job=\"ai-gateway\"}[10m]))",
           "legendFormat": "Dropped · {{sink}}"
         },
         {
           "refId": "B",
-          "expr": "sum(increase(ai_router_otlp_rejected_spans_total{job=\"ai-router\"}[10m]))",
+          "expr": "sum(increase(ai_gateway_otlp_rejected_spans_total{job=\"ai-gateway\"}[10m]))",
           "legendFormat": "Rejected spans"
         }
       ]
@@ -484,7 +484,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, instance) (rate(ai_router_event_loop_lag_seconds_bucket{job=\"ai-router\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, instance) (rate(ai_gateway_event_loop_lag_seconds_bucket{job=\"ai-gateway\"}[5m])))",
           "legendFormat": "{{instance}}"
         }
       ]
@@ -513,7 +513,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "ai_router_offload_tasks{job=\"ai-router\",state=~\"in_use|waiting\"}",
+          "expr": "ai_gateway_offload_tasks{job=\"ai-gateway\",state=~\"in_use|waiting\"}",
           "legendFormat": "{{instance}} · {{kind}} · {{state}}"
         }
       ]
@@ -542,12 +542,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (state) (ai_router_queue_jobs{job=\"ai-router\"})",
+          "expr": "max by (state) (ai_gateway_queue_jobs{job=\"ai-gateway\"})",
           "legendFormat": "{{state}}"
         },
         {
           "refId": "B",
-          "expr": "ai_router_queue_slots{job=\"ai-router\",state=\"limit\"}",
+          "expr": "ai_gateway_queue_slots{job=\"ai-gateway\",state=\"limit\"}",
           "legendFormat": "{{instance}} · slots"
         }
       ]
@@ -576,12 +576,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, instance) (rate(ai_router_queue_wait_seconds_bucket{job=\"ai-router\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, instance) (rate(ai_gateway_queue_wait_seconds_bucket{job=\"ai-gateway\"}[5m])))",
           "legendFormat": "{{instance}} · p95 at claim"
         },
         {
           "refId": "B",
-          "expr": "max(ai_router_queue_oldest_seconds{job=\"ai-router\"})",
+          "expr": "max(ai_gateway_queue_oldest_seconds{job=\"ai-gateway\"})",
           "legendFormat": "Oldest queued"
         }
       ]
@@ -610,7 +610,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (event) (increase(ai_router_queue_events_total{job=\"ai-router\"}[10m]))",
+          "expr": "sum by (event) (increase(ai_gateway_queue_events_total{job=\"ai-gateway\"}[10m]))",
           "legendFormat": "{{event}}"
         }
       ]
@@ -639,7 +639,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (task) (increase(ai_router_background_errors_total{job=\"ai-router\"}[10m]))",
+          "expr": "sum by (task) (increase(ai_gateway_background_errors_total{job=\"ai-gateway\"}[10m]))",
           "legendFormat": "{{task}}"
         }
       ]

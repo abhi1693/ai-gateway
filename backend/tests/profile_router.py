@@ -49,7 +49,7 @@ async def observe(app, engine, mode):
             )
             data = json.loads(await reader.readexactly(length))
             spans = data["resourceSpans"][0]["scopeSpans"][0]["spans"]
-            exported += sum(s["name"] == "ai_router.request" for s in spans)
+            exported += sum(s["name"] == "ai_gateway.request" for s in spans)
             writer.write(
                 b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
             )
@@ -77,7 +77,7 @@ async def observe(app, engine, mode):
             yield
         dropped = (
             observer.signals.registry.get_sample_value(
-                "ai_router_telemetry_dropped_total", {"sink": "otlp"}
+                "ai_gateway_telemetry_dropped_total", {"sink": "otlp"}
             )
             or 0
         )

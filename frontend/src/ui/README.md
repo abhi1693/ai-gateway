@@ -22,6 +22,6 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run test:workspace
 ```
 
-The gallery command prints the path to an offline file built from the shared components. It is excluded from the application export. The browser test requires Chrome and serves the Next export through Playwright interception. It uses synthetic data and rejects unexpected requests. Pass `-- /absolute/output/path` to the test command to change the capture directory. The default location is the system temporary directory under `ai-router-workspace`.
+The gallery command prints the path to an offline file built from the shared components. It is excluded from the application export. The browser test requires Chrome and serves the Next export through Playwright interception. It uses synthetic data and rejects unexpected requests. Pass `-- /absolute/output/path` to the test command to change the capture directory. The default location is the system temporary directory under `ai-gateway-workspace`.
 
 The desktop Provider accounts table uses a 48 px minimum row height. Smaller viewports expose a sort select and stack cells from the same table. The sidebar becomes a modal navigation drawer at 900 px. Check keyboard focus, Escape, name wrapping and error states when changing controls.

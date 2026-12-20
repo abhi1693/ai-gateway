@@ -315,7 +315,7 @@ async def generate(
                 1,
                 "initialize",
                 {
-                    "clientInfo": {"name": "ai-router", "version": "1"},
+                    "clientInfo": {"name": "ai-gateway", "version": "1"},
                     "capabilities": {"experimentalApi": True},
                 },
             )

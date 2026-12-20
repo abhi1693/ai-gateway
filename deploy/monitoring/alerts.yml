@@ -1,102 +1,102 @@
 groups:
-  - name: ai-router
+  - name: ai-gateway
     rules:
-      - alert: AIRouterUnavailable
-        expr: up{job="ai-router"} == 0 or ai_router_ready{job="ai-router"} == 0 or absent(up{job="ai-router"})
+      - alert: AIGatewayUnavailable
+        expr: up{job="ai-gateway"} == 0 or ai_gateway_ready{job="ai-gateway"} == 0 or absent(up{job="ai-gateway"})
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: AI Router readiness or the private scrape has failed for two minutes
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#readiness
-      - alert: AIRouterServerErrors
+          summary: AI Gateway readiness or the private scrape has failed for two minutes
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#readiness
+      - alert: AIGatewayServerErrors
         expr: |
           (
-            sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision|job_execution",status_class="5xx"}[10m]))
-            / sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision|job_execution"}[10m]))
+            sum by (job, instance) (increase(ai_gateway_http_requests_total{job="ai-gateway",operation=~"chat|decision|job_execution",status_class="5xx"}[10m]))
+            / sum by (job, instance) (increase(ai_gateway_http_requests_total{job="ai-gateway",operation=~"chat|decision|job_execution"}[10m]))
             > 0.05
           )
           and
-          sum by (job, instance) (increase(ai_router_http_requests_total{job="ai-router",operation=~"chat|decision|job_execution"}[10m])) >= 100
+          sum by (job, instance) (increase(ai_gateway_http_requests_total{job="ai-gateway",operation=~"chat|decision|job_execution"}[10m])) >= 100
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: More than 5% server errors over at least 100 inference requests in ten minutes
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#inference-errors
-      - alert: AIRouterWorkerStalled
-        expr: time() - ai_router_worker_timestamp_seconds{job="ai-router",task="heartbeat"} > 180
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#inference-errors
+      - alert: AIGatewayWorkerStalled
+        expr: time() - ai_gateway_worker_timestamp_seconds{job="ai-gateway",task="heartbeat"} > 180
         for: 2m
         labels:
           severity: warning
         annotations:
           summary: Check the metadata worker and journal cleanup
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#worker-and-leases
-      - alert: AIRouterLeaseOverdue
-        expr: ai_router_leases{job="ai-router",state="overdue"} > 0
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#worker-and-leases
+      - alert: AIGatewayLeaseOverdue
+        expr: ai_gateway_leases{job="ai-gateway",state="overdue"} > 0
         for: 2m
         labels:
           severity: warning
         annotations:
           summary: Expired request leases are waiting for cleanup
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#worker-and-leases
-      - alert: AIRouterFeedStale
-        expr: ai_router_feed_age_ratio{job="ai-router"} >= 2
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#worker-and-leases
+      - alert: AIGatewayFeedStale
+        expr: ai_gateway_feed_age_ratio{job="ai-gateway"} >= 2
         for: 1m
         labels:
           severity: warning
         annotations:
           summary: A public feed missed two configured refresh cycles
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#public-catalogs
-      - alert: AIRouterPoolSaturation
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#public-catalogs
+      - alert: AIGatewayPoolSaturation
         expr: |
-          ai_router_database_connections{job="ai-router",state="in_use"}
-          / ignoring(state) ai_router_database_connections{job="ai-router",state="limit"} >= 0.9
+          ai_gateway_database_connections{job="ai-gateway",state="in_use"}
+          / ignoring(state) ai_gateway_database_connections{job="ai-gateway",state="limit"} >= 0.9
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: PostgreSQL pool usage has reached 90% for five minutes
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#database-connections
-      - alert: AIRouterMonitoringLoss
-        expr: increase(ai_router_telemetry_dropped_total{job="ai-router"}[5m]) > 0 or increase(ai_router_otlp_rejected_spans_total{job="ai-router"}[5m]) > 0
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#database-connections
+      - alert: AIGatewayMonitoringLoss
+        expr: increase(ai_gateway_telemetry_dropped_total{job="ai-gateway"}[5m]) > 0 or increase(ai_gateway_otlp_rejected_spans_total{job="ai-gateway"}[5m]) > 0
         labels:
           severity: warning
         annotations:
           summary: Monitoring writes or exported traces were lost
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#missing-observations
-      - alert: AIRouterResetFailed
-        expr: increase(ai_router_reset_decisions_total{job="ai-router",outcome=~"unknown|noCredit"}[10m]) > 0
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#missing-observations
+      - alert: AIGatewayResetFailed
+        expr: increase(ai_gateway_reset_decisions_total{job="ai-gateway",outcome=~"unknown|noCredit"}[10m]) > 0
         labels:
           severity: warning
         annotations:
           summary: A reset failed or its result is unknown
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#reset-decisions
-      - alert: AIRouterEventLoopDelayed
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#reset-decisions
+      - alert: AIGatewayEventLoopDelayed
         expr: |
           histogram_quantile(0.95, sum by (le, job, instance)
-            (rate(ai_router_event_loop_lag_seconds_bucket{job="ai-router"}[5m]))) > 0.01
+            (rate(ai_gateway_event_loop_lag_seconds_bucket{job="ai-gateway"}[5m]))) > 0.01
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: Event loop p95 delay has exceeded 10 ms for five minutes
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#event-loop-delay
-      - alert: AIRouterQueueStalled
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#event-loop-delay
+      - alert: AIGatewayQueueStalled
         expr: |
-          time() - ai_router_queue_poll_timestamp_seconds{job="ai-router"} > 60
-          or ai_router_queue_jobs{job="ai-router",state="overdue"} > 0
+          time() - ai_gateway_queue_poll_timestamp_seconds{job="ai-gateway"} > 60
+          or ai_gateway_queue_jobs{job="ai-gateway",state="overdue"} > 0
         for: 1m
         labels:
           severity: warning
         annotations:
           summary: The inference queue stopped polling or a running job lost its heartbeat
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#inference-queue
-      - alert: AIRouterQueueBacklog
-        expr: ai_router_queue_oldest_seconds{job="ai-router"} > 120
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#inference-queue
+      - alert: AIGatewayQueueBacklog
+        expr: ai_gateway_queue_oldest_seconds{job="ai-gateway"} > 120
         for: 2m
         labels:
           severity: warning
         annotations:
           summary: A background inference job has waited over two minutes
-          runbook_url: https://github.com/abhi1693/ai-router/blob/master/docs/monitoring.md#inference-queue
+          runbook_url: https://github.com/abhi1693/ai-gateway/blob/master/docs/monitoring.md#inference-queue

@@ -113,7 +113,7 @@ function useConnectionCheck(ctx: Pick<Context, "options">, account?: string) {
       show(
         e instanceof ApiError
           ? e.message
-          : "Could not reach AI Router. Try again.",
+          : "Could not reach AI Gateway. Try again.",
       );
     } finally {
       test.reset();

@@ -7,7 +7,7 @@ defaults:
   inputs: [text]
   outputs: [video]
   protocols: [videos]
-  notes: AI Router sends a single text prompt through the video API. Enable video on this provider account before creating a job.
+  notes: AI Gateway sends a single text prompt through the video API. Enable video on this provider account before creating a job.
 models:
   - model: minimax/hailuo-3
     upstream_id: minimax/hailuo-3

@@ -1,8 +1,8 @@
 {
   "schema-version": 1,
   "images": [{
-    "id": "ai-router",
-    "image": "ghcr.io/abhi1693/ai-router",
+    "id": "ai-gateway",
+    "image": "ghcr.io/abhi1693/ai-gateway",
     "platforms": ["linux/amd64", "linux/arm64"],
     "build-args": {"APP_VERSION": "{version}"},
     "smoke-script": "scripts/ci/smoke-codex.sh"

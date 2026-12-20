@@ -755,8 +755,8 @@ function Editor({
                   placeholder='{"type":"object","required":["summary"]}'
                 />
                 <small>
-                  The router checks every answer against this schema. The client
-                  can still supply additional constraints.
+                  The gateway checks every answer against this schema. The
+                  client can still supply additional constraints.
                 </small>
               </Label>
               {schema.trim() && (

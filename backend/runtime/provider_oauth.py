@@ -506,7 +506,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         params = {
             "code_challenge_method": "S256",
             "code_challenge": challenge(verifier),
-            "key_label": "AI Router",
+            "key_label": "AI Gateway",
         }
         if not manual:
             params.update(

@@ -189,7 +189,7 @@ type ResultMessage = {
 export function artifacts(id: string, message: ResultMessage | null) {
   const files: Artifact[] = [];
   function name(i: number, ext: string) {
-    return "ai-router-" + id.slice(0, 8) + "-" + (i + 1) + "." + ext;
+    return "ai-gateway-" + id.slice(0, 8) + "-" + (i + 1) + "." + ext;
   }
   // Never dereference external URLs, paths, HTML or SVG from an upstream.
   if (Array.isArray(message?.images))
