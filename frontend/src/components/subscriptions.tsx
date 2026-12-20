@@ -7,6 +7,8 @@ import { type Context } from "./workspace";
 import { ApiError } from "@/lib/api/request";
 import {
   useStartOpenRouter,
+  useCancelOpenRouter,
+  useCompleteOpenRouter,
   useStartGemini,
   useStartGrok,
   useCheckGrok,
@@ -18,6 +20,108 @@ import {
 } from "@/lib/api/generated";
 
 type Attempt = Challenge & { name: string };
+type Approval = { attempt: string; url: string };
+
+function OpenRouterCodeForm({
+  approval,
+  name,
+  options,
+  busy,
+  onClose,
+}: Pick<Context, "options" | "busy"> & {
+  approval: Approval;
+  name: string;
+  onClose: (message?: string) => void;
+}) {
+  const [error, setError] = useState("");
+  const complete = useCompleteOpenRouter({
+    request: options,
+    mutation: { gcTime: 0, retry: false, networkMode: "always" },
+  });
+  const cancel = useCancelOpenRouter({ request: options });
+  const locked = busy || complete.isPending || cancel.isPending;
+
+  async function finish(code?: string) {
+    const { attempt } = approval;
+    setError("");
+    try {
+      if (code === undefined) {
+        await cancel.mutateAsync({ data: { attempt } });
+        onClose();
+      } else {
+        await complete.mutateAsync({ data: { attempt, code } });
+        location.assign("/models");
+      }
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 401) return location.replace("/");
+        if (e.status === 422) {
+          setError(
+            "Paste only the one-time authorization code from OpenRouter.",
+          );
+          return;
+        }
+        if (code === undefined && e.status === 404) return onClose();
+        onClose(e.message);
+      } else {
+        onClose(
+          "Connection interrupted. Check your connections before trying again.",
+        );
+      }
+    } finally {
+      complete.reset();
+    }
+  }
+
+  return (
+    <>
+      <p>
+        Approve a key for <strong>{name}</strong> in a new tab, then paste the
+        one-time code here within 10 minutes.
+      </p>
+      <p>
+        <Link href={approval.url} target="_blank" rel="noopener noreferrer">
+          Authorize on OpenRouter <ExternalLink />
+        </Link>
+      </p>
+      <p role="alert">{error}</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (locked) return;
+          const form = e.currentTarget;
+          const code = String(new FormData(form).get("code")).trim();
+          form.reset();
+          void finish(code);
+        }}
+      >
+        <Label className="wide">
+          Authorization code
+          <Input
+            name="code"
+            type="password"
+            autoComplete="one-time-code"
+            required
+            maxLength={1024}
+            disabled={locked}
+            placeholder="Paste the code from OpenRouter"
+          />
+        </Label>
+        <small className="wide">
+          This page uses HTTP. Only continue on a trusted network.
+        </small>
+        <div className="actions wide">
+          <Button type="button" disabled={locked} onClick={() => void finish()}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={locked}>
+            {complete.isPending ? "Connecting…" : "Connect account"}
+          </Button>
+        </div>
+      </form>
+    </>
+  );
+}
 
 export function SubscriptionForm({
   provider,
@@ -45,17 +149,18 @@ export function SubscriptionForm({
         : "ChatGPT";
   const [project, setProject] = useState("");
   const [pending, setPending] = useState<Attempt>();
+  const [approval, setApproval] = useState<Approval>();
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   const [name, setName] = useState(reconnect ?? initialName);
   useEffect(() => {
-    onLock(starting || !!pending);
-  }, [starting, pending, onLock]);
+    onLock(starting || !!pending || !!approval);
+  }, [starting, pending, approval, onLock]);
   const [retry, setRetry] = useState(0);
   const [paused, setPaused] = useState(false);
   const [checking, setChecking] = useState(false);
   const auth = { request: options };
-  const router = useStartOpenRouter(auth);
+  const router = useStartOpenRouter({ ...auth, mutation: { gcTime: 0 } });
   const gemini = useStartGemini(auth);
   const xai = useStartGrok(auth);
   const chatgpt = useStartSubscription(auth);
@@ -71,8 +176,10 @@ export function SubscriptionForm({
     setPaused(false);
     try {
       if (openrouter) {
-        const result = await router.mutateAsync({ name: label });
-        location.assign(result.url);
+        const { attempt, url } = await router.mutateAsync({ name: label });
+        router.reset();
+        if (attempt) setApproval({ attempt, url });
+        else location.assign(url);
         return;
       }
       if (google) {
@@ -156,6 +263,20 @@ export function SubscriptionForm({
     } finally {
       setStarting(false);
     }
+  }
+  if (approval) {
+    return (
+      <OpenRouterCodeForm
+        approval={approval}
+        name={name}
+        options={options}
+        busy={busy}
+        onClose={(message) => {
+          setApproval(undefined);
+          setError(message ?? "");
+        }}
+      />
+    );
   }
   return (
     <>

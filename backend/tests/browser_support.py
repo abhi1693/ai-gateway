@@ -10,13 +10,21 @@ from test_workspace import ISSUER, IdP, Login
 from workspace import workspace_app
 
 
-async def run_browser(storage, monkeypatch, allowed_endpoints, handler, check_browser):
+async def run_browser(
+    storage, monkeypatch, allowed_endpoints, handler, check_browser, *, host="127.0.0.1"
+):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
     monkeypatch.setenv("METADATA_PUBLIC_SYNC", "false")
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        sock.bind((host, 0))
+        origin = f"http://{host}:{sock.getsockname()[1]}"
         idp = IdP()
+
+        def authorize(request):
+            if request.url.host == "login.test":
+                return idp(request)
+            return handler(request)
+
         router = Router(storage, transport=httpx.MockTransport(handler))
         app = workspace_app(
             storage,
@@ -26,7 +34,7 @@ async def run_browser(storage, monkeypatch, allowed_endpoints, handler, check_br
                 client_id="browser",
                 allowed_endpoints=allowed_endpoints,
             ),
-            httpx.MockTransport(idp),
+            httpx.MockTransport(authorize),
             router=router,
         )
         app.mount("/", router)

@@ -2361,6 +2361,70 @@
         "title": "MonitoringTotals",
         "type": "object"
       },
+      "OpenRouterAttempt": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "pattern": "^[a-zA-Z0-9_-]{43}$",
+            "title": "Attempt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempt"
+        ],
+        "title": "OpenRouterAttempt",
+        "type": "object"
+      },
+      "OpenRouterAuthorization": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "OpenRouterAuthorization",
+        "type": "object"
+      },
+      "OpenRouterCode": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "pattern": "^[a-zA-Z0-9_-]{43}$",
+            "title": "Attempt",
+            "type": "string"
+          },
+          "code": {
+            "format": "password",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "attempt",
+          "code"
+        ],
+        "title": "OpenRouterCode",
+        "type": "object"
+      },
       "OverrideInput": {
         "additionalProperties": false,
         "properties": {
@@ -6612,6 +6676,80 @@
         "summary": "Execution"
       }
     },
+    "/api/workspace/openrouter/cancel": {
+      "post": {
+        "operationId": "cancelOpenRouter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenRouterAttempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Openrouter"
+      }
+    },
+    "/api/workspace/openrouter/complete": {
+      "post": {
+        "operationId": "completeOpenRouter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenRouterCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Progress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete Openrouter"
+      }
+    },
     "/api/workspace/openrouter/{name}/login": {
       "post": {
         "operationId": "startOpenRouter",
@@ -6632,7 +6770,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Authorization"
+                  "$ref": "#/components/schemas/OpenRouterAuthorization"
                 }
               }
             },

@@ -467,7 +467,12 @@ The picker lists the entries enabled in `PROVIDER_ENDPOINT_ALLOWLIST`. A choice 
 | `vllm` | vLLM | Keyless by default | `http://vllm:8000/v1` |
 | `lmstudio` | LM Studio | Keyless by default | `http://host.docker.internal:1234/v1` |
 
-OpenAI device login is independently available. For [OpenRouter PKCE](https://openrouter.ai/docs/use-cases/oauth-pkce), use **OpenRouter → OAuth** on localhost or HTTPS. The router derives `/auth/providers/openrouter/callback` from your signed-in origin. Choose a credit limit and expiry on OpenRouter. The backend exchanges the one-time code for a user-controlled API key and encrypts it. Reconnect to replace an expired grant. Revoke old keys on OpenRouter when disconnecting or reconnecting. Both login methods use [the account-filtered catalog](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails).
+OpenAI device login is independently available. For [OpenRouter PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth), choose **Connections → Add connection → OpenRouter → OAuth**. Enter an account name and select **Continue with OpenRouter**. Choose a credit limit and expiry when approving the key.
+
+- On HTTPS, `http://localhost` and `http://127.0.0.1`, OpenRouter redirects to `/auth/providers/openrouter/callback` on your signed-in origin.
+- On other HTTP addresses, including LAN IPs, select **Authorize on OpenRouter**. Approve in the new tab, then paste the one-time authorization code into the original tab and select **Connect account** within 10 minutes. The router omits the private callback URL. Use HTTPS for shared networks because HTTP leaves the browser session unencrypted.
+
+Starting again replaces the pending authorization. The backend keeps the PKCE verifier, exchanges the code once and encrypts the resulting API key. Reconnect to replace an expired grant. Revoke unused keys on OpenRouter after reconnecting or disconnecting. OAuth and API key connections use [the account-filtered catalog](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails).
 
 In **Connections → Add connection** or **Edit**, enter the API base URL reachable from the router container. Include the API version path when needed. The router appends the catalog and inference paths. Hosted entries start with the catalog URL. Self-hosted entries start empty unless the operator supplies optional defaults in `LOCAL_PROVIDER_URLS`. API keys require HTTPS. Changing the URL requires entering a new key. OAuth and subscription endpoints stay fixed.
 

@@ -621,6 +621,26 @@ export interface Metrics {
   web_operations: number;
 }
 
+export interface OpenRouterAttempt {
+  /** @pattern ^[a-zA-Z0-9_-]{43}$ */
+  attempt: string;
+}
+
+export interface OpenRouterAuthorization {
+  attempt?: string | null;
+  url: string;
+}
+
+export interface OpenRouterCode {
+  /** @pattern ^[a-zA-Z0-9_-]{43}$ */
+  attempt: string;
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  code: string;
+}
+
 export interface OverrideInput {
   /**
      * @minLength 1
@@ -3253,6 +3273,150 @@ export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>
 
 
 
+export const getCancelOpenRouterUrl = () => {
+
+
+
+
+  return `/api/workspace/openrouter/cancel`
+}
+
+/**
+ * @summary Cancel Openrouter
+ */
+export const cancelOpenRouter = async (openRouterAttempt: OpenRouterAttempt, options?: Parameters<typeof request>[1]): Promise<unknown> => {
+
+  return request<unknown>(getCancelOpenRouterUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(openRouterAttempt)
+  }
+);}
+
+
+
+
+
+export const getCancelOpenRouterMutationKey = () => ['cancelOpenRouter'] as const;
+
+export const getCancelOpenRouterMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelOpenRouter>>, TError,CancelOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelOpenRouter>>, TError,CancelOpenRouterMutationVariables, TContext> => {
+
+const mutationKey = getCancelOpenRouterMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelOpenRouter>>, CancelOpenRouterMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  cancelOpenRouter(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelOpenRouterMutationResult = NonNullable<Awaited<ReturnType<typeof cancelOpenRouter>>>
+    export type CancelOpenRouterMutationBody = OpenRouterAttempt
+    export type CancelOpenRouterMutationError = HTTPValidationError
+    export type CancelOpenRouterMutationVariables = {data: OpenRouterAttempt}
+
+    /** @summary Cancel Openrouter */
+export const useCancelOpenRouter = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelOpenRouter>>, TError,CancelOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelOpenRouter>>,
+        TError,
+        CancelOpenRouterMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelOpenRouterMutationOptions(options), queryClient);
+    }
+
+export const getCompleteOpenRouterUrl = () => {
+
+
+
+
+  return `/api/workspace/openrouter/complete`
+}
+
+/**
+ * @summary Complete Openrouter
+ */
+export const completeOpenRouter = async (openRouterCode: OpenRouterCode, options?: Parameters<typeof request>[1]): Promise<Progress> => {
+
+  return request<Progress>(getCompleteOpenRouterUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(openRouterCode)
+  }
+);}
+
+
+
+
+
+export const getCompleteOpenRouterMutationKey = () => ['completeOpenRouter'] as const;
+
+export const getCompleteOpenRouterMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeOpenRouter>>, TError,CompleteOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof completeOpenRouter>>, TError,CompleteOpenRouterMutationVariables, TContext> => {
+
+const mutationKey = getCompleteOpenRouterMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof completeOpenRouter>>, CompleteOpenRouterMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  completeOpenRouter(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CompleteOpenRouterMutationResult = NonNullable<Awaited<ReturnType<typeof completeOpenRouter>>>
+    export type CompleteOpenRouterMutationBody = OpenRouterCode
+    export type CompleteOpenRouterMutationError = HTTPValidationError
+    export type CompleteOpenRouterMutationVariables = {data: OpenRouterCode}
+
+    /** @summary Complete Openrouter */
+export const useCompleteOpenRouter = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeOpenRouter>>, TError,CompleteOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof completeOpenRouter>>,
+        TError,
+        CompleteOpenRouterMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCompleteOpenRouterMutationOptions(options), queryClient);
+    }
+
 export const getStartOpenRouterUrl = (name: string,) => {
 
 
@@ -3264,9 +3428,9 @@ export const getStartOpenRouterUrl = (name: string,) => {
 /**
  * @summary Openrouter
  */
-export const startOpenRouter = async (name: string, options?: Parameters<typeof request>[1]): Promise<Authorization> => {
+export const startOpenRouter = async (name: string, options?: Parameters<typeof request>[1]): Promise<OpenRouterAuthorization> => {
 
-  return request<Authorization>(getStartOpenRouterUrl(name),
+  return request<OpenRouterAuthorization>(getStartOpenRouterUrl(name),
   {
     ...options,
     method: 'POST'

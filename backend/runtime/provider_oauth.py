@@ -78,6 +78,19 @@ class Authorization(Strict):
     url: str
 
 
+class OpenRouterAuthorization(Authorization):
+    # Only code entry needs a local handle. Redirects use OAuth state instead.
+    attempt: str | None = None
+
+
+class OpenRouterAttempt(Strict):
+    attempt: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+
+
+class OpenRouterCode(OpenRouterAttempt):
+    code: SecretStr = Field(min_length=1, max_length=1024)
+
+
 def destination(kind):
     if kind not in TOKEN and kind != "openrouter":
         raise ValueError
@@ -340,6 +353,7 @@ class Attempt:
     interval: int = 5
     after: float = 0
     polling: bool = False
+    manual: bool = False
 
 
 def validate(row, name, kind):
@@ -436,24 +450,92 @@ def routes(api, session, engine, entries, clients, transport):
 
     @api.post(
         "/api/workspace/openrouter/{name}/login",
-        response_model=Authorization,
+        response_model=OpenRouterAuthorization,
         operation_id="startOpenRouter",
     )
     async def openrouter(name: Name, user=session):
         if "openrouter" not in entries:
             raise HTTPException(403, "OpenRouter authorization unavailable")
+        # OpenRouter accepts HTTPS callbacks and two local HTTP hosts. A LAN
+        # browser cannot follow a localhost callback to a remote router.
+        origin = urlsplit(user["origin"])
+        manual = origin.scheme != "https" and origin.hostname not in (
+            "localhost",
+            "127.0.0.1",
+        )
         verifier = secrets.token_urlsafe(48)
-        state = await begin(user, name, "openrouter", verifier, 600)
+        state = await begin(user, name, "openrouter", verifier, 600, manual=manual)
         params = {
-            "callback_url": user["origin"] + OPENROUTER_CALLBACK,
-            "state": state,
             "code_challenge_method": "S256",
             "code_challenge": challenge(verifier),
             "key_label": "AI Router",
         }
-        return JSONResponse(
-            {"url": "https://openrouter.ai/auth?" + urlencode(params)}, headers=PRIVATE
-        )
+        if not manual:
+            params.update(
+                callback_url=user["origin"] + OPENROUTER_CALLBACK, state=state
+            )
+        result = {"url": "https://openrouter.ai/auth?" + urlencode(params)}
+        if manual:
+            result["attempt"] = state
+        return JSONResponse(result, headers=PRIVATE)
+
+    def take_openrouter(user, state, *, manual):
+        key, flow = find(user, "openrouter", state)
+        if flow.manual != manual:
+            raise HTTPException(404, "Authorization expired. Start again.")
+        # Claim before yielding so a code cannot be submitted twice.
+        pending.pop(key)
+        return flow
+
+    async def finish_openrouter(user, flow, code):
+        # Avoid minting a key for a stale form. save() also checks under lock.
+        if await revision(user["owner"], flow.name, "openrouter") != flow.revision:
+            raise HTTPException(409, "Workspace changed. Start authorization again.")
+        try:
+            data = await exchange_openrouter(code, flow.secret, transport)
+        except ERRORS as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (
+                400,
+                401,
+                403,
+            ):
+                raise HTTPException(
+                    400, "OpenRouter rejected the code. Start again to get a new code."
+                ) from None
+            raise HTTPException(
+                502, "OpenRouter could not complete authorization. Try again later."
+            ) from None
+        try:
+            await save(engine, user, flow, "openrouter", data)
+        except ERRORS:
+            raise HTTPException(
+                502,
+                "Could not save the connection. Check OpenRouter for unused keys and start again.",
+            ) from None
+
+    @api.post("/api/workspace/openrouter/cancel", operation_id="cancelOpenRouter")
+    async def cancel_openrouter(body: OpenRouterAttempt, user=session):
+        take_openrouter(user, body.attempt, manual=True)
+        return JSONResponse({"cancelled": True}, headers=PRIVATE)
+
+    @api.post(
+        "/api/workspace/openrouter/complete",
+        response_model=Progress,
+        operation_id="completeOpenRouter",
+    )
+    async def complete_openrouter(body: OpenRouterCode, user=session):
+        code = body.code.get_secret_value().strip()
+        try:
+            clean(code)
+            if "://" in code or code.startswith("sk-or-"):
+                raise ValueError
+        except ValueError:
+            raise HTTPException(
+                422, "Paste only the one-time authorization code from OpenRouter."
+            ) from None
+        flow = take_openrouter(user, body.attempt, manual=True)
+        await finish_openrouter(user, flow, code)
+        return JSONResponse({"status": "connected"}, headers=PRIVATE)
 
     @api.get(OPENROUTER_CALLBACK, include_in_schema=False)
     async def openrouter_callback(request: Request, user=session):
@@ -464,14 +546,10 @@ def routes(api, session, engine, entries, clients, transport):
         # OpenRouter omits state on denial. Never consume another pending grant.
         if not query.get("state"):
             return failure
-        key, flow = find(user, "openrouter", query.get("state"))
-        pending.pop(key)
+        flow = take_openrouter(user, query.get("state"), manual=False)
         try:
-            data = await exchange_openrouter(
-                clean(query.get("code")), flow.secret, transport
-            )
-            await save(engine, user, flow, "openrouter", data)
-        except ERRORS:
+            await finish_openrouter(user, flow, clean(query.get("code")))
+        except (ValueError, HTTPException, SQLAlchemyError):
             return failure
         return RedirectResponse("/models", 303, headers=PRIVATE)
 
