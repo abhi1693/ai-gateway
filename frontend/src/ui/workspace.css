@@ -28,9 +28,7 @@
 }
 .page-header,
 .rail-heading,
-.mobile-bar,
-.combo,
-.combo li {
+.mobile-bar {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -168,76 +166,6 @@
 .field small:empty {
   display: none;
 }
-.combo {
-  position: relative;
-  background: var(--surface);
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  width: clamp(200px, 18vw, 300px);
-  max-width: 100%;
-  padding: 2px 12px;
-  gap: var(--space-2);
-}
-.combo:focus-within {
-  outline: 2px solid var(--focus);
-}
-.combo input {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  outline: none !important;
-  font-weight: 600;
-}
-.combo > .provider-icon,
-.combo > svg {
-  pointer-events: none;
-  background: none;
-  width: 28px;
-  height: 28px;
-}
-.combo > svg {
-  width: 18px;
-  color: var(--muted);
-  transition: rotate var(--speed);
-}
-.combo ul {
-  position: absolute;
-  z-index: var(--floating);
-  top: 100%;
-  left: 0;
-  min-width: 100%;
-  width: min(300px, 75vw);
-  max-height: min(300px, 45vh);
-  overflow: auto;
-  background: white;
-  box-shadow: var(--shadow);
-  padding: 4px;
-  margin: 6px 0;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  list-style: none;
-}
-.combo li {
-  cursor: pointer;
-  padding: 6px;
-  min-height: 44px;
-  font-size: 1rem;
-}
-.combo li .provider-icon {
-  width: 32px;
-  height: 32px;
-  background: none;
-}
-.combo [data-active="true"],
-.combo li:hover {
-  background: var(--hover);
-}
-.combo [aria-selected="true"] {
-  font-weight: 650;
-}
-.combo [aria-selected="true"] svg {
-  margin-left: auto;
-}
 .usage-card {
   display: grid;
   align-content: start;
@@ -256,29 +184,8 @@
   letter-spacing: -0.035em;
   line-height: 1.18;
 }
-.usage-card progress {
-  appearance: none;
-  border: 0;
-  border-radius: 16px;
-  overflow: hidden;
-  width: 100%;
-  height: 8px;
+.usage-card .ui-progress {
   margin: var(--space-1) 0;
-  accent-color: var(--action);
-  background: var(--line);
-}
-.usage-card progress::-webkit-progress-bar {
-  background: var(--line);
-}
-.usage-card progress::-webkit-progress-value {
-  background: var(--action);
-  border-radius: 16px;
-}
-.usage-card progress.near-limit::-webkit-progress-value {
-  background: var(--warning);
-}
-.usage-card progress.near-limit {
-  accent-color: var(--warning);
 }
 .traffic {
   font-size: 1.08rem;
@@ -436,13 +343,6 @@
     padding-inline: 12px;
     font-size: var(--support);
   }
-  .combo ul {
-    width: 100%;
-  }
-}
-.combo > input[aria-expanded="true"] + svg {
-  rotate: 180deg;
-  color: var(--action);
 }
 
 .opening {

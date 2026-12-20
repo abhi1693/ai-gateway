@@ -57,6 +57,10 @@ Browser reports require a signed-in account. The account endpoints accept an opt
 | Account GET path | Workspace GET path | Result |
 | --- | --- | --- |
 | `/api/account/activity` | `/api/workspace/activity` | Current and previous usage, trends and rankings |
+| `/api/account/costs` | `/api/workspace/costs` | [Spend, coverage, trends and comparisons](costs.md) |
+| `/api/account/costs/calls` | `/api/workspace/costs/calls` | Filtered provider charges |
+| `/api/account/costs/export` | `/api/workspace/costs/export` | CSV of retained calls |
+| `/api/account/costs/budgets` | `/api/workspace/costs/budgets` | Spending policies, balances, reservations and reset times |
 | `/api/account/logs` | `/api/workspace/logs` | Filtered requests with calls and next cursor |
 | `/api/account/logs/{trace_id}` | `/api/workspace/logs/{trace_id}` | One execution with timings and calls |
 | — | `/api/workspace/monitoring` | Workspace comparisons, warnings and capacity |

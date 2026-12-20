@@ -291,7 +291,8 @@ async def generate(
     pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
 ):
     deadline = asyncio.get_running_loop().time() + 180
-    account = await pool.acquire(pin, thread["model"])
+    selected = getattr(meter, "selected_account", None)
+    account = selected or await pool.acquire(pin, thread["model"])
     if account is None:
         raise Unavailable
     if meter:
@@ -592,7 +593,8 @@ async def generate(
                             )
                         )
     finally:
-        account.active -= 1
+        if selected is None:
+            account.active -= 1
 
 
 async def stream(first, source, meta, usage, include_usage, searches, meter=None):

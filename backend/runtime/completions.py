@@ -1,7 +1,6 @@
 """Chat and decision routing. Discover exact model IDs within project-authorized providers."""
 
 import asyncio
-import json
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
@@ -32,10 +31,12 @@ from chat_protocol import (
     qualified_model,
     rejection,
 )
+from costs import budgets, ledger
+from costs import messages as cost_messages
 from endpoints import provider_transport
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pool import matches
+from pool import ModelMissing, matches
 from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
@@ -186,12 +187,12 @@ def install(
             capabilities[source],
         )
 
-    async def discover(selected, policy, *, model=None):
+    async def discover(selected, policy, *, model=None, partial=False):
         catalogs = await asyncio.gather(*(lookup(source) for source in selected))
         available = {
             selected[n] for n, ids in zip(selected, catalogs) if ids is not None
         }
-        if set(selected.values()) - available:
+        if set(selected.values()) - available and not (partial and available):
             return None
 
         def collect():
@@ -239,30 +240,60 @@ def install(
             )
         return capabilities[name].get(model, Capabilities())
 
-    def estimate_call(prices, payload, project):
-        if "input_usd" not in prices or "output_usd" not in prices:
-            return None
-        inputs = (
-            routing.input_estimate(payload)
-            if "messages" in payload
-            else len(json.dumps(payload).encode()) + 64
+    def quote_for(name, model, data, project, details, *, inputs=None, decision=False):
+        item = details[name]
+        info = item.get("insights", {}).get(model, {})
+        proto = (
+            "codex"
+            if name in cfg.accounts
+            else support_for(name, model).for_request(data).protocol
         )
-        outputs = payload.get(
-            "max_tokens", payload.get("max_completion_tokens", project.max_tokens)
+        price = ledger.calculator(
+            registered.get(name),
+            model,
+            info,
+            "decision" if decision else ledger.operation(data),
+            data,
+            proto,
+            time.time(),
         )
-        return (prices["input_usd"] * inputs + prices["output_usd"] * outputs) / 1e6
+        limit = data.get(
+            "max_tokens", data.get("max_completion_tokens", project.max_tokens)
+        )
+        return price.quote(
+            inputs if inputs is not None else ledger.input_bound(data),
+            limit,
+            unbounded=proto == "codex",
+        ), price.issue
 
-    def auxiliary_price(aux, payload, project, details):
-        item = details[aux.connection]
-        if item.get("subscription"):
-            return 0
-        info = item.get("insights", {}).get(aux.model, {})
-        value = estimate_call(
-            routing.current_values(info), {**payload, "model": aux.model}, project
+    def budget_error(denials):
+        # Alternatives only need one candidate to become available.
+        limited = [b for b in denials if b.reset_at]
+        if limited:
+            return min(limited, key=lambda b: b.reset_at)
+        return cost_messages.Blocked(
+            cost_messages.common(b.cost_reason for b in denials)
         )
-        if value is None:
-            raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
-        return value
+
+    async def budget_denials(meter, members, model, data, target, project, decision):
+        if (
+            not meter
+            or not meter.enforced
+            or not (rules := await budgets.restrictions(meter))
+        ):
+            return {}
+        info = await snapshots.get(meter, members, {}, prices_only=True)
+        upper = await compute(ledger.input_bound, data)
+        denied = {}
+        for name in members:
+            bound, issue = quote_for(
+                name, model, data, project, info, inputs=upper, decision=decision
+            )
+            if reason := ledger.check_rules(
+                rules, meter, registered.get(name), model, None, target, bound, issue
+            ):
+                denied[name] = reason
+        return denied
 
     async def choose(
         route,
@@ -323,29 +354,55 @@ def install(
             await asyncio.gather(*(a.refresh() for a in accounts.values()))
             details = await snapshots.get(
                 meter,
-                sources if route.max_cost_usd is not None else names,
+                sources if route.max_cost_usd is not None or meter.enforced else names,
                 routing.reports(pool) if accounts else {},
             )
             run.phase("metadata", start)
             return details
 
         details = await current_details()
+        rules = await budgets.restrictions(meter) if meter.enforced else []
+        denials = []
 
         def remaining(include_decision):
-            if run.route.max_cost_usd is None:
-                return run.route
-            budget = run.route.max_cost_usd - run.cost()
+            route = run.route
+            if route.max_cost_usd is None and not rules:
+                return route, []
+            additional = []
             if include_decision and decision:
                 _, payload = intent.prepare(cfg, decision, prompt)
-                budget -= auxiliary_price(decision, payload, project, details)
-            if reviewer := run.route.evaluator:
-                # The actual answer length is unknown. Reserve the review envelope
-                # now and check its full price again immediately before dispatch.
+                additional.append((decision, payload))
+            if reviewer := route.evaluator:
+                # The answer length is unknown. Check the minimum review envelope
+                # here, then quote the full request again before dispatch.
                 payload = intent.review(reviewer, run.messages, {"choices": []})
-                budget -= auxiliary_price(reviewer, payload, project, details)
+                additional.append((reviewer, payload))
+            costs = [
+                (
+                    registered.get(aux.connection),
+                    aux.model,
+                    quote_for(
+                        aux.connection,
+                        aux.model,
+                        {**payload, "model": aux.model},
+                        project,
+                        details,
+                        decision="questions" in payload,
+                    )[0],
+                    "classifier" if aux is decision else "evaluator",
+                )
+                for aux, payload in additional
+            ]
+            if route.max_cost_usd is None:
+                return route, costs
+            budget = route.max_cost_usd - run.cost()
+            for _, _, quote, _ in costs:
+                if quote is None:
+                    raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
+                budget -= float(quote)
             if budget < 0:
                 raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
-            return run.route.model_copy(update={"max_cost_usd": budget})
+            return route.model_copy(update={"max_cost_usd": budget}), costs
 
         async def ranked(assessment=None):
             # Take snapshots on the loop before scoring. Admission still
@@ -359,12 +416,13 @@ def install(
             limits = {name: a.limits for name, a in accounts.items()}
             cooling = {name for name in names if admission.backoff(name)}
             rank_start = time.monotonic()
+            denials.clear()
             result = await compute(score, assessment, active, limits, cooling)
             run.phase("ranking", rank_start)
             return result
 
         def score(assessment, active, limits, cooling):
-            route = remaining(assessment is None)
+            route, additional = remaining(assessment is None)
 
             def blocked(name, model, options):
                 if model in run.attempted and not route.steps:
@@ -387,9 +445,6 @@ def install(
                     policies.requires_text(route) or run.schemas
                 ):
                     return "image_requires_unstructured_route"
-                if caps.image_only and route.max_cost_usd is not None:
-                    # Token pricing cannot cap the separate image generation fee.
-                    return "Image generation cost unavailable"
                 if caps.video_only and (
                     route.evaluator
                     or route.checks
@@ -424,6 +479,23 @@ def install(
                             return "Unsupported request"
                 return None
 
+            def financial(c, quote, issue):
+                reason = ledger.check_rules(
+                    rules,
+                    meter,
+                    registered.get(c.connection),
+                    c.model,
+                    run.report["requested"],
+                    c.target,
+                    quote,
+                    issue,
+                    additional=additional,
+                )
+                if reason:
+                    denials.append(reason)
+                    return reason.detail
+                return None
+
             return routing.rank(
                 route,
                 cfg,
@@ -437,6 +509,9 @@ def install(
                 live=True,
                 assessment=assessment,
                 capabilities=blocked,
+                registered=registered,
+                protocol_for=lambda n, m, d: support_for(n, m).for_request(d).protocol,
+                financial=financial,
                 next_step=run.next_step,
                 capacity=lambda name: active.get(name, 0),
                 policy=policy,
@@ -455,19 +530,17 @@ def install(
                 # The classifier or another request sharing its cache miss may
                 # have used the last quota while the answer was being ranked.
                 details = await current_details()
+                if meter.enforced:
+                    rules = await budgets.restrictions(meter)
             rows = await ranked(result)
         if rows and rows[0].status == "selected":
             c = rows[0]
-            run.answer_prices = (
-                routing.current_values(
-                    details.get(c.connection, {}).get("insights", {}).get(c.model, {})
-                )
-                if c.connection not in cfg.accounts
-                and "web_search_options" not in data
-                and not any(content_files.requirements(data))
-                else {}
+            run.answer_info = (
+                details.get(c.connection, {}).get("insights", {}).get(c.model, {})
             )
             return c
+        if denials:
+            raise budget_error(denials)
         if not run.attempted and names and all(catalogs.get(n) is None for n in names):
             raise HTTPException(503, "model_catalog_unavailable")
         if not run.attempted and any(
@@ -787,6 +860,8 @@ def install(
                         0,
                         route=run.route if run else effective,
                         issue=exc.detail,
+                        cost_reason=getattr(exc, "cost_reason", None),
+                        reset_at=getattr(exc, "reset_at", None),
                         classifier=getattr(run, "classifier_required", False),
                         variant=run.report.get("variant") if run else None,
                     )
@@ -831,6 +906,16 @@ def install(
             group = (
                 cfg.pool_features.get(route[5:]) if route.startswith("pool/") else None
             )
+            exclusions = []
+            denied = await budget_denials(
+                request.scope.get("token_meter"),
+                members,
+                model,
+                data,
+                route,
+                project,
+                decision,
+            )
             for n in members:
                 flags = cfg.features.get(n, default_policy).effective(model, group)
                 caps = support_for(n, model).for_request(data)
@@ -856,13 +941,28 @@ def install(
                         else "unsupported_grok_request"
                     )
                     continue
+                if n in denied:
+                    exclusions.append(denied[n])
+                    continue
                 eligible += 1
+            rejection_detail = (
+                budget_error(exclusions) if not eligible and exclusions else None
+            )
             return discovery.validation(
-                data, None, eligible, issue=None if eligible else issue
+                data,
+                None,
+                eligible,
+                issue=rejection_detail.detail
+                if rejection_detail
+                else None
+                if eligible
+                else issue,
+                cost_reason=getattr(rejection_detail, "cost_reason", None),
+                reset_at=getattr(rejection_detail, "reset_at", None),
             )
         run = None
         if request.scope.get("token_meter") and not request.scope.get(
-            "intent_decision"
+            "parent_execution"
         ):
             try:
                 run = execution.Execution(
@@ -1088,6 +1188,15 @@ def install(
                         break
         if not allowed:
             return failure(*errors[0])
+        meter = run.meter if run else request.scope.get("token_meter")
+        if len(allowed) > 1:
+            denied = await budget_denials(
+                meter, allowed, model, data, route, project, decision
+            )
+            if denied:
+                if len(denied) == len(allowed):
+                    return rejection(budget_error(denied.values()))
+                allowed = [n for n in allowed if n not in denied]
         if allowed[0] in cfg.accounts:
             pin = allowed[0] if len(allowed) == 1 else frozenset(allowed)
             source_name = "codex"
@@ -1111,8 +1220,6 @@ def install(
             index = cursors.get(route, 0)
             source_name = ready[index % len(ready)]
             cursors[route] = index + 1
-        meter = run.meter if run else request.scope.get("token_meter")
-
         call = ProviderCall(
             model,
             meter,
@@ -1129,7 +1236,11 @@ def install(
             if meter:
                 parent = request.scope.get("parent_execution")
                 job = parent or run
-                role = request.scope.get("auxiliary_role", "answer")
+                role = (
+                    request.scope.get("auxiliary_role", "answer")
+                    if parent
+                    else "answer"
+                )
                 if source_name != "codex":
                     meter.connection = source_name
                     meter.capacity = cfg.providers[source_name].concurrency
@@ -1143,31 +1254,36 @@ def install(
                         ),
                         None,
                     )
+                    if decision:
+                        meter.operation = "decision"
                     job.begin_call(meter, role, model)
+                    name = meter.connection
                     if role == "answer" and routed:
-                        meter.prices = job.answer_prices
+                        info = job.answer_info
+                    elif name in cfg.accounts and cfg.accounts[name].auth == "chatgpt":
+                        info = {"subscription": True}
+                    else:
+                        details = await snapshots.get(
+                            meter, [name], {}, prices_only=True
+                        )
+                        info = details[name].get("insights", {}).get(model, {})
+                    await ledger.prepare(
+                        meter,
+                        model,
+                        info,
+                        original,
+                        "codex" if source_name == "codex" else support.protocol,
+                        project,
+                    )
                     if role != "answer" or not routed:
-                        name = source_name if source_name != "codex" else allowed[0]
-                        if (
-                            name in cfg.accounts
-                            and cfg.accounts[name].auth == "chatgpt"
-                        ):
-                            meter.call["estimated_usd"] = 0.0
-                            meter.call["subscription"] = True
-                        elif (
-                            source_name != "codex"
-                            and "web_search_options" not in original
-                            and not any(content_files.requirements(original))
-                        ):
-                            details = await snapshots.get(
-                                meter, [name], {}, prices_only=True
-                            )
-                            info = details[name].get("insights", {}).get(model, {})
-                            facts = routing.current_values(info)
-                            meter.prices = facts
-                            meter.call["estimated_usd"] = await compute(
-                                estimate_call, facts, original, project
-                            )
+                        quote = meter.pricing.quote(
+                            meter.input_bound,
+                            meter.output_bound,
+                            unbounded=meter.unbounded,
+                        )
+                        meter.call["estimated_usd"] = (
+                            float(quote) if quote is not None else None
+                        )
                         if job.route and job.route.max_cost_usd is not None:
                             estimate = meter.call.get("estimated_usd")
                             if (
@@ -1179,6 +1295,8 @@ def install(
                                 )
                 error = await meter.admit(continuation=bool(job and job.registered))
                 if error:
+                    if error in {"cost_unbounded", "cost_budget_exhausted"}:
+                        return rejection(meter.cost_denial)
                     code = {
                         "invalid_api_key": 401,
                         "workspace_changed": 409,
@@ -1186,7 +1304,9 @@ def install(
                         "execution_expired": 409,
                     }.get(error, 429)
                     return failure(
-                        code, error, meter.retry_after if code == 429 else None
+                        code,
+                        error,
+                        meter.retry_after if code == 429 else None,
                     )
                 meter.routed = routed or request.scope.get("intent_decision", False)
                 meter.observation.model = model
@@ -1216,8 +1336,22 @@ def install(
                 thread, turn = await compute(codex_chat.translate, data, model)
             except (TypeError, ValueError, RecursionError):
                 return failure(400, "unsupported_codex_request")
-            if rejection := await admit():
-                return rejection
+            if meter:
+                try:
+                    selected = await pool.acquire(pin, model)
+                except ModelMissing:
+                    return failure(503, "codex_model_not_listed")
+                if selected is None:
+                    return failure(503, "codex_unavailable")
+
+                def release_account():
+                    selected.active -= 1
+
+                stack.callback(release_account)
+                meter.selected_account = selected
+                meter.connection = selected.name
+            if rejected := await admit():
+                return rejected
             return await call.codex(data, pool, pin, thread, turn, image_blocks)
         url, headers, tls, token_field = bindings[source_name]
         data = dict(original)
@@ -1266,8 +1400,8 @@ def install(
             outgoing_headers = await resolve_headers(headers)
         except (ValueError, httpx.HTTPError):
             return failure(503, "provider_credentials_unavailable")
-        if rejection := await admit():
-            return rejection
+        if rejected := await admit():
+            return rejected
         hide_usage = False
         if (
             not responses

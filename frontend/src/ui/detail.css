@@ -398,7 +398,7 @@
 .provider-permissions label + label {
   border-top: 1px solid var(--line);
 }
-.provider-permissions .ui-select select {
+.provider-permissions .ui-select .combo-input {
   min-height: 32px;
 }
 .provider-permissions small {
@@ -430,7 +430,7 @@
 }
 
 .provider-editor .field input,
-.provider-permissions select {
+.provider-permissions .combo-input {
   font-size: var(--body);
 }
 .provider-editor small,

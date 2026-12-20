@@ -450,17 +450,39 @@ dialog p {
   min-width: 0;
   max-width: 100%;
 }
-.ui-select > select {
-  appearance: none;
+.ui-select > select[hidden] {
+  display: none;
+}
+.ui-select > .combo-input {
   display: block;
+  width: 100%;
+  height: var(--control);
   border-radius: var(--radius);
   cursor: pointer;
-  padding-inline: var(--space-3) 2.5rem;
+  padding-inline: var(--space-3) 2.25rem;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
+  font: inherit;
+  font-weight: 400;
 }
-.ui-select > svg.lucide {
+.ui-select > .combo-input[aria-expanded="true"] {
+  caret-color: transparent;
+}
+.ui-select > .combo-input:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+  background: var(--paper);
+}
+.ui-select > .combo-input:enabled:hover {
+  border-color: var(--action);
+}
+.shell .ui-select > .combo-input:is(:focus-visible, [aria-expanded="true"]) {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 12%, transparent);
+}
+.ui-select > .combo-arrow,
+.ui-select > .combo-icon {
   position: absolute;
   inset-inline-end: var(--space-3);
   top: 50%;
@@ -468,84 +490,121 @@ dialog p {
   pointer-events: none;
   color: var(--muted);
   transition: rotate var(--speed);
+  width: 16px;
+  height: 16px;
 }
-.ui-select > select:disabled {
-  cursor: not-allowed;
-  background: var(--paper);
+.ui-select > .combo-icon {
+  inset-inline-start: var(--space-3);
+  inset-inline-end: auto;
+  display: grid;
+  place-content: center;
 }
-.ui-select > select:disabled + svg {
+.ui-select > .combo-icon + input {
+  padding-inline-start: 40px;
+}
+.combo-input[aria-expanded="true"] + .combo-arrow {
+  color: var(--action);
+  rotate: 180deg;
+}
+.combo-input:disabled + .combo-arrow {
   opacity: 0.5;
 }
-.ui-select > select:enabled:hover {
-  border-color: var(--action);
+.combo-popup {
+  position: fixed;
+  z-index: var(--floating);
+  inset: auto;
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  padding: var(--space-1);
+  font-size: var(--support);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+  box-shadow: var(--shadow);
 }
-.shell .ui-select > select:is(:focus-visible, :open) {
+.combo-popup:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.combo-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--space-1);
+  color: var(--muted);
+  font-size: var(--support);
+  white-space: nowrap;
+}
+.combo-search > svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+.ui-select .combo-search > input[type="search"] {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  min-height: var(--control);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.combo-search:focus-within {
   border-color: var(--focus);
-  outline: 2px solid var(--focus);
-  outline-offset: -1px;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 12%, transparent);
-}
-.ui-select > select:open + svg {
-  rotate: 180deg;
   color: var(--action);
 }
-
-/* Keep the platform picker on engines without customizable select support. */
-@supports (appearance: base-select) and selector(::picker(select)) {
-  .ui-select > select,
-  .ui-select > select::picker(select) {
-    appearance: base-select;
-  }
-  .ui-select > select::picker-icon {
-    display: none;
-  }
-  .ui-select > select::picker(select) {
-    background: var(--surface);
-    color: var(--ink);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow);
-    padding: var(--space-1);
-    margin-block: var(--space-2);
-    min-width: anchor-size(width);
-    max-width: min(32rem, 95vw);
-    max-height: min(22rem, 45dvh);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .ui-select option {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 6px var(--space-2);
-    min-height: var(--control);
-    border-radius: 5px;
-    cursor: pointer;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .ui-select option::checkmark {
-    order: 1;
-    margin-inline-start: auto;
-    color: var(--action);
-  }
-  .ui-select option:checked {
-    background: var(--hover);
-    color: var(--action);
-    font-weight: 600;
-  }
-  .ui-select option:enabled:hover,
-  .ui-select option:focus-visible {
-    background: var(--rail);
-  }
-  .ui-select option:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
-  .ui-select option:disabled {
-    color: var(--muted);
-    cursor: not-allowed;
-  }
+.combo-options {
+  overflow-y: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.combo-options [role="option"] {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-start;
+  min-height: var(--control);
+  padding: 6px 9px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.combo-options .combo-group {
+  display: block;
+  padding: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.combo-options [role="option"][aria-selected="true"] {
+  font-weight: 600;
+  color: var(--action);
+}
+.combo-options
+  [role="option"]:is([data-active="true"], :hover):not([aria-disabled]) {
+  background: var(--hover);
+}
+.combo-options [role="option"][aria-disabled="true"] {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.combo-options .combo-check {
+  margin-inline-start: auto;
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 
 textarea {
@@ -567,4 +626,41 @@ textarea {
   color: white;
   background: var(--forest);
   z-index: 2;
+}
+
+.ui-progress {
+  --fill: var(--action);
+  appearance: none;
+  border: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  width: 100%;
+  height: 8px;
+  accent-color: var(--fill);
+  background: var(--line);
+}
+.ui-progress[data-tone="warning"] {
+  --fill: var(--warning);
+}
+.ui-progress[data-tone="high"] {
+  --fill: var(--orange);
+}
+.ui-progress[data-tone="limit"] {
+  --fill: var(--error);
+}
+.ui-progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.ui-progress::-webkit-progress-value {
+  background: var(--fill);
+  border-radius: 16px;
+}
+.ui-progress::-moz-progress-bar {
+  background: var(--fill);
+  border-radius: 16px;
+}
+@media (forced-colors: active) {
+  .ui-progress {
+    appearance: auto;
+  }
 }

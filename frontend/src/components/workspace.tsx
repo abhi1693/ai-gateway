@@ -14,6 +14,7 @@ import {
   Server,
   Route,
   PanelsTopLeft,
+  Wallet,
 } from "lucide-react";
 import { PageHeader, WorkspaceLayout } from "@/ui/templates/workspace-layout";
 import { Button, Link } from "@/ui/atoms";
@@ -36,6 +37,7 @@ const sections = [
   ["Profile", "/account/profile", CircleUserRound],
   ["Activity", "/account/activity", Activity],
   ["Logs", "/account/logs", ListFilter],
+  ["Budgets", "/account/budgets", Wallet],
   ["Providers", "/account/providers", Server],
   ["Models", "/account/models", Box],
 ] as const;
@@ -44,6 +46,7 @@ const links = [
   ["Playground", "/playground", MessagesSquare],
   ["Logs", "/logs", ListFilter],
   ["Jobs", "/jobs", ListChecks],
+  ["Budgets", "/budgets", Wallet],
   ["Provider accounts", "/providers/connections", Plug],
   ["Pools", "/pools", Layers],
   ["Routes", "/routes", Route],

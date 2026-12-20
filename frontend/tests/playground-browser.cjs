@@ -1,3 +1,4 @@
+const { choose: pickOption } = require("./combobox.cjs");
 // Run via scripts/test-postgres.sh --browser against the production export.
 const { chromium } = require("playwright");
 const checkPageSpacing = require("./page-spacing.cjs");
@@ -34,7 +35,9 @@ async function run({ origin, workspace, cookies, job }) {
   const button = (name) => get("button", name);
   const link = (name) => get("link", name);
   const choose = async () => {
+    assert.equal(await button("Enter target manually").count(), 0);
     await get("combobox", "Target").click();
+    await get("searchbox", "Search options").fill("first/m");
     await get("option", "provider/first/m").click();
   };
   const prompt = get("textbox", "Prompt");
@@ -57,6 +60,20 @@ async function run({ origin, workspace, cookies, job }) {
       });
   };
   try {
+    await p.goto(base + "/playground?target=provider%2Ffirst%2Fmissing");
+    await p.getByText(/This target is unavailable/).waitFor();
+    await prompt.fill("Do not send this");
+    assert(await button("Send message").isDisabled());
+    await get("combobox", "Target").click();
+    const search = get("searchbox", "Search options");
+    await search.fill("missing");
+    await p.getByText("No matches", { exact: true }).waitFor();
+    await search.press("Escape");
+    assert(
+      await get("combobox", "Target").evaluate(
+        (el) => el === document.activeElement,
+      ),
+    );
     await p.goto(base + "/jobs");
     await link("Open Playground").click();
     await get("heading", "Playground").waitFor();
@@ -164,7 +181,7 @@ async function run({ origin, workspace, cookies, job }) {
       buffer: Buffer.from("Project checkpoint 4298"),
     });
     await button("Remove notes.txt").waitFor();
-    await get("combobox", "Output format").selectOption("txt");
+    await pickOption(get("combobox", "Output format"), "txt");
     await waitReady();
     await button("Inspect request").click();
     await p
@@ -271,6 +288,36 @@ async function run({ origin, workspace, cookies, job }) {
     await button("Send message").click();
     await link("View trace").waitFor();
     assert.equal(await p.locator(".pg-message").count(), 4);
+    assert.equal(await p.locator(".pg-metrics .cost-inline").count(), 0);
+    assert.equal(
+      await p.getByText(/unpriced|unresolved|calls priced/i).count(),
+      0,
+    );
+    await p.goto(base + "/budgets");
+    await button("New budget").click();
+    await get("dialog", "New budget").getByLabel("Limit in USD").fill("1");
+    await pickOption(
+      get("dialog", "New budget").getByLabel("When the limit is reached"),
+      "enforce",
+    );
+    await button("Create budget").click();
+    await p
+      .getByRole("progressbar", { name: "Spend against This workspace" })
+      .waitFor();
+    await p.goto(base + "/playground");
+    await choose();
+    await prompt.fill("A request without a model rate");
+    await waitReady();
+    await button("Send message").click();
+    await p.getByText(/Add input and output rates in Models/).waitFor();
+    assert.equal(await button("Retry").count(), 0);
+    await capture("playground-budget");
+    await p.reload();
+    await p.getByText(/Add input and output rates in Models/).waitFor();
+    assert.equal(
+      await p.getByText(/unpriced|unresolved|calls priced/i).count(),
+      0,
+    );
     assert.deepEqual(foreign, []);
     assert.deepEqual(errors, []);
   } catch (error) {

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Label, Link, Select, Textarea } from "@/ui/atoms";
 import { useEvaluateRoute, type Result, type Trial } from "@/lib/api/generated";
+import { useTargetCatalog } from "./inference";
 import { Table } from "./resources";
 import type { Context } from "./workspace";
 
@@ -106,6 +107,11 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
   const [baseline, setBaseline] = useState("");
   const [repeats, setRepeats] = useState(1);
   const [token, setToken] = useState("");
+  const catalog = useTargetCatalog(ctx, token);
+  const direct = (catalog.data ?? []).filter(
+    (id) => id.startsWith("provider/") || id.startsWith("pool/"),
+  );
+  const unavailable = !!baseline && !direct.includes(baseline);
   const [consent, setConsent] = useState(false);
   const evaluate = useEvaluateRoute({
     request: { ...ctx.options, signal: controller.signal },
@@ -138,6 +144,7 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
   async function run() {
     if (
       active.current ||
+      unavailable ||
       unsupportedBaseline ||
       count < 1 ||
       count > 100 ||
@@ -217,6 +224,7 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
             value={token}
             onChange={(e) => {
               setToken(e.target.value);
+              setBaseline("");
               setConsent(false);
             }}
           >
@@ -237,16 +245,45 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
         </Label>
         <Label>
           Direct baseline (optional)
-          <Input
-            disabled={running}
+          <Select
+            disabled={running || !token || (!direct.length && !baseline)}
             value={baseline}
             onChange={(e) => {
               setBaseline(e.target.value);
               setConsent(false);
             }}
-            placeholder="pool/team/model-id"
-            pattern="(pool|provider)/[^/]+/.+"
-          />
+          >
+            <option value="">
+              {!token
+                ? "Choose a token first"
+                : catalog.isLoading
+                  ? "Loading targets…"
+                  : direct.length
+                    ? "No baseline"
+                    : "No direct targets available"}
+            </option>
+            {unavailable && (
+              <option value={baseline} disabled>
+                Unavailable baseline
+              </option>
+            )}
+            {direct.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </Select>
+          {unavailable && (
+            <small role="alert">
+              This baseline is no longer available. Clear it or choose another
+              target.
+            </small>
+          )}
+          {catalog.isError && (
+            <small role="alert">
+              Couldn’t load baselines. Check this token’s provider access.
+            </small>
+          )}
         </Label>
         <Label className="wide">
           Cases (JSON)
@@ -342,6 +379,7 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
               <Button
                 variant="primary"
                 disabled={
+                  unavailable ||
                   unsupportedBaseline ||
                   !count ||
                   count > 100 ||

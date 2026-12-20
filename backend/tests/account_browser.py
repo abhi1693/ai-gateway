@@ -3,11 +3,14 @@
 import json
 import subprocess
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import database as db
 import httpx
 from browser_support import run_browser
+from costs.budgets import interval
+from costs.models import CostCall
 from settings import Provider
 from test_workspace import ISSUER
 
@@ -140,6 +143,36 @@ async def test_account_browser(storage, monkeypatch):
                     if success
                     else None,
                 )
+            # Keep the spend fixture in this calendar month even on the first day.
+            session.add(
+                CostCall(
+                    owner=owner.id,
+                    token_id=f"{i % 2 + 1:032x}",
+                    trace_id=f"{i + 100:032x}",
+                    created=max(interval("month", now)[0], now - i * 3600 - 30),
+                    ordinal=0,
+                    role="answer",
+                    provider="ollama"
+                    if model == LOCAL
+                    else ("openai", "gemini", "xai")[i % 3],
+                    model=model,
+                    operation="chat",
+                    source="api",
+                    channel="local" if model == LOCAL else "api",
+                    state="local"
+                    if model == LOCAL
+                    else "unknown"
+                    if cost is None
+                    else "reported"
+                    if i % 2
+                    else "estimated",
+                    usd=Decimal(str(cost)) if cost is not None else None,
+                    success=success,
+                    outcome="completed" if success else "failed",
+                    tokens=call["tokens"],
+                    details={},
+                )
+            )
             session.add(
                 db.RequestLog(
                     owner=owner.id,

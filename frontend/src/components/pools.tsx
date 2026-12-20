@@ -1,4 +1,5 @@
 "use client";
+import { Summary as CostSummary } from "./costs/shared";
 import { visit, replacePage, scopedHref } from "@/lib/navigation";
 import { requestLink } from "./monitoring/links";
 import { OpenPlayground } from "./playground/links";
@@ -148,6 +149,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           {actions(row.name)}
         </div>
         <Link href={requestLink({ pool: row.name })}>View requests</Link>
+        <CostSummary filters={{ pool: row.name, group: "role" }} showTop />
         <Facts
           items={[
             ["X-AI-Provider", <code key="route">pool/{row.name}</code>],

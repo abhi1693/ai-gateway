@@ -98,6 +98,14 @@ export const units = (rate: Price) =>
 export function textRate(o: Offer, direction: "input" | "output") {
   return o.facts.prices?.find(
     (p) =>
+      !p.variable &&
+      !p.starts &&
+      !p.ends &&
+      p.min_context == null &&
+      p.max_context == null &&
+      !p.tier &&
+      !p.resolution &&
+      !p.quality &&
       p.direction === direction &&
       (!p.medium || p.medium === "text") &&
       (!p.unit || p.unit === "token"),

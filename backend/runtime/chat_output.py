@@ -29,7 +29,11 @@ def metadata(model):
 
 def capture_usage(body, meter):
     """Count usable counters even when the answer itself must be rejected."""
-    if not isinstance(body, dict) or not isinstance(body.get("usage"), dict):
+    if not isinstance(body, dict):
+        return {}
+    if pricing := getattr(meter, "pricing", None):
+        pricing.capture(body)
+    if not isinstance(body.get("usage"), dict):
         return {}
     stats = meter.stats if meter else Usage()
     stats.update(body["usage"])

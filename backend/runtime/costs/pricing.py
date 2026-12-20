@@ -1,0 +1,683 @@
+"""One narrow, deterministic calculator shared by quotes, receipts and corrections."""
+
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
+from itertools import combinations
+
+ZERO = Decimal(0)
+UNIT = Decimal("0.000000000001")
+DIVISOR = {"token": 1_000_000, "character": 1_000_000, "search": 1000}
+PRICE_FIELDS = ("input", "output", "cache_read", "cache_write")
+COMPLETE = {"reported", "estimated", "free"}
+NON_METERED = {"local", "subscription"}
+
+
+def decimal(value):
+    if type(value) not in (int, float, str, Decimal) or len(str(value)) > 64:
+        return None
+    try:
+        n = Decimal(str(value))
+        if n.is_finite() and 0 <= n <= 10**12 and (not n or n >= UNIT):
+            return n if n else ZERO
+    except (ValueError, InvalidOperation):
+        pass
+    return None
+
+
+def usd(value, *, upper=False):
+    with localcontext() as ctx:
+        ctx.prec = 40
+        return value.quantize(UNIT, rounding=ROUND_CEILING if upper else ctx.rounding)
+
+
+def money(value):
+    return format(value, "f") if value is not None else None
+
+
+def price_book(contract, insight, at):
+    """Keep a small, immutable copy. Stale/missing metadata grants no rate."""
+    rows = []
+    if contract and contract.reviewed + 30 * 86400 > at:
+        rows.extend(
+            {**r, "source": "Registry", "checked": contract.reviewed}
+            for r in contract.prices
+        )
+    for direction in PRICE_FIELDS:
+        key = direction + "_usd"
+        source = insight.get("sources", {}).get(key)
+        value = insight.get("values", {}).get(key)
+        if (
+            value is None
+            or source in insight.get("stale", ())
+            or (source == "Registry" and contract)
+        ):
+            continue
+        if decimal(value) is not None:
+            rows.append(
+                {
+                    "medium": "text",
+                    "direction": direction,
+                    "unit": "token",
+                    "usd": value,
+                    "source": source or "Provider",
+                    "checked": insight.get("times", {}).get(source),
+                }
+            )
+    rows.extend(
+        {**r, "source": "Override", "checked": insight.get("times", {}).get("Override")}
+        for r in (insight.get("overrides") or {}).get("rates") or []
+    )
+    return rows
+
+
+def applies(rate, day, inputs, options):
+    if (rate.get("starts") or "") > day or (rate.get("ends") and rate["ends"] <= day):
+        return False
+    for selector in ("tier", "resolution", "quality"):
+        if rate.get(selector) and rate[selector] != options.get(selector):
+            return False
+    low, high = rate.get("min_context"), rate.get("max_context")
+    if low is not None and (inputs is None or inputs < low):
+        return False
+    return high is None or (inputs is not None and inputs <= high)
+
+
+SELECTORS = (
+    "starts",
+    "ends",
+    "min_context",
+    "max_context",
+    "tier",
+    "resolution",
+    "quality",
+)
+TOKEN_UNITS = {"input": ("token",), "output": ("token",), "cache_read": ("token",)}
+TIME_UNITS = ("second", "minute", "hour")
+PRIVATE_UNITS = {
+    "text": {**TOKEN_UNITS, "cache_write": ("token",), "request": ("request",)},
+    "image": {
+        **TOKEN_UNITS,
+        "input": ("token", "image"),
+        "output": ("token", "image", "megapixel"),
+        "request": ("request", "image"),
+    },
+    "audio": {**TOKEN_UNITS, "output": ("token", *TIME_UNITS)},
+    "video": {**TOKEN_UNITS, "output": TIME_UNITS, "request": ("request",)},
+    "reasoning": {"output": ("token",)},
+    "web_search": {"request": ("search",)},
+    "container": {"request": ("request",)},
+}
+
+
+def specificity(r):
+    return sum(r.get(k) is not None for k in SELECTORS)
+
+
+def overlap(a, b):
+    if any(
+        a.get(k) and b.get(k) and a[k] != b[k]
+        for k in ("resolution", "tier", "quality")
+    ):
+        return False
+    for low, high in ((a, b), (b, a)):
+        if low.get("starts") and high.get("ends") and low["starts"] >= high["ends"]:
+            return False
+        if (
+            low.get("min_context") is not None
+            and high.get("max_context") is not None
+            and low["min_context"] > high["max_context"]
+        ):
+            return False
+    return True
+
+
+def valid_private_rates(prices):
+    rows = [p.model_dump(exclude_none=True) for p in prices]
+    if any(
+        r.get("variable")
+        or r["unit"] not in PRIVATE_UNITS[r["medium"]].get(r["direction"], ())
+        for r in rows
+    ):
+        return False
+    for a, b in combinations(rows, 2):
+        if a["medium"] != b["medium"] or not overlap(a, b):
+            continue
+        if a["direction"] == b["direction"] and specificity(a) == specificity(b):
+            return False
+        if a["medium"] in ("image", "video") and {a["direction"], b["direction"]} == {
+            "request",
+            "output",
+        }:
+            return False
+    return True
+
+
+def rates_for(rows, day, inputs, options):
+    """A more specific selector wins within a source. Fail closed on ambiguity."""
+    rates = {}
+    order = {}
+    for r in rows:
+        if not applies(r, day, inputs, options):
+            continue
+        key = (r["medium"], r["direction"])
+        weight = (
+            {"Registry": 0, "OpenRouter": 1, "Provider": 2, "Override": 3}.get(
+                r["source"], 1
+            ),
+            specificity(r),
+        )
+        if key in order and weight < order[key]:
+            continue
+        if weight == order.get(key):
+            rates[key] = None
+        else:
+            rates[key] = (
+                None if r.get("variable") or decimal(r.get("usd")) is None else r
+            )
+        order[key] = weight
+    return rates
+
+
+def conditions(data, protocol):
+    """Only allowlisted options and counts. Never copy the request into a receipt."""
+    image = data.get("image") if isinstance(data.get("image"), dict) else {}
+    video = data.get("video") if isinstance(data.get("video"), dict) else {}
+    options = {}
+    for key, value in (
+        ("resolution", image.get("size") or video.get("resolution")),
+        ("quality", image.get("quality")),
+        ("tier", data.get("service_tier")),
+    ):
+        if isinstance(value, str) and re.fullmatch(r"[a-z0-9_.-]{1,48}", value):
+            options[key] = value
+    if "web_search_options" in data:
+        options["search"] = True
+    if type(duration := video.get("duration")) is int and duration > 0:
+        options["duration"] = duration
+    for message in data.get("messages", ()):
+        if isinstance(message.get("content"), list):
+            for part in message["content"]:
+                kind = {
+                    "image_url": "images",
+                    "input_audio": "audio",
+                    "video_url": "video",
+                }.get(part.get("type"))
+                if kind:
+                    options[kind] = options.get(kind, 0) + 1
+    if protocol == "openai_hosted":
+        options["hosted"] = True
+    if protocol in ("openai_images", "openrouter_images"):
+        options["native_image"] = True
+    return options
+
+
+@dataclass
+class Receipt:
+    state: str
+    amount: Decimal | None
+    details: dict
+    savings: Decimal | None = None
+
+    def summary(self):
+        return {
+            "state": self.state,
+            "usd": money(self.amount),
+            "basis": self.details.get("basis"),
+            "reason": self.details.get("reason"),
+        }
+
+
+@dataclass
+class Pricing:
+    channel: str
+    provider: str | None
+    operation: str
+    rates: list
+    options: dict
+    day: str
+    counts: dict = field(default_factory=dict)
+    reported: Decimal | None = None
+    basis: str | None = None
+    reference: str | None = None
+    host: str | None = None
+    issue: str | None = field(default=None, init=False)
+
+    def count(self, key, value):
+        if type(value) is int and 0 <= value <= 10**12:
+            self.counts[key] = max(self.counts.get(key, 0), value)
+
+    def capture(self, body):
+        if self.provider in ("openrouter", "openai", "xai"):
+            ref = body.get("id")
+            if isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref):
+                self.reference = ref
+            tier = body.get("service_tier")
+            if tier in ("default", "priority", "scale", "standard", "flex"):
+                self.options["tier"] = tier
+        if self.provider == "openrouter":
+            host = body.get("provider")
+            if isinstance(host, str) and re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}", host
+            ):
+                self.host = host
+        usage = body.get("usage")
+        if not isinstance(usage, dict):
+            return
+        if self.provider == "openrouter":
+            charge = decimal(usage.get("cost"))
+            if charge is not None and (
+                self.reported is None or charge >= self.reported
+            ):
+                self.reported = charge
+                self.basis = "OpenRouter credits"
+            if usage.get("is_byok") is True:
+                self.options["external_billing"] = True
+        if self.provider == "xai":
+            ticks = usage.get("cost_in_usd_ticks")
+            if (
+                type(ticks) is int
+                and 0 <= ticks <= 10**20
+                and (self.reported is None or Decimal(ticks) / 10**10 >= self.reported)
+            ):
+                self.reported = Decimal(ticks) / 10**10
+                self.basis = "xAI usage"
+        for prefix, alias, side in (
+            ("prompt", "input", "input"),
+            ("completion", "output", "output"),
+        ):
+            for key in (prefix + "_tokens_details", alias + "_tokens_details"):
+                detail = usage.get(key)
+                if isinstance(detail, dict):
+                    for medium in ("image", "audio", "video", "text"):
+                        self.count(medium + "_" + side, detail.get(medium + "_tokens"))
+                    if side == "input":
+                        self.count("cache_write", detail.get("cache_write_tokens"))
+                        self.count("cache_write", detail.get("cache_creation_tokens"))
+                        cached = detail.get("cached_tokens_details")
+                        if isinstance(cached, dict):
+                            for medium in ("audio", "image", "video"):
+                                self.count(
+                                    medium + "_cached", cached.get(medium + "_tokens")
+                                )
+        tool = usage.get("server_tool_use")
+        if isinstance(tool, dict):
+            self.count("searches", tool.get("web_search_requests"))
+        self.count("searches", usage.get("web_search_calls"))
+        self.count("seconds", usage.get("seconds"))
+        self.count("characters", usage.get("characters"))
+        if self.operation == "decision":
+            self.count(
+                "decision_input", usage.get("input_tokens", usage.get("prompt_tokens"))
+            )
+
+    def units(self, usage):
+        counts = dict(self.counts)
+        for name, v in (
+            ("input", usage.get("prompt_tokens", usage.get("input_tokens"))),
+            ("output", usage.get("completion_tokens", usage.get("output_tokens"))),
+            (
+                "cache_read",
+                (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+            ),
+            (
+                "reasoning",
+                (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+            ),
+        ):
+            if type(v) is int and 0 <= v <= 10**12:
+                counts[name] = v
+        return counts
+
+    def unavailable(self, issue):
+        self.issue = issue
+
+    def quote(self, inputs, outputs, *, unbounded=False):
+        """Upper estimate for bounded operations. Never quote unmeasured tools."""
+        self.issue = None
+        if self.channel in NON_METERED:
+            return ZERO
+        o = self.options
+        if (
+            type(outputs) is not int
+            or outputs < 0
+            or type(inputs) is not int
+            or inputs < 0
+        ):
+            return self.unavailable("output_limit")
+        for key in ("search", "audio", "video", "hosted", "external_billing"):
+            if o.get(key):
+                return self.unavailable(
+                    "media_input" if key in ("audio", "video") else key
+                )
+        if unbounded:
+            return self.unavailable("codex")
+        # Conditional rates cannot be bounded using an unspecified service
+        # tier or an automatic size that the provider can choose after dispatch.
+        selectors = ("tier", "quality", "resolution")
+        for r in self.rates:
+            if applies(r, self.day, inputs, {**o, **{k: r.get(k) for k in selectors}}):
+                for key in selectors:
+                    if r.get(key) and o.get(key) in (None, "auto"):
+                        return self.unavailable(key)
+        if self.operation == "image" and o.get("native_image"):
+            # One output and a known number of inputs. Token-priced images have no bound here.
+            prices = rates_for(self.rates, self.day, inputs, o)
+            rate = prices.get(("image", "output")) or prices.get(("image", "request"))
+            if (
+                not rate
+                or rate["unit"] not in ("image", "request", "megapixel")
+                or any(k[0] == "text" for k in prices)
+            ):
+                return self.unavailable("image_output")
+            price = decimal(rate["usd"])
+            if rate["unit"] == "megapixel":
+                size = o.get("resolution", "")
+                if not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
+                    return self.unavailable("resolution")
+                w, h = map(int, size.split("x"))
+                price *= Decimal(w * h) / 1_000_000
+            if count := o.get("images"):
+                source = prices.get(("image", "input"))
+                if not source or source["unit"] != "image":
+                    return self.unavailable("image_input")
+                price += decimal(source["usd"]) * count
+            return usd(price, upper=True)
+        if self.operation == "video":
+            prices = rates_for(self.rates, self.day, inputs, o)
+            rate = prices.get(("video", "output")) or prices.get(("video", "request"))
+            if not rate or o.get("images") or any(k[0] == "text" for k in prices):
+                return self.unavailable("video_output")
+            scale = {"hour": 3600, "minute": 60, "second": 1}.get(rate["unit"])
+            if scale and o.get("duration"):
+                return usd(decimal(rate["usd"]) * o["duration"] / scale, upper=True)
+            if rate["unit"] == "request":
+                return usd(decimal(rate["usd"]), upper=True)
+            return self.unavailable("duration" if scale else "video_output")
+        if self.operation in ("audio", "image"):
+            return self.unavailable(self.operation + "_output")
+        if o.get("images"):
+            return self.unavailable("image_input")
+        if self.operation not in ("chat", "decision"):
+            return self.unavailable(None)
+        # Any threshold along the input interval can change the cost of all tokens.
+        points = {0, inputs}
+        for rate in self.rates:
+            for k in ("max_context", "min_context"):
+                if (n := rate.get(k)) is not None:
+                    points.update(x for x in (n - 1, n, n + 1) if 0 <= x <= inputs)
+        upper = ZERO
+        for n in points:
+            prices = rates_for(self.rates, self.day, n, o)
+            total = ZERO
+            for direction, quantity in (("input", n), ("output", outputs)):
+                key = ("text", direction)
+                if (
+                    direction == "output"
+                    and self.operation == "decision"
+                    and key not in prices
+                ):
+                    continue
+                rate = prices.get(key)
+                if key not in prices:
+                    if not any(("text", k) in prices for k in ("input", "output")):
+                        return self.unavailable("missing_prices")
+                    return self.unavailable(f"missing_{direction}_price")
+                if not rate or rate["unit"] != "token":
+                    return self.unavailable("variable_rate")
+                values = [decimal(rate["usd"])]
+                for extra in (
+                    (("text", "cache_read"), ("text", "cache_write"))
+                    if direction == "input"
+                    else (("reasoning", "output"),)
+                ):
+                    if extra in prices:
+                        if not prices[extra] or prices[extra]["unit"] != "token":
+                            return self.unavailable("variable_rate")
+                        values.append(decimal(prices[extra]["usd"]))
+                total += max(values) * quantity / 1_000_000
+            if ("text", "request") in prices:
+                fixed = prices["text", "request"]
+                if not fixed or fixed["unit"] != "request":
+                    return self.unavailable("variable_rate")
+                total += decimal(fixed["usd"])
+            upper = max(total, upper)
+        return usd(upper, upper=True)
+
+    def receipt(self, usage, *, interrupted=False):
+        return self.calculate(self.units(usage), interrupted=interrupted)
+
+    def calculate(self, c, *, interrupted=False):
+        details = {
+            "units": c,
+            "options": self.options,
+            "rates": self.rates,
+            "day": self.day,
+        }
+        if self.reference:
+            details["reference"] = self.reference
+        if self.host:
+            details["host"] = self.host
+        if self.channel in NON_METERED:
+            internal = [r for r in self.rates if r.get("source") == "Override"]
+            if self.channel == "local" and internal:
+                bill = Pricing(
+                    "api", None, self.operation, internal, self.options, self.day
+                ).calculate(c, interrupted=interrupted)
+                details.update(bill.details, basis="Local allocation")
+                if bill.state in COMPLETE:
+                    details["internal_usd"] = money(bill.amount)
+            else:
+                details = {"basis": self.channel, "units": c}
+            return Receipt(self.channel, None, details)
+        if self.reported is not None:
+            details["basis"] = self.basis
+            state = "reported" if self.reported else "free"
+            if self.options.get("external_billing"):
+                details["reason"] = "External BYOK charge not included"
+                state = "partial"
+            if interrupted:
+                details["reason"] = "Interrupted before final usage"
+                state = "partial"
+            return Receipt(state, usd(self.reported), details)
+        if self.options.get("external_billing"):
+            details["reason"] = "External BYOK charges not reported"
+            return Receipt("unknown", None, details)
+        o = self.options
+        prices = rates_for(self.rates, self.day, c.get("input"), o)
+        lines = []
+        missing = []
+        total = ZERO
+        savings = None
+
+        def add(medium, direction, n, unit="token"):
+            nonlocal total
+            if n == 0:
+                return
+            rate = prices.get((medium, direction))
+            label = medium + " " + direction.replace("_", " ")
+            if n is None or n < 0:
+                missing.append("Missing " + label + " quantity")
+                return
+            if not rate or rate["unit"] != unit:
+                missing.append("Missing " + label + " rate")
+                return
+            charge = Decimal(n) * decimal(rate["usd"]) / DIVISOR.get(unit, 1)
+            total += charge
+            lines.append(
+                {
+                    "item": label,
+                    "unit": unit,
+                    "quantity": str(n),
+                    "rate": str(rate["usd"]),
+                    "usd": money(usd(charge)),
+                    "source": rate["source"],
+                    "checked": rate.get("checked"),
+                }
+            )
+
+        def duration(medium, side, seconds):
+            rate = prices.get((medium, side))
+            unit = rate["unit"] if rate else "second"
+            scale = {"hour": 3600, "minute": 60, "second": 1}.get(unit)
+            add(
+                medium,
+                side,
+                Decimal(seconds) / scale if scale and seconds is not None else None,
+                unit,
+            )
+
+        def picture(side, n):
+            rate = prices.get(("image", side))
+            if not rate and side == "output" and ("image", "request") in prices:
+                side = "request"
+                rate = prices.get(("image", side))
+            if rate and rate["unit"] == "megapixel":
+                size = o.get("resolution", "")
+                if (
+                    re.fullmatch(r"[0-9]{1,5}x[0-9]{1,5}", size)
+                    and side != "input"
+                    and n
+                ):
+                    w, h = map(int, size.split("x"))
+                    add("image", side, Decimal(w * h * n) / 1_000_000, "megapixel")
+                else:
+                    missing.append("Missing image dimensions")
+            elif rate and rate["unit"] == "request":
+                add("image", side, 1 if n else None, "request")
+            else:
+                add("image", side, n, "image")
+
+        # Some native media endpoints charge per result, without token charges.
+        native = (
+            o.get("native_image") or self.operation == "video" and not o.get("hosted")
+        )
+        text_priced = any(
+            k[0] == "text" and k[1] in ("input", "output") for k in prices
+        )
+        token_media = any(
+            r and r["unit"] == "token" and k[0] in ("image", "video", "audio")
+            for k, r in prices.items()
+        )
+        if not native or text_priced or token_media:
+            for side in ("input", "output"):
+                if (
+                    side == "output"
+                    and self.operation == "decision"
+                    and ("text", "output") not in prices
+                ):
+                    continue
+                tokens = c.get(side)
+                if side == "input" and tokens is None and self.operation == "decision":
+                    tokens = c.get("decision_input")
+                cache = c.get("cache_read", 0) if side == "input" else 0
+                written = c.get("cache_write", 0) if side == "input" else 0
+                unclassified = False
+                for medium in ("audio", "image", "video"):
+                    part = c.get(medium + "_" + side)
+                    rate = prices.get((medium, side))
+                    if rate and rate["unit"] != "token":
+                        # A fixed per-file price replaces its media-token price.
+                        # Exclude the provider's media counter from text tokens too.
+                        if part and tokens is not None:
+                            tokens -= part
+                        if side == "input":
+                            cache -= c.get(medium + "_cached", 0)
+                        continue
+                    expected = (
+                        side == "output"
+                        and medium == self.operation
+                        and not o.get("hosted")
+                    ) or (
+                        side == "input"
+                        and o.get(medium + "s" if medium == "image" else medium)
+                    )
+                    if not part and expected and (not native or token_media):
+                        missing.append("Missing " + medium + " " + side + " breakdown")
+                        unclassified = True
+                    if part:
+                        cached = c.get(medium + "_cached", 0) if side == "input" else 0
+                        if tokens is not None:
+                            tokens -= part
+                        if cached > cache or cached > part:
+                            missing.append("Invalid cached media breakdown")
+                            unclassified = True
+                            continue
+                        cache -= cached
+                        add(medium, side, part - cached)
+                        add(medium, "cache_read", cached)
+                if tokens is None and c.get("text_" + side) is not None:
+                    tokens = c["text_" + side]
+                if unclassified:
+                    continue
+                if tokens is None:
+                    missing.append("Missing " + side + " usage")
+                    continue
+                if side == "output" and ("reasoning", "output") in prices:
+                    reason = c.get("reasoning")
+                    if reason is None or reason > tokens:
+                        missing.append("Missing reasoning breakdown")
+                        continue
+                    tokens -= reason
+                    add("reasoning", "output", reason)
+                if cache < 0 or tokens < cache + written:
+                    missing.append("Inconsistent token breakdown")
+                    continue
+                add("text", side, tokens - cache - written)
+                if cache:
+                    add("text", "cache_read", cache)
+                    ordinary = prices.get(("text", "input"))
+                    discounted = prices.get(("text", "cache_read"))
+                    if ordinary and discounted:
+                        savings = usd(
+                            max(
+                                ZERO,
+                                decimal(ordinary["usd"]) - decimal(discounted["usd"]),
+                            )
+                            * cache
+                            / 1_000_000
+                        )
+                add("text", "cache_write", written)
+        if ("text", "request") in prices:
+            add("text", "request", 1, "request")
+        for side, n in (("output", c.get("images")), ("input", o.get("images"))):
+            rate = prices.get(("image", side))
+            if (n or (side == "output" and self.operation == "image")) and (
+                (rate and rate["unit"] != "token")
+                or (not rate and not c.get("image_" + side))
+            ):
+                picture(side, n)
+        if self.operation == "audio":
+            rate = prices.get(("audio", "output"))
+            if rate and rate["unit"] in ("minute", "hour", "second"):
+                duration("audio", "output", c.get("seconds"))
+        if self.operation == "video" and not o.get("hosted"):
+            side = "request" if ("video", "request") in prices else "output"
+            rate = prices.get(("video", side))
+            if rate and rate["unit"] == "request":
+                add("video", side, 1 if c.get("videos") else None, "request")
+            elif not rate or rate["unit"] != "token":
+                duration("video", side, c.get("seconds"))
+        if o.get("hosted"):
+            add("container", "request", c.get("containers"), "request")
+        if o.get("search") or c.get("searches"):
+            add("web_search", "request", c.get("searches"), "search")
+        if interrupted:
+            missing.append("Interrupted before final usage")
+        if not lines:
+            missing.append("No priceable usage")
+        details.update(lines=lines, basis="Usage × effective rates")
+        if missing:
+            details["reason"] = " · ".join(dict.fromkeys(missing))
+        state = "partial" if missing else "estimated" if total else "free"
+        return Receipt(
+            state if lines else "unknown",
+            usd(total) if lines else None,
+            details,
+            savings,
+        )
+
+
+def day_at(now):
+    return datetime.fromtimestamp(now, UTC).date().isoformat()

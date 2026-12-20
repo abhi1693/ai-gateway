@@ -1,4 +1,5 @@
 "use client";
+import { ExecutionCost } from "../costs/shared";
 import { nextPoll, poll } from "@/lib/api/polling";
 
 import { useEffect, useMemo, useState } from "react";
@@ -227,6 +228,7 @@ function Details({ ctx, id }: { ctx: Context; id: string }) {
         <div className="record-head">
           <h2>{job.target ?? "Unknown target"}</h2>
           <div className="job-actions">
+            <ExecutionCost trace={trace} job={job.id} title="Job cost" />
             <RestartJob job={job} ctx={ctx} />
             <JobAction
               job={job}

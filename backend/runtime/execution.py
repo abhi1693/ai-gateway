@@ -14,6 +14,7 @@ import console
 import policies
 from async_work import complete, compute, json_response, unpack
 from contracts import ValidationLimit, document
+from costs import ledger
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from journal import close, hold_candidate
@@ -172,7 +173,19 @@ class Execution:
         self.meter = request.scope["token_meter"]
         self.registered = False
         self.settled = False
-        self.answer_prices = {}
+        self.answer_info = {}
+        self.cost_ids = {}
+        self.chat_id = request.scope.get("playground_chat")
+        self.turn_id = request.scope.get("playground_turn")
+        self.source = (
+            "playground"
+            if self.chat_id
+            else "job"
+            if getattr(self.meter, "claim", None)
+            else "simulation"
+            if request.scope.get("intent_decision")
+            else "api"
+        )
         self.dedupe = request.scope.get("job_dedupe") or dedupe_key(
             self.meter, request.headers
         )
@@ -379,8 +392,7 @@ class Execution:
             structured=obs.structured,
             schema_valid=obs.valid,
         )
-        if not item.get("subscription"):
-            item["usage_estimate_usd"] = usage_cost(meter.prices, meter.stats)
+        ledger.describe(meter)
         if obs.images:
             item["generated_images"] = obs.images
         if obs.reported_model:
@@ -435,11 +447,11 @@ class Execution:
             if calls and all(x.get("estimated_usd") is not None for x in calls)
             else None
         )
-        self.report["usage_estimate_usd"] = (
-            sum(x["usage_estimate_usd"] for x in calls)
-            if calls and all(x.get("usage_estimate_usd") is not None for x in calls)
-            else None
-        )
+        summary = ledger.summary(calls)
+        if summary:
+            self.report["cost"] = summary
+        value = summary.get("usd")
+        self.report["usage_estimate_usd"] = float(value) if value is not None else None
         self.report["retries"] = max(
             0, len([a for a in self.report["attempts"] if a.get("dispatched")]) - 1
         )
@@ -507,26 +519,6 @@ class Execution:
         if self.registered:
             response.headers["X-AI-Trace-ID"] = self.report["trace_id"]
         return response
-
-
-def usage_cost(prices, usage):
-    inputs = usage.get("prompt_tokens", usage.get("input_tokens"))
-    outputs = usage.get("completion_tokens", usage.get("output_tokens"))
-    if (
-        inputs is None
-        or outputs is None
-        or "input_usd" not in prices
-        or "output_usd" not in prices
-    ):
-        return None
-    cached = usage.get("prompt_tokens_details", {}).get("cached_tokens", 0)
-    if cached > inputs or (cached and "cache_read_usd" not in prices):
-        return None
-    return (
-        (inputs - cached) * prices["input_usd"]
-        + cached * prices.get("cache_read_usd", 0)
-        + outputs * prices["output_usd"]
-    ) / 1e6
 
 
 def policy_id(route):

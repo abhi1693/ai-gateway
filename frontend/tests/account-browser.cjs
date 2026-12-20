@@ -1,3 +1,4 @@
+const { choose: pickOption } = require("./combobox.cjs");
 const { chromium } = require("playwright");
 const checkPageSpacing = require("./page-spacing.cjs");
 const assert = require("node:assert/strict");
@@ -121,7 +122,7 @@ async function run({ origin, cookies, first }) {
     const localModel = "qwen3:4b-instruct-2507-q4_K_M";
     await link(localModel).waitFor();
     const availability = p.getByRole("combobox", { name: "Availability" });
-    await availability.selectOption("local");
+    await pickOption(availability, "local");
     await p.getByText("Disabled", { exact: true }).waitFor();
     await p.getByText("8,192", { exact: true }).waitFor();
     assert.equal(await p.getByText("Default workspace · lab").count(), 3);
@@ -138,23 +139,24 @@ async function run({ origin, cookies, first }) {
     await p.getByRole("heading", { name: localModel, exact: true }).waitFor();
     await link("Models").click();
     await link(localModel).waitFor();
-    await p
-      .getByRole("combobox", { name: "Catalog provider" })
-      .selectOption("ollama");
-    await availability.selectOption("workspace");
+    await pickOption(
+      p.getByRole("combobox", { name: "Catalog provider" }),
+      "ollama",
+    );
+    await pickOption(availability, "workspace");
     assert.equal(await link("gemma2:2b").count(), 0);
     assert.equal(await link("gemma3:1b").count(), 1);
     await shot("workspace-catalog-local");
     await p.goto(origin + "/account/models");
     const task = p.getByRole("combobox", { name: "Model task" });
-    await task.selectOption("embedding");
+    await pickOption(task, "embedding");
     await p.getByText("Reference only", { exact: true }).first().waitFor();
     assert.equal(await link(localModel).count(), 0);
     await shot("catalog-embeddings");
     await button("Clear filters").click();
     await shot("catalog-models");
     await button("Filters").click();
-    await p.getByRole("combobox", { name: "Capability" }).selectOption("mask");
+    await pickOption(p.getByRole("combobox", { name: "Capability" }), "mask");
     await p
       .getByRole("searchbox", { name: "Search models" })
       .fill("gpt-image-2");
@@ -170,7 +172,7 @@ async function run({ origin, cookies, first }) {
     await p.getByRole("heading", { name: "GPT Image 2.6 Flare" }).waitFor();
     assert.equal(await p.locator(".catalog-retirement").count(), 0);
     await link("All models").click();
-    await task.selectOption("speech");
+    await pickOption(task, "speech");
     await shot("catalog-speech-mobile");
     await p.setViewportSize(desktop);
     await link("Workspaces").click();
@@ -188,12 +190,13 @@ async function run({ origin, cookies, first }) {
     await button("Save changes").click();
     await link("Design studio").waitFor();
     await p
-      .getByRole("link", {
-        name: "Default workspace estimated cost, last 30 days",
-      })
+      .getByRole("link", { name: "Default workspace costs this month" })
       .waitFor();
-    await p.getByText("60 of 90 calls priced").waitFor();
-    assert.equal(await p.getByText("No activity", { exact: true }).count(), 1);
+    assert.equal(
+      await p.getByText(/unpriced|unresolved|\d+ priced/i).count(),
+      0,
+    );
+    assert.equal(await p.getByText("No calls", { exact: true }).count(), 1);
     await shot("workspaces");
     const second = await link("Design studio").getAttribute("href");
     assert.match(second, /^\/w\/[a-f0-9]{32}\/overview$/);
@@ -207,7 +210,16 @@ async function run({ origin, cookies, first }) {
     await p.waitForURL(origin + second);
     await button("Switch workspace").click();
     await shot("workspace-switcher");
-    await p.keyboard.press("Escape");
+    const workspaceSearch = p.getByRole("searchbox", {
+      name: "Find workspace",
+    });
+    await workspaceSearch.fill("Design");
+    await link("Design studio").waitFor();
+    assert.equal(
+      await p.getByRole("link", { name: /^Default workspace/ }).count(),
+      0,
+    );
+    await workspaceSearch.press("Escape");
     await link("Models").click();
     await link("Workspace models").waitFor();
     await p
@@ -233,7 +245,10 @@ async function run({ origin, cookies, first }) {
     await link("Add account").click();
     await p.getByRole("button", { name: /^OAuth/ }).click();
     await button("Continue with ChatGPT").waitFor();
-    assert.equal(await p.locator(".provider-permissions select").count(), 8);
+    assert.equal(
+      await p.locator(".provider-permissions [role=combobox]").count(),
+      8,
+    );
     await shot("provider-add-chatgpt");
     await button("Back").click();
     await p.getByRole("button", { name: /^API key/ }).click();
@@ -270,15 +285,17 @@ async function run({ origin, cookies, first }) {
     assert(await accountName.evaluate((field) => !field.checkValidity()));
     await accountName.fill("studio-main");
     assert(await accountName.evaluate((field) => field.checkValidity()));
-    const search = p.locator('select[name="web_search"]');
-    await search.selectOption("block");
+    const search = p.locator(
+      '.ui-select[data-name="web_search"] > .combo-input',
+    );
+    await pickOption(search, "block");
     await button("Test connection").click();
     await p.getByText(/Connected · 1 model ·/).waitFor();
     await shot("provider-renaming");
     await button("Save changes").click();
     await link("Edit studio-main").click();
     assert.equal(await accountName.inputValue(), "studio-main");
-    assert.equal(await search.inputValue(), "block");
+    assert.equal(await search.getAttribute("data-value"), "block");
     assert.equal(await p.getByLabel("Concurrent requests").inputValue(), "5");
     await button("Test connection").click();
     await p.getByText(/Connected · 1 model ·/).waitFor();
@@ -323,9 +340,13 @@ async function run({ origin, cookies, first }) {
       "Stack the creation date below the token name",
     );
     await p.setViewportSize(desktop);
-    await button("Estimated cost").click();
+    await button("API spend").click();
     await p.waitForURL(/measure=estimated_usd/);
-    await p.getByText(/Estimates exclude unpriced calls/).waitFor();
+    await p.locator(".usage-total").filter({ hasText: /\$/ }).waitFor();
+    assert.equal(
+      await p.getByText(/unpriced|unresolved|calls priced/i).count(),
+      0,
+    );
     await link("Research").click();
     await p.waitForURL(
       origin + "/w/" + first + "/tokens/" + "2".padStart(32, "0"),
@@ -356,6 +377,8 @@ async function run({ origin, cookies, first }) {
       );
     };
     await automatic();
+    assert.equal(await p.locator(".usage-report .cost-strip").count(), 0);
+    await p.locator(".activity-metrics").getByText("Known API spend").waitFor();
     await shot("account-activity");
     await checkCharts();
     const activityTable = p.getByRole("table", { name: "model activity" });
@@ -369,7 +392,12 @@ async function run({ origin, cookies, first }) {
       (await localActivity.getAttribute("href")).startsWith("/account/logs?"),
     );
     await activityTable.getByText("1 of 2 calls reported").waitFor();
-    await activityTable.getByText("Unpriced").waitFor();
+    assert.equal(
+      await activityTable
+        .getByText(/unpriced|unresolved|calls priced/i)
+        .count(),
+      0,
+    );
     await shot("account-local-activity");
     await button("Trends").click();
     await p.getByRole("heading", { name: "Token breakdown" }).waitFor();
@@ -391,9 +419,9 @@ async function run({ origin, cookies, first }) {
     await p.setViewportSize(desktop);
     await button("Overview").click();
     const scope = p.getByRole("combobox", { name: "Workspace", exact: true });
-    await scope.selectOption({ label: "Design studio" });
+    await pickOption(scope, { label: "Design studio" });
     await p.getByText("No activity in this period").waitFor();
-    await scope.selectOption({ label: "All workspaces" });
+    await pickOption(scope, { label: "All workspaces" });
     await p.getByText("gpt-5-mini", { exact: true }).first().waitFor();
     await link("Logs").click();
     await p.getByRole("table", { name: "requests" }).waitFor();
@@ -448,12 +476,18 @@ async function run({ origin, cookies, first }) {
     await modal.getByText("Copied.", { exact: true }).waitFor();
     await shot("account-metadata");
     await p.keyboard.press("Escape");
-    await scope.selectOption({ label: "Design studio" });
+    await pickOption(scope, { label: "Design studio" });
     await p.getByText(/No matching requests/).waitFor();
     await p.setViewportSize({ width: 390, height: 844 });
     await p.goto(origin + "/account/workspaces");
     await link("Design studio").waitFor();
-    await p.getByText("60 of 90 calls priced").waitFor();
+    await p
+      .getByRole("link", { name: "Default workspace costs this month" })
+      .waitFor();
+    assert.equal(
+      await p.getByText(/unpriced|unresolved|\d+ priced/i).count(),
+      0,
+    );
     await shot("account-mobile");
     await button("Open menu").click();
     await button("Switch workspace").click();
@@ -514,6 +548,294 @@ async function run({ origin, cookies, first }) {
     await button("Open menu").click();
     await link("Account").click();
     await p.setViewportSize({ width: 1440, height: 900 });
+    await p.goto(origin + "/account/activity");
+    await button("Costs").click();
+    await p
+      .locator(".cost-headline")
+      .getByText("60 / 88", { exact: true })
+      .waitFor();
+    await checkCharts();
+    await shot("costs-account");
+    assert.equal(await button("Budgets").count(), 0);
+    await link("Budgets").click();
+    await p.waitForURL(origin + "/account/budgets");
+    await p.getByRole("heading", { name: "Budgets", exact: true }).waitFor();
+    await button("New budget").click();
+    assert.equal(
+      await modal.getByLabel("Applies to").getAttribute("data-value"),
+      "account",
+    );
+    await modal.getByLabel("Limit in USD").fill("10");
+    await button("Create budget").click();
+    await p
+      .getByRole("progressbar", { name: "Spend against All workspaces" })
+      .waitFor();
+    await button("New budget").click();
+    await pickOption(modal.getByLabel("Applies to"), "workspace");
+    await pickOption(modal.getByLabel("Workspace", { exact: true }), first);
+    await pickOption(modal.getByLabel("Reset unit"), "day");
+    await modal.getByLabel("Limit in USD").fill("5");
+    await pickOption(modal.getByLabel("When the limit is reached"), "enforce");
+    await button("Create budget").click();
+    await p
+      .getByRole("progressbar", { name: "Spend against Default workspace" })
+      .waitFor();
+    await shot("account-budgets");
+    await link("Activity").click();
+    await button("Costs").click();
+    await pickOption(p.getByLabel("Workspace", { exact: true }), {
+      label: "Design studio",
+    });
+    await p
+      .getByText("No provider calls match this period and filters.")
+      .waitFor();
+    await p.goto(origin + "/w/" + first + "/overview?view=costs");
+    await p
+      .locator(".cost-headline")
+      .getByText("60 / 88", { exact: true })
+      .waitFor();
+    const groups = p.getByRole("combobox", { name: "Group costs by" });
+    await groups.click();
+    assert.equal(
+      await p.getByRole("option", { name: "Workspace", exact: true }).count(),
+      0,
+    );
+    await groups.press("Escape");
+    await pickOption(groups, "role");
+    await p
+      .getByRole("button", { name: "First answer", exact: true })
+      .waitFor();
+    await pickOption(groups, "provider");
+    await p.getByRole("button", { name: "OpenAI", exact: true }).waitFor();
+    await p.setViewportSize({ width: 320, height: 730 });
+    await shot("costs-mobile");
+    await p.setViewportSize({ width: 1440, height: 900 });
+    assert.equal(await button("Budgets").count(), 0);
+    await link("Budgets").click();
+    await p.waitForURL(origin + "/w/" + first + "/budgets");
+    await p
+      .getByRole("table", { name: "budgets" })
+      .getByText("Enforce")
+      .waitFor();
+    assert.equal(
+      await p.getByRole("heading", { name: /workspace limit/i }).count(),
+      0,
+    );
+    assert.equal(
+      await link("Account budgets").getAttribute("href"),
+      "/account/budgets",
+    );
+    await button("New budget").click();
+    assert.equal(
+      await modal.getByLabel("Applies to").inputValue(),
+      "Workspace",
+    );
+    const amountField = modal.getByLabel("Limit in USD");
+    const resetField = modal.getByLabel("Reset every");
+    const unitField = modal.getByLabel("Reset unit");
+    const alignment = await Promise.all(
+      [amountField, resetField, unitField].map((field) => field.boundingBox()),
+    );
+    for (const rect of alignment) {
+      assert(
+        Math.abs(rect.y - alignment[0].y) < 1 &&
+          Math.abs(rect.height - alignment[0].height) < 1,
+        JSON.stringify(alignment),
+      );
+    }
+    const policy = modal.getByRole("combobox", {
+      name: "When the limit is reached",
+    });
+    assert.equal(await policy.inputValue(), "Track only");
+    await policy.click();
+    assert.deepEqual(await modal.getByRole("option").allTextContents(), [
+      "Track only",
+      "Enforce",
+    ]);
+    await policy.press("Escape");
+    await modal.waitFor();
+    await resetField.fill("3");
+    const preview = modal.locator("#budget-next-reset");
+    const quarterly = await preview.innerText();
+    assert(quarterly.includes("UTC"));
+    await resetField.fill("1");
+    await shot("workspace-budget-editor");
+    await p.setViewportSize({ width: 390, height: 844 });
+    assert(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await shot("budget-editor-mobile");
+    await p.setViewportSize({ width: 1440, height: 900 });
+    const monthlyReset = (await preview.innerText()).replace(
+      /^Next reset\s+/,
+      "",
+    );
+    await amountField.fill("1.549");
+    await button("Create budget").click();
+    await p.getByText("Track only", { exact: true }).waitFor();
+    assert.equal(
+      await p.getByText(/alerts reached|alert threshold|unresolved/i).count(),
+      0,
+    );
+    const monthlyRow = p.getByRole("row").filter({ hasText: "Every month" });
+    await monthlyRow.getByText(monthlyReset, { exact: true }).waitFor();
+    const meter = monthlyRow.getByRole("progressbar", {
+      name: "Spend against This workspace",
+    });
+    const checkMeter = async (tone, status) => {
+      await monthlyRow
+        .locator('.budget-meter[data-tone="' + tone + '"]')
+        .getByText(status, { exact: true })
+        .waitFor();
+      assert.equal(await meter.getAttribute("data-tone"), tone);
+      assert((await meter.getAttribute("aria-valuetext")).includes(status));
+      return meter.evaluate((el) => getComputedStyle(el).accentColor);
+    };
+    const colors = new Set([await checkMeter("limit", "4.6% over")]);
+    await shot("costs-budgets");
+    await p.setViewportSize({ width: 390, height: 844 });
+    await shot("budgets-mobile");
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await button("Switch workspace").click();
+    await link("Design studio").click();
+    await p.waitForURL(origin + second.replace("/overview", "/budgets"));
+    await p
+      .getByText("No budgets set. All usage is tracked automatically.")
+      .waitFor();
+    assert.equal(await p.getByRole("progressbar").count(), 0);
+    await button("Switch workspace").click();
+    await p.getByRole("link", { name: /^Default workspace/ }).click();
+    await p.waitForURL(origin + "/w/" + first + "/budgets");
+    await checkMeter("limit", "4.6% over");
+    for (const [amount, tone, status] of [
+      ["1.62", "limit", "At limit"],
+      ["1.8", "high", "90% used"],
+      ["2.025", "warning", "80% used"],
+      ["5", "normal", "32.4% used"],
+    ]) {
+      await button("Edit budget for This workspace · Every month").click();
+      await modal.getByLabel("Limit in USD").fill(amount);
+      await button("Save changes").click();
+      await modal.waitFor({ state: "hidden" });
+      colors.add(await checkMeter(tone, status));
+    }
+    assert.equal(colors.size, 4);
+    await button("New budget").click();
+    await pickOption(modal.getByLabel("Applies to"), "provider");
+    await pickOption(modal.getByLabel("Provider", { exact: true }), "openai");
+    await amountField.fill("3");
+    await resetField.fill("7");
+    await pickOption(unitField, "day");
+    await button("Create budget").click();
+    await button("Edit budget for OpenAI · Every 7 days").waitFor();
+    await button("New budget").click();
+    await pickOption(modal.getByLabel("Applies to"), "model");
+    const picker = modal.getByRole("combobox", {
+      name: "Provider",
+      exact: true,
+    });
+    assert.equal(
+      await modal.getByText(/Enter model ID|Choose from catalog/i).count(),
+      0,
+    );
+    const searchOptions = p.getByRole("searchbox", { name: "Search options" });
+    await pickOption(picker, "custom");
+    await modal.getByText(/No models available/).waitFor();
+    assert(
+      await modal
+        .getByRole("combobox", { name: "Model", exact: true })
+        .isDisabled(),
+    );
+    assert(await button("Create budget").isDisabled());
+    await picker.click();
+    await searchOptions.fill("olla");
+    await searchOptions.press("ArrowDown");
+    await searchOptions.press("Enter");
+    assert.equal(await picker.inputValue(), "Ollama");
+    const modelBox = modal.getByRole("combobox", {
+      name: "Model",
+      exact: true,
+    });
+    await modelBox.press("ArrowDown");
+    assert.equal(
+      await searchOptions.getAttribute("aria-activedescendant"),
+      await p.getByRole("option").first().getAttribute("id"),
+    );
+    assert.equal(
+      await p.getByRole("option", { name: "studio-demo" }).count(),
+      0,
+    );
+    await searchOptions.fill("not-in-the-catalog");
+    await p.getByText("No matches", { exact: true }).waitFor();
+    await searchOptions.press("Enter");
+    assert.equal(await modelBox.getAttribute("aria-expanded"), "true");
+    await searchOptions.fill("gemma3");
+    await p.getByRole("option", { name: "gemma3:1b" }).waitFor();
+    await shot("budget-model-filter");
+    await p.setViewportSize({ width: 390, height: 844 });
+    await shot("budget-model-mobile");
+    await p.setViewportSize(desktop);
+    await searchOptions.press("Enter");
+    await pickOption(picker, "openai");
+    assert.equal(await modelBox.getAttribute("data-value"), "");
+    await modelBox.click();
+    assert.equal(await p.getByRole("option", { name: "gemma3:1b" }).count(), 0);
+    // Use a published offering. The earlier connection test does not import a catalog.
+    const openaiModel = await p
+      .getByRole("listbox")
+      .locator('[role="option"]:not([aria-disabled="true"])')
+      .first()
+      .getAttribute("data-value");
+    assert(openaiModel);
+    await searchOptions.fill(openaiModel);
+    await p.getByRole("option", { name: openaiModel, exact: true }).click();
+    await amountField.fill("2");
+    await resetField.fill("6");
+    await pickOption(unitField, "hour");
+    await button("Create budget").click();
+    await button(
+      "Edit budget for " + openaiModel + " · Every 6 hours",
+    ).waitFor();
+    await p.getByText("Model · OpenAI", { exact: true }).waitFor();
+    await shot("workspace-budgets");
+    await link("Account budgets").click();
+    assert.equal(
+      await p
+        .getByRole("progressbar", { name: "Spend against OpenAI" })
+        .count(),
+      0,
+    );
+    await p.getByText("32.4% used", { exact: true }).first().waitFor();
+    assert.equal(
+      await p
+        .getByRole("progressbar", { name: "Spend against Default workspace" })
+        .count(),
+      2,
+    );
+    await p.goto(origin + "/w/" + first + "/budgets");
+    await link("Overview").click();
+    await button("Costs").click();
+    await p.getByRole("button", { name: /Review 28 unresolved/ }).click();
+    const table = p.getByRole("table", { name: "provider charges" });
+    await table.getByRole("button").first().click();
+    await p.getByLabel("Confirmed charge in USD").fill("0.00005");
+    await button("Preview changes").click();
+    await button("Confirm correction").waitFor();
+    await shot("costs-adjustment");
+    await button("Confirm correction").click();
+    await p.getByRole("button", { name: /Review 27 unresolved/ }).waitFor();
+    const download = p.waitForEvent("download");
+    await button("Export calls").click();
+    assert.equal((await download).suggestedFilename(), "gateway-costs.csv");
+    await button("Reconcile").click();
+    await pickOption(p.getByLabel("Provider", { exact: true }), "openai");
+    await p.getByLabel("Statement total (USD)").fill("0.50");
+    await button("Compare").click();
+    await p
+      .getByRole("table", { name: "statements" })
+      .getByText("$0.50", { exact: true })
+      .first()
+      .waitFor();
+    await shot("costs-statement");
+    await p.goto(origin + "/account/workspaces");
     await button("Make Design studio default").click();
     await button("Make Default workspace default").click();
     await button("Delete Design studio").click();

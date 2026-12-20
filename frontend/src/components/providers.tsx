@@ -1,4 +1,5 @@
 "use client";
+import { Summary as CostSummary } from "./costs/shared";
 import { visit, replacePage, scopedHref, localPage } from "@/lib/navigation";
 import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
 import { OpenPlayground } from "./playground/links";
@@ -290,6 +291,12 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           <span>{c.brand}</span>
           <span>{c.auth}</span>
         </DetailHeader>
+        {data.connection_ids?.[route] && (
+          <CostSummary
+            showTop
+            filters={{ connection: data.connection_ids[route], group: "model" }}
+          />
+        )}
         <div className="detail-layout">
           <div className="detail-stack">
             <ConnectionUsage name={route} />

@@ -93,7 +93,7 @@ function MetricsView({ data }: { data: Report }) {
                 "Searches / all web operations",
                 number(m.searches) + " / " + number(m.web_operations),
               ],
-              ["Estimated usage cost", usd(m.usage_estimate_usd)],
+              ["Known API spend", usd(m.usage_estimate_usd)],
               ["Tokens per accepted answer", number(m.tokens_per_accepted)],
               ["Cost per accepted answer", usd(m.usd_per_accepted)],
             ]}

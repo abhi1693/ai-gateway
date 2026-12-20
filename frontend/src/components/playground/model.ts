@@ -311,8 +311,14 @@ export function displayJSON(data: unknown) {
 export function messageProblem(payload: unknown) {
   const data = record(payload),
     err = record(data.error);
+  if (err.code === "cost_unbounded" && !err.cost_reason)
+    return "Your budget blocked this request because the maximum cost is unknown. Choose a model with current prices and a fixed output limit.";
   return (
-    str(data.detail) || str(err.message) || str(err.code) || str(data.error)
+    str(data.detail) ||
+    str(err.message) ||
+    str(data.message) ||
+    str(err.code) ||
+    str(data.error)
   );
 }
 

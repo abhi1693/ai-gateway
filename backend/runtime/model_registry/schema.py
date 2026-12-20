@@ -89,7 +89,9 @@ class Profiles(Strict):
 
 
 class Price(Strict):
-    medium: Literal["text", "image", "audio", "video", "web_search"] = "text"
+    medium: Literal[
+        "text", "image", "audio", "video", "web_search", "reasoning", "container"
+    ] = "text"
     direction: Literal["input", "output", "cache_read", "cache_write", "request"]
     unit: Literal[
         "token",
@@ -105,6 +107,57 @@ class Price(Strict):
     ] = "token"
     usd: float = Field(ge=0, le=10**9, allow_inf_nan=False)
     variable: bool = False
+    starts: str | None = None
+    ends: str | None = None
+    min_context: int | None = Field(default=None, ge=0, le=10**10)
+    max_context: Limit | None = None
+    tier: Code | None = None
+    resolution: Code | None = None
+    quality: Code | None = None
+
+    @property
+    def conditional(self):
+        return any(
+            v is not None
+            for v in (
+                self.starts,
+                self.ends,
+                self.min_context,
+                self.max_context,
+                self.tier,
+                self.resolution,
+                self.quality,
+            )
+        )
+
+    @model_validator(mode="after")
+    def constraints(self):
+        for stamp in (self.starts, self.ends):
+            if stamp and date.fromisoformat(stamp).isoformat() != stamp or stamp == "":
+                raise ValueError("Use an ISO date")
+        if self.starts and self.ends and self.starts >= self.ends:
+            raise ValueError("Rate ends before it starts")
+        if (
+            self.min_context is not None
+            and self.max_context is not None
+            and self.min_context > self.max_context
+        ):
+            raise ValueError("Invalid context range")
+        return self
+
+    def selector(self):
+        return (
+            self.medium,
+            self.unit,
+            self.direction,
+            self.starts,
+            self.ends,
+            self.min_context,
+            self.max_context,
+            self.tier,
+            self.resolution,
+            self.quality,
+        )
 
 
 class Retirement(Strict):
@@ -194,9 +247,7 @@ class Facts(Strict):
             raise ValueError("Aspect ratios require video or image generation")
         if self.efforts and self.reasoning is False:
             raise ValueError("Reasoning efforts require reasoning")
-        if len({(v.medium, v.unit, v.direction) for v in self.prices}) != len(
-            self.prices
-        ):
+        if len({v.selector() for v in self.prices}) != len(self.prices):
             raise ValueError("Duplicate unit price")
         expected = {
             "chat": "text",

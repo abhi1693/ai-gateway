@@ -1,3 +1,4 @@
+const { choose: pickOption } = require("./combobox.cjs");
 // Invoked by the PostgreSQL browser test using a disposable session.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -34,7 +35,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
     });
     const link = (name) => page.getByRole("link", { name, exact: true });
     const select = (name, key) =>
-      page.getByRole("combobox", { name, exact: true }).selectOption(key);
+      pickOption(page.getByRole("combobox", { name, exact: true }), key);
     await page.clock.install();
     let activities = 0,
       lists = 0,
@@ -56,7 +57,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
         } else if (url.pathname.endsWith("/logs")) {
           lists++;
           if (lists > 1) data.items[0].token_label = "Notebook " + lists;
-        } else details++;
+        } else if (!url.pathname.endsWith("/choices")) details++;
         await route.fulfill({ response, json: data });
       },
     );
@@ -101,11 +102,15 @@ async function run({ origin, workspace, cookies, trace, request }) {
     const record = link("Open trace " + trace);
     await record.waitFor();
     await select("Requested target", "route/studio");
-    await page.getByLabel("Model", { exact: true }).fill("m");
+    await select("Model", "m");
+    await page.locator(".log-filters summary").first().click();
+    await page.locator(".log-filters summary").first().click();
     await page.clock.fastForward(5_100);
     await page.getByText("Notebook 2", { exact: true }).waitFor();
     assert.equal(
-      await page.getByLabel("Model", { exact: true }).inputValue(),
+      await page
+        .getByRole("combobox", { name: "Model", exact: true })
+        .inputValue(),
       "m",
     );
     await page.getByText("More filters", { exact: true }).click();

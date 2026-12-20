@@ -1,5 +1,10 @@
 import { tokenState } from "./token-state";
-import type { TokenInfo } from "@/lib/api/generated";
+import {
+  type TokenInfo,
+  getListPlaygroundTargetsQueryKey,
+  useListPlaygroundTargets,
+} from "@/lib/api/generated";
+import type { Context } from "./workspace";
 import { ApiError } from "@/lib/api/request";
 
 export function newKey() {
@@ -19,4 +24,31 @@ export function problem(error: unknown) {
   return error instanceof ApiError
     ? error.message
     : "Could not reach AI Gateway. Try again.";
+}
+
+// Playground and route comparisons must use the same live, token-scoped
+// catalog. A public offering alone never grants permission to invoke a model.
+export function useTargetCatalog(
+  ctx: Context,
+  token: string,
+  output?: string,
+  source?: string,
+) {
+  const { tokens, owner, revision } = ctx.data;
+  const list = {
+    revision,
+    token_id: token,
+    ...(source ? { source } : {}),
+    ...(output === "image"
+      ? { image: true }
+      : output === "video"
+        ? { video: true }
+        : {}),
+  };
+  return useListPlaygroundTargets(list, {
+    query: {
+      enabled: availableTokens(tokens).some((t) => t.id === token),
+      queryKey: [...getListPlaygroundTargetsQueryKey(list), owner],
+    },
+  });
 }

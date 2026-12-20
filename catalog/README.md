@@ -62,7 +62,9 @@ Omit facts you cannot verify. An explicit false records unsupported behavior. Sp
 
 When a provider publishes a shutdown date, add `retirement` with the quoted `shutdown` date, the notice URL in `source`, and any suggested upstream IDs in `replacements`. This notice applies to one listing. It never switches models automatically or transfers a deadline to a different provider or subscription.
 
-Prices are USD per million tokens by default. Characters are per million, searches per thousand, and other units per individual minute, hour, second, page, request, megapixel or image. Distinguish text, image, audio, video, and web search. Mark tiered or conditional rates with `variable: true` and explain the base rate in `notes`. Reviewed token estimates use fixed text prices on matching chat API listings only. Subscription quotas, media charges, external hosting, tools, optional tiers and minimum charges require separate accounting. Registry hints are marked stale after 30 days.
+Prices are USD per million tokens by default. Characters are per million, searches per thousand, and other units per individual minute, hour, second, page, request, megapixel or image. Distinguish text, image, audio, video, and web search. Use `starts` (inclusive UTC date) and `ends` (exclusive UTC date) for effective dates. Optional `min_context` and `max_context` are inclusive input-token counts. `tier`, `resolution` and `quality` require exact matches. Quote dates in YAML. Keep equally specific rates for the same medium and direction disjoint. When a formula cannot be represented, use `variable: true` and explain it in `notes`. The catalog’s base text price omits conditional rates.
+
+[Cost accounting](../docs/costs.md) evaluates applicable rates at dispatch and preserves the evidence for each call. It excludes registry rates older than 30 days. A published rate alone cannot establish the quantity consumed, especially for media, search or hosted containers.
 
 ## Validate, publish and recover
 

@@ -1,3 +1,4 @@
+const { choose: pickOption } = require("./combobox.cjs");
 // Run with scripts/test-postgres.sh --browser after the Next.js export.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -97,22 +98,21 @@ async function run({ origin, workspace, cookies }) {
       .filter({ hasText: /new code/i })
       .waitFor();
     assert(!(await p.locator("body").innerText()).includes("private-detail"));
-    const search = p.locator('select[name="web_search"]');
-    assert.equal(
-      await search.locator("option:checked").innerText(),
-      "Inherit · Allowed",
+    const search = p.locator(
+      '.ui-select[data-name="web_search"] > .combo-input',
     );
-    await search.selectOption("block");
+    assert.equal(await search.inputValue(), "Inherit · Allowed");
+    await pickOption(search, "block");
     await begin();
     await submit("signed-grant");
     await p.waitForURL(site + "/providers/connections/provider-studio");
     await p.setViewportSize({ width: 1366, height: 900 });
     await p.goto(site + "/providers/connections/provider-studio/edit");
     assert(await p.getByLabel("Account name").isEditable());
-    assert.equal(await search.inputValue(), "block");
+    assert.equal(await search.getAttribute("data-value"), "block");
     await button("Test connection").click();
     await p.getByText(/Connected · No models returned/).waitFor();
-    await search.selectOption("");
+    await pickOption(search, "");
     await p.getByLabel("Enable text-to-video models").uncheck();
     await p.getByLabel("Account name").fill("design");
     assert(await button("Continue with OpenRouter").isDisabled());
@@ -120,7 +120,7 @@ async function run({ origin, workspace, cookies }) {
 
     await p.waitForURL(site + "/providers/connections/provider-design");
     await p.goto(site + "/providers/connections/provider-design/edit");
-    assert.equal(await search.inputValue(), "");
+    assert.equal(await search.getAttribute("data-value"), "");
     assert(!(await p.getByLabel("Enable text-to-video models").isChecked()));
     if (process.env.BROWSER_ARTIFACTS)
       await p.screenshot({

@@ -149,6 +149,8 @@ async def trial(engine, router, user, name, case, request):
         ]
         return sum(counts) if all(counts) else None
 
+    costs = report.get("cost") or {}
+    incomplete = any(costs.get(k) for k in ("unresolved", "subscription", "local"))
     return Result(
         executed=case.execute,
         variant=report.get("variant"),
@@ -167,5 +169,5 @@ async def trial(engine, router, user, name, case, request):
         tokens=report.get("total_tokens"),
         trace_id=response.headers.get("X-AI-Trace-ID"),
         retries=report.get("retries", 0),
-        usage_estimate_usd=report.get("usage_estimate_usd"),
+        usage_estimate_usd=None if incomplete else report.get("usage_estimate_usd"),
     )

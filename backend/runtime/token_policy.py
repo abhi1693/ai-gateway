@@ -199,7 +199,7 @@ class Meter:
         from usage import Usage
 
         self.stats = Usage()
-        self.prices = {}
+        self.enforced = getattr(token, "cost_enforced", True)
         self.capacity = None
         self.run = None
         self.role = "answer"
@@ -414,12 +414,21 @@ class Meter:
                     "connection_activity": activity_update(self, previous, total),
                 }
             if self.run:
+                from costs import ledger
+
+                receipt = await ledger.settle(
+                    s,
+                    self,
+                    final=final,
+                    controlled=self.persisted_intent or not activity or activity[2],
+                )
                 await journal.write(
                     s,
                     self.run,
                     final=final,
                     connection=connection,
                     counters=counters,
+                    receipt=receipt,
                     sample=sample,
                     token=token,
                 )

@@ -11,6 +11,7 @@ import policies
 import routing
 from async_work import LARGE, compute
 from contracts import unique_object
+from costs import messages as cost_messages
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from provider_errors import explanation
@@ -122,7 +123,14 @@ def provider_hint(status, detail=None):
 
 
 def failure(
-    status, code, retry_after=None, *, provider_status=None, provider_error=None
+    status,
+    code,
+    retry_after=None,
+    *,
+    provider_status=None,
+    provider_error=None,
+    cost_reason=None,
+    reset_at=None,
 ):
     # A validation rejection or interrupted transport may already have incurred
     # usage. An SDK retry must never silently replay the entire route.
@@ -133,6 +141,7 @@ def failure(
         code, code.replace("_", " ")
     )
     error = {"message": message, "type": code, "code": code}
+    error.update(cost_messages.explanation(code, cost_reason, reset_at))
     if provider_status is not None:
         error["provider_status"] = provider_status
         if provider_error:
@@ -141,7 +150,10 @@ def failure(
             f"Provider HTTP {provider_status}. {provider_hint(provider_status, provider_error)}"
         )
     console.annotate(
-        error=code, provider_status=provider_status, provider_error=provider_error
+        error=code,
+        provider_status=provider_status,
+        provider_error=provider_error,
+        cost_reason=error.get("cost_reason"),
     )
     return JSONResponse({"error": error}, status_code=status, headers=headers)
 
@@ -156,6 +168,8 @@ def rejection(exc):
         not in {"duplicate_request", "execution_expired", "trace_not_completed"}
         else exc.detail,
         int(wait) if wait and wait.isdecimal() and len(wait) <= 10 else None,
+        cost_reason=getattr(exc, "cost_reason", None),
+        reset_at=getattr(exc, "reset_at", None),
         provider_error=exc.provider_error
         if isinstance(exc, ProviderRejection)
         else None,

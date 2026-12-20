@@ -442,7 +442,7 @@
   .catalog-view .grid-frame .pager .ui-select {
     width: 8.2rem;
   }
-  .catalog-view .grid-frame .pager select {
+  .catalog-view .grid-frame .pager .combo-input {
     padding-left: var(--space-1);
     padding-right: 1.4rem;
   }

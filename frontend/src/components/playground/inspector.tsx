@@ -1,3 +1,8 @@
+import {
+  ExecutionCost,
+  Summary as CostSummary,
+  defaultRange,
+} from "../costs/shared";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -87,6 +92,18 @@ export function Metrics({
             {typeof v === "number" ? v.toLocaleString() : v}
           </span>
         ) : null,
+      )}
+      <ExecutionCost title={"Turn " + value.number} trace={value.trace_id} />
+      {details && (
+        <CostSummary
+          inline
+          title="Conversation"
+          filters={{
+            chat_id: value.chat.id,
+            period: "custom",
+            ...defaultRange(),
+          }}
+        />
       )}
       {value.trace_id && (
         <Link href={traceLink(value.trace_id)}>

@@ -1,4 +1,5 @@
 "use client";
+import { Summary as CostSummary } from "./costs/shared";
 import { visit, replacePage } from "@/lib/navigation";
 import { requestLink } from "./monitoring/links";
 import { Badge, Button, Link, Input, Select, Label } from "@/ui/atoms";
@@ -546,6 +547,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   const p = t.policy;
   return (
     <Panel title={t.name}>
+      <CostSummary filters={{ token: t.id, group: "model" }} showTop />
       <Link href={requestLink({ token_id: t.id })}>View requests</Link>
       <div className="record-head">
         {badge(t)}

@@ -337,6 +337,8 @@ For direct OpenAI calls, `error.provider_error` can include a provider `request_
 
 | Status | Examples | Caller action |
 | --- | --- | --- |
+| 400 | `cost_unbounded` | The gateway could not reserve a maximum charge. Check `error.cost_reason` and the message for the specific missing price or option. Repeating the same request will usually fail. |
+| 429 | `cost_budget_exhausted` | Review [spending limits](costs.md). Check `error.cost_reason`, `error.reset_at` (Unix seconds) and `Retry-After` when supplied. A request larger than the entire budget needs a lower maximum charge or a higher limit. |
 | 400, 413, 415, 422 | `unsupported_reasoning_effort`, `unsupported_validation_schema`, `request_too_large`, `expected_json`, `provider_rejected_request` | Check options, payload and preflight before changing the request. |
 | 401, 403 | `invalid_api_key`, `route_required`, `streaming_disabled` | Check token validity, identity and grants. |
 | 404, 405 | `route_not_found`, `model_not_found`, `endpoint_not_found`, `method_not_allowed` | Refresh discovery under the same credential and check the path or method. |

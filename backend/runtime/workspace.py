@@ -19,6 +19,7 @@ import workspace_jobs
 from async_work import compute
 from auth import Login, auth_routes
 from connection_usage import ProviderUsage, Quota, get_usage
+from costs import api as costs_api
 from endpoints import validate_destination
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -150,6 +151,7 @@ class WorkspaceInfo(Strict):
     owner: str
     revision: int
     providers: dict[str, ProviderInfo]
+    connection_ids: dict[str, str]
     disabled: dict[str, list[str]]
     rules: dict[str, dict[str, bool]]
     projects: dict[str, list[str]]
@@ -339,6 +341,7 @@ def workspace_app(
     registry_api.install(api, engine, account_session, session, choices)
     mount_pages(api, account, require)
     monitoring.install(api, session, account_session, engine, pools)
+    costs_api.install(api, session, account_session, engine)
     workspace_jobs.install(api, session, engine, router, require)
     playground.install(api, session, engine, router, require)
     routes(api, session, subscriptions)

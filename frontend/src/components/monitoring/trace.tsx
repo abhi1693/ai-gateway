@@ -1,4 +1,5 @@
 "use client";
+import { ExecutionCost } from "../costs/shared";
 import { nextPoll, poll } from "@/lib/api/polling";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -213,7 +214,9 @@ function CallDetail({
         </div>
         <div>
           {number(c.tokens)} tokens
-          <small>{usd(c.estimated_usd)} estimate</small>
+          {c.estimated_usd != null && (
+            <small>{usd(c.estimated_usd)} known spend</small>
+          )}
         </div>
       </div>
       <details>
@@ -324,6 +327,7 @@ export function TraceBody({
               {j.attempts === 1 ? "answer attempt" : "answer attempts"} ·{" "}
               {number(j.retries)} {j.retries === 1 ? "retry" : "retries"}
             </p>
+            <ExecutionCost trace={j.trace_id} />
             <div className="monitor-ids">
               <CopyField label="Trace ID" value={j.trace_id} />
               {j.request_id && (
@@ -423,7 +427,7 @@ export function TraceBody({
                     ["Model", j.model],
                     ["Effort", j.effort ?? "—"],
                     ["Reported tokens", number(j.tokens)],
-                    ["Estimated USD", usd(j.estimated_usd)],
+                    ["Known spend", usd(j.estimated_usd)],
                   ]}
                 />
               </section>

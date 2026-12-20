@@ -1,0 +1,336 @@
+"""Attach a priced provider call to the existing authorization and journal transaction."""
+
+import json
+import time
+
+import database as db
+from async_work import compute
+from sqlalchemy import update
+from sqlmodel import select
+
+from . import budgets, messages
+from .models import CostCall
+from .pricing import NON_METERED, ZERO, Pricing, conditions, day_at, money, price_book
+
+
+def calculator(binding, model, info, operation, data, protocol, at):
+    contract = binding.resolve(model) if binding else None
+    channel = (
+        "subscription"
+        if (binding and binding.subscription) or info.get("subscription")
+        else "local"
+        if binding and binding.local
+        else "api"
+    )
+    return Pricing(
+        channel,
+        binding.provider if binding else None,
+        operation,
+        price_book(contract, info, at),
+        conditions(data, protocol),
+        day_at(at),
+    )
+
+
+def input_bound(payload):
+    from routing import input_estimate
+
+    if "messages" in payload:
+        return input_estimate(payload)
+    return len(json.dumps(payload).encode()) + 64
+
+
+async def prepare(meter, model, info, data, protocol, project):
+    binding = meter.registry.get(meter.connection)
+    meter.pricing = calculator(
+        binding, model, info, meter.operation or "chat", data, protocol, time.time()
+    )
+    meter.input_bound = (
+        await compute(input_bound, data) if meter.pricing.channel == "api" else 0
+    )
+    meter.output_bound = data.get(
+        "max_tokens", data.get("max_completion_tokens", project.max_tokens)
+    )
+    meter.unbounded = protocol == "codex"
+    meter.stream_requested = bool(data.get("stream"))
+    meter.call["subscription"] = meter.pricing.channel == "subscription"
+
+
+def check_rules(
+    rules, meter, binding, model, route, target, quote, issue=None, *, additional=()
+):
+    """Read-only prefilter. Sum planned calls only for the caps each would use."""
+    if not rules:
+        return None
+    from types import SimpleNamespace
+
+    def candidate(source, name, path):
+        return SimpleNamespace(
+            owner=meter.owner,
+            model=name,
+            token_id=meter.identifier,
+            connection_id=source.connection_id if source else None,
+            provider=source.service if source else None,
+            route=segment(route, "route"),
+            pool=segment(path, "pool"),
+        )
+
+    calls = [
+        (candidate(binding, model, target), quote, issue),
+        *(
+            (candidate(source, name, None), value, role)
+            for source, name, value, role in additional
+        ),
+    ]
+    denied = []
+    now = time.time()
+    for b, p in rules:
+        values = [
+            (value, reason) for call, value, reason in calls if budgets.matches(b, call)
+        ]
+        unknown = [reason for value, reason in values if value is None]
+        total = None if unknown else sum((value for value, _ in values), ZERO)
+        denied.append(budgets.denial(b, p, total, now, messages.common(unknown)))
+    return budgets.binding_limit(denied)
+
+
+def operation(data):
+    return next(
+        (m for m in ("image", "video", "audio") if m in (data.get("modalities") or ())),
+        "chat",
+    )
+
+
+def segment(path, category):
+    if path and path.startswith(category + "/"):
+        return path.split("/")[1]
+    return None
+
+
+def intention(meter, now):
+    if not hasattr(meter, "pricing"):
+        return None
+    run = meter.run
+    price = meter.pricing
+    model = meter.call["model"]
+    binding = meter.registry.get(meter.connection)
+    contract = binding.resolve(model) if binding else None
+    price.day = day_at(now)
+    quote = price.quote(
+        meter.input_bound, meter.output_bound, unbounded=meter.unbounded
+    )
+    role = meter.role if run.source != "simulation" else "classifier"
+    report = run.report
+    item = CostCall(
+        owner=meter.owner,
+        trace_id=report["trace_id"],
+        ordinal=meter.link["index"],
+        role=role,
+        created=now,
+        token_id=meter.identifier,
+        provider=binding.service if binding else None,
+        connection=meter.connection,
+        connection_id=binding.connection_id if binding else None,
+        channel=price.channel,
+        model=model,
+        canonical=contract.model_id if contract else None,
+        offering=contract.offering_id if contract else None,
+        operation=price.operation,
+        route=segment(report["requested"], "route"),
+        pool=segment(meter.link["target"], "pool"),
+        version=report.get("policy_id"),
+        source=run.source,
+        benchmark=bool(report.get("benchmark")),
+        chat_id=run.chat_id,
+        turn_id=run.turn_id,
+        job_id=meter.claim.id if meter.claim else None,
+        details={
+            "day": price.day,
+            "rates": price.rates,
+            "options": price.options,
+            "quote": money(quote),
+            "quote_issue": price.issue,
+            "catalog": contract.revision if contract else None,
+            "creator": contract.creator if contract else None,
+        },
+    )
+    meter.cost_id = item.id
+    item.reserved = quote or ZERO
+    meter.intent = item
+    return item
+
+
+def receipt(meter):
+    price = meter.pricing
+    obs = meter.observation
+    if obs.images:
+        price.count("images", obs.images)
+    if meter.searches:
+        price.count("searches", len(meter.searches))
+    # An answer rejected by a validator is still a completed provider call.
+    interrupted = obs.finished is None and (
+        (
+            getattr(meter, "stream_requested", False)
+            and obs.provider_status in (None, 200)
+        )
+        or (
+            not obs.provider_status
+            and (obs.status in (0, 499, 504) or getattr(meter.run, "abort", None))
+        )
+    )
+    result = price.receipt(meter.stats, interrupted=bool(interrupted))
+    if obs.reported_model:
+        result.details["reported_model"] = obs.reported_model
+    if obs.provider_status:
+        result.details["provider_http"] = obs.provider_status
+    return result
+
+
+def describe(meter):
+    if hasattr(meter, "pricing") and meter.observation.dispatched is not None:
+        bill = receipt(meter)
+        meter.call["cost"] = bill.summary()
+        meter.call["usage_estimate_usd"] = (
+            float(bill.amount) if bill.amount is not None else None
+        )
+
+
+def summary(calls):
+    bills = [c["cost"] for c in calls if c.get("cost")]
+    if not bills:
+        return {}
+    metered = [c for c in bills if c["state"] not in NON_METERED]
+    from decimal import Decimal
+
+    amounts = [Decimal(c["usd"]) for c in bills if c["usd"] is not None]
+    return {
+        "usd": money(sum(amounts, ZERO)) if amounts else None,
+        "calls": len(bills),
+        "metered": len(metered),
+        "unresolved": sum(c["state"] in budgets.INCOMPLETE for c in metered),
+        "subscription": sum(c["state"] == "subscription" for c in bills),
+        "local": sum(c["state"] == "local" for c in bills),
+    }
+
+
+async def settle(s, meter, *, final, controlled=True):
+    if not getattr(meter, "cost_id", None):
+        return
+    item = (
+        await s.get(CostCall, meter.cost_id, with_for_update=True)
+        if controlled or meter.observation.dispatched is None
+        else meter.intent
+    )
+    if not item or item.state != "pending":
+        return
+    obs = meter.observation
+    if obs.dispatched is None:
+        await budgets.change(s, meter.identity, item, amount=None, state="skipped")
+        await s.delete(item)
+        return
+    bill = receipt(meter)
+    remaining = (
+        max(ZERO, item.reserved - (bill.amount or ZERO))
+        if bill.state in budgets.INCOMPLETE
+        else ZERO
+    )
+    if controlled:
+        await budgets.change(
+            s,
+            meter.identity,
+            item,
+            amount=bill.amount,
+            state=bill.state,
+            reserved=remaining,
+        )
+    else:
+        item.usd = bill.amount
+        item.state = bill.state
+        item.reserved = remaining
+    item.details = {**item.details, **bill.details}
+    item.tokens = meter.stats.get("total_tokens")
+    item.success = obs.success
+    item.savings = bill.savings
+    if obs.images:
+        item.operation = "image"
+    meter.run.cost_ids[item.id] = meter.call
+    if final:
+        outcome = meter.run.outcome()
+        if outcome.get("retries"):
+            item.details = {**item.details, "recovered": True}
+        item.outcome = outcome["outcome"]
+        item.elapsed_ms = outcome["elapsed_ms"]
+        meter.run.final_cost = True
+    if not controlled:
+        return {"bill_" + k: getattr(item, k) for k in ("id", *SETTLE_FIELDS)}
+
+
+SETTLE_FIELDS = (
+    "usd",
+    "reserved",
+    "savings",
+    "tokens",
+    "state",
+    "success",
+    "details",
+    "outcome",
+    "operation",
+    "elapsed_ms",
+)
+
+
+async def finish(s, run):
+    """Evaluator or buffered delivery can settle before the request outcome is known."""
+    if getattr(run, "final_cost", False) or not getattr(run, "cost_ids", None):
+        return
+    last = next(reversed(run.cost_ids))
+    for key, attempt in run.cost_ids.items():
+        fields = {}
+        if key == last:
+            fields.update(
+                outcome=run.report["outcome"], elapsed_ms=run.report["elapsed_ms"]
+            )
+            if run.report.get("retries"):
+                fields["details"] = CostCall.details.concat({"recovered": True})
+        if attempt.get("validation") == "evaluation_failed":
+            fields["success"] = False
+        if fields:
+            await s.exec(update(CostCall).where(CostCall.id == key).values(**fields))
+
+
+async def recover(engine, now):
+    # A lost commit leaves intent intact. We cannot assume that a provider
+    # never billed a call just because its process lost the final usage event.
+    async with db.AsyncSession(engine) as s:
+        stale = (
+            select(CostCall.id, db.Workspace.identity)
+            .join(db.Workspace)
+            .where(
+                CostCall.state == "pending",
+                CostCall.created < now - 120,
+                (CostCall.source != "socket") | (CostCall.created < now - 86400),
+                ~select(db.AdmissionLease.trace_id)
+                .where(
+                    db.AdmissionLease.trace_id == CostCall.trace_id,
+                    db.AdmissionLease.expires > now - 60,
+                )
+                .exists(),
+            )
+            .limit(500)
+        )
+        ids = (await s.exec(stale)).all()
+    for key, who in ids:
+        async with db.AsyncSession(engine) as s, s.begin():
+            row = await s.get(CostCall, key, with_for_update=True)
+            if row and row.state == "pending":
+                state = row.channel if row.channel in NON_METERED else "unknown"
+                await budgets.change(
+                    s, who, row, amount=None, state=state, reserved=row.reserved
+                )
+                row.details = {
+                    **row.details,
+                    "reason": "Worker interrupted before settlement",
+                }
+                row.success = False
+                row.outcome = "interrupted"
+    return len(ids)

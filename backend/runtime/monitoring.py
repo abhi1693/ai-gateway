@@ -12,6 +12,7 @@ from analytics import interval
 from chat_protocol import provider_hint
 from connection_usage import Quota
 from fastapi import HTTPException, Query, Response
+from model_registry.choices import model_choices
 from provider_errors import ProviderError
 from pydantic import BaseModel, ConfigDict, Field
 from settings import Name, Strict
@@ -92,6 +93,107 @@ class Overview(Strict):
     projects: dict[str, int]
     project_limits: dict[str, int]
     queue: QueueStatus
+
+
+class LogChoices(Strict):
+    targets: list[str]
+    connections: list[str]
+    pools: list[str]
+    models: list[str]
+
+
+async def log_choices(engine, who, owner, period, mode):
+    # The catalog covers providers without recent calls. Retained log IDs
+    # stay searchable after an account is renamed or a model is delisted.
+    owners = db.owned_workspaces(who)
+    if owner:
+        owners = owners.where(db.Workspace.id == owner)
+    async with db.AsyncSession(engine) as s, s.begin():
+        configs = (
+            await s.exec(
+                select(db.Workspace.id, db.Workspace.config).where(
+                    db.Workspace.id.in_(owners)
+                )
+            )
+        ).all()
+        if owner and not configs:
+            raise HTTPException(404, "Workspace not found")
+        catalog = await model_choices(s, who, owner, configs=configs)
+        models = {m for entries in catalog.values() for m in entries}
+        pools = set()
+        connections = set()
+        targets = set()
+        for _, cfg in configs:
+            pools.update(cfg.get("pools", {}))
+            connections.update(cfg.get("providers", {}))
+            connections.update(cfg.get("accounts", {}))
+            targets.update("route/" + key for key in cfg.get("routes", {}))
+
+        row = db.RequestLog
+        window = (
+            row.owner.in_(owners),
+            row.created >= time.time() - rollups.WINDOWS[period],
+            func.coalesce(row.data["benchmark"].as_boolean(), False)
+            == (mode == "evaluation"),
+        )
+        data = cast(row.data, JSONB)
+        # Extract only bounded filter fields in PostgreSQL, never entire traces.
+        calls = (
+            select(
+                func.jsonb_array_elements(
+                    func.coalesce(data["attempts"], cast([], JSONB), type_=JSONB)
+                    + func.coalesce(data["auxiliary"], cast([], JSONB), type_=JSONB),
+                    type_=JSONB,
+                ).label("item")
+            )
+            .where(*window)
+            .subquery()
+            .c.item
+        )
+        for model, reported in await s.exec(
+            select(
+                calls["model"].as_string(), calls["reported_model"].as_string()
+            ).distinct()
+        ):
+            models.update(v for v in (model, reported) if v and len(v) <= 256)
+        links = (
+            select(
+                row.requested,
+                func.jsonb_array_elements(
+                    row.monitor["calls"],
+                    type_=JSONB,
+                ).label("item"),
+            )
+            .where(*window)
+            .subquery()
+            .c
+        )
+        for requested, connection, path in await s.exec(
+            select(
+                links.requested,
+                links.item["connection"].as_string(),
+                links.item["target"].as_string(),
+            ).distinct()
+        ):
+            if connection:
+                connections.add(connection)
+            for target in (requested, path):
+                if not target:
+                    continue
+                kind, _, key = target.partition("/")
+                key = key.split("/", 1)[0]
+                if key and kind in ("provider", "pool", "route"):
+                    targets.add(kind + "/" + key)
+                    if kind == "pool":
+                        pools.add(key)
+    targets.update("pool/" + k for k in pools)
+    targets.update("provider/" + k for k in connections)
+    return LogChoices(
+        targets=sorted(targets),
+        connections=sorted(connections),
+        pools=sorted(pools),
+        models=sorted(models),
+    )
 
 
 class QueryFields(BaseModel):
@@ -813,6 +915,35 @@ def install(api, session, account_session, engine, pools):
         return await activity.report(
             engine, user["identity"], user["owner"], period, mode, measure
         )
+
+    @api.get(
+        "/api/account/logs/choices",
+        operation_id="getAccountLogChoices",
+        response_model=LogChoices,
+    )
+    async def account_choices(
+        response: Response,
+        workspace_id: TraceId | None = None,
+        period: Window = "24h",
+        mode: Traffic = "live",
+        user=account_session,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return await log_choices(engine, user["identity"], workspace_id, period, mode)
+
+    @api.get(
+        "/api/workspace/logs/choices",
+        operation_id="getWorkspaceLogChoices",
+        response_model=LogChoices,
+    )
+    async def workspace_choices(
+        response: Response,
+        period: Window = "24h",
+        mode: Traffic = "live",
+        user=session,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return await log_choices(engine, user["identity"], user["owner"], period, mode)
 
     @api.get("/api/account/logs", operation_id="listAccountLogs", response_model=Jobs)
     async def account_logs(

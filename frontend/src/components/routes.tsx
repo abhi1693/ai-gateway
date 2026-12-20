@@ -1,4 +1,5 @@
 "use client";
+import { Summary as CostSummary } from "./costs/shared";
 import { visit, replacePage } from "@/lib/navigation";
 import { useState } from "react";
 import { RouteSections } from "./route-report";
@@ -1502,6 +1503,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         </div>
         {row.description && <p>{row.description}</p>}
       </Panel>
+      <CostSummary filters={{ route: name, group: "role" }} showTop />
       <RouteSections name={name} ctx={ctx}>
         <Facts
           items={[

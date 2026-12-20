@@ -1,5 +1,7 @@
 "use client";
 
+import { CostView } from "../costs/report";
+import { params as costParams } from "../costs/shared";
 import { useState } from "react";
 import {
   useActivity,
@@ -32,7 +34,7 @@ import { number, Problem, usd, Updated } from "../monitoring/shared";
 const measures = {
   tokens: "Tokens",
   requests: "Requests",
-  estimated_usd: "Estimated cost",
+  estimated_usd: "API spend",
 };
 type Measure = keyof typeof measures;
 type Filters = GetAccountActivityParams;
@@ -93,18 +95,16 @@ function Segments<T extends string>({
     </div>
   );
 }
+function apiCalls(m: {
+  calls: number;
+  local?: number;
+  subscriptions?: number;
+}) {
+  return Math.max(0, m.calls - (m.subscriptions ?? 0) - (m.local ?? 0));
+}
+
 function Coverage({ usage, metric }: { usage: Usage; metric: Measure }) {
   if (!usage.calls) return null;
-  if (metric === "estimated_usd")
-    return (
-      <small>
-        Priced {number(usage.priced)} of {number(usage.calls)} calls
-        {usage.subscriptions > 0
-          ? " · " + number(usage.subscriptions) + " subscription"
-          : ""}
-        . Estimates exclude unpriced calls.
-      </small>
-    );
   if (metric === "tokens" && usage.reported < usage.calls)
     return (
       <small>
@@ -190,7 +190,7 @@ function TopGroups({
       {!ranked.length && (
         <li>
           {metric === "estimated_usd"
-            ? "No priced calls"
+            ? "No spend recorded"
             : metric === "tokens"
               ? "No token counts reported"
               : "No requests recorded"}
@@ -200,7 +200,7 @@ function TopGroups({
   );
 }
 function available(row: Usage, metric: Measure) {
-  if (metric === "estimated_usd") return row.priced > 0;
+  if (metric === "estimated_usd") return row.estimated_usd != null;
   if (metric === "tokens") return row.reported > 0;
   return row.requests > 0;
 }
@@ -339,21 +339,9 @@ function ModelBreakdown({
               ),
           },
           {
-            label: "Estimated cost",
+            label: "Known API spend",
             value: (m) => m.estimated_usd ?? -1,
-            render: (m) =>
-              m.estimated_usd === null ? (
-                "Unpriced"
-              ) : (
-                <>
-                  {price(m.estimated_usd)}
-                  {m.priced < m.calls && (
-                    <small>
-                      {number(m.priced)} of {number(m.calls)} calls priced
-                    </small>
-                  )}
-                </>
-              ),
+            render: (m) => format("estimated_usd", m.estimated_usd),
           },
         ]}
       />
@@ -400,12 +388,7 @@ function Metrics({ data }: { data: ActivityReport }) {
           ? "Partial usage"
           : undefined,
       )}
-      {metric(
-        "Estimated cost",
-        (m) => m.estimated_usd,
-        price,
-        data.current.priced + " of " + data.current.calls + " calls priced",
-      )}
+      {metric("Known API spend", (m) => m.estimated_usd, price)}
       {metric(
         "Cached input",
         (m) => (m.cache_input ? (100 * m.cached_tokens) / m.cache_input : null),
@@ -462,9 +445,9 @@ function Trends({ data, scope }: { data: ActivityReport; scope: Filters }) {
         data.current.reported ? undefined : "No token counts were reported.",
       )}
       {chart("Provider calls", {
-        Priced: (r) => r.priced,
+        API: (r) => apiCalls(r),
         Subscription: (r) => r.subscriptions,
-        Unpriced: (r) => Math.max(0, r.calls - r.priced - r.subscriptions),
+        Local: (r) => r.local ?? 0,
       })}
       {chart(
         "Decision cache",
@@ -480,7 +463,7 @@ function Trends({ data, scope }: { data: ActivityReport; scope: Filters }) {
   );
 }
 
-const accountViews = { summary: "Overview", trends: "Trends" };
+const accountViews = { summary: "Overview", trends: "Trends", costs: "Costs" };
 const workspaceViews = { ...accountViews, summary: "Summary" };
 function isWorkspace(ctx: Scope): ctx is Context {
   return "owner" in ctx.data;
@@ -505,7 +488,11 @@ export function Report({
     const key = new URLSearchParams(location.search).get("view");
     return !profile && key && Object.hasOwn(views, key) ? key : "summary";
   });
-  const query = useActivity(scoped, { ...filters, measure: metric });
+  const query = useActivity(
+    scoped,
+    { ...filters, measure: metric },
+    view !== "costs",
+  );
   const data = query.data;
   function update(patch: Filters, measure = metric, nextView = view) {
     setView(nextView);
@@ -514,9 +501,41 @@ export function Report({
     history.replaceState(
       null,
       "",
-      summaryUrl(location.pathname, { ...next, measure }, nextView),
+      nextView === "costs"
+        ? location.pathname +
+            costParams({
+              workspace_id: next.workspace_id,
+              traffic: next.mode === "evaluation" ? "evaluation" : undefined,
+            })
+        : summaryUrl(location.pathname, { ...next, measure }, nextView),
     );
   }
+  if (view === "costs")
+    return (
+      <div className="usage-report">
+        <nav
+          className="section-tabs"
+          aria-label={scoped ? "Overview views" : "Activity views"}
+        >
+          {Object.entries(views).map(([key, label]) => (
+            <Button
+              key={key}
+              variant="quiet"
+              aria-pressed={view === key}
+              onClick={() => {
+                if (key !== view) update({}, metric, key);
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </nav>
+        <CostView
+          ctx={ctx}
+          onFilter={(id) => change((old) => ({ ...old, workspace_id: id }))}
+        />
+      </div>
+    );
   const measuresControl = (
     <Segments
       label="Measure"

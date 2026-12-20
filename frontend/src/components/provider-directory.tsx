@@ -1,5 +1,6 @@
 "use client";
 
+import { Summary as CostSummary } from "./costs/shared";
 import { useState, type ReactNode } from "react";
 import { ChevronRight, Plus, Plug } from "lucide-react";
 import type { ProviderChoice, WorkspaceInfo } from "@/lib/api/generated";
@@ -233,6 +234,9 @@ export function ProviderAccounts({
         )}
         {catalog && <Link href={"/providers/" + id}>Provider catalog</Link>}
       </DetailHeader>
+      {catalog && (
+        <CostSummary filters={{ provider: id, group: "connection" }} showTop />
+      )}
       <div className="detail-stack">
         <DetailSection
           title="Accounts"

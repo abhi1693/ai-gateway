@@ -1,4 +1,5 @@
 "use client";
+import { Summary as CostSummary } from "./costs/shared";
 import { CatalogContent, ModelTabs, workspaceModelList } from "./registry";
 import { visit, replacePage } from "@/lib/navigation";
 import { modelKey as key } from "./model-link";
@@ -245,6 +246,15 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             <span>{row.explicit ? "Workspace rule" : "Automatic access"}</span>
             {!!row.defaults.length && <span>Default model</span>}
           </DetailHeader>
+          {data.connection_ids?.[row.provider] && (
+            <CostSummary
+              filters={{
+                connection: data.connection_ids[row.provider],
+                model: row.name,
+                group: "operation",
+              }}
+            />
+          )}
           <div className="detail-layout">
             <div className="detail-stack">
               <DetailSection

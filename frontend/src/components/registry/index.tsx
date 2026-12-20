@@ -1,5 +1,6 @@
 "use client";
 
+import { Summary as CostSummary } from "../costs/shared";
 import { useEffect, useState } from "react";
 import { DetailHeader } from "@/ui/templates/detail";
 import { ProviderModels } from "../provider-models";
@@ -192,6 +193,11 @@ function ProviderProfile({
         <span>{kinds[p.kind]}</span>
         <span>{methods(p)}</span>
       </DetailHeader>
+      <CostSummary
+        workspace={!!ctx.workspace}
+        filters={{ provider: p.id, group: "model" }}
+        showTop
+      />
       <p className="catalog-intro">{p.description}</p>
       <div className="catalog-sources">
         <External href={p.docs}>Documentation</External>

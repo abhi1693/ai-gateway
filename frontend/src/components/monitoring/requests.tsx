@@ -17,6 +17,8 @@ import {
   Select,
 } from "@/ui/atoms";
 import {
+  getGetAccountLogChoicesQueryOptions,
+  getGetWorkspaceLogChoicesQueryOptions,
   getListWorkspaceLogsQueryOptions,
   getListAccountLogsQueryOptions,
   useGetAccountTokens,
@@ -30,7 +32,6 @@ import {
   type Context,
   type AccountContext,
 } from "../workspace";
-import { getConnections } from "../connections";
 import { Table } from "../resources";
 import {
   checks,
@@ -56,14 +57,16 @@ import {
 } from "./shared";
 
 function Filters({
+  open,
   params,
   ctx,
 }: {
+  open: boolean;
   params: ListAccountLogsParams;
   ctx: Context | AccountContext;
 }) {
   const data = "owner" in ctx.data ? ctx.data : null;
-  const allTokens = useGetAccountTokens({ query: { enabled: !data } });
+  const allTokens = useGetAccountTokens({ query: { enabled: open && !data } });
   const tokens = data
     ? data.tokens
     : (allTokens.data ?? [])
@@ -77,13 +80,20 @@ function Filters({
             " · " +
             ctx.account.workspaces.find((w) => w.id === t.workspace_id)?.name,
         }));
-  const pools = Object.keys(data?.pools ?? {});
-  const connections = data ? getConnections(data).map((c) => c.name) : [];
-  const targets = [
-    ...Object.keys(data?.routes ?? {}).map((k) => "route/" + k),
-    ...pools.map((k) => "pool/" + k),
-    ...connections.map((k) => "provider/" + k),
-  ];
+  const { period, mode, workspace_id } = params;
+  const choices = useQuery({
+    ...(data
+      ? getGetWorkspaceLogChoicesQueryOptions({ period, mode })
+      : getGetAccountLogChoicesQueryOptions({ period, mode, workspace_id })),
+    enabled: open,
+    staleTime: 30_000,
+  });
+  const {
+    pools = [],
+    targets = [],
+    connections = [],
+    models = [],
+  } = choices.data ?? {};
   const extra = [
     "pool",
     "connection",
@@ -112,7 +122,10 @@ function Filters({
         <Select name={name} defaultValue={value}>
           <option value="">Any</option>
           {value && !options.includes(value) && (
-            <option value={value}>{value} (past)</option>
+            <option key={value} value={value} disabled>
+              {value}
+              {choices.isSuccess ? " (unavailable)" : ""}
+            </option>
           )}
           {options.map((key) => (
             <option key={key} value={key}>
@@ -143,58 +156,20 @@ function Filters({
             value={params.workspace_id}
           />
         )}
-        {data ? (
-          select("target", "Requested target", targets)
-        ) : (
-          <Label>
-            Requested target
-            <Input
-              name="target"
-              placeholder="route/name"
-              defaultValue={params.target ?? ""}
-              maxLength={57}
-            />
-          </Label>
+        {select("target", "Requested target", targets)}
+        {select("model", "Model", models)}
+        {choices.isError && (
+          <small role="alert">
+            Couldn’t load log filters. Reopen the filters to try again.
+          </small>
         )}
-        <Label>
-          Model
-          <Input
-            name="model"
-            autoComplete="off"
-            maxLength={256}
-            defaultValue={params.model ?? ""}
-            placeholder="Exact model ID"
-          />
-        </Label>
         {select("outcome", "Outcome", outcomes, label)}
         {select("feedback", "App feedback", feedback, label)}
         <details open={extra.some((key) => params[key] != null)}>
           <summary>More filters</summary>
           <div className="monitor-filters">
-            {data ? (
-              select("connection", "Provider account", connections)
-            ) : (
-              <Label>
-                Provider account
-                <Input
-                  name="connection"
-                  defaultValue={params.connection ?? ""}
-                  maxLength={48}
-                />
-              </Label>
-            )}
-            {data ? (
-              select("pool", "Pool", pools)
-            ) : (
-              <Label>
-                Pool
-                <Input
-                  name="pool"
-                  defaultValue={params.pool ?? ""}
-                  maxLength={48}
-                />
-              </Label>
-            )}
+            {select("connection", "Provider account", connections)}
+            {select("pool", "Pool", pools)}
             {select(
               "token_id",
               "API token",
@@ -382,6 +357,7 @@ function History({ ctx }: { ctx: Scope }) {
       value != null &&
       !["workspace_id", "period", "mode", "cursor"].includes(key),
   ).length;
+  const [filtersOpen, setFiltersOpen] = useState(activeFilters > 0);
   const activity = useActivity(scoped, params, activeFilters === 0);
   const summary = activity.data;
   const selectScope = (patch: ListAccountLogsParams) =>
@@ -428,12 +404,16 @@ function History({ ctx }: { ctx: Scope }) {
         <Lookup params={params} />
         <Updated time={data?.as_of} />
       </div>
-      <details className="log-filters" open={activeFilters > 0}>
+      <details
+        className="log-filters"
+        open={filtersOpen}
+        onToggle={(e) => setFiltersOpen(e.currentTarget.open)}
+      >
         <summary>
           <Icon icon={SlidersHorizontal} />
           Filters{activeFilters > 0 ? " (" + activeFilters + ")" : ""}
         </summary>
-        <Filters ctx={ctx} params={params} />
+        <Filters open={filtersOpen} ctx={ctx} params={params} />
       </details>
       {!activeFilters && <Problem error={activity.error} />}
       <Problem error={q.error}>
@@ -501,7 +481,7 @@ function History({ ctx }: { ctx: Scope }) {
                 ),
               },
               {
-                label: "Est. cost",
+                label: "Known spend",
                 render: (j) =>
                   j.estimated_usd != null ? usd(j.estimated_usd) : "—",
               },
@@ -590,7 +570,7 @@ function History({ ctx }: { ctx: Scope }) {
                 ),
               },
               {
-                label: "Est. cost",
+                label: "Known spend",
                 render: ({ call }) =>
                   call.estimated_usd == null ? "—" : usd(call.estimated_usd),
               },

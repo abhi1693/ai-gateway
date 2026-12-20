@@ -41,6 +41,9 @@ class Contract:
     offering_id: str
     operation: str
     implemented: bool
+    prices: tuple = ()
+    reviewed: int = 0
+    creator: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +52,8 @@ class Binding:
     provider: str | None
     subscription: bool
     index: dict[str, Contract]
+    service: str | None = None
+    local: bool = False
 
     def resolve(self, model):
         if self.provider is None:
@@ -72,6 +77,15 @@ class Binding:
             )
 
 
+def service(config, name, provider):
+    from providers import definition
+
+    p = config["providers"].get(name)
+    item = definition(p["base_url"], p.get("provider_id")) if p else None
+    local = bool(item and item.local)
+    return provider or (item.id if local else "custom"), local
+
+
 async def bindings(session, row, revision=None):
     paths = {
         name: identity(row.config, name)
@@ -82,10 +96,12 @@ async def bindings(session, row, revision=None):
     if known:
         result = await session.exec(
             text("""
-            SELECT revision,id,provider,channel,model_id,upstream_id,
-                facts->>'operation' AS kind, facts->'protocols' AS protocols
-            FROM catalogoffering
-            WHERE revision=COALESCE(CAST(:revision AS text),(SELECT revision FROM catalogstate))
+            SELECT o.revision,o.id,provider,channel,model_id,upstream_id,
+                facts->>'operation' AS kind, facts->'protocols' AS protocols,
+                facts->'prices' AS prices,split_part(m.canonical_id,'/',1) AS creator,
+                extract(epoch FROM reviewed::date::timestamp AT TIME ZONE 'UTC')::bigint AS checked
+            FROM catalogoffering o JOIN catalogmodel m ON m.revision=o.revision AND m.id=o.model_id
+            WHERE o.revision=COALESCE(CAST(:revision AS text),(SELECT revision FROM catalogstate))
                 AND provider=ANY(:providers)
         """),
             params={"providers": known, "revision": revision},
@@ -98,8 +114,17 @@ async def bindings(session, row, revision=None):
                 r.id,
                 r.kind,
                 adapter(r.provider, r.channel, r.upstream_id, r.kind, r.protocols),
+                tuple(r.prices or ()),
+                r.checked,
+                r.creator,
             )
+    # An untrusted endpoint never gains a trusted provider's rates or parser.
     return {
-        name: Binding(row.connection_ids.get(name), *path, index)
+        name: Binding(
+            row.connection_ids.get(name),
+            *path,
+            index,
+            *service(row.config, name, path[0]),
+        )
         for name, path in paths.items()
     }

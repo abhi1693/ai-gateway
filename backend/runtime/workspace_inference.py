@@ -50,6 +50,9 @@ async def authorized_call(
         if restart_of is not None:
             # Only the authenticated session path supplies this ASGI scope.
             scope["workspace_job_owner"] = user["owner"]
+        elif target is None and not source:
+            # Session pickers show both pools and their authorized members.
+            scope["workspace_catalog"] = True
         await router.dispatch(scope, receive, send, token, workspace)
 
     async with httpx.AsyncClient(
@@ -89,7 +92,7 @@ async def authorized_call(
             "job_queue_stopping": "The queue is stopping. Try again shortly.",
             "invalid_request": "Check the messages and other Chat Completions fields.",
             "request_too_large": "Keep text under 1 MiB and attachments under 5 MiB.",
-            "model_catalog_unavailable": "The model catalog is unavailable. Check your connections or enter the target manually.",
+            "model_catalog_unavailable": "The model catalog is unavailable. Check your provider accounts and try again.",
             "route_required": "This token only allows named routes. Choose a route or another token.",
             "provider_not_found": "This token cannot use that connection or pool. Check access or choose another target.",
             "idempotency_conflict": "This submission changed. Check Jobs before submitting again.",

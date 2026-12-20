@@ -394,6 +394,7 @@ async def describe(s, row):
     return {
         "owner": row.id,
         "revision": row.revision,
+        "connection_ids": row.connection_ids,
         "providers": {
             name: {
                 "base_url": provider["base_url"],
@@ -1041,6 +1042,7 @@ class InferenceJob(SQLModel, table=True):
     expires: float | None = None
     trace_id: str | None = None
     error_code: str | None = None
+    cost_reason: str | None = None
     http_status: int | None = None
     provider_status: int | None = None
     provider_error: dict | None = Field(

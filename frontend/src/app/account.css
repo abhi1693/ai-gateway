@@ -41,7 +41,7 @@
   .model-breakdown .pager .ui-select {
     width: 100%;
   }
-  .model-breakdown .pager select {
+  .model-breakdown .pager .combo-input {
     padding-left: var(--space-2);
     font-size: 0.8125rem;
   }
@@ -118,7 +118,7 @@
   width: auto;
   max-width: min(100%, 15rem);
 }
-.report-filters select {
+.report-filters .combo-input {
   font-size: var(--support);
   font-weight: 500;
   white-space: nowrap;
@@ -465,12 +465,12 @@
     flex: 1 1 145px;
     max-width: 100%;
   }
-  .report-filters .ui-select > select {
+  .report-filters .ui-select > .combo-input {
     padding-inline: 10px 32px;
   }
 }
 @container (max-width: 550px) {
-  .report-filters .ui-select:has(select[aria-label="Workspace"]) {
+  .report-filters .ui-select:has(.combo-input[aria-label="Workspace"]) {
     flex-basis: 100%;
   }
 }

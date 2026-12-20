@@ -1,4 +1,5 @@
 "use client";
+import { Summary as CostSummary } from "../costs/shared";
 
 import { poll } from "@/lib/api/polling";
 import { CircleUserRound } from "lucide-react";
@@ -137,6 +138,7 @@ export function Profile() {
               </small>
             </div>
           </header>
+          <CostSummary workspace={false} />
           <Report ctx={ctx} profile />
           <TokenInventory account={ctx.account} />
         </div>

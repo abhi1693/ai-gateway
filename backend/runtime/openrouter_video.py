@@ -74,8 +74,14 @@ async def generate(client, headers, meter, model, prompt, options=None):
             job = await fetch(client, headers, meter, poll)
             if job.get("id") != job_id or job.get("polling_url", poll) != poll:
                 raise VideoError("invalid_provider_response")
+        from chat_output import capture_usage
+
+        capture_usage(job, meter)
         if job.get("status") != "completed":
             raise VideoError("video_generation_failed")
+        if pricing := getattr(meter, "pricing", None):
+            pricing.count("videos", 1)
+            pricing.count("seconds", job.get("duration"))
         links = job.get("unsigned_urls")
         if (
             not isinstance(links, list)

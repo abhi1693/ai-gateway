@@ -226,7 +226,11 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
   function validate() {
     if (ready && request) chat.run(token, request, true);
   }
+  const budgetBlocked = ["cost_unbounded", "cost_budget_exhausted"].includes(
+    String(record(value?.response?.error).code),
+  );
   const ableToRetry =
+    (!budgetBlocked || settingsChanged) &&
     !!value &&
     !isDirty &&
     !busy &&

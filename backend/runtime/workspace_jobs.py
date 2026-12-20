@@ -93,7 +93,8 @@ def summary(job, token_name, input_available, now):
         http_status=error.get("status"),
         provider_status=job.provider_status,
         provider_error=job.provider_error,
-        provider_hint=content_files.FILE_ERRORS.get(error.get("code"))
+        provider_hint=error.get("message")
+        or content_files.FILE_ERRORS.get(error.get("code"))
         or (
             provider_hint(job.provider_status, job.provider_error)
             if job.provider_status is not None

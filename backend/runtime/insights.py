@@ -9,10 +9,11 @@ import database as db
 import measurements
 from async_work import compute
 from connection_usage import read_quota
+from costs.pricing import valid_private_rates
 from fastapi import HTTPException
 from model_facts import PRICES, SyncSettings, identity, public_id
 from model_registry.resolve import adapter
-from model_registry.schema import offering_id
+from model_registry.schema import Price, offering_id
 from providers import ImageProfile
 from pydantic import Field
 from settings import Strict
@@ -29,6 +30,7 @@ class Overrides(Strict):
     output: int | None = Field(default=None, gt=0, le=10**10)
     input_usd: float | None = Field(default=None, ge=0, le=10**8, allow_inf_nan=False)
     output_usd: float | None = Field(default=None, ge=0, le=10**8, allow_inf_nan=False)
+    rates: list[Price] | None = Field(default=None, min_length=1, max_length=32)
 
 
 class OverrideInput(Strict):
@@ -66,7 +68,18 @@ async def save_override(engine, user, name, body):
         if not snapshot or body.model not in snapshot.data["models"]:
             raise HTTPException(404, "Refresh the model catalog.")
         values = body.values.model_dump(exclude_none=True)
-        if identity(row.config, name)[1] and PRICES.intersection(values):
+        rates = body.values.rates or []
+        base = [
+            Price(direction=d, usd=values[d + "_usd"])
+            for d in ("input", "output")
+            if d + "_usd" in values
+        ]
+        if not valid_private_rates([*base, *rates]):
+            raise HTTPException(
+                422,
+                "Choose supported billing units and avoid overlapping rates with the same priority.",
+            )
+        if identity(row.config, name)[1] and (rates or PRICES.intersection(values)):
             raise HTTPException(400, "Subscription usage is quota based.")
         old = await s.get(db.ModelOverride, (row.id, name, body.model))
         if values:
@@ -353,15 +366,13 @@ def combine(
     add("Provider", native, snap.checked, settings.metadata_catalog_seconds)
     over = overrides.get((name, model))
     if over:
-        add("Override", over.data, over.checked, None)
+        add(
+            "Override",
+            {k: v for k, v in over.data.items() if k != "rates"},
+            over.checked,
+            None,
+        )
     stats = windows.get((name, model), {})
-    if all(k in facts and sources[k] not in stale for k in ("input_usd", "output_usd")):
-        for metrics in stats.values():
-            if metrics["samples"] == metrics["requests"]:
-                metrics["estimate_usd"] = (
-                    metrics["input_tokens"] * facts["input_usd"]
-                    + metrics["output_tokens"] * facts["output_usd"]
-                ) / 1e6
     return {
         "model_id": entry.model_id if entry else None,
         "reasoning_efforts": efforts,

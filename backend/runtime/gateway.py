@@ -17,6 +17,7 @@ import database
 import httpx
 import uvicorn
 from async_work import TLS, complete, decode, encode, file_io
+from costs import messages as cost_messages
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
 from pool import CONSUME, Account, Pool
@@ -111,11 +112,11 @@ def health(accounts, engine, stopping=None, observer=None):
     return api
 
 
-async def relay(client, upstream, pool, account, pin, blocked=()):
+async def relay(client, upstream, pool, account, pin, blocked=(), *, costs=None):
     listings = set()
     valid = getattr(client, "scope", {}).get("router_valid")
     threads = set()
-    starts = set()
+    starts = {}
 
     async def inbound():
         async for raw in client.iter_text():
@@ -166,7 +167,7 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
             if pool and method == "thread/start":
                 if msg.get("id") is None:
                     raise ValueError("Missing request ID")
-                starts.add(msg["id"])
+                starts[msg["id"]] = (params or {}).get("model")
             if pool and method in (
                 "turn/start",
                 "turn/interrupt",
@@ -195,6 +196,27 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                     )
                     if valid and not await valid():
                         return
+                if method == "turn/start" and costs:
+                    if (
+                        msg.get("id") is None
+                        or not isinstance(params.get("input"), list)
+                        or not params["input"]
+                    ):
+                        raise ValueError("Missing turn input")
+                    if reason := await costs.start(params, msg["id"]):
+                        block = getattr(costs.meter, "cost_denial", None)
+                        info = (
+                            cost_messages.explanation(
+                                reason, block.cost_reason, block.reset_at
+                            )
+                            if block
+                            else {}
+                        )
+                        error = {"code": -32602, "message": info.pop("message", reason)}
+                        if reason in ("cost_unbounded", "cost_budget_exhausted"):
+                            error["data"] = {"code": reason, **info}
+                        await client.send_json({"id": msg["id"], "error": error})
+                        continue
             await upstream.send(raw)
 
     async def outbound():
@@ -227,10 +249,16 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                         else "turn_ended",
                     )
                 if "method" not in reply and reply.get("id") in starts:
-                    starts.remove(reply["id"])
+                    model = starts.pop(reply["id"])
                     thread = (reply.get("result") or {}).get("thread", {})
                     if thread.get("id"):
                         threads.add(thread["id"])
+                        if costs:
+                            costs.models[thread["id"]] = (
+                                reply["result"].get("model") or model
+                            )
+                if costs:
+                    await costs.handle(reply)
             await client.send_text(raw)
 
     tasks = [asyncio.create_task(fn()) for fn in (inbound, outbound)]
@@ -240,6 +268,8 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
         for task in tasks:
             task.cancel()
         results = await asyncio.gather(*tasks, return_exceptions=True)
+        if costs:
+            await complete(costs.close())
         for result in results:
             if isinstance(result, Exception):
                 raise result
@@ -298,6 +328,19 @@ def gateway(
                 ) as upstream:
                     await ws.accept()
                     accepted = True
+                    from costs.socket import Socket
+
+                    meter = ws.scope.get("token_meter")
+                    costs = (
+                        Socket(
+                            meter,
+                            (registered or {}).get(account.name),
+                            account,
+                            routes[account.name],
+                        )
+                        if meter
+                        else None
+                    )
                     await relay(
                         ws,
                         upstream,
@@ -305,6 +348,7 @@ def gateway(
                         account,
                         pin,
                         (disabled or {}).get(account.name, []),
+                        costs=costs,
                     )
             except (
                 OSError,

@@ -7,6 +7,9 @@ from functools import lru_cache
 
 import database as db
 import measurements
+from costs import budgets, ledger
+from costs.models import CostCall
+from costs.pricing import decimal
 from fastapi import HTTPException
 from sqlalchemy import bindparam, case, delete, func, insert, or_, select, update
 
@@ -38,8 +41,13 @@ LOCK_OWNER = (
     .where(db.Workspace.id == bindparam("owner_id"))
     .with_for_update()
 )
+CONTROLLED = (
+    budgets.applicable(bindparam("subject"), bindparam("owner_id"))
+    .order_by(None)
+    .exists()
+)
 ACTIVITY = (
-    select(db.ApiToken.activity, db.ConnectionUsage.activity)
+    select(db.ApiToken.activity, db.ConnectionUsage.activity, CONTROLLED)
     .outerjoin(
         db.ConnectionUsage,
         (db.ConnectionUsage.owner == db.ApiToken.owner)
@@ -153,7 +161,7 @@ def _registration():
 
     lease = guarded_insert(
         db.AdmissionLease.__table__,
-        trace_id="job_id",
+        trace_id="journal_trace",
         owner="owner_id",
         project="project_name",
         route="target",
@@ -163,7 +171,7 @@ def _registration():
     )
     log = guarded_insert(
         db.RequestLog.__table__,
-        trace_id="job_id",
+        trace_id="journal_trace",
         owner="owner_id",
         token_id="credential_id",
         scope="job_scope",
@@ -173,7 +181,25 @@ def _registration():
         data="summary",
         monitor="monitoring",
     )
-    entry = select(decision.c.error, decision.c.oldest).add_cte(
+    # Uncapped traffic adds the receipt to the same round trip. Policy edits
+    # acquire the workspace lock first, and this is a fresh statement snapshot.
+    costs = CostCall.__table__
+    record = (
+        insert(costs)
+        .from_select(
+            list(costs.c.keys()),
+            select(
+                *(bindparam("bill_" + col.name, type_=col.type) for col in costs.c)
+            ).where(
+                approved,
+                ~CONTROLLED,
+                bindparam("bill_id", type_=costs.c.id.type).is_not(None),
+            ),
+        )
+        .cte()
+    )
+    entry = select(decision.c.error, decision.c.oldest, CONTROLLED).add_cte(
+        record,
         lease,
         log,
         token.where(select(1).select_from(decision).where(approved).exists()).cte(),
@@ -201,15 +227,21 @@ async def reserve(session, meter, now, activity):
     table = db.AdmissionLease
     project = run.project
     route = run.report["requested"]
+    intent = ledger.intention(meter, now)
+    controlled = True
     if not run.registered:
         keys = {
+            **{
+                "bill_" + col.name: getattr(intent, col.name, None)
+                for col in CostCall.__table__.c
+            },
             "owner_id": meter.owner,
             "now": now,
             "project_name": meter.project,
             "provider": meter.connection,
             "target": route,
         }
-        error, oldest = (
+        error, oldest, controlled = (
             await session.exec(
                 REGISTER,
                 params={
@@ -220,7 +252,7 @@ async def reserve(session, meter, now, activity):
                     "project_limit": project.concurrency,
                     "route_limit": run.route.concurrency if run.route else None,
                     **token_values(meter, activity),
-                    "job_id": trace,
+                    "journal_trace": trace,
                     "lease_end": now + run.lease_seconds,
                     "job_scope": scope(meter),
                     "key_digest": run.dedupe,
@@ -274,6 +306,18 @@ async def reserve(session, meter, now, activity):
         record.data = run.summary()
         record.monitor = run.timeline.snapshot()
         await session.exec(TOKEN_UPDATE, params=token_values(meter, activity))
+    meter.persisted_intent = controlled
+    if (
+        controlled
+        and intent
+        and (
+            denial := await budgets.hold(
+                session, meter, intent, decimal(intent.details["quote"])
+            )
+        )
+    ):
+        await session.rollback()
+        return denial
     return None
 
 
@@ -292,13 +336,13 @@ def _connection_writes():
 CONNECTION_WRITES = _connection_writes()
 
 
-@lru_cache(maxsize=24)
-def _settlement(*, final, token, connection, sample):
+@lru_cache(maxsize=48)
+def _settlement(*, final, token, connection, sample, receipt=False):
     # Only cache the statement shape. All job and counter values are parameters.
     # A deleted token may have cascaded the log, so never join it to the lease.
     report = db.RequestLog.__table__
     leases = db.AdmissionLease.__table__
-    trace = bindparam("job_id")
+    trace = bindparam("journal_trace")
     entry = (
         update(report)
         .where(report.c.trace_id == trace)
@@ -308,6 +352,22 @@ def _settlement(*, final, token, connection, sample):
     if final:
         release = release.values(expires=0)
     statement = release.add_cte(entry.cte())
+    if receipt:
+        ledger_table = CostCall.__table__
+        charge = (
+            update(ledger_table)
+            .where(
+                ledger_table.c.id == bindparam("bill_id"),
+                ledger_table.c.state == "pending",
+            )
+            .values(
+                **{
+                    k: bindparam("bill_" + k, type_=ledger_table.c[k].type)
+                    for k in ledger.SETTLE_FIELDS
+                }
+            )
+        )
+        statement = statement.add_cte(charge.cte())
     if token:
         statement = statement.add_cte(TOKEN_UPDATE.cte())
     if connection:
@@ -322,22 +382,37 @@ def _settlement(*, final, token, connection, sample):
 
 
 async def write(
-    session, run, *, final, connection=None, counters=None, sample=None, token=None
+    session,
+    run,
+    *,
+    final,
+    connection=None,
+    counters=None,
+    sample=None,
+    token=None,
+    receipt=None,
 ):
     statement = _settlement(
-        final=final, token=bool(token), connection=connection, sample=bool(sample)
+        final=final,
+        token=bool(token),
+        connection=connection,
+        sample=bool(sample),
+        receipt=bool(receipt),
     )
     await session.exec(
         statement,
         params={
-            "job_id": run.report["trace_id"],
+            "journal_trace": run.report["trace_id"],
             "summary": run.outcome() if final else run.summary(),
             "monitoring": run.timeline.snapshot(),
             **(counters or {}),
             **(sample or {}),
             **(token or {}),
+            **(receipt or {}),
         },
     )
+    if final:
+        await ledger.finish(session, run)
 
 
 async def close(run):
@@ -389,6 +464,7 @@ async def cleanup(engine, now):
         await s.exec(
             delete(db.RequestLog).where(db.RequestLog.created < now - 30 * 86400)
         )
+    await ledger.recover(engine, now)
     return len(interrupted)
 
 
@@ -415,4 +491,13 @@ async def history(meter, *, feedback=None):
             raise HTTPException(404, "trace_not_found")
         if row.data.get("outcome") != "completed":
             raise HTTPException(409, "trace_not_completed")
+        await s.exec(
+            update(CostCall)
+            .where(
+                CostCall.owner == meter.owner,
+                CostCall.trace_id == feedback.trace_id,
+                CostCall.outcome.is_not(None),
+            )
+            .values(accepted=feedback.accepted)
+        )
         row.data = {**row.data, "feedback": feedback.model_dump(exclude={"trace_id"})}

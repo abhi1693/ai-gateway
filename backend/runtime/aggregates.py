@@ -119,7 +119,10 @@ class Aggregate:
         c["lookup_count"] += int(row.get("decision_cache") in ("hit", "miss"))
         c["unknown_usage"] += int(row.get("total_tokens") is None)
         price = row.get("usage_estimate_usd")
-        c["unknown_prices"] += int(price is None)
+        summary = row.get("cost") or {}
+        c["unknown_prices"] += int(price is None or bool(summary.get("unresolved")))
+        c["known_prices"] += int(price is not None)
+        c["unmetered"] += int(bool(summary.get("subscription") or summary.get("local")))
         c["cost"] += price or 0
         c["unobserved_writes"] += int(delivery is None)
         c["sent"] += int(
@@ -206,7 +209,11 @@ class Aggregate:
 
     def totals(self):
         c = self.counts
-        price = c["cost"] if c["requests"] and not c["unknown_prices"] else None
+        price = (
+            c["cost"]
+            if c["requests"] and (c["known_prices"] or not c["unknown_prices"])
+            else None
+        )
         complete = (
             c["accepted"] and c["rated"] == c["completed"] and not c["unknown_usage"]
         )
@@ -240,7 +247,10 @@ class Aggregate:
                 if complete
                 else None,
                 "usd_per_accepted": price / c["accepted"]
-                if complete and price is not None
+                if complete
+                and price is not None
+                and not c["unknown_prices"]
+                and not c["unmetered"]
                 else None,
                 "usage_estimate_usd": price,
             }
@@ -280,15 +290,21 @@ class Breakdown:
                 last = model
             usage = item.get("usage") or {}
             cost = item.get("usage_estimate_usd")
+            state = (item.get("cost") or {}).get("state")
+            sub = state == "subscription" or bool(item.get("subscription"))
             prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
             cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
             measure = {
                 "calls": 1,
                 "tokens": item.get("tokens") or 0,
                 "reported": int(item.get("tokens") is not None),
-                "priced": int(cost is not None),
+                "priced": int(
+                    cost is not None and not sub and state not in ("partial", "local")
+                ),
+                "partial": int(state == "partial"),
+                "local": int(state == "local"),
                 "cost": cost or 0,
-                "subscriptions": int(bool(item.get("subscription"))),
+                "subscriptions": int(sub),
                 "input_tokens": prompt or 0,
                 "output_tokens": usage.get(
                     "completion_tokens", usage.get("output_tokens")

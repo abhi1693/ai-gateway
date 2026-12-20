@@ -1,0 +1,334 @@
+"""Provider billing evidence, dated rates and conservative admission quotes."""
+
+import json
+from decimal import Decimal as D
+from types import SimpleNamespace
+
+import pytest
+from chat_output import capture_usage
+from costs import ledger
+from costs.pricing import Pricing, conditions, decimal, price_book, usd
+from model_registry.schema import Price
+from pydantic import ValidationError
+from usage import Usage
+
+
+def rate(direction, amount, medium="text", unit="token", **selectors):
+    return dict(
+        direction=direction,
+        medium=medium,
+        unit=unit,
+        usd=amount,
+        source="Registry",
+        **selectors,
+    )
+
+
+TEXT = [rate("input", 2), rate("output", 10)]
+TODAY = "2026-12-20"
+
+
+def calc(*rates, op="chat", provider="openai", channel="api", **options):
+    return Pricing(channel, provider, op, list(rates), options, TODAY)
+
+
+def test_provider_receipt_once_and_only_for_trusted_channels():
+    data = {
+        "id": "gen-az_34",
+        "provider": "Black Forest Labs",
+        "messages": ["secret"],
+        "usage": {
+            "prompt_tokens": 120,
+            "completion_tokens": 100,
+            "cost": 0.4,
+            "cost_details": {"upstream_inference_cost": 0.3},
+        },
+    }
+    meter = SimpleNamespace(stats=Usage(), pricing=calc(*TEXT, provider="openrouter"))
+    for _ in range(3):
+        capture_usage(data, meter)
+    bill = meter.pricing.receipt(meter.stats)
+    assert bill.state == "reported" and bill.amount == D("0.4")
+    assert (
+        bill.details["reference"] == data["id"]
+        and bill.details["host"] == data["provider"]
+    )
+    assert "secret" not in json.dumps(bill.details)
+    for provider in (None, "openai", "custom"):
+        p = calc(*TEXT, provider=provider)
+        p.capture(data)
+        assert p.receipt(meter.stats).amount == D("0.00124")
+    p = calc(provider="openrouter")
+    p.capture({"usage": {"cost": 0}})
+    assert p.calculate({}).state == "free"
+    p.capture({"usage": {"cost": 0, "is_byok": True}})
+    assert p.calculate({}).state == "partial"
+    assert p.calculate({}).amount == 0
+    x = calc(provider="xai")
+    x.capture({"usage": {"cost_in_usd_ticks": 123456789}})
+    assert x.calculate({}).amount == D("0.0123456789")
+    for invalid in ("10", 1.1, -10, True, 10**30):
+        x = calc(provider="xai")
+        x.capture({"usage": {"cost_in_usd_ticks": invalid}})
+        assert x.calculate({}).state == "unknown"
+
+
+@pytest.mark.parametrize(
+    "v", [True, False, None, "NaN", float("inf"), -1, [], {}, 1e100, 1e-21, "8" * 100]
+)
+def test_reject_malformed_charges(v):
+    assert decimal(v) is None
+    p = calc(provider="openrouter")
+    p.capture(
+        {"id": "invalid\tdata", "provider": "confidential\nvalue", "usage": {"cost": v}}
+    )
+    assert p.reference is None and p.host is None and p.calculate({}).amount is None
+
+
+def test_cache_reasoning_and_stream_counters_are_not_additive():
+    p = calc(*TEXT, rate("cache_read", 0.5), rate("cache_write", 4))
+    meter = SimpleNamespace(stats=Usage(), pricing=p)
+    for n in (300, 600, 1000, 1000, 800):
+        capture_usage(
+            {
+                "usage": {
+                    "input_tokens": n,
+                    "output_tokens": 100,
+                    "input_tokens_details": {
+                        "cached_tokens": 300,
+                        "cache_write_tokens": 100,
+                    },
+                    "output_tokens_details": {"reasoning_tokens": 40},
+                }
+            },
+            meter,
+        )
+    b = p.receipt(meter.stats)
+    assert b.state == "estimated"
+    assert b.amount == D("0.00275") and b.savings == D("0.00045")
+    assert p.quote(1000, 100) == D("0.005")
+    # A separately priced reasoning token replaces an output token.
+    p.rates.append(rate("output", 20, "reasoning"))
+    assert p.receipt(meter.stats).amount == D("0.00315")
+    assert p.quote(1000, 100) == D("0.006")
+    assert p.receipt(meter.stats, interrupted=True).state == "partial"
+    p.count("cache_write", 1001)
+    assert p.receipt(meter.stats).state == "partial"
+    partial = calc(*TEXT).calculate({"input": 10, "cache_read": 2, "output": 10})
+    assert partial.state == "partial" and partial.amount == D("0.000116")
+    assert "cache read" in partial.details["reason"]
+
+
+def test_coverage_selection_and_conditional_prices():
+    now = 1797773000
+    registry = SimpleNamespace(reviewed=now - 1, prices=TEXT)
+    insight = {
+        "values": {"input_usd": 8, "output_usd": 30},
+        "sources": {"input_usd": "Provider", "output_usd": "OpenRouter"},
+        "stale": ["OpenRouter"],
+        "overrides": {"rates": [rate("input", 1, starts=TODAY, ends="2027-01-01")]},
+    }
+    p = calc(*price_book(registry, insight, now))
+    assert p.calculate({"input": 1_000_000, "output": 1_000_000}).amount == 11
+    p.day = "2027-01-01"
+    assert p.calculate({"input": 1_000_000, "output": 1_000_000}).amount == 18
+    assert [r["source"] for r in price_book(registry, insight, now + 31 * 86400)] == [
+        "Provider",
+        "Override",
+    ]
+    p = calc(
+        *TEXT, rate("input", 20, max_context=999), rate("input", 3, min_context=1000)
+    )
+    assert p.quote(1100, 0) == D("0.01998")
+    assert p.calculate({"input": 1100, "output": 0}).amount == D("0.0033")
+    p.rates.append(rate("input", 5, min_context=1010))
+    assert p.quote(1100, 0) is None
+    p = calc(*TEXT, rate("input", 9, tier="priority"))
+    assert p.quote(100, 50) is None
+    p.capture({"service_tier": "priority"})
+    assert p.calculate({"input": 100, "output": 50}).amount == D("0.0014")
+    for selectors in [
+        {"starts": "2026-02-30"},
+        {"starts": TODAY, "ends": TODAY},
+        {"max_context": 9, "min_context": 10},
+    ]:
+        with pytest.raises(ValidationError):
+            Price(direction="input", usd=1, **selectors)
+
+
+def test_media_options_and_breakdown():
+    data = {
+        "image": {"size": "1024x1024", "quality": "high", "mask": "secret"},
+        "messages": [
+            {
+                "content": [
+                    {"type": "image_url", "image_url": "private1"},
+                    {"type": "image_url", "image_url": "private2"},
+                ]
+            }
+        ],
+    }
+    opts = conditions(data, "openai_images")
+    assert opts == {
+        "resolution": "1024x1024",
+        "quality": "high",
+        "images": 2,
+        "native_image": True,
+    }
+    p = calc(
+        rate("output", 0.1, "image", "image", resolution="1024x1024", quality="high"),
+        rate("input", 0.02, "image", "image"),
+        op="image",
+        **opts,
+    )
+    assert p.quote(400, 0) == D("0.14")
+    assert p.calculate({"images": 1, "image_output": 8000}).amount == D("0.14")
+    assert p.calculate({}).state == "partial"
+    p = calc(
+        rate("output", 1, "image", "megapixel"),
+        op="image",
+        resolution="1024x1024",
+        native_image=True,
+    )
+    assert p.quote(0, 0) == p.calculate({"images": 1}).amount == D("1.048576")
+    p = calc(
+        *TEXT,
+        rate("output", 50, "image"),
+        rate("input", 8, "image"),
+        rate("cache_read", 2, "image"),
+        op="image",
+        **opts,
+    )
+    assert p.quote(400, 0) is None
+    assert p.calculate({"images": 1}).state == "unknown"
+    result = p.calculate(
+        {
+            "input": 300,
+            "output": 500,
+            "image_input": 200,
+            "image_output": 500,
+            "images": 1,
+            "cache_read": 20,
+            "image_cached": 20,
+        }
+    )
+    assert result.state == "estimated" and result.amount == D("0.02668")
+    assert (
+        p.calculate(
+            {"input": 300, "output": 500, "image_input": 200, "images": 1}
+        ).state
+        == "partial"
+    )
+
+
+def test_durations_tools_and_local_costs():
+    p = calc(rate("output", 0.2, "video", "second"), op="video", duration=8)
+    assert p.quote(100, 200) == D("1.6")
+    assert p.calculate({}).amount is None
+    assert p.calculate({"seconds": 7}).amount == D("1.4")
+    p = calc(*TEXT, rate("output", 0.5, "audio", "minute"), op="audio")
+    assert p.calculate({"input": 100, "output": 0, "seconds": 30}).amount == D("0.2502")
+    hosted = calc(
+        *TEXT,
+        rate("request", 0.05, "container", "request"),
+        op="video",
+        hosted=True,
+        duration=8,
+    )
+    assert hosted.quote(100, 200) is None
+    hosted.count("containers", 1)
+    hosted.count("containers", 1)
+    assert hosted.calculate(
+        hosted.units({"prompt_tokens": 100, "completion_tokens": 200})
+    ).amount == D("0.0522")
+    p = calc(*TEXT, search=True)
+    c = {"input": 100, "output": 50, "searches": 2}
+    assert p.quote(100, 50) is None and p.calculate(c).state == "partial"
+    p.rates.append(rate("request", 10, "web_search", "search"))
+    assert p.calculate(c).amount == D("0.0207")
+    assert p.calculate({"input": 50, "output": 20}).state == "partial"
+    p = calc(rate("input", 5), op="decision", provider="typesafe")
+    assert p.calculate({"input": 100}).amount == p.quote(100, 500) == D("0.0005")
+    for channel in ("subscription", "local"):
+        p = calc(*TEXT, channel=channel)
+        assert p.calculate(c).state == channel and p.calculate(c).amount is None
+        assert p.quote(100, 50, unbounded=True) == 0
+    p = calc(*[{**v, "source": "Override"} for v in TEXT], channel="local")
+    local = p.calculate({"input": 100, "output": 50})
+    assert local.amount is None and D(local.details["internal_usd"]) == D("0.0007")
+
+
+def test_abandoned_stream_with_usage_and_200_headers_is_incomplete():
+    meter = SimpleNamespace(
+        pricing=calc(*TEXT),
+        stats={"prompt_tokens": 300, "completion_tokens": 2},
+        searches=set(),
+        stream_requested=True,
+        run=None,
+        observation=SimpleNamespace(
+            finished=None,
+            status=499,
+            provider_status=200,
+            images=0,
+            reported_model=None,
+        ),
+    )
+    result = ledger.receipt(meter)
+    assert result.state == "partial" and result.amount == D("0.00062")
+    assert usd(D("0.00000000000001"), upper=True) == D("0.000000000001")
+
+
+@pytest.mark.parametrize(
+    ("price", "reason"),
+    [
+        (calc(), "missing_prices"),
+        (calc(TEXT[1]), "missing_input_price"),
+        (calc(TEXT[0]), "missing_output_price"),
+        (calc(*TEXT, TEXT[0]), "variable_rate"),
+        (calc(*TEXT, search=True), "search"),
+        (calc(*TEXT, images=2), "image_input"),
+        (calc(*TEXT, audio=1), "media_input"),
+        (calc(op="image", native_image=True), "image_output"),
+        (
+            calc(
+                rate("output", 1, "image", "image", resolution="1024x1024"),
+                op="image",
+                native_image=True,
+            ),
+            "resolution",
+        ),
+        (calc(rate("output", 1, "video", "second"), op="video"), "duration"),
+        (calc(op="video", hosted=True), "hosted"),
+    ],
+)
+def test_actionable_budget_failure(price, reason):
+    from costs.messages import explanation
+
+    assert price.quote(128, 64) is None and price.issue == reason
+    message = explanation("cost_unbounded", price.issue)
+    assert message["cost_reason"] == reason
+    assert "bounded price" not in message["message"]
+    assert "private" not in str(explanation("cost_unbounded", "private"))
+    price.channel = "subscription"
+    assert price.quote(128, 64) == 0 and price.issue is None
+
+
+def test_validate_negotiated_rates_rejects_ambiguous_usage():
+    from costs.pricing import valid_private_rates
+
+    def price(**kw):
+        return Price(**{"direction": "output", "usd": 0.2, **kw})
+
+    assert valid_private_rates([price(), price(quality="high"), price(quality="low")])
+    assert valid_private_rates([price(ends="2026-01-01"), price(starts="2026-01-01")])
+    assert valid_private_rates([price(max_context=100), price(min_context=101)])
+    assert not valid_private_rates([price(max_context=100), price(min_context=100)])
+    assert not valid_private_rates([price(quality="high"), price(tier="standard")])
+    assert not valid_private_rates([price(unit="page")])
+    assert not valid_private_rates([price(variable=True)])
+    assert not valid_private_rates(
+        [
+            price(medium="image", unit="image"),
+            price(medium="image", direction="request", unit="request"),
+        ]
+    )

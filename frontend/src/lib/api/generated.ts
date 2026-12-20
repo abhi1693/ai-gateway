@@ -183,9 +183,11 @@ export interface ActivityGroup {
   estimated_usd: number | null;
   id: string | null;
   input_tokens: number;
+  local?: number;
   lookups: number;
   name: string;
   output_tokens: number;
+  partial?: number;
   priced: number;
   reported: number;
   requests: number;
@@ -203,8 +205,10 @@ export interface Usage {
   decision_hits: number;
   estimated_usd: number | null;
   input_tokens: number;
+  local?: number;
   lookups: number;
   output_tokens: number;
+  partial?: number;
   priced: number;
   reported: number;
   requests: number;
@@ -217,10 +221,12 @@ export interface ModelTotal {
   calls: number;
   completed: number;
   estimated_usd: number | null;
+  local?: number;
   name: string;
   priced: number;
   reported: number;
   requests: number;
+  subscriptions?: number;
   tokens: number;
 }
 
@@ -239,9 +245,11 @@ export interface ModelActivity {
   estimated_usd: number | null;
   id: string | null;
   input_tokens: number;
+  local?: number;
   lookups: number;
   name: string;
   output_tokens: number;
+  partial?: number;
   priced: number;
   reported: number;
   requests: number;
@@ -260,8 +268,10 @@ export interface UsagePoint {
   decision_hits: number;
   estimated_usd: number | null;
   input_tokens: number;
+  local?: number;
   lookups: number;
   output_tokens: number;
+  partial?: number;
   priced: number;
   reported: number;
   requests: number;
@@ -281,6 +291,14 @@ export interface ActivityReport {
   tokens: ActivityGroup[];
   trend: UsagePoint[];
   workspaces: ActivityGroup[];
+}
+
+export interface Adjustment {
+  created: number;
+  previous: string | null;
+  reason: string;
+  revision: number;
+  updated: string | null;
 }
 
 export type AssessmentProbabilities = {[key: string]: number};
@@ -329,10 +347,172 @@ export interface Authorization {
   url: string;
 }
 
+export interface BillLine {
+  checked?: number | null;
+  item: string;
+  quantity: string;
+  rate: string;
+  source: string;
+  unit: string;
+  usd: string;
+}
+
 export interface BrowserAccounts {
   accounts: SignedInAccount[];
   active_account: string | null;
   csrf_token: string;
+}
+
+export type BudgetEditMode = typeof BudgetEditMode[keyof typeof BudgetEditMode];
+
+
+export const BudgetEditMode = {
+  track: 'track',
+  enforce: 'enforce',
+} as const;
+
+export type BudgetEditPeriod = typeof BudgetEditPeriod[keyof typeof BudgetEditPeriod];
+
+
+export const BudgetEditPeriod = {
+  hour: 'hour',
+  day: 'day',
+  month: 'month',
+} as const;
+
+export type BudgetEditScope = typeof BudgetEditScope[keyof typeof BudgetEditScope];
+
+
+export const BudgetEditScope = {
+  account: 'account',
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  token: 'token',
+  route: 'route',
+  pool: 'pool',
+  model: 'model',
+} as const;
+
+export interface BudgetEdit {
+  /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
+  limit_usd: string;
+  mode: BudgetEditMode;
+  period: BudgetEditPeriod;
+  /**
+     * @minimum 1
+     * @maximum 840
+     */
+  period_count?: number;
+  provider?: string | null;
+  /** @minimum 1 */
+  revision: number;
+  scope: BudgetEditScope;
+  /** @maxLength 256 */
+  subject?: string;
+}
+
+export type BudgetPolicyMode = typeof BudgetPolicyMode[keyof typeof BudgetPolicyMode];
+
+
+export const BudgetPolicyMode = {
+  track: 'track',
+  enforce: 'enforce',
+} as const;
+
+export type BudgetPolicyPeriod = typeof BudgetPolicyPeriod[keyof typeof BudgetPolicyPeriod];
+
+
+export const BudgetPolicyPeriod = {
+  hour: 'hour',
+  day: 'day',
+  month: 'month',
+} as const;
+
+export type BudgetPolicyScope = typeof BudgetPolicyScope[keyof typeof BudgetPolicyScope];
+
+
+export const BudgetPolicyScope = {
+  account: 'account',
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  token: 'token',
+  route: 'route',
+  pool: 'pool',
+  model: 'model',
+} as const;
+
+export interface BudgetPolicy {
+  /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
+  limit_usd: string;
+  mode: BudgetPolicyMode;
+  period: BudgetPolicyPeriod;
+  /**
+     * @minimum 1
+     * @maximum 840
+     */
+  period_count?: number;
+  provider?: string | null;
+  scope: BudgetPolicyScope;
+  /** @maxLength 256 */
+  subject?: string;
+}
+
+export type BudgetStatusMode = typeof BudgetStatusMode[keyof typeof BudgetStatusMode];
+
+
+export const BudgetStatusMode = {
+  track: 'track',
+  enforce: 'enforce',
+} as const;
+
+export type BudgetStatusPeriod = typeof BudgetStatusPeriod[keyof typeof BudgetStatusPeriod];
+
+
+export const BudgetStatusPeriod = {
+  hour: 'hour',
+  day: 'day',
+  month: 'month',
+} as const;
+
+export type BudgetStatusScope = typeof BudgetStatusScope[keyof typeof BudgetStatusScope];
+
+
+export const BudgetStatusScope = {
+  account: 'account',
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  token: 'token',
+  route: 'route',
+  pool: 'pool',
+  model: 'model',
+} as const;
+
+export interface BudgetStatus {
+  available: string;
+  id: string;
+  /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
+  limit_usd: string;
+  mode: BudgetStatusMode;
+  period: BudgetStatusPeriod;
+  /**
+     * @minimum 1
+     * @maximum 840
+     */
+  period_count?: number;
+  provider?: string | null;
+  reserved: string;
+  reset: number;
+  /** @minimum 1 */
+  revision: number;
+  scope: BudgetStatusScope;
+  spent: string;
+  start: number;
+  /** @maxLength 256 */
+  subject?: string;
+  unresolved: number;
 }
 
 export interface Call {
@@ -365,6 +545,53 @@ export interface Call {
   tokens: number | null;
   validation: string | null;
   web_operations: number;
+}
+
+export interface CallCost {
+  accepted: boolean | null;
+  basis: string | null;
+  benchmark: boolean;
+  canonical: string | null;
+  catalog: string | null;
+  channel: string;
+  chat_id: string | null;
+  connection: string | null;
+  connection_id: string | null;
+  created: number;
+  creator: string | null;
+  elapsed_ms: number | null;
+  host: string | null;
+  id: string;
+  internal_usd: string | null;
+  job_id: string | null;
+  lines: BillLine[];
+  model: string;
+  offering: string | null;
+  operation: string;
+  ordinal: number;
+  outcome: string | null;
+  owner: string;
+  payer: string;
+  pool: string | null;
+  provider: string | null;
+  quote: string | null;
+  reason: string | null;
+  reference: string | null;
+  reported_model: string | null;
+  reserved: string;
+  revision: number;
+  role: string;
+  route: string | null;
+  savings: string | null;
+  source: string;
+  state: string;
+  success: boolean | null;
+  token_id: string;
+  tokens: number | null;
+  trace_id: string;
+  turn_id: string | null;
+  usd: string | null;
+  version: string | null;
 }
 
 export type CandidateMetrics = {[key: string]: number};
@@ -428,11 +655,71 @@ export interface Capacity {
   quota: Quota | null;
 }
 
+export type PriceDirection = typeof PriceDirection[keyof typeof PriceDirection];
+
+
+export const PriceDirection = {
+  input: 'input',
+  output: 'output',
+  cache_read: 'cache_read',
+  cache_write: 'cache_write',
+  request: 'request',
+} as const;
+
+export type PriceMedium = typeof PriceMedium[keyof typeof PriceMedium];
+
+
+export const PriceMedium = {
+  text: 'text',
+  image: 'image',
+  audio: 'audio',
+  video: 'video',
+  web_search: 'web_search',
+  reasoning: 'reasoning',
+  container: 'container',
+} as const;
+
+export type PriceUnit = typeof PriceUnit[keyof typeof PriceUnit];
+
+
+export const PriceUnit = {
+  token: 'token',
+  character: 'character',
+  second: 'second',
+  minute: 'minute',
+  hour: 'hour',
+  image: 'image',
+  megapixel: 'megapixel',
+  search: 'search',
+  request: 'request',
+  page: 'page',
+} as const;
+
+export interface Price {
+  direction: PriceDirection;
+  ends?: string | null;
+  max_context?: number | null;
+  medium?: PriceMedium;
+  min_context?: number | null;
+  quality?: string | null;
+  resolution?: string | null;
+  starts?: string | null;
+  tier?: string | null;
+  unit?: PriceUnit;
+  /**
+     * @minimum 0
+     * @maximum 1000000000
+     */
+  usd: number;
+  variable?: boolean;
+}
+
 export interface Overrides {
   context?: number | null;
   input_usd?: number | null;
   output?: number | null;
   output_usd?: number | null;
+  rates?: Price[] | null;
 }
 
 export type InsightEndpoints = {[key: string]: {[key: string]: number | boolean}};
@@ -606,6 +893,33 @@ export interface Check {
   value?: string | number | boolean | null;
 }
 
+export interface Comparison {
+  connection_id?: string | null;
+  difference: string;
+  /**
+     * @minimum 0
+     * @maximum 100000000000
+     */
+  end: number;
+  id: string;
+  incomplete: boolean;
+  known: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     * @pattern ^[^\x00-\x1f]+$
+     */
+  provider: string;
+  /**
+     * @minimum 0
+     * @maximum 100000000000
+     */
+  start: number;
+  unresolved: number;
+  /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
+  usd: string;
+}
+
 export interface ConnectionReport {
   duration_ms: number;
   models: number;
@@ -646,6 +960,111 @@ export interface ConnectionUpdate {
   settings?: ProviderCredentials | null;
   subscription: boolean;
   video_generation?: boolean | null;
+}
+
+export type CorrectionReason = typeof CorrectionReason[keyof typeof CorrectionReason];
+
+
+export const CorrectionReason = {
+  provider_evidence: 'provider_evidence',
+  confirmed_no_charge: 'confirmed_no_charge',
+  apply_private_rates: 'apply_private_rates',
+} as const;
+
+export interface Evidence {
+  /** @pattern ^[0-9a-f]{32}$ */
+  call_id: string;
+  reference?: string | null;
+  /** @minimum 1 */
+  revision: number;
+  usd?: string | null;
+}
+
+export interface Correction {
+  confirm?: string | null;
+  /**
+     * @minItems 1
+     * @maxItems 250
+     */
+  entries: Evidence[];
+  reason: CorrectionReason;
+}
+
+export interface CostCalls {
+  incomplete: boolean;
+  items: CallCost[];
+  more: boolean;
+}
+
+export type CostControlsModelsByProvider = {[key: string]: string[]};
+
+export type CostControlsSubjects = {[key: string]: {[key: string]: string}};
+
+export interface CostControls {
+  budgets: BudgetStatus[];
+  models_by_provider?: CostControlsModelsByProvider;
+  subjects: CostControlsSubjects;
+}
+
+export interface Spend {
+  accepted: number;
+  api_tokens: number;
+  calls: number;
+  classifiers: string;
+  completed: number;
+  estimated: string;
+  evaluation: string;
+  evaluators: string;
+  failed: string;
+  internal: string | null;
+  internal_samples: number;
+  known: string;
+  local: number;
+  local_tokens: number;
+  mean_ms: number | null;
+  metered: number;
+  pending: number;
+  per_accepted: string | null;
+  per_completed: string | null;
+  priced: number;
+  rated: number;
+  recovered: number;
+  reported: string;
+  reserved: string;
+  retries: string;
+  savings: string | null;
+  subscription: number;
+  subscription_tokens: number;
+  unresolved: number;
+}
+
+export interface DailySpend {
+  calls: number;
+  estimated: string;
+  known: string;
+  reported: string;
+  start: number;
+  unresolved: number;
+}
+
+export interface SpendingGroup {
+  current: Spend;
+  id: string;
+  name: string;
+  previous: Spend | null;
+}
+
+export interface CostReport {
+  as_of: number;
+  current: Spend;
+  days: DailySpend[];
+  detail_since: number;
+  end: number;
+  groups: SpendingGroup[];
+  history_since: number;
+  incomplete: boolean;
+  previous: Spend | null;
+  start: number;
 }
 
 export interface DecisionModel {
@@ -814,56 +1233,6 @@ export const FactsOperation = {
   extraction: 'extraction',
   moderation: 'moderation',
 } as const;
-
-export type PriceDirection = typeof PriceDirection[keyof typeof PriceDirection];
-
-
-export const PriceDirection = {
-  input: 'input',
-  output: 'output',
-  cache_read: 'cache_read',
-  cache_write: 'cache_write',
-  request: 'request',
-} as const;
-
-export type PriceMedium = typeof PriceMedium[keyof typeof PriceMedium];
-
-
-export const PriceMedium = {
-  text: 'text',
-  image: 'image',
-  audio: 'audio',
-  video: 'video',
-  web_search: 'web_search',
-} as const;
-
-export type PriceUnit = typeof PriceUnit[keyof typeof PriceUnit];
-
-
-export const PriceUnit = {
-  token: 'token',
-  character: 'character',
-  second: 'second',
-  minute: 'minute',
-  hour: 'hour',
-  image: 'image',
-  megapixel: 'megapixel',
-  search: 'search',
-  request: 'request',
-  page: 'page',
-} as const;
-
-export interface Price {
-  direction: PriceDirection;
-  medium?: PriceMedium;
-  unit?: PriceUnit;
-  /**
-     * @minimum 0
-     * @maximum 1000000000
-     */
-  usd: number;
-  variable?: boolean;
-}
 
 /**
  * A provider's notice applies to this listing only.
@@ -1042,6 +1411,13 @@ export interface LocalModel {
   structured: boolean | null;
   workspace: string;
   workspace_id: string;
+}
+
+export interface LogChoices {
+  connections: string[];
+  models: string[];
+  pools: string[];
+  targets: string[];
 }
 
 export type MediaWorkflowMethod = typeof MediaWorkflowMethod[keyof typeof MediaWorkflowMethod];
@@ -1310,6 +1686,23 @@ export const ProgressStatus = {
 
 export interface Progress {
   status: ProgressStatus;
+}
+
+export interface ProposedCharge {
+  delta: string;
+  id: string;
+  previous: string | null;
+  reason: string | null;
+  released: string;
+  state: string;
+  updated: string | null;
+}
+
+export interface Proposal {
+  applied: boolean;
+  calls: ProposedCharge[];
+  confirm: string;
+  delta: string;
 }
 
 export type ProviderChoiceMethodsItem = typeof ProviderChoiceMethodsItem[keyof typeof ProviderChoiceMethodsItem];
@@ -1663,6 +2056,28 @@ export interface Simulation {
   web_search?: boolean;
 }
 
+export interface Statement {
+  connection_id?: string | null;
+  /**
+     * @minimum 0
+     * @maximum 100000000000
+     */
+  end: number;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     * @pattern ^[^\x00-\x1f]+$
+     */
+  provider: string;
+  /**
+     * @minimum 0
+     * @maximum 100000000000
+     */
+  start: number;
+  /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
+  usd: string;
+}
+
 export interface SubmittedJob {
   id: string;
 }
@@ -1849,6 +2264,8 @@ export interface WorkspaceEdit {
   version: number;
 }
 
+export type WorkspaceInfoConnectionIds = {[key: string]: string};
+
 export type WorkspaceInfoDisabled = {[key: string]: string[]};
 
 export type WorkspaceInfoFeatures = {[key: string]: FeaturePolicy};
@@ -1869,6 +2286,7 @@ export type WorkspaceInfoRules = {[key: string]: {[key: string]: boolean}};
 
 export interface WorkspaceInfo {
   codex: boolean;
+  connection_ids: WorkspaceInfoConnectionIds;
   csrf_token: string;
   disabled: WorkspaceInfoDisabled;
   feature_defaults: FeatureFlags;
@@ -1981,6 +2399,253 @@ export const GetAccountActivityMeasure = {
   estimated_usd: 'estimated_usd',
 } as const;
 
+export type GetAccountCostsParams = {
+  period?: GetAccountCostsPeriod;
+  start?: number | null;
+  end?: number | null;
+  group?: GetAccountCostsGroup;
+  workspace_id?: string | null;
+  provider?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  route?: string | null;
+  pool?: string | null;
+  token?: string | null;
+  operation?: string | null;
+  source?: string | null;
+  role?: string | null;
+  version?: string | null;
+  channel?: string | null;
+  state?: string | null;
+  traffic?: GetAccountCostsTraffic;
+  offering?: string | null;
+  canonical?: string | null;
+  payer?: string | null;
+  creator?: string | null;
+  host?: string | null;
+  trace_id?: string | null;
+  job_id?: string | null;
+  chat_id?: string | null;
+  turn_id?: string | null;
+};
+
+export type GetAccountCostsPeriod = typeof GetAccountCostsPeriod[keyof typeof GetAccountCostsPeriod];
+
+
+export const GetAccountCostsPeriod = {
+  today: 'today',
+  '7d': '7d',
+  '30d': '30d',
+  month: 'month',
+  custom: 'custom',
+} as const;
+
+export type GetAccountCostsGroup = typeof GetAccountCostsGroup[keyof typeof GetAccountCostsGroup];
+
+
+export const GetAccountCostsGroup = {
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  model: 'model',
+  route: 'route',
+  pool: 'pool',
+  token: 'token',
+  operation: 'operation',
+  source: 'source',
+  role: 'role',
+  version: 'version',
+  channel: 'channel',
+  state: 'state',
+  traffic: 'traffic',
+  offering: 'offering',
+  canonical: 'canonical',
+  payer: 'payer',
+  creator: 'creator',
+  host: 'host',
+} as const;
+
+export type GetAccountCostsTraffic = typeof GetAccountCostsTraffic[keyof typeof GetAccountCostsTraffic];
+
+
+export const GetAccountCostsTraffic = {
+  all: 'all',
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type GetAccountBudgetsParams = {
+  include_models?: boolean;
+};
+
+export type DeleteAccountBudgetParams = {
+  revision: number;
+};
+
+export type GetAccountChargesParams = {
+  period?: GetAccountChargesPeriod;
+  start?: number | null;
+  end?: number | null;
+  group?: GetAccountChargesGroup;
+  workspace_id?: string | null;
+  provider?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  route?: string | null;
+  pool?: string | null;
+  token?: string | null;
+  operation?: string | null;
+  source?: string | null;
+  role?: string | null;
+  version?: string | null;
+  channel?: string | null;
+  state?: string | null;
+  traffic?: GetAccountChargesTraffic;
+  offering?: string | null;
+  canonical?: string | null;
+  payer?: string | null;
+  creator?: string | null;
+  host?: string | null;
+  trace_id?: string | null;
+  job_id?: string | null;
+  chat_id?: string | null;
+  turn_id?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 1000000
+   */
+  page?: number;
+  sort?: GetAccountChargesSort;
+};
+
+export type GetAccountChargesPeriod = typeof GetAccountChargesPeriod[keyof typeof GetAccountChargesPeriod];
+
+
+export const GetAccountChargesPeriod = {
+  today: 'today',
+  '7d': '7d',
+  '30d': '30d',
+  month: 'month',
+  custom: 'custom',
+} as const;
+
+export type GetAccountChargesGroup = typeof GetAccountChargesGroup[keyof typeof GetAccountChargesGroup];
+
+
+export const GetAccountChargesGroup = {
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  model: 'model',
+  route: 'route',
+  pool: 'pool',
+  token: 'token',
+  operation: 'operation',
+  source: 'source',
+  role: 'role',
+  version: 'version',
+  channel: 'channel',
+  state: 'state',
+  traffic: 'traffic',
+  offering: 'offering',
+  canonical: 'canonical',
+  payer: 'payer',
+  creator: 'creator',
+  host: 'host',
+} as const;
+
+export type GetAccountChargesTraffic = typeof GetAccountChargesTraffic[keyof typeof GetAccountChargesTraffic];
+
+
+export const GetAccountChargesTraffic = {
+  all: 'all',
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type GetAccountChargesSort = typeof GetAccountChargesSort[keyof typeof GetAccountChargesSort];
+
+
+export const GetAccountChargesSort = {
+  recent: 'recent',
+  cost: 'cost',
+} as const;
+
+export type ExportAccountCostsParams = {
+  period?: ExportAccountCostsPeriod;
+  start?: number | null;
+  end?: number | null;
+  group?: ExportAccountCostsGroup;
+  workspace_id?: string | null;
+  provider?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  route?: string | null;
+  pool?: string | null;
+  token?: string | null;
+  operation?: string | null;
+  source?: string | null;
+  role?: string | null;
+  version?: string | null;
+  channel?: string | null;
+  state?: string | null;
+  traffic?: ExportAccountCostsTraffic;
+  offering?: string | null;
+  canonical?: string | null;
+  payer?: string | null;
+  creator?: string | null;
+  host?: string | null;
+  trace_id?: string | null;
+  job_id?: string | null;
+  chat_id?: string | null;
+  turn_id?: string | null;
+};
+
+export type ExportAccountCostsPeriod = typeof ExportAccountCostsPeriod[keyof typeof ExportAccountCostsPeriod];
+
+
+export const ExportAccountCostsPeriod = {
+  today: 'today',
+  '7d': '7d',
+  '30d': '30d',
+  month: 'month',
+  custom: 'custom',
+} as const;
+
+export type ExportAccountCostsGroup = typeof ExportAccountCostsGroup[keyof typeof ExportAccountCostsGroup];
+
+
+export const ExportAccountCostsGroup = {
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  model: 'model',
+  route: 'route',
+  pool: 'pool',
+  token: 'token',
+  operation: 'operation',
+  source: 'source',
+  role: 'role',
+  version: 'version',
+  channel: 'channel',
+  state: 'state',
+  traffic: 'traffic',
+  offering: 'offering',
+  canonical: 'canonical',
+  payer: 'payer',
+  creator: 'creator',
+  host: 'host',
+} as const;
+
+export type ExportAccountCostsTraffic = typeof ExportAccountCostsTraffic[keyof typeof ExportAccountCostsTraffic];
+
+
+export const ExportAccountCostsTraffic = {
+  all: 'all',
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
 export type ListAccountLogsParams = {
   period?: ListAccountLogsPeriod;
   mode?: ListAccountLogsMode;
@@ -2067,6 +2732,30 @@ export const ListAccountLogsValidation = {
   unchecked: 'unchecked',
 } as const;
 
+export type GetAccountLogChoicesParams = {
+  workspace_id?: string | null;
+  period?: GetAccountLogChoicesPeriod;
+  mode?: GetAccountLogChoicesMode;
+};
+
+export type GetAccountLogChoicesPeriod = typeof GetAccountLogChoicesPeriod[keyof typeof GetAccountLogChoicesPeriod];
+
+
+export const GetAccountLogChoicesPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type GetAccountLogChoicesMode = typeof GetAccountLogChoicesMode[keyof typeof GetAccountLogChoicesMode];
+
+
+export const GetAccountLogChoicesMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
 export type GetAccountLogParams = {
   workspace_id?: string | null;
 };
@@ -2102,6 +2791,253 @@ export const GetWorkspaceActivityMeasure = {
   tokens: 'tokens',
   requests: 'requests',
   estimated_usd: 'estimated_usd',
+} as const;
+
+export type GetWorkspaceCostsParams = {
+  period?: GetWorkspaceCostsPeriod;
+  start?: number | null;
+  end?: number | null;
+  group?: GetWorkspaceCostsGroup;
+  workspace_id?: string | null;
+  provider?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  route?: string | null;
+  pool?: string | null;
+  token?: string | null;
+  operation?: string | null;
+  source?: string | null;
+  role?: string | null;
+  version?: string | null;
+  channel?: string | null;
+  state?: string | null;
+  traffic?: GetWorkspaceCostsTraffic;
+  offering?: string | null;
+  canonical?: string | null;
+  payer?: string | null;
+  creator?: string | null;
+  host?: string | null;
+  trace_id?: string | null;
+  job_id?: string | null;
+  chat_id?: string | null;
+  turn_id?: string | null;
+};
+
+export type GetWorkspaceCostsPeriod = typeof GetWorkspaceCostsPeriod[keyof typeof GetWorkspaceCostsPeriod];
+
+
+export const GetWorkspaceCostsPeriod = {
+  today: 'today',
+  '7d': '7d',
+  '30d': '30d',
+  month: 'month',
+  custom: 'custom',
+} as const;
+
+export type GetWorkspaceCostsGroup = typeof GetWorkspaceCostsGroup[keyof typeof GetWorkspaceCostsGroup];
+
+
+export const GetWorkspaceCostsGroup = {
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  model: 'model',
+  route: 'route',
+  pool: 'pool',
+  token: 'token',
+  operation: 'operation',
+  source: 'source',
+  role: 'role',
+  version: 'version',
+  channel: 'channel',
+  state: 'state',
+  traffic: 'traffic',
+  offering: 'offering',
+  canonical: 'canonical',
+  payer: 'payer',
+  creator: 'creator',
+  host: 'host',
+} as const;
+
+export type GetWorkspaceCostsTraffic = typeof GetWorkspaceCostsTraffic[keyof typeof GetWorkspaceCostsTraffic];
+
+
+export const GetWorkspaceCostsTraffic = {
+  all: 'all',
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type GetWorkspaceBudgetsParams = {
+  include_models?: boolean;
+};
+
+export type DeleteWorkspaceBudgetParams = {
+  revision: number;
+};
+
+export type GetWorkspaceChargesParams = {
+  period?: GetWorkspaceChargesPeriod;
+  start?: number | null;
+  end?: number | null;
+  group?: GetWorkspaceChargesGroup;
+  workspace_id?: string | null;
+  provider?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  route?: string | null;
+  pool?: string | null;
+  token?: string | null;
+  operation?: string | null;
+  source?: string | null;
+  role?: string | null;
+  version?: string | null;
+  channel?: string | null;
+  state?: string | null;
+  traffic?: GetWorkspaceChargesTraffic;
+  offering?: string | null;
+  canonical?: string | null;
+  payer?: string | null;
+  creator?: string | null;
+  host?: string | null;
+  trace_id?: string | null;
+  job_id?: string | null;
+  chat_id?: string | null;
+  turn_id?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 1000000
+   */
+  page?: number;
+  sort?: GetWorkspaceChargesSort;
+};
+
+export type GetWorkspaceChargesPeriod = typeof GetWorkspaceChargesPeriod[keyof typeof GetWorkspaceChargesPeriod];
+
+
+export const GetWorkspaceChargesPeriod = {
+  today: 'today',
+  '7d': '7d',
+  '30d': '30d',
+  month: 'month',
+  custom: 'custom',
+} as const;
+
+export type GetWorkspaceChargesGroup = typeof GetWorkspaceChargesGroup[keyof typeof GetWorkspaceChargesGroup];
+
+
+export const GetWorkspaceChargesGroup = {
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  model: 'model',
+  route: 'route',
+  pool: 'pool',
+  token: 'token',
+  operation: 'operation',
+  source: 'source',
+  role: 'role',
+  version: 'version',
+  channel: 'channel',
+  state: 'state',
+  traffic: 'traffic',
+  offering: 'offering',
+  canonical: 'canonical',
+  payer: 'payer',
+  creator: 'creator',
+  host: 'host',
+} as const;
+
+export type GetWorkspaceChargesTraffic = typeof GetWorkspaceChargesTraffic[keyof typeof GetWorkspaceChargesTraffic];
+
+
+export const GetWorkspaceChargesTraffic = {
+  all: 'all',
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type GetWorkspaceChargesSort = typeof GetWorkspaceChargesSort[keyof typeof GetWorkspaceChargesSort];
+
+
+export const GetWorkspaceChargesSort = {
+  recent: 'recent',
+  cost: 'cost',
+} as const;
+
+export type ExportWorkspaceCostsParams = {
+  period?: ExportWorkspaceCostsPeriod;
+  start?: number | null;
+  end?: number | null;
+  group?: ExportWorkspaceCostsGroup;
+  workspace_id?: string | null;
+  provider?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  route?: string | null;
+  pool?: string | null;
+  token?: string | null;
+  operation?: string | null;
+  source?: string | null;
+  role?: string | null;
+  version?: string | null;
+  channel?: string | null;
+  state?: string | null;
+  traffic?: ExportWorkspaceCostsTraffic;
+  offering?: string | null;
+  canonical?: string | null;
+  payer?: string | null;
+  creator?: string | null;
+  host?: string | null;
+  trace_id?: string | null;
+  job_id?: string | null;
+  chat_id?: string | null;
+  turn_id?: string | null;
+};
+
+export type ExportWorkspaceCostsPeriod = typeof ExportWorkspaceCostsPeriod[keyof typeof ExportWorkspaceCostsPeriod];
+
+
+export const ExportWorkspaceCostsPeriod = {
+  today: 'today',
+  '7d': '7d',
+  '30d': '30d',
+  month: 'month',
+  custom: 'custom',
+} as const;
+
+export type ExportWorkspaceCostsGroup = typeof ExportWorkspaceCostsGroup[keyof typeof ExportWorkspaceCostsGroup];
+
+
+export const ExportWorkspaceCostsGroup = {
+  workspace: 'workspace',
+  provider: 'provider',
+  connection: 'connection',
+  model: 'model',
+  route: 'route',
+  pool: 'pool',
+  token: 'token',
+  operation: 'operation',
+  source: 'source',
+  role: 'role',
+  version: 'version',
+  channel: 'channel',
+  state: 'state',
+  traffic: 'traffic',
+  offering: 'offering',
+  canonical: 'canonical',
+  payer: 'payer',
+  creator: 'creator',
+  host: 'host',
+} as const;
+
+export type ExportWorkspaceCostsTraffic = typeof ExportWorkspaceCostsTraffic[keyof typeof ExportWorkspaceCostsTraffic];
+
+
+export const ExportWorkspaceCostsTraffic = {
+  all: 'all',
+  live: 'live',
+  evaluation: 'evaluation',
 } as const;
 
 export type ListWorkspaceJobsParams = {
@@ -2205,6 +3141,29 @@ export const ListWorkspaceLogsValidation = {
   invalid: 'invalid',
   valid: 'valid',
   unchecked: 'unchecked',
+} as const;
+
+export type GetWorkspaceLogChoicesParams = {
+  period?: GetWorkspaceLogChoicesPeriod;
+  mode?: GetWorkspaceLogChoicesMode;
+};
+
+export type GetWorkspaceLogChoicesPeriod = typeof GetWorkspaceLogChoicesPeriod[keyof typeof GetWorkspaceLogChoicesPeriod];
+
+
+export const GetWorkspaceLogChoicesPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type GetWorkspaceLogChoicesMode = typeof GetWorkspaceLogChoicesMode[keyof typeof GetWorkspaceLogChoicesMode];
+
+
+export const GetWorkspaceLogChoicesMode = {
+  live: 'live',
+  evaluation: 'evaluation',
 } as const;
 
 export type ListModelsParams = {
@@ -2759,6 +3718,668 @@ export function useGetAccountLocalModels<TData = Awaited<ReturnType<typeof getAc
 
 
 
+export const getGetAccountCostsUrl = (params?: GetAccountCostsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/costs?${stringifiedParams}` : `/api/account/costs`
+}
+
+/**
+ * @summary Report
+ */
+export const getAccountCosts = async (params?: GetAccountCostsParams, options?: Parameters<typeof request>[1]): Promise<CostReport> => {
+
+  return request<CostReport>(getGetAccountCostsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountCostsQueryKey = (params?: GetAccountCostsParams,) => {
+    const queryKey = [
+    `/api/account/costs`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountCosts>>, HTTPValidationError>;
+    }
+
+
+export const getGetAccountCostsQueryOptions = <TData = Awaited<ReturnType<typeof getAccountCosts>>, TError = HTTPValidationError>(params?: GetAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountCostsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountCosts>>> = ({ signal }) => getAccountCosts(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountCosts>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCosts>>, TError> }
+}
+
+export type GetAccountCostsQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountCosts>>>
+export type GetAccountCostsQueryError = HTTPValidationError
+
+
+/** @summary Report */
+export function useGetAccountCosts<TData = Awaited<ReturnType<typeof getAccountCosts>>, TError = HTTPValidationError>(
+ params: undefined |  GetAccountCostsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCosts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountCosts>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCosts>>, TError> }
+/** @summary Report */
+export function useGetAccountCosts<TData = Awaited<ReturnType<typeof getAccountCosts>>, TError = HTTPValidationError>(
+ params?: GetAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCosts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountCosts>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCosts>>, TError> }
+/** @summary Report */
+export function useGetAccountCosts<TData = Awaited<ReturnType<typeof getAccountCosts>>, TError = HTTPValidationError>(
+ params?: GetAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCosts>>, TError> }
+/** @summary Report */
+export function useGetAccountCosts<TData = Awaited<ReturnType<typeof getAccountCosts>>, TError = HTTPValidationError>(
+ params?: GetAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCosts>>, TError> } {
+
+  const queryOptions = getGetAccountCostsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCosts>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAccountBudgetsUrl = (params?: GetAccountBudgetsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/costs/budgets?${stringifiedParams}` : `/api/account/costs/budgets`
+}
+
+/**
+ * @summary Budgets
+ */
+export const getAccountBudgets = async (params?: GetAccountBudgetsParams, options?: Parameters<typeof request>[1]): Promise<CostControls> => {
+
+  return request<CostControls>(getGetAccountBudgetsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountBudgetsQueryKey = (params?: GetAccountBudgetsParams,) => {
+    const queryKey = [
+    `/api/account/costs/budgets`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountBudgets>>, HTTPValidationError>;
+    }
+
+
+export const getGetAccountBudgetsQueryOptions = <TData = Awaited<ReturnType<typeof getAccountBudgets>>, TError = HTTPValidationError>(params?: GetAccountBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountBudgets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountBudgetsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountBudgets>>> = ({ signal }) => getAccountBudgets(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountBudgets>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountBudgets>>, TError> }
+}
+
+export type GetAccountBudgetsQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountBudgets>>>
+export type GetAccountBudgetsQueryError = HTTPValidationError
+
+
+/** @summary Budgets */
+export function useGetAccountBudgets<TData = Awaited<ReturnType<typeof getAccountBudgets>>, TError = HTTPValidationError>(
+ params: undefined |  GetAccountBudgetsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountBudgets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountBudgets>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountBudgets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountBudgets>>, TError> }
+/** @summary Budgets */
+export function useGetAccountBudgets<TData = Awaited<ReturnType<typeof getAccountBudgets>>, TError = HTTPValidationError>(
+ params?: GetAccountBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountBudgets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountBudgets>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountBudgets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountBudgets>>, TError> }
+/** @summary Budgets */
+export function useGetAccountBudgets<TData = Awaited<ReturnType<typeof getAccountBudgets>>, TError = HTTPValidationError>(
+ params?: GetAccountBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountBudgets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountBudgets>>, TError> }
+/** @summary Budgets */
+export function useGetAccountBudgets<TData = Awaited<ReturnType<typeof getAccountBudgets>>, TError = HTTPValidationError>(
+ params?: GetAccountBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountBudgets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountBudgets>>, TError> } {
+
+  const queryOptions = getGetAccountBudgetsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountBudgets>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateAccountBudgetUrl = () => {
+
+
+
+
+  return `/api/account/costs/budgets`
+}
+
+/**
+ * @summary Create
+ */
+export const createAccountBudget = async (budgetPolicy: BudgetPolicy, options?: Parameters<typeof request>[1]): Promise<BudgetStatus> => {
+
+  return request<BudgetStatus>(getCreateAccountBudgetUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(budgetPolicy)
+  }
+);}
+
+
+
+
+
+export const getCreateAccountBudgetMutationKey = () => ['createAccountBudget'] as const;
+
+export const getCreateAccountBudgetMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAccountBudget>>, TError,CreateAccountBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAccountBudget>>, TError,CreateAccountBudgetMutationVariables, TContext> => {
+
+const mutationKey = getCreateAccountBudgetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAccountBudget>>, CreateAccountBudgetMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAccountBudget(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAccountBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof createAccountBudget>>>
+    export type CreateAccountBudgetMutationBody = BudgetPolicy
+    export type CreateAccountBudgetMutationError = HTTPValidationError
+    export type CreateAccountBudgetMutationVariables = {data: BudgetPolicy}
+
+    /** @summary Create */
+export const useCreateAccountBudget = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAccountBudget>>, TError,CreateAccountBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAccountBudget>>,
+        TError,
+        CreateAccountBudgetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAccountBudgetMutationOptions(options), queryClient);
+    }
+
+export const getDeleteAccountBudgetUrl = (key: string,
+    params: DeleteAccountBudgetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/costs/budgets/${key}?${stringifiedParams}` : `/api/account/costs/budgets/${key}`
+}
+
+/**
+ * @summary Remove
+ */
+export const deleteAccountBudget = async (key: string,
+    params: DeleteAccountBudgetParams, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getDeleteAccountBudgetUrl(key,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAccountBudgetMutationKey = () => ['deleteAccountBudget'] as const;
+
+export const getDeleteAccountBudgetMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAccountBudget>>, TError,DeleteAccountBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAccountBudget>>, TError,DeleteAccountBudgetMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAccountBudgetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAccountBudget>>, DeleteAccountBudgetMutationVariables> = (props) => {
+          const {key,params} = props ?? {};
+
+          return  deleteAccountBudget(key,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAccountBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAccountBudget>>>
+
+    export type DeleteAccountBudgetMutationError = HTTPValidationError
+    export type DeleteAccountBudgetMutationVariables = {key: string;params: DeleteAccountBudgetParams}
+
+    /** @summary Remove */
+export const useDeleteAccountBudget = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAccountBudget>>, TError,DeleteAccountBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAccountBudget>>,
+        TError,
+        DeleteAccountBudgetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAccountBudgetMutationOptions(options), queryClient);
+    }
+
+export const getUpdateAccountBudgetUrl = (key: string,) => {
+
+
+
+
+  return `/api/account/costs/budgets/${key}`
+}
+
+/**
+ * @summary Update
+ */
+export const updateAccountBudget = async (key: string,
+    budgetEdit: BudgetEdit, options?: Parameters<typeof request>[1]): Promise<BudgetStatus> => {
+
+  return request<BudgetStatus>(getUpdateAccountBudgetUrl(key),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(budgetEdit)
+  }
+);}
+
+
+
+
+
+export const getUpdateAccountBudgetMutationKey = () => ['updateAccountBudget'] as const;
+
+export const getUpdateAccountBudgetMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAccountBudget>>, TError,UpdateAccountBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAccountBudget>>, TError,UpdateAccountBudgetMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAccountBudgetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAccountBudget>>, UpdateAccountBudgetMutationVariables> = (props) => {
+          const {key,data} = props ?? {};
+
+          return  updateAccountBudget(key,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAccountBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof updateAccountBudget>>>
+    export type UpdateAccountBudgetMutationBody = BudgetEdit
+    export type UpdateAccountBudgetMutationError = HTTPValidationError
+    export type UpdateAccountBudgetMutationVariables = {key: string;data: BudgetEdit}
+
+    /** @summary Update */
+export const useUpdateAccountBudget = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAccountBudget>>, TError,UpdateAccountBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAccountBudget>>,
+        TError,
+        UpdateAccountBudgetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAccountBudgetMutationOptions(options), queryClient);
+    }
+
+export const getGetAccountChargesUrl = (params?: GetAccountChargesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/costs/calls?${stringifiedParams}` : `/api/account/costs/calls`
+}
+
+/**
+ * @summary Listing
+ */
+export const getAccountCharges = async (params?: GetAccountChargesParams, options?: Parameters<typeof request>[1]): Promise<CostCalls> => {
+
+  return request<CostCalls>(getGetAccountChargesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountChargesQueryKey = (params?: GetAccountChargesParams,) => {
+    const queryKey = [
+    `/api/account/costs/calls`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountCharges>>, HTTPValidationError>;
+    }
+
+
+export const getGetAccountChargesQueryOptions = <TData = Awaited<ReturnType<typeof getAccountCharges>>, TError = HTTPValidationError>(params?: GetAccountChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCharges>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountChargesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountCharges>>> = ({ signal }) => getAccountCharges(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountCharges>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCharges>>, TError> }
+}
+
+export type GetAccountChargesQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountCharges>>>
+export type GetAccountChargesQueryError = HTTPValidationError
+
+
+/** @summary Listing */
+export function useGetAccountCharges<TData = Awaited<ReturnType<typeof getAccountCharges>>, TError = HTTPValidationError>(
+ params: undefined |  GetAccountChargesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCharges>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountCharges>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountCharges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCharges>>, TError> }
+/** @summary Listing */
+export function useGetAccountCharges<TData = Awaited<ReturnType<typeof getAccountCharges>>, TError = HTTPValidationError>(
+ params?: GetAccountChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCharges>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountCharges>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountCharges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCharges>>, TError> }
+/** @summary Listing */
+export function useGetAccountCharges<TData = Awaited<ReturnType<typeof getAccountCharges>>, TError = HTTPValidationError>(
+ params?: GetAccountChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCharges>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCharges>>, TError> }
+/** @summary Listing */
+export function useGetAccountCharges<TData = Awaited<ReturnType<typeof getAccountCharges>>, TError = HTTPValidationError>(
+ params?: GetAccountChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCharges>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCharges>>, TError> } {
+
+  const queryOptions = getGetAccountChargesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCharges>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getExportAccountCostsUrl = (params?: ExportAccountCostsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/costs/export?${stringifiedParams}` : `/api/account/costs/export`
+}
+
+/**
+ * @summary Export
+ */
+export const exportAccountCosts = async (params?: ExportAccountCostsParams, options?: Parameters<typeof request>[1]): Promise<string> => {
+
+  return request<string>(getExportAccountCostsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getExportAccountCostsQueryKey = (params?: ExportAccountCostsParams,) => {
+    const queryKey = [
+    `/api/account/costs/export`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof exportAccountCosts>>, HTTPValidationError>;
+    }
+
+
+export const getExportAccountCostsQueryOptions = <TData = Awaited<ReturnType<typeof exportAccountCosts>>, TError = HTTPValidationError>(params?: ExportAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportAccountCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getExportAccountCostsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportAccountCosts>>> = ({ signal }) => exportAccountCosts(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportAccountCosts>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportAccountCosts>>, TError> }
+}
+
+export type ExportAccountCostsQueryResult = NonNullable<Awaited<ReturnType<typeof exportAccountCosts>>>
+export type ExportAccountCostsQueryError = HTTPValidationError
+
+
+/** @summary Export */
+export function useExportAccountCosts<TData = Awaited<ReturnType<typeof exportAccountCosts>>, TError = HTTPValidationError>(
+ params: undefined |  ExportAccountCostsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportAccountCosts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportAccountCosts>>,
+          TError,
+          Awaited<ReturnType<typeof exportAccountCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportAccountCosts>>, TError> }
+/** @summary Export */
+export function useExportAccountCosts<TData = Awaited<ReturnType<typeof exportAccountCosts>>, TError = HTTPValidationError>(
+ params?: ExportAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportAccountCosts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportAccountCosts>>,
+          TError,
+          Awaited<ReturnType<typeof exportAccountCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportAccountCosts>>, TError> }
+/** @summary Export */
+export function useExportAccountCosts<TData = Awaited<ReturnType<typeof exportAccountCosts>>, TError = HTTPValidationError>(
+ params?: ExportAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportAccountCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportAccountCosts>>, TError> }
+/** @summary Export */
+export function useExportAccountCosts<TData = Awaited<ReturnType<typeof exportAccountCosts>>, TError = HTTPValidationError>(
+ params?: ExportAccountCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportAccountCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportAccountCosts>>, TError> } {
+
+  const queryOptions = getExportAccountCostsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportAccountCosts>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getListAccountLogsUrl = (params?: ListAccountLogsParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -2858,6 +4479,115 @@ export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccount
   const queryOptions = getListAccountLogsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAccountLogChoicesUrl = (params?: GetAccountLogChoicesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/logs/choices?${stringifiedParams}` : `/api/account/logs/choices`
+}
+
+/**
+ * @summary Account Choices
+ */
+export const getAccountLogChoices = async (params?: GetAccountLogChoicesParams, options?: Parameters<typeof request>[1]): Promise<LogChoices> => {
+
+  return request<LogChoices>(getGetAccountLogChoicesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountLogChoicesQueryKey = (params?: GetAccountLogChoicesParams,) => {
+    const queryKey = [
+    `/api/account/logs/choices`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountLogChoices>>, HTTPValidationError>;
+    }
+
+
+export const getGetAccountLogChoicesQueryOptions = <TData = Awaited<ReturnType<typeof getAccountLogChoices>>, TError = HTTPValidationError>(params?: GetAccountLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLogChoices>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountLogChoicesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountLogChoices>>> = ({ signal }) => getAccountLogChoices(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountLogChoices>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLogChoices>>, TError> }
+}
+
+export type GetAccountLogChoicesQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountLogChoices>>>
+export type GetAccountLogChoicesQueryError = HTTPValidationError
+
+
+/** @summary Account Choices */
+export function useGetAccountLogChoices<TData = Awaited<ReturnType<typeof getAccountLogChoices>>, TError = HTTPValidationError>(
+ params: undefined |  GetAccountLogChoicesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLogChoices>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountLogChoices>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountLogChoices>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLogChoices>>, TError> }
+/** @summary Account Choices */
+export function useGetAccountLogChoices<TData = Awaited<ReturnType<typeof getAccountLogChoices>>, TError = HTTPValidationError>(
+ params?: GetAccountLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLogChoices>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountLogChoices>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountLogChoices>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLogChoices>>, TError> }
+/** @summary Account Choices */
+export function useGetAccountLogChoices<TData = Awaited<ReturnType<typeof getAccountLogChoices>>, TError = HTTPValidationError>(
+ params?: GetAccountLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLogChoices>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLogChoices>>, TError> }
+/** @summary Account Choices */
+export function useGetAccountLogChoices<TData = Awaited<ReturnType<typeof getAccountLogChoices>>, TError = HTTPValidationError>(
+ params?: GetAccountLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLogChoices>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLogChoices>>, TError> } {
+
+  const queryOptions = getGetAccountLogChoicesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLogChoices>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3840,6 +5570,1088 @@ export const useUpdateConnection = <TError = HTTPValidationError,
       return useMutation(getUpdateConnectionMutationOptions(options), queryClient);
     }
 
+export const getGetWorkspaceCostsUrl = (params?: GetWorkspaceCostsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/costs?${stringifiedParams}` : `/api/workspace/costs`
+}
+
+/**
+ * @summary Report
+ */
+export const getWorkspaceCosts = async (params?: GetWorkspaceCostsParams, options?: Parameters<typeof request>[1]): Promise<CostReport> => {
+
+  return request<CostReport>(getGetWorkspaceCostsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceCostsQueryKey = (params?: GetWorkspaceCostsParams,) => {
+    const queryKey = [
+    `/api/workspace/costs`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceCosts>>, HTTPValidationError>;
+    }
+
+
+export const getGetWorkspaceCostsQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceCosts>>, TError = HTTPValidationError>(params?: GetWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceCostsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceCosts>>> = ({ signal }) => getWorkspaceCosts(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCosts>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCosts>>, TError> }
+}
+
+export type GetWorkspaceCostsQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceCosts>>>
+export type GetWorkspaceCostsQueryError = HTTPValidationError
+
+
+/** @summary Report */
+export function useGetWorkspaceCosts<TData = Awaited<ReturnType<typeof getWorkspaceCosts>>, TError = HTTPValidationError>(
+ params: undefined |  GetWorkspaceCostsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCosts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCosts>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCosts>>, TError> }
+/** @summary Report */
+export function useGetWorkspaceCosts<TData = Awaited<ReturnType<typeof getWorkspaceCosts>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCosts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCosts>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCosts>>, TError> }
+/** @summary Report */
+export function useGetWorkspaceCosts<TData = Awaited<ReturnType<typeof getWorkspaceCosts>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCosts>>, TError> }
+/** @summary Report */
+export function useGetWorkspaceCosts<TData = Awaited<ReturnType<typeof getWorkspaceCosts>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCosts>>, TError> } {
+
+  const queryOptions = getGetWorkspaceCostsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCosts>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetWorkspaceBudgetsUrl = (params?: GetWorkspaceBudgetsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/costs/budgets?${stringifiedParams}` : `/api/workspace/costs/budgets`
+}
+
+/**
+ * @summary Budgets
+ */
+export const getWorkspaceBudgets = async (params?: GetWorkspaceBudgetsParams, options?: Parameters<typeof request>[1]): Promise<CostControls> => {
+
+  return request<CostControls>(getGetWorkspaceBudgetsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceBudgetsQueryKey = (params?: GetWorkspaceBudgetsParams,) => {
+    const queryKey = [
+    `/api/workspace/costs/budgets`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceBudgets>>, HTTPValidationError>;
+    }
+
+
+export const getGetWorkspaceBudgetsQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError = HTTPValidationError>(params?: GetWorkspaceBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceBudgetsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceBudgets>>> = ({ signal }) => getWorkspaceBudgets(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError> }
+}
+
+export type GetWorkspaceBudgetsQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceBudgets>>>
+export type GetWorkspaceBudgetsQueryError = HTTPValidationError
+
+
+/** @summary Budgets */
+export function useGetWorkspaceBudgets<TData = Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError = HTTPValidationError>(
+ params: undefined |  GetWorkspaceBudgetsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceBudgets>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceBudgets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError> }
+/** @summary Budgets */
+export function useGetWorkspaceBudgets<TData = Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceBudgets>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceBudgets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError> }
+/** @summary Budgets */
+export function useGetWorkspaceBudgets<TData = Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError> }
+/** @summary Budgets */
+export function useGetWorkspaceBudgets<TData = Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceBudgetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError> } {
+
+  const queryOptions = getGetWorkspaceBudgetsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceBudgets>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateWorkspaceBudgetUrl = () => {
+
+
+
+
+  return `/api/workspace/costs/budgets`
+}
+
+/**
+ * @summary Create
+ */
+export const createWorkspaceBudget = async (budgetPolicy: BudgetPolicy, options?: Parameters<typeof request>[1]): Promise<BudgetStatus> => {
+
+  return request<BudgetStatus>(getCreateWorkspaceBudgetUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(budgetPolicy)
+  }
+);}
+
+
+
+
+
+export const getCreateWorkspaceBudgetMutationKey = () => ['createWorkspaceBudget'] as const;
+
+export const getCreateWorkspaceBudgetMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkspaceBudget>>, TError,CreateWorkspaceBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof createWorkspaceBudget>>, TError,CreateWorkspaceBudgetMutationVariables, TContext> => {
+
+const mutationKey = getCreateWorkspaceBudgetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createWorkspaceBudget>>, CreateWorkspaceBudgetMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createWorkspaceBudget(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateWorkspaceBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof createWorkspaceBudget>>>
+    export type CreateWorkspaceBudgetMutationBody = BudgetPolicy
+    export type CreateWorkspaceBudgetMutationError = HTTPValidationError
+    export type CreateWorkspaceBudgetMutationVariables = {data: BudgetPolicy}
+
+    /** @summary Create */
+export const useCreateWorkspaceBudget = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkspaceBudget>>, TError,CreateWorkspaceBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createWorkspaceBudget>>,
+        TError,
+        CreateWorkspaceBudgetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateWorkspaceBudgetMutationOptions(options), queryClient);
+    }
+
+export const getDeleteWorkspaceBudgetUrl = (key: string,
+    params: DeleteWorkspaceBudgetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/costs/budgets/${key}?${stringifiedParams}` : `/api/workspace/costs/budgets/${key}`
+}
+
+/**
+ * @summary Remove
+ */
+export const deleteWorkspaceBudget = async (key: string,
+    params: DeleteWorkspaceBudgetParams, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getDeleteWorkspaceBudgetUrl(key,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteWorkspaceBudgetMutationKey = () => ['deleteWorkspaceBudget'] as const;
+
+export const getDeleteWorkspaceBudgetMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspaceBudget>>, TError,DeleteWorkspaceBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspaceBudget>>, TError,DeleteWorkspaceBudgetMutationVariables, TContext> => {
+
+const mutationKey = getDeleteWorkspaceBudgetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteWorkspaceBudget>>, DeleteWorkspaceBudgetMutationVariables> = (props) => {
+          const {key,params} = props ?? {};
+
+          return  deleteWorkspaceBudget(key,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteWorkspaceBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof deleteWorkspaceBudget>>>
+
+    export type DeleteWorkspaceBudgetMutationError = HTTPValidationError
+    export type DeleteWorkspaceBudgetMutationVariables = {key: string;params: DeleteWorkspaceBudgetParams}
+
+    /** @summary Remove */
+export const useDeleteWorkspaceBudget = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspaceBudget>>, TError,DeleteWorkspaceBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteWorkspaceBudget>>,
+        TError,
+        DeleteWorkspaceBudgetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteWorkspaceBudgetMutationOptions(options), queryClient);
+    }
+
+export const getUpdateWorkspaceBudgetUrl = (key: string,) => {
+
+
+
+
+  return `/api/workspace/costs/budgets/${key}`
+}
+
+/**
+ * @summary Update
+ */
+export const updateWorkspaceBudget = async (key: string,
+    budgetEdit: BudgetEdit, options?: Parameters<typeof request>[1]): Promise<BudgetStatus> => {
+
+  return request<BudgetStatus>(getUpdateWorkspaceBudgetUrl(key),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(budgetEdit)
+  }
+);}
+
+
+
+
+
+export const getUpdateWorkspaceBudgetMutationKey = () => ['updateWorkspaceBudget'] as const;
+
+export const getUpdateWorkspaceBudgetMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWorkspaceBudget>>, TError,UpdateWorkspaceBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateWorkspaceBudget>>, TError,UpdateWorkspaceBudgetMutationVariables, TContext> => {
+
+const mutationKey = getUpdateWorkspaceBudgetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateWorkspaceBudget>>, UpdateWorkspaceBudgetMutationVariables> = (props) => {
+          const {key,data} = props ?? {};
+
+          return  updateWorkspaceBudget(key,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateWorkspaceBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof updateWorkspaceBudget>>>
+    export type UpdateWorkspaceBudgetMutationBody = BudgetEdit
+    export type UpdateWorkspaceBudgetMutationError = HTTPValidationError
+    export type UpdateWorkspaceBudgetMutationVariables = {key: string;data: BudgetEdit}
+
+    /** @summary Update */
+export const useUpdateWorkspaceBudget = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWorkspaceBudget>>, TError,UpdateWorkspaceBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateWorkspaceBudget>>,
+        TError,
+        UpdateWorkspaceBudgetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateWorkspaceBudgetMutationOptions(options), queryClient);
+    }
+
+export const getGetWorkspaceChargesUrl = (params?: GetWorkspaceChargesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/costs/calls?${stringifiedParams}` : `/api/workspace/costs/calls`
+}
+
+/**
+ * @summary Listing
+ */
+export const getWorkspaceCharges = async (params?: GetWorkspaceChargesParams, options?: Parameters<typeof request>[1]): Promise<CostCalls> => {
+
+  return request<CostCalls>(getGetWorkspaceChargesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceChargesQueryKey = (params?: GetWorkspaceChargesParams,) => {
+    const queryKey = [
+    `/api/workspace/costs/calls`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceCharges>>, HTTPValidationError>;
+    }
+
+
+export const getGetWorkspaceChargesQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceCharges>>, TError = HTTPValidationError>(params?: GetWorkspaceChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCharges>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceChargesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceCharges>>> = ({ signal }) => getWorkspaceCharges(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCharges>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCharges>>, TError> }
+}
+
+export type GetWorkspaceChargesQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceCharges>>>
+export type GetWorkspaceChargesQueryError = HTTPValidationError
+
+
+/** @summary Listing */
+export function useGetWorkspaceCharges<TData = Awaited<ReturnType<typeof getWorkspaceCharges>>, TError = HTTPValidationError>(
+ params: undefined |  GetWorkspaceChargesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCharges>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCharges>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCharges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCharges>>, TError> }
+/** @summary Listing */
+export function useGetWorkspaceCharges<TData = Awaited<ReturnType<typeof getWorkspaceCharges>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCharges>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCharges>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCharges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCharges>>, TError> }
+/** @summary Listing */
+export function useGetWorkspaceCharges<TData = Awaited<ReturnType<typeof getWorkspaceCharges>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCharges>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCharges>>, TError> }
+/** @summary Listing */
+export function useGetWorkspaceCharges<TData = Awaited<ReturnType<typeof getWorkspaceCharges>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceChargesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCharges>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCharges>>, TError> } {
+
+  const queryOptions = getGetWorkspaceChargesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCharges>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetChargeHistoryUrl = (key: string,) => {
+
+
+
+
+  return `/api/workspace/costs/calls/${key}/adjustments`
+}
+
+/**
+ * @summary History
+ */
+export const getChargeHistory = async (key: string, options?: Parameters<typeof request>[1]): Promise<Adjustment[]> => {
+
+  return request<Adjustment[]>(getGetChargeHistoryUrl(key),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetChargeHistoryQueryKey = (key: string,) => {
+    const queryKey = [
+    `/api/workspace/costs/calls/${key}/adjustments`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getChargeHistory>>, HTTPValidationError>;
+    }
+
+
+export const getGetChargeHistoryQueryOptions = <TData = Awaited<ReturnType<typeof getChargeHistory>>, TError = HTTPValidationError>(key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChargeHistory>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetChargeHistoryQueryKey(key);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getChargeHistory>>> = ({ signal }) => getChargeHistory(key, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: key !== null && key !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getChargeHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getChargeHistory>>, TError> }
+}
+
+export type GetChargeHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof getChargeHistory>>>
+export type GetChargeHistoryQueryError = HTTPValidationError
+
+
+/** @summary History */
+export function useGetChargeHistory<TData = Awaited<ReturnType<typeof getChargeHistory>>, TError = HTTPValidationError>(
+ key: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChargeHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getChargeHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getChargeHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getChargeHistory>>, TError> }
+/** @summary History */
+export function useGetChargeHistory<TData = Awaited<ReturnType<typeof getChargeHistory>>, TError = HTTPValidationError>(
+ key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChargeHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getChargeHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getChargeHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getChargeHistory>>, TError> }
+/** @summary History */
+export function useGetChargeHistory<TData = Awaited<ReturnType<typeof getChargeHistory>>, TError = HTTPValidationError>(
+ key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChargeHistory>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getChargeHistory>>, TError> }
+/** @summary History */
+export function useGetChargeHistory<TData = Awaited<ReturnType<typeof getChargeHistory>>, TError = HTTPValidationError>(
+ key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getChargeHistory>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getChargeHistory>>, TError> } {
+
+  const queryOptions = getGetChargeHistoryQueryOptions(key,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getChargeHistory>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCorrectChargesUrl = () => {
+
+
+
+
+  return `/api/workspace/costs/corrections`
+}
+
+/**
+ * @summary Correct
+ */
+export const correctCharges = async (correction: Correction, options?: Parameters<typeof request>[1]): Promise<Proposal> => {
+
+  return request<Proposal>(getCorrectChargesUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(correction)
+  }
+);}
+
+
+
+
+
+export const getCorrectChargesMutationKey = () => ['correctCharges'] as const;
+
+export const getCorrectChargesMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof correctCharges>>, TError,CorrectChargesMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof correctCharges>>, TError,CorrectChargesMutationVariables, TContext> => {
+
+const mutationKey = getCorrectChargesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof correctCharges>>, CorrectChargesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  correctCharges(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CorrectChargesMutationResult = NonNullable<Awaited<ReturnType<typeof correctCharges>>>
+    export type CorrectChargesMutationBody = Correction
+    export type CorrectChargesMutationError = HTTPValidationError
+    export type CorrectChargesMutationVariables = {data: Correction}
+
+    /** @summary Correct */
+export const useCorrectCharges = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof correctCharges>>, TError,CorrectChargesMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof correctCharges>>,
+        TError,
+        CorrectChargesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCorrectChargesMutationOptions(options), queryClient);
+    }
+
+export const getExportWorkspaceCostsUrl = (params?: ExportWorkspaceCostsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/costs/export?${stringifiedParams}` : `/api/workspace/costs/export`
+}
+
+/**
+ * @summary Export
+ */
+export const exportWorkspaceCosts = async (params?: ExportWorkspaceCostsParams, options?: Parameters<typeof request>[1]): Promise<string> => {
+
+  return request<string>(getExportWorkspaceCostsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getExportWorkspaceCostsQueryKey = (params?: ExportWorkspaceCostsParams,) => {
+    const queryKey = [
+    `/api/workspace/costs/export`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof exportWorkspaceCosts>>, HTTPValidationError>;
+    }
+
+
+export const getExportWorkspaceCostsQueryOptions = <TData = Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError = HTTPValidationError>(params?: ExportWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getExportWorkspaceCostsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportWorkspaceCosts>>> = ({ signal }) => exportWorkspaceCosts(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError> }
+}
+
+export type ExportWorkspaceCostsQueryResult = NonNullable<Awaited<ReturnType<typeof exportWorkspaceCosts>>>
+export type ExportWorkspaceCostsQueryError = HTTPValidationError
+
+
+/** @summary Export */
+export function useExportWorkspaceCosts<TData = Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError = HTTPValidationError>(
+ params: undefined |  ExportWorkspaceCostsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportWorkspaceCosts>>,
+          TError,
+          Awaited<ReturnType<typeof exportWorkspaceCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError> }
+/** @summary Export */
+export function useExportWorkspaceCosts<TData = Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError = HTTPValidationError>(
+ params?: ExportWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportWorkspaceCosts>>,
+          TError,
+          Awaited<ReturnType<typeof exportWorkspaceCosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError> }
+/** @summary Export */
+export function useExportWorkspaceCosts<TData = Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError = HTTPValidationError>(
+ params?: ExportWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError> }
+/** @summary Export */
+export function useExportWorkspaceCosts<TData = Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError = HTTPValidationError>(
+ params?: ExportWorkspaceCostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError> } {
+
+  const queryOptions = getExportWorkspaceCostsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof exportWorkspaceCosts>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetCostStatementsUrl = () => {
+
+
+
+
+  return `/api/workspace/costs/statements`
+}
+
+/**
+ * @summary Statements
+ */
+export const getCostStatements = async ( options?: Parameters<typeof request>[1]): Promise<Comparison[]> => {
+
+  return request<Comparison[]>(getGetCostStatementsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetCostStatementsQueryKey = () => {
+    const queryKey = [
+    `/api/workspace/costs/statements`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getCostStatements>>, unknown>;
+    }
+
+
+export const getGetCostStatementsQueryOptions = <TData = Awaited<ReturnType<typeof getCostStatements>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCostStatements>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCostStatementsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCostStatements>>> = ({ signal }) => getCostStatements({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCostStatements>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCostStatements>>, TError> }
+}
+
+export type GetCostStatementsQueryResult = NonNullable<Awaited<ReturnType<typeof getCostStatements>>>
+export type GetCostStatementsQueryError = unknown
+
+
+/** @summary Statements */
+export function useGetCostStatements<TData = Awaited<ReturnType<typeof getCostStatements>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCostStatements>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCostStatements>>,
+          TError,
+          Awaited<ReturnType<typeof getCostStatements>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCostStatements>>, TError> }
+/** @summary Statements */
+export function useGetCostStatements<TData = Awaited<ReturnType<typeof getCostStatements>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCostStatements>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCostStatements>>,
+          TError,
+          Awaited<ReturnType<typeof getCostStatements>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCostStatements>>, TError> }
+/** @summary Statements */
+export function useGetCostStatements<TData = Awaited<ReturnType<typeof getCostStatements>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCostStatements>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCostStatements>>, TError> }
+/** @summary Statements */
+export function useGetCostStatements<TData = Awaited<ReturnType<typeof getCostStatements>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCostStatements>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCostStatements>>, TError> } {
+
+  const queryOptions = getGetCostStatementsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCostStatements>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAddCostStatementUrl = () => {
+
+
+
+
+  return `/api/workspace/costs/statements`
+}
+
+/**
+ * @summary Add Statement
+ */
+export const addCostStatement = async (statement: Statement, options?: Parameters<typeof request>[1]): Promise<Comparison> => {
+
+  return request<Comparison>(getAddCostStatementUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(statement)
+  }
+);}
+
+
+
+
+
+export const getAddCostStatementMutationKey = () => ['addCostStatement'] as const;
+
+export const getAddCostStatementMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addCostStatement>>, TError,AddCostStatementMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof addCostStatement>>, TError,AddCostStatementMutationVariables, TContext> => {
+
+const mutationKey = getAddCostStatementMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addCostStatement>>, AddCostStatementMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  addCostStatement(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddCostStatementMutationResult = NonNullable<Awaited<ReturnType<typeof addCostStatement>>>
+    export type AddCostStatementMutationBody = Statement
+    export type AddCostStatementMutationError = HTTPValidationError
+    export type AddCostStatementMutationVariables = {data: Statement}
+
+    /** @summary Add Statement */
+export const useAddCostStatement = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addCostStatement>>, TError,AddCostStatementMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof addCostStatement>>,
+        TError,
+        AddCostStatementMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAddCostStatementMutationOptions(options), queryClient);
+    }
+
+export const getDeleteCostStatementUrl = (key: string,) => {
+
+
+
+
+  return `/api/workspace/costs/statements/${key}`
+}
+
+/**
+ * @summary Delete Statement
+ */
+export const deleteCostStatement = async (key: string, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getDeleteCostStatementUrl(key),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteCostStatementMutationKey = () => ['deleteCostStatement'] as const;
+
+export const getDeleteCostStatementMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCostStatement>>, TError,DeleteCostStatementMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteCostStatement>>, TError,DeleteCostStatementMutationVariables, TContext> => {
+
+const mutationKey = getDeleteCostStatementMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteCostStatement>>, DeleteCostStatementMutationVariables> = (props) => {
+          const {key} = props ?? {};
+
+          return  deleteCostStatement(key,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteCostStatementMutationResult = NonNullable<Awaited<ReturnType<typeof deleteCostStatement>>>
+
+    export type DeleteCostStatementMutationError = HTTPValidationError
+    export type DeleteCostStatementMutationVariables = {key: string}
+
+    /** @summary Delete Statement */
+export const useDeleteCostStatement = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCostStatement>>, TError,DeleteCostStatementMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteCostStatement>>,
+        TError,
+        DeleteCostStatementMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteCostStatementMutationOptions(options), queryClient);
+    }
+
 export const getCancelSubscriptionUrl = (attempt: string,) => {
 
 
@@ -4759,6 +7571,115 @@ export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorks
   const queryOptions = getListWorkspaceLogsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetWorkspaceLogChoicesUrl = (params?: GetWorkspaceLogChoicesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/logs/choices?${stringifiedParams}` : `/api/workspace/logs/choices`
+}
+
+/**
+ * @summary Workspace Choices
+ */
+export const getWorkspaceLogChoices = async (params?: GetWorkspaceLogChoicesParams, options?: Parameters<typeof request>[1]): Promise<LogChoices> => {
+
+  return request<LogChoices>(getGetWorkspaceLogChoicesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceLogChoicesQueryKey = (params?: GetWorkspaceLogChoicesParams,) => {
+    const queryKey = [
+    `/api/workspace/logs/choices`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceLogChoices>>, HTTPValidationError>;
+    }
+
+
+export const getGetWorkspaceLogChoicesQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError = HTTPValidationError>(params?: GetWorkspaceLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceLogChoicesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceLogChoices>>> = ({ signal }) => getWorkspaceLogChoices(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError> }
+}
+
+export type GetWorkspaceLogChoicesQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceLogChoices>>>
+export type GetWorkspaceLogChoicesQueryError = HTTPValidationError
+
+
+/** @summary Workspace Choices */
+export function useGetWorkspaceLogChoices<TData = Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError = HTTPValidationError>(
+ params: undefined |  GetWorkspaceLogChoicesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceLogChoices>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceLogChoices>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError> }
+/** @summary Workspace Choices */
+export function useGetWorkspaceLogChoices<TData = Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceLogChoices>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceLogChoices>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError> }
+/** @summary Workspace Choices */
+export function useGetWorkspaceLogChoices<TData = Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError> }
+/** @summary Workspace Choices */
+export function useGetWorkspaceLogChoices<TData = Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceLogChoicesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError> } {
+
+  const queryOptions = getGetWorkspaceLogChoicesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLogChoices>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }

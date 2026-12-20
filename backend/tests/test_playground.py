@@ -303,3 +303,68 @@ async def test_deleting_a_running_turn_prevents_late_writes(storage):
         )
         assert c.get(url).json()["status"] == "running"
         assert c.get(url).json()["response"] is None
+
+
+def test_catalog_picker_includes_only_authorized_pool_members(storage):
+    with signed_in(storage) as (c, token):
+        assert c.post(
+            "/api/workspace/providers/second",
+            json={**PROVIDER, "api_key": "fixture-secret"},
+        ).is_success
+
+        def revision():
+            return c.get("/api/workspace").json()["revision"]
+
+        assert c.post(
+            "/api/workspace/pools/group",
+            json={"revision": revision(), "members": ["first", "second"]},
+        ).is_success
+
+        def choices(identifier, **params):
+            response = c.get(
+                ROOT + "/targets",
+                params={
+                    "revision": revision(),
+                    "token_id": identifier,
+                    **params,
+                },
+            )
+            assert response.is_success, response.text
+            return response.json()
+
+        assert choices(token["token_id"]) == [
+            "pool/group/m",
+            "provider/first/m",
+            "provider/second/m",
+        ]
+        assert choices(token["token_id"], source="pool/group") == ["pool/group/m"]
+        limited = c.post(
+            "/api/workspace/tokens",
+            json={
+                "name": "limited",
+                "project": "_personal",
+                "policy": {"models": ["m"], "connections": ["provider/second"]},
+            },
+        ).json()
+        assert choices(limited["id"]) == ["pool/group/m", "provider/second/m"]
+        # Ordinary client discovery retains its grouped pool listing.
+        response = c.get(
+            "/v1/models", headers={"Authorization": "Bearer " + limited["token"]}
+        )
+        assert [m["id"] for m in response.json()["data"]] == ["pool/group/m"]
+        assert c.post(
+            "/api/workspace/routes/strict",
+            json={
+                "revision": revision(),
+                "route": {"pools": ["group"], "strategy": "ordered", "models": ["m"]},
+            },
+        ).is_success
+        route_only = c.post(
+            "/api/workspace/tokens",
+            json={
+                "name": "route-only",
+                "project": "_personal",
+                "policy": {"routes": ["strict"]},
+            },
+        ).json()
+        assert choices(route_only["id"]) == ["route/strict"]

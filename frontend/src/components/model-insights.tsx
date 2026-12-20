@@ -1,3 +1,4 @@
+import { RateEditor, readRates, Rates } from "./costs/rates";
 import { useState } from "react";
 import { Button, Input, Label, Link, Select } from "@/ui/atoms";
 import {
@@ -150,6 +151,12 @@ export function ModelInsights({
             No specifications reported for this model.
           </p>
         )}
+        {info?.overrides?.rates?.length ? (
+          <details className="detail-more">
+            <summary>Private rates · {info.overrides.rates.length}</summary>
+            <Rates rates={info.overrides.rates} />
+          </details>
+        ) : null}
         {info?.subscription && (
           <p className="detail-note">
             Subscription usage counts against the account quota.
@@ -224,7 +231,7 @@ export function ModelInsights({
               ]}
             />
             <details className="detail-more">
-              <summary>Latency, token usage and cost</summary>
+              <summary>Latency and token usage</summary>
               <DetailList
                 items={[
                   [
@@ -253,13 +260,11 @@ export function ModelInsights({
                       .map((v) => display(v))
                       .join(" / "),
                   ],
-                  ["Estimated cost", usd(stats.estimate_usd)],
                 ]}
               />
               <p className="detail-note">
-                Throughput includes request overhead. Estimates use current base
-                prices and require complete token counts. Discounts, cache rates
-                and extra fees may change the bill.
+                Throughput includes request overhead. View costs for historical
+                charges and pricing coverage.
               </p>
             </details>
           </>
@@ -286,7 +291,7 @@ export function MetadataForm({
   model: string;
 }) {
   const save = useSaveModelMetadata({ request: ctx.options });
-  const keys: (keyof Overrides)[] = info.subscription
+  const keys: Exclude<keyof Overrides, "rates">[] = info.subscription
     ? ["context", "output"]
     : ["context", "output", "input_usd", "output_usd"];
   return (
@@ -294,7 +299,7 @@ export function MetadataForm({
       <p>
         Enter limits in tokens and prices in USD per million tokens. Leave a
         field empty to use the source value. These settings only affect this
-        provider account’s estimates and displayed limits.
+        provider account’s estimates, admission quotes and displayed limits.
       </p>
       <form
         key={JSON.stringify(info.overrides)}
@@ -306,6 +311,8 @@ export function MetadataForm({
             const v = form.get(k);
             if (v) values[k] = Number(v);
           }
+          const rates = readRates(form);
+          if (rates.length) values.rates = rates;
           void ctx.run(
             () =>
               save.mutateAsync({
@@ -329,6 +336,9 @@ export function MetadataForm({
             />
           </Label>
         ))}
+        {!info.subscription && (
+          <RateEditor initial={info.overrides.rates ?? []} />
+        )}
         <div className="actions wide">
           <Button disabled={ctx.busy} variant="primary">
             Save metadata

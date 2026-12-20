@@ -1,3 +1,4 @@
+const { choose: pickOption } = require("./combobox.cjs");
 // Run against the static Next export. All browser requests are answered in memory.
 const monitoring = require("./monitoring.cjs");
 const { chromium } = require("playwright");
@@ -561,6 +562,30 @@ async function capture(browser, width, height) {
       data
     )
       return observe(r, u, data.tokens.length === 0);
+    if (data && s === "/api/workspace/costs")
+      return r.fulfill({
+        json: {
+          as_of: now,
+          current: {
+            calls: 0,
+            metered: 0,
+            known: "0",
+            local: 0,
+            subscription: 0,
+            priced: 0,
+            unresolved: 0,
+          },
+          groups: [],
+          days: [],
+        },
+      });
+    if (data && s === "/api/workspace/costs/budgets")
+      return r.fulfill({
+        json: {
+          budgets: [],
+          subjects: { workspace: { [data.owner]: "This workspace" } },
+        },
+      });
     if (s === "/api/workspace")
       return data
         ? r.fulfill({ json: data })
@@ -578,6 +603,10 @@ async function capture(browser, width, height) {
           local_models: [],
         },
       });
+    if (s === "/api/workspace/playground/targets" && data)
+      return r.fulfill({
+        json: ["route/studio", "pool/team/m", "provider/personal/m"],
+      });
     if (s === "/api/workspace/models" && data) {
       const accounts = u.searchParams.getAll("account");
       catalogReads.push(accounts);
@@ -592,7 +621,8 @@ async function capture(browser, width, height) {
     if (s === "/favicon.ico") return r.fulfill({ status: 204 });
     let rel = s === "/" ? "index.html" : s.slice(1);
     if (!s.startsWith("/_next/")) {
-      if (["/overview", "/logs"].includes(s)) rel = s.slice(1) + ".html";
+      if (["/overview", "/logs", "/budgets"].includes(s))
+        rel = s.slice(1) + ".html";
       else if (/^\/logs\/[a-f0-9]{32}$/.test(s)) rel = "logs/record.html";
       else if (s !== "/") {
         const match = s.match(
@@ -684,6 +714,12 @@ async function capture(browser, width, height) {
   await go("/overview");
   await snap("01-empty", text("Connect your first provider"));
   if (width <= 900) await button("Open menu").click();
+  await link("Budgets").click();
+  await snap(
+    "01-budgets",
+    text("No budgets set. All usage is tracked automatically."),
+  );
+  if (width <= 900) await button("Open menu").click();
   await link("Provider accounts").click();
   await snap("02-add", link("Manage OpenAI accounts"));
   await link("Manage OpenAI accounts").click();
@@ -721,7 +757,10 @@ async function capture(browser, width, height) {
     },
   });
   assert.equal(data.revision, 1);
-  await p.locator("select[name=web_search]").selectOption("allow");
+  await pickOption(
+    p.locator(".ui-select[data-name=web_search] > .combo-input"),
+    "allow",
+  );
   assert(await p.getByLabel("Enable OpenAI-hosted video").isChecked());
   assert.equal(await passed.count(), 0);
   await button(/^Connect OpenAI/).click();
@@ -732,9 +771,10 @@ async function capture(browser, width, height) {
   await go("/overview");
 
   await snap("07-overview", text("Top API tokens"));
-  await p
-    .getByRole("combobox", { name: "Period", exact: true })
-    .selectOption("7d");
+  await pickOption(
+    p.getByRole("combobox", { name: "Period", exact: true }),
+    "7d",
+  );
   await link("View logs").waitFor();
   const history = new URL(
     await link("View logs").getAttribute("href"),
@@ -847,7 +887,12 @@ async function capture(browser, width, height) {
     "12-provider-picker",
     p.getByRole("option", { name: "All providers" }),
   );
+  const optionSearch = p.getByRole("searchbox", { name: "Search options" });
+  assert(await optionSearch.evaluate((el) => el === document.activeElement));
+  await optionSearch.fill("nothing matches this name");
+  await p.getByText("No matches", { exact: true }).waitFor();
   await p.keyboard.press("Escape");
+  assert(await providerFilter.evaluate((el) => el === document.activeElement));
   assert.equal(await providerFilter.inputValue(), "personal");
   await p.locator('a[href="' + prefix + "/models/" + key + '"]').click();
   await snap("13-routes", button("Copy pool model ID"));
@@ -874,9 +919,9 @@ async function capture(browser, width, height) {
   await text("Copied.").waitFor({ state: "attached" });
   assert.equal(await p.evaluate(() => window.copied), "pool/openai/" + id);
   await p.getByText("410 ms", { exact: true }).waitFor();
-  await text("Latency, token usage and cost").click();
+  await text("Latency and token usage").click();
   await text("Rate limited").waitFor();
-  await p.getByLabel("Measurement window").selectOption("5m");
+  await pickOption(p.getByLabel("Measurement window"), "5m");
   await p.getByText("No requests recorded in this window.").waitFor();
   await go(modelUrl("lab", "tinyllama:latest"));
   await snap("model-local", text("provider/lab/tinyllama:latest"));
@@ -921,23 +966,18 @@ async function capture(browser, width, height) {
     await go("/" + url);
     await snap(url.replaceAll("/", "-"), p.locator(ready));
     if (url === "models/add") {
-      const model = p.locator('select[name="model"]');
-      await model
-        .locator("option:not([disabled])")
-        .first()
-        .waitFor({ state: "attached" });
-      assert.equal(
-        await model.evaluate((el) => el.validity.valueMissing),
-        true,
-      );
+      const model = p.locator('.ui-select[data-name="model"] > .combo-input');
+      await model.waitFor();
+      assert.equal(await model.evaluate((el) => el.checkValidity()), false);
       await model.click();
+      await p.getByRole("option", { disabled: false }).first().waitFor();
       await p.keyboard.press("ArrowDown");
       await p.keyboard.press("Enter");
       assert.equal(
         await model.evaluate(
           (el) =>
             el.checkValidity() &&
-            new FormData(el.form).get("model") === el.value,
+            new FormData(el.form).get("model") === el.dataset.value,
         ),
         true,
       );
@@ -1039,7 +1079,7 @@ async function capture(browser, width, height) {
   await go("/routes");
   await link("Add route").click();
   await p.getByLabel("Route name").fill("studio");
-  await p.getByLabel("Strategy").selectOption("custom");
+  await pickOption(p.getByLabel("Strategy"), "custom");
   await p.getByLabel("pool/openai").check();
   assert.equal(await p.getByLabel("decisions", { exact: true }).count(), 0);
   await snap("route-add", button("Save route"));
@@ -1059,33 +1099,48 @@ async function capture(browser, width, height) {
   data.tokens[0].policy.connections = null;
   data.tokens[0].policy.models = null;
   await go("/routes/studio/edit");
-  await p.getByLabel("Strategy").selectOption("intent");
+  await pickOption(p.getByLabel("Strategy"), "intent");
   assert.equal(await button("Save route").isDisabled(), true);
-  await p.getByLabel("Decision provider account").selectOption("decisions");
-  await p.getByLabel("Decision model").selectOption("jev-latest");
-  await p.locator('select[name="routine_tiebreak"]').selectOption("gpt-5.4");
+  await pickOption(p.getByLabel("Decision provider account"), "decisions");
+  await pickOption(p.getByLabel("Decision model"), "jev-latest");
+  await pickOption(
+    p.locator('.ui-select[data-name="routine_tiebreak"] > .combo-input'),
+    "gpt-5.4",
+  );
   await button("Save route").click();
-  await p.locator('select[name="token"]').selectOption("notebook");
+  await pickOption(
+    p.locator('.ui-select[data-name="token"] > .combo-input'),
+    "notebook",
+  );
   await p.getByLabel("Test prompt").fill("write an email for me");
   await button("Run decision").click();
   await snap("intent-result", text("jev-v1"));
   await p.getByText(/Routine led by 40/).waitFor();
   await p.getByLabel("Routing task (optional)").fill("Extract product fields");
   assert.equal(await p.getByLabel("Test prompt").isDisabled(), true);
-  await p.locator('select[name="effort"]').selectOption("none");
+  await pickOption(
+    p.locator('.ui-select[data-name="effort"] > .combo-input'),
+    "none",
+  );
   await button("Run decision").click();
   await p.getByText(/Choose Model default/).waitFor();
   await go("/routes/studio/edit");
-  await p.getByLabel("Strategy").selectOption("ordered");
-  await p.getByLabel("Add model in priority order").selectOption("gpt-5.4");
-  await p.getByLabel("Add model in priority order").selectOption(id);
+  await pickOption(p.getByLabel("Strategy"), "ordered");
+  await pickOption(p.getByLabel("Add model in priority order"), "gpt-5.4");
+  await pickOption(p.getByLabel("Add model in priority order"), id);
   await text("Answer validation").click();
   await p.getByLabel(/Check completion/).check();
-  await p.locator('select[name="attempts"]').selectOption("2");
+  await pickOption(
+    p.locator('.ui-select[data-name="attempts"] > .combo-input'),
+    "2",
+  );
   await button("Save route").click();
   await button("Simulate").waitFor();
   await button("Evaluate").click();
-  await p.getByLabel("Evaluation token").selectOption("notebook");
+  await pickOption(
+    p.getByRole("combobox", { name: "Evaluation token", exact: true }),
+    "notebook",
+  );
   await button("Check requests").click();
   await snap("route-evaluate", text("Compatible"));
   const cases = p.getByLabel("Cases (JSON)");
@@ -1093,16 +1148,22 @@ async function capture(browser, width, height) {
   sample[0].request.max_total_tokens = 300;
   await cases.fill(JSON.stringify(sample));
   const baseline = p.getByLabel("Direct baseline (optional)");
-  await baseline.fill("pool/team/m");
+  await baseline.click();
+  assert.equal(
+    await p.getByRole("option", { name: "route/studio" }).count(),
+    0,
+  );
+  await p.getByRole("option", { name: "pool/team/m" }).click();
   await text(
     "Direct baselines cannot enforce per-request route limits. Remove the baseline to keep these limits.",
   ).waitFor();
   assert.equal(await button("Check requests").isDisabled(), true);
-  await baseline.fill("");
+  await pickOption(baseline, "");
   assert.equal(await button("Check requests").isDisabled(), false);
-  await p
-    .getByRole("combobox", { name: "Mode", exact: true })
-    .selectOption("live");
+  await pickOption(
+    p.getByRole("combobox", { name: "Mode", exact: true }),
+    "live",
+  );
   assert.equal(await button("Run comparison").isDisabled(), true);
   await button("Activity").click();
   await snap("route-activity", text("Recent executions across versions"));
@@ -1111,7 +1172,7 @@ async function capture(browser, width, height) {
   await button("Restore revision 3?").click();
   await p.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await go("/routes/studio/edit");
-  await p.getByLabel("Strategy").selectOption("canary");
+  await pickOption(p.getByLabel("Strategy"), "canary");
   const traffic = p.getByLabel("Candidate traffic (%)");
   await traffic.fill("5");
   assert(

@@ -450,6 +450,25 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
         foreign = account(c)["workspaces"][0]["id"]
         denied = await journal(foreign, "private-model", 5, 2, 10)
         idp.login(c, "member")
+        choices = "/api/account/logs/choices"
+        result = c.get(choices)
+        assert result.status_code == 200, result.text
+        assert result.headers["cache-control"] == "no-store"
+        assert set(result.json()["models"]) >= {"alpha", "beta"}
+        assert not {"test-run", "old", "private-model"}.intersection(
+            result.json()["models"]
+        )
+        assert "sensitive-prompt" not in result.text
+        assert "route/test" in result.json()["targets"]
+        assert "main" in result.json()["connections"]
+        assert c.get(choices, params={"workspace_id": foreign}).status_code == 404
+        assert "beta" not in c.get(choices, params={"workspace_id": a}).json()["models"]
+        own = c.get("/api/workspace/logs/choices", headers={SCOPE: b})
+        assert "alpha" not in own.json()["models"]
+        assert "beta" in own.json()["models"]
+        assert (
+            "test-run" in c.get(choices, params={"mode": "evaluation"}).json()["models"]
+        )
         for _ in range(2):
             combined = c.get("/api/account/activity", params={"period": "24h"})
             assert combined.status_code == 200, combined.text
@@ -550,6 +569,9 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
                 "tokens": 200,
                 "reported": 2,
                 "priced": 0,
+                # No channel recorded. A model label cannot establish local billing.
+                "local": 0,
+                "subscriptions": 0,
                 "estimated_usd": None,
             }
             assert (

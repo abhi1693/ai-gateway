@@ -1,3 +1,4 @@
+const { choose: pickOption } = require("./combobox.cjs");
 const assert = require("node:assert/strict");
 const trace = "b79d70d7b8ea4455aa85cef97fc08051";
 const request = "a4dfd819bda2b37c";
@@ -130,6 +131,15 @@ function fixture(now) {
         },
       });
     }
+    if (suffix === "/logs/choices")
+      return r.fulfill({
+        json: {
+          targets: ["route/studio"],
+          connections: ["personal"],
+          pools: ["team"],
+          models: [job.model],
+        },
+      });
     if (suffix === "/logs/" + trace) return r.fulfill({ json: detail });
     if (suffix === "/logs")
       return r.fulfill({
@@ -182,12 +192,13 @@ async function check(p, { go, link, button, text, snap, width }) {
     p.locator(".job-status").filter({ hasText: "Recovered" }).first(),
   );
   await p.locator(".log-filters summary").first().click();
-  await p.getByLabel("Requested target").selectOption("route/studio");
+  await pickOption(p.getByLabel("Requested target"), "route/studio");
   await text("More filters").click();
   await p.getByLabel("Workspace revision").fill("4");
-  await p
-    .getByRole("combobox", { name: "API token", exact: true })
-    .selectOption("notebook");
+  await pickOption(
+    p.getByRole("combobox", { name: "API token", exact: true }),
+    "notebook",
+  );
   await p.getByLabel("Minimum duration (ms)").fill("350");
   await button("Apply filters").click();
   await p.waitForURL(/min_ms=350/);

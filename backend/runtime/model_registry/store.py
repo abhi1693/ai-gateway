@@ -42,6 +42,7 @@ def hints(item):
                 price.medium == "text"
                 and price.unit == "token"
                 and not price.variable
+                and not price.conditional
                 and item.channel == "api"
             ):
                 result[price.direction + "_usd"] = price.usd

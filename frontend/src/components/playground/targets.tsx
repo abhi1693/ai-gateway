@@ -1,14 +1,11 @@
-import { useState, useEffect } from "react";
-import { KeyRound, Keyboard, Layers, List, Plug, Route, X } from "lucide-react";
+import { useState } from "react";
+import { KeyRound, Layers, Plug, Route, X } from "lucide-react";
 import {
   getGetPlaygroundCapabilitiesQueryKey,
-  getListPlaygroundTargetsQueryKey,
   useGetPlaygroundCapabilities,
-  useListPlaygroundTargets,
 } from "@/lib/api/generated";
-import { Button, Icon, IconButton, Input, Link, Select } from "@/ui/atoms";
-import { Combobox } from "@/ui/molecules/fields";
-import { availableTokens, problem } from "../inference";
+import { Button, Combobox, Icon, Link, Select } from "@/ui/atoms";
+import { availableTokens, problem, useTargetCatalog } from "../inference";
 import type { Context } from "../workspace";
 
 export function useTargets(
@@ -23,36 +20,11 @@ export function useTargets(
   );
   const [target, setTarget] = useState(initial.target ?? "");
   const [scope, setScope] = useState(initial.scope);
-  const [manual, setManual] = useState(!!initial.target);
-  const [typed, lookup] = useState(target.trim());
-  useEffect(() => {
-    if (!manual) return;
-    const timer = setTimeout(() => lookup(target.trim()), 350);
-    return () => clearTimeout(timer);
-  }, [target, manual]);
   const selected = available.some((t) => t.id === token);
-  const list = {
-    revision,
-    token_id: token,
-    ...(scope ? { source: scope } : {}),
-    ...(output === "image"
-      ? { image: true }
-      : output === "video"
-        ? { video: true }
-        : {}),
-  };
-  const catalog = useListPlaygroundTargets(list, {
-    query: {
-      enabled: selected && !manual,
-      queryKey: [...getListPlaygroundTargetsQueryKey(list), owner],
-    },
-  });
-  const params = { revision, token_id: token, target: target.trim() };
-  const listed = catalog.data?.includes(target);
-  const ready =
-    selected &&
-    !!target.trim() &&
-    (manual ? typed === target.trim() : !!listed);
+  const catalog = useTargetCatalog(ctx, token, output, scope);
+  const listed = catalog.data?.includes(target) ?? false;
+  const params = { revision, token_id: token, target };
+  const ready = selected && listed;
   const check = useGetPlaygroundCapabilities(params, {
     query: {
       queryKey: [...getGetPlaygroundCapabilitiesQueryKey(params), owner],
@@ -62,22 +34,18 @@ export function useTargets(
   });
   const capabilities = ready ? check.data : undefined;
   const variants = capabilities?.variants ?? [];
-  const pending =
-    selected &&
-    ((!manual && catalog.isLoading) ||
-      (manual && typed !== target.trim()) ||
-      (ready && check.isLoading));
+  const pending = selected && (catalog.isLoading || (ready && check.isLoading));
   const error = !selected
     ? token
       ? "This token is no longer available. Select an active API token."
       : ""
     : pending
       ? ""
-      : !manual && catalog.isError
+      : catalog.isError
         ? problem(catalog.error)
-        : !manual && target && !listed
+        : target && !listed
           ? "This target is unavailable for the chosen token and output. Choose another target or change the format."
-          : !manual && !catalog.data?.length
+          : !catalog.data?.length
             ? "No matching targets. Check this token’s access, provider accounts and output format."
             : ready && check.isError
               ? problem(check.error)
@@ -91,8 +59,6 @@ export function useTargets(
     setTarget,
     scope,
     setScope,
-    manual,
-    setManual,
     available,
     selected,
     pending,
@@ -131,8 +97,6 @@ export function TargetBar({
     setTarget,
     scope,
     setScope,
-    manual,
-    setManual,
     selected,
     available,
     choices,
@@ -150,51 +114,31 @@ export function TargetBar({
   }
   const placeholder = !selected
     ? "Choose a token first"
-    : pending && !target
+    : pending && !choices.length
       ? "Loading targets…"
       : prompt;
-  const options =
-    target && !choices.includes(target) ? [target, ...choices] : choices;
   return (
     <>
       <div className="pg-target-bar">
         <div className="pg-model">
-          {manual ? (
-            <Input
-              aria-label="Target"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={320}
-              placeholder="provider/account/model or route/name"
-              value={target}
-              disabled={busy}
-              onChange={(e) => update(e.target.value)}
-            />
-          ) : (
-            <Combobox
-              label="Target"
-              disabled={busy || !selected}
-              value={target}
-              choices={[
-                { value: "", label: placeholder, icon: <Icon icon={Layers} /> },
-                ...options.map((id) => ({
-                  value: id,
-                  label: id,
-                  icon: <Icon icon={service(id)} />,
-                })),
-              ]}
-              onChange={update}
-            />
-          )}
-          <IconButton
-            variant="quiet"
-            icon={manual ? List : Keyboard}
-            label={manual ? "Browse targets" : "Enter target manually"}
-            disabled={busy}
-            onClick={() => {
-              setManual(!manual);
-              if (scope) setScope(undefined);
-            }}
+          <Combobox
+            label="Target"
+            disabled={busy || !selected || !choices.length}
+            value={choices.includes(target) ? target : ""}
+            choices={[
+              {
+                value: "",
+                label: placeholder,
+                disabled: true,
+                icon: <Icon icon={Layers} />,
+              },
+              ...choices.map((id) => ({
+                value: id,
+                label: id,
+                icon: <Icon icon={service(id)} />,
+              })),
+            ]}
+            onChange={update}
           />
         </div>
         <div className="pg-token">

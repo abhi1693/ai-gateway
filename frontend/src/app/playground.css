@@ -108,29 +108,21 @@
   max-width: 560px;
   gap: 4px;
 }
-.pg-model > .combo,
-.pg-model .combo ul {
+.pg-model > .ui-select {
   width: 100%;
   min-width: 0;
 }
-.pg-model .combo li {
-  font-size: var(--support);
+.pg-model .combo-options [role="option"] {
   min-height: 38px;
 }
-.pg-model .combo input,
-.pg-model > input {
+.pg-model .combo-input {
   min-width: 0;
   font-size: 0.9375rem;
   text-overflow: ellipsis;
 }
-.pg-model .combo > svg,
-.pg-model .combo li svg,
-.pg-model .square,
+.pg-model .combo-options svg,
 .pg-token > svg {
   flex-shrink: 0;
-}
-.pg-model .combo {
-  padding-block: 0;
 }
 .pg-token {
   position: relative;
@@ -147,7 +139,7 @@
   width: 100%;
   min-width: 0;
 }
-.pg-token .ui-select select {
+.pg-token .ui-select .combo-input {
   padding-left: 38px;
   text-overflow: ellipsis;
   font-size: var(--support);
@@ -279,7 +271,7 @@
   max-width: 180px;
   min-width: 0;
 }
-.pg-compose-controls .ui-select select {
+.pg-compose-controls .ui-select .combo-input {
   font-size: var(--support);
   font-weight: 550;
   padding-left: 8px;
@@ -668,8 +660,8 @@
   gap: 5px;
   min-width: 0;
 }
-.pg-inspector :is(input:not([type="checkbox"]), select, textarea),
-.pg-media select {
+.pg-inspector :is(input:not([type="checkbox"]), .combo-input, textarea),
+.pg-media .combo-input {
   font-size: 0.875rem;
   padding-left: 10px;
   min-width: 0;
@@ -853,9 +845,6 @@
   }
   .pg-token {
     max-width: none;
-  }
-  .pg-model .square {
-    width: 34px;
   }
   .pg-transcript,
   .pg-composer {

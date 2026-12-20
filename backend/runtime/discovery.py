@@ -23,6 +23,7 @@ from chat_protocol import (
     failure,
     qualified_model,
 )
+from costs import messages as cost_messages
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from policies import LIMIT_FIELDS
@@ -221,7 +222,16 @@ def summarize(profiles):
 
 
 def validation(
-    data, schema, eligible, *, route=None, issue=None, classifier=False, variant=None
+    data,
+    schema,
+    eligible,
+    *,
+    route=None,
+    issue=None,
+    cost_reason=None,
+    reset_at=None,
+    classifier=False,
+    variant=None,
 ):
     checks = policies.compatibility(route, data, schema)
     if not checks["validation"]["supported"]:
@@ -234,6 +244,7 @@ def validation(
             "valid": not issue,
             "variant": variant,
             "error": issue,
+            **cost_messages.explanation(issue, cost_reason, reset_at),
             "eligible_candidates": eligible,
             "classification_required": classifier,
             "inference_performed": False,
@@ -577,13 +588,26 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             if purpose == "video":
                 # Subscription workers expose text and image output only.
                 selected = {n: t for n, t in selected.items() if n not in cfg.accounts}
-            routes = await discover(selected, policy)
+            expand = bool(request.scope.get("workspace_catalog")) and not restricted
+            routes = await discover(selected, policy, partial=expand)
         except ValueError:
             return failure(404, "provider_not_found")
         if routes is None:
             return failure(503, "model_catalog_unavailable")
 
         def listing():
+            if expand:
+                # The project, token and model rules have already narrowed every
+                # source. Include direct members without querying catalogs twice.
+                for sources in routes.values():
+                    direct = {
+                        n: [n]
+                        for key, names in sources.items()
+                        if key.startswith("pool/")
+                        for n in names
+                    }
+                    sources.update(direct)
+
             def eligible(name, model, path, route=None):
                 if purpose not in ("image", "video"):
                     return True

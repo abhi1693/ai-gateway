@@ -97,13 +97,12 @@ export function WorkspaceSwitcher({
       {open && (
         <div className="workspace-popover" id={id}>
           <div className="switch-label">Workspaces</div>
-          {choices.length > 6 && (
-            <SearchField
-              label="Find workspace"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          )}
+          <SearchField
+            label="Find workspace"
+            autoFocus
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
           <div className="workspace-options">
             {matches.map((w) => (
               <Link

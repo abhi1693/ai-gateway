@@ -280,6 +280,7 @@ class JobRunner:
                                 code=status,
                                 provider_status=scope["timeline"].provider_status,
                                 provider_error=scope["timeline"].provider_error,
+                                cost_reason=scope["timeline"].cost_reason,
                                 retry=retry,
                                 delay=delay,
                             )

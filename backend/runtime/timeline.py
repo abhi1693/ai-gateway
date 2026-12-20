@@ -16,6 +16,7 @@ class Timeline:
         self.error = None
         self.provider_status = None
         self.provider_error = None
+        self.cost_reason = None
         self.streaming = False
         self.queue_wait_ms = None
 

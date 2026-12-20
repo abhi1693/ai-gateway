@@ -151,6 +151,12 @@ async def sync(engine, settings, transport=None, *, retry_after=None):
                 await rollups.refresh(engine, now, interrupted)
             except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
                 LOG.warning("Monitoring refresh failed (%s)", type(exc).__name__)
+            from costs import totals
+
+            try:
+                await totals.refresh(engine, now)
+            except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
+                LOG.warning("Cost refresh failed (%s)", type(exc).__name__)
             await synchronize(engine, now)
             if not settings.metadata_public_sync:
                 await prune(engine, now)

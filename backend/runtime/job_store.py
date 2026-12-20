@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import content_files
 import database as db
 import journal
+from costs import messages as cost_messages
 from cryptography.fernet import InvalidToken
 from database import InferenceJob as Job
 from fastapi import HTTPException
@@ -161,6 +162,7 @@ def describe(job, *, now=None):
         view["trace_id"] = job.trace_id
     if job.error_code:
         view["error"] = {"code": job.error_code, "status": job.http_status}
+        view["error"].update(cost_messages.explanation(job.error_code, job.cost_reason))
         if job.provider_status is not None:
             view["error"]["provider_status"] = job.provider_status
         if job.provider_error:
@@ -305,6 +307,7 @@ def end(
     code=None,
     provider_status=None,
     provider_error=None,
+    cost_reason=None,
     response=None,
     ttl=None,
 ):
@@ -312,6 +315,7 @@ def end(
     job.status = status
     job.ticket = job.lease_until = None
     job.error_code = error
+    job.cost_reason = cost_messages.explanation(error, cost_reason).get("cost_reason")
     job.http_status = code
     job.provider_status = provider_status
     job.provider_error = provider_error
@@ -440,6 +444,7 @@ async def finish(
     code=None,
     provider_status=None,
     provider_error=None,
+    cost_reason=None,
     response=None,
     ttl=None,
     retry=False,
@@ -482,6 +487,7 @@ async def finish(
                 code=code,
                 provider_status=provider_status,
                 provider_error=provider_error,
+                cost_reason=cost_reason,
                 response=response,
                 ttl=ttl,
             )
@@ -549,6 +555,7 @@ async def cleanup(engine):
                     http_status=code,
                     provider_status=None,
                     provider_error=None,
+                    cost_reason=None,
                 )
             )
         await session.exec(delete(Job).where(Job.finished <= now - RETENTION_SECONDS))

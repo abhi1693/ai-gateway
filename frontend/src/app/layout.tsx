@@ -9,6 +9,7 @@ import "./jobs.css";
 import "./playground.css";
 import "./account.css";
 import "./registry.css";
+import "./costs.css";
 import "@/ui/detail.css";
 export const metadata = {
   title: "AI Gateway",

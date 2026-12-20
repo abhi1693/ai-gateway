@@ -13,6 +13,8 @@ import timeline
 from async_work import compute, decode
 from chat_protocol import ProviderRejection, failure
 from completions import Admission
+from costs import messages as cost_messages
+from costs.models import CostBudget
 from cryptography.fernet import InvalidToken
 from endpoints import Connections
 from fastapi import HTTPException, WebSocket
@@ -41,6 +43,14 @@ AUTHORIZATION = (
         db.ApiToken.project,
         db.Workspace.revision,
         CATALOG_REVISION.label("catalog_revision"),
+        select(CostBudget.id)
+        .where(
+            CostBudget.identity == db.Workspace.identity,
+            (CostBudget.owner == None) | (CostBudget.owner == db.Workspace.id),
+            CostBudget.mode == "enforce",
+        )
+        .exists()
+        .label("cost_enforced"),
     )
     .join(db.Workspace, db.ApiToken.owner == db.Workspace.id)
     .where(
@@ -204,6 +214,10 @@ class Router:
                 if "retry-after" in response.headers
                 else None
             )
+            if error in {"cost_unbounded", "cost_budget_exhausted"}:
+                raise cost_messages.Blocked(
+                    detail.get("cost_reason"), detail.get("reset_at")
+                )
             if error in {
                 "token_rate_limit",
                 "duplicate_request",

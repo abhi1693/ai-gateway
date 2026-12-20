@@ -1,5 +1,7 @@
 "use client";
 
+import { Summary as CostSummary } from "../costs/shared";
+import { terms } from "../costs/rates";
 import { DetailHeader } from "@/ui/templates/detail";
 import { ArrowUpRight } from "lucide-react";
 import { Link, Badge } from "@/ui/atoms";
@@ -59,8 +61,8 @@ function Rates({ offer }: { offer: Offer }) {
     );
   return (
     <dl className="catalog-rates">
-      {prices.map((p) => (
-        <div key={[p.medium, p.direction, p.unit].join(".")}>
+      {prices.map((p, i) => (
+        <div key={i}>
           <dt>
             {format(p.medium ?? "text")} {p.direction.replace("_", " ")}
           </dt>
@@ -69,6 +71,7 @@ function Rates({ offer }: { offer: Offer }) {
             <small>
               / {units(p)}
               {p.variable ? " · variable" : ""}
+              {terms(p) && " · " + terms(p)}
             </small>
           </dd>
         </div>
@@ -426,6 +429,11 @@ export function ModelProfile({
         <code>{model.canonical_id}</code>
         {model.released && <span>Released {reviewed(model.released)}</span>}
       </DetailHeader>
+      <CostSummary
+        workspace={!!ctx.workspace}
+        filters={{ canonical: model.id, group: "offering" }}
+        limits={false}
+      />
       <p className="catalog-intro">{model.description}</p>
       {ctx.workspace && (
         <p className="catalog-muted">

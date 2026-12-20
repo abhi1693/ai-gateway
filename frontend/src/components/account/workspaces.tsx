@@ -15,7 +15,7 @@ import {
   useDeleteWorkspace,
   useSetDefaultWorkspace,
   type WorkspaceSummary,
-  type ActivityGroup,
+  type Spend,
 } from "@/lib/api/generated";
 import { workspaceHref } from "@/lib/navigation";
 import {
@@ -30,8 +30,13 @@ import {
 import { CopyField, Field } from "@/ui/molecules/fields";
 import { Table } from "@/ui/organisms/table";
 import { Account, type AccountContext } from "../workspace";
-import { useActivity, price } from "../monitoring/report";
-import { number } from "../monitoring/shared";
+import {
+  useCosts,
+  useControls,
+  hasSpend,
+  usd,
+  costLink,
+} from "../costs/shared";
 
 type Editor =
   | { action: "create"; item?: undefined }
@@ -201,27 +206,27 @@ function WorkspaceDialog({
   );
 }
 
-type DirectoryRow = WorkspaceSummary & { usage?: ActivityGroup };
-
+type DirectoryRow = WorkspaceSummary & { usage?: Spend; remaining?: string };
 function WorkspaceCost({ row }: { row: DirectoryRow }) {
   const usage = row.usage;
-  if (!usage?.requests) return <span>No activity</span>;
   return (
     <>
-      <Link
-        href={workspaceHref(
-          row.id,
-          "/overview?period=30d&measure=estimated_usd",
-        )}
-        aria-label={row.name + " estimated cost, last 30 days"}
-      >
-        {usage.estimated_usd == null ? "Unpriced" : price(usage.estimated_usd)}
-      </Link>
-      {usage.priced < usage.calls && (
-        <small>
-          {number(usage.priced)} of {number(usage.calls)} calls priced
-        </small>
+      {usage && hasSpend(usage) ? (
+        <Link
+          href={workspaceHref(row.id, costLink({}, "summary", true))}
+          aria-label={row.name + " costs this month"}
+        >
+          {usd(usage.known)}
+        </Link>
+      ) : usage?.calls ? (
+        "—"
+      ) : (
+        "No calls"
       )}
+      {!!Number(usage?.reserved) && (
+        <small>{usd(usage?.reserved)} reserved</small>
+      )}
+      {row.remaining && <small>{usd(row.remaining)} remaining</small>}
     </>
   );
 }
@@ -234,17 +239,28 @@ function Directory({
   edit: (value: Editor | null) => void;
 }) {
   const choose = useSetDefaultWorkspace({ request: ctx.options });
-  const activity = useActivity(false, {
-    period: "30d",
-    mode: "live",
-    measure: "estimated_usd",
-  });
+  const limits = useControls(false);
+  const activity = useCosts(false, { group: "workspace", period: "month" });
   const rows = useMemo(() => {
     const usage = new Map(
-      activity.data?.workspaces.map((row) => [row.id, row]),
+      activity.data?.groups.map((row) => [row.id, row.current]),
     );
-    return ctx.data.workspaces.map((w) => ({ ...w, usage: usage.get(w.id) }));
-  }, [ctx.data.workspaces, activity.data]);
+    const balances = new Map(
+      limits.data?.budgets
+        .filter(
+          (b) =>
+            b.scope === "workspace" &&
+            b.period === "month" &&
+            (b.period_count ?? 1) === 1,
+        )
+        .map((b) => [b.subject, b.available]),
+    );
+    return ctx.data.workspaces.map((w) => ({
+      ...w,
+      usage: usage.get(w.id),
+      remaining: balances.get(w.id),
+    }));
+  }, [ctx.data.workspaces, activity.data, limits.data]);
   const failed =
     new URLSearchParams(location.search).get("oauth") === "openrouter_failed";
   return (
@@ -283,8 +299,8 @@ function Directory({
             ),
           },
           {
-            label: "Est. cost · 30d",
-            value: (w) => w.usage?.estimated_usd ?? -1,
+            label: "Spend · month",
+            value: (w) => Number(w.usage?.known ?? -1),
             render: (w) =>
               activity.isPending ? (
                 "…"

@@ -134,7 +134,7 @@
   .jobs-tools ~ .grid-frame .pager .ui-select {
     width: 100%;
   }
-  .jobs-tools ~ .grid-frame .pager select {
+  .jobs-tools ~ .grid-frame .pager .combo-input {
     font-size: 0.8125rem;
     padding-left: var(--space-2);
   }

@@ -20,6 +20,7 @@ import {
   useSignOut,
   useSwitchAccount,
 } from "@/lib/api/generated";
+import { SearchField } from "@/ui/molecules/fields";
 import { ApiError } from "@/lib/api/request";
 import { Button, Icon, IconButton, Input, Label } from "@/ui/atoms";
 
@@ -221,6 +222,7 @@ function AccountDialog({
   registrationRequired: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [search, setSearch] = useState("");
   const [editing, setEditing] = useState("");
   const actions = useBrowserActions(session);
   useEffect(() => {
@@ -232,6 +234,12 @@ function AccountDialog({
     ...(active ? [active] : []),
     ...session.accounts.filter((a) => a.id !== session.active_account),
   ];
+  const query = search.trim().toLowerCase();
+  const matches = profiles.filter((a) =>
+    [name(a), a.email, a.name].some((field) =>
+      field?.toLowerCase().includes(query),
+    ),
+  );
   return (
     <dialog
       ref={dialog}
@@ -254,8 +262,17 @@ function AccountDialog({
         browser.
       </p>
       {registrationRequired && <Registration actions={actions} />}
+      {profiles.length > 1 && (
+        <SearchField
+          label="Find account"
+          value={search}
+          disabled={busy || !!editing}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      )}
+      {!matches.length && <small>No matching account</small>}
       <ul>
-        {profiles.map((a) => {
+        {matches.map((a) => {
           const current = a.id === session.active_account;
           const title = name(a);
           return (
@@ -302,7 +319,10 @@ function AccountDialog({
                     const label = String(
                       new FormData(e.currentTarget).get("label") ?? "",
                     );
-                    void actions.label(a.id, label, () => setEditing(""));
+                    void actions.label(a.id, label, () => {
+                      setEditing("");
+                      setSearch("");
+                    });
                   }}
                 >
                   <Label>

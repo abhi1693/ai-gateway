@@ -2440,7 +2440,11 @@ def test_typesafe_decisions_are_explicit_scoped_and_metered(storage, monkeypatch
         assert c.put(path, headers=h, json=data).is_success
         detail = insights()
         assert detail["sources"]["output_usd"] == "Override"
-        assert detail["windows"]["24h"]["estimate_usd"] == pytest.approx(12 / 10**6)
+        # Editing the current price must never rewrite previously unpriced usage.
+        assert "estimate_usd" not in detail["windows"]["24h"]
+        costs = c.get("/api/workspace/costs", headers=h).json()
+        assert costs["current"]["unresolved"] == 1
+        assert float(costs["current"]["known"]) == 0
         assert c.put(path, headers=h, json=data).status_code == 409
 
 

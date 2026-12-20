@@ -158,6 +158,7 @@ class GatewayResponse(Response):
 
         request_id = scope["timeline"].id
         chat = await store.start(self.engine, owner, body, request_id)
+        child.update(playground_chat=chat, playground_turn=body.turn_id)
         start = time.monotonic()
         recorder = Completion()
         streamed = False

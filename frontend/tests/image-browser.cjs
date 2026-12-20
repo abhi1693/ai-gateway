@@ -1,3 +1,4 @@
+const { choose: pickOption } = require("./combobox.cjs");
 // Run via scripts/test-postgres.sh --browser after building the static export.
 const { chromium } = require("playwright");
 const checkPageSpacing = require("./page-spacing.cjs");
@@ -51,7 +52,7 @@ async function run({
   p.on("pageerror", (e) => errors.push(e.message));
   const get = (role, name) => p.getByRole(role, { name, exact: true });
   const button = (name) => get("button", name);
-  const select = (name, value) => get("combobox", name).selectOption(value);
+  const select = (name, value) => pickOption(get("combobox", name), value);
   const upload = (input, files) =>
     p.getByLabel("Choose " + input, { exact: true }).setInputFiles(files);
   const preview = (name) => get("img", name + " preview");
@@ -83,15 +84,33 @@ async function run({
     await select("Image quality", "low");
     await protect.check();
     await button("Simulate").click();
+    const waitForTarget = async (name) => {
+      const target = get("combobox", "Target");
+      await p
+        .locator(
+          ".pg-model .combo-input[data-value=" + JSON.stringify(name) + "]",
+        )
+        .waitFor();
+      assert.equal(await target.inputValue(), name);
+    };
     const open = get("link", "Create image with this route");
     await open.waitFor();
     await capture("simulation", 1366);
     await open.click();
     await get("button", "Add source image").waitFor();
-    assert.equal(await get("textbox", "Target").inputValue(), "route/art");
-    assert.equal(await get("combobox", "Output format").inputValue(), "image");
-    assert.equal(await get("combobox", "Image size").inputValue(), "1536x864");
-    assert.equal(await get("combobox", "Image quality").inputValue(), "low");
+    await waitForTarget("route/art");
+    assert.equal(
+      await get("combobox", "Output format").getAttribute("data-value"),
+      "image",
+    );
+    assert.equal(
+      await get("combobox", "Image size").getAttribute("data-value"),
+      "1536x864",
+    );
+    assert.equal(
+      await get("combobox", "Image quality").getAttribute("data-value"),
+      "low",
+    );
     await get("textbox", "Prompt").fill("Replace the badge with reference 1.");
     await p
       .getByText(/Source image · 2 references · PNG mask · Pixel protection/)
@@ -138,9 +157,15 @@ async function run({
     await select("Image size", "1024x1024");
     await protect.check();
     assert(await get("combobox", "Image size").isDisabled());
-    assert.equal(await get("combobox", "Image size").inputValue(), "1536x864");
+    assert.equal(
+      await get("combobox", "Image size").getAttribute("data-value"),
+      "1536x864",
+    );
     await protect.uncheck();
-    assert.equal(await get("combobox", "Image size").inputValue(), "1024x1024");
+    assert.equal(
+      await get("combobox", "Image size").getAttribute("data-value"),
+      "1024x1024",
+    );
     await button("Remove edit mask").click();
     assert(await button("Send message").isDisabled());
     await button("Use different inputs").click();
@@ -166,10 +191,10 @@ async function run({
     await preview("Source image").waitFor();
     await upload("edit mask", alpha);
     await preview("Edit mask").waitFor();
-    await get("textbox", "Target").fill("route/plain");
+    await select("Target", "route/plain");
     await p.getByText(/cannot use a mask/).waitFor();
     assert(await button("Send message").isDisabled());
-    await get("textbox", "Target").fill("route/art");
+    await select("Target", "route/art");
     await select("Image size", "1536x864");
     await select("Image quality", "low");
     await protect.check();
@@ -203,7 +228,7 @@ async function run({
       "data:image/png;base64," + result,
     );
     assert.equal(await get("textbox", "Prompt").inputValue(), "");
-    assert.equal(await get("textbox", "Target").inputValue(), "route/art");
+    await waitForTarget("route/art");
     assert(await button("Send message").isDisabled());
     await upload("reference images", [logofile, palette]);
     await preview("Reference 2").waitFor();
@@ -225,7 +250,7 @@ async function run({
       if (id.startsWith("provider/")) await capture("model", 1366);
       await get("link", action).click();
       await button("Add reference images").waitFor();
-      assert.equal(await get("textbox", "Target").inputValue(), id);
+      await waitForTarget(id);
     }
     // Only accounts in this workspace may satisfy the mask and image filters.
     await p.goto(site + "/models");
@@ -244,11 +269,11 @@ async function run({
     const one = listing.locator("div").filter({ has: get("link", "one") });
     await one.getByRole("link", { name: "Open Playground" }).click();
     await button("Add reference images").waitFor();
+    await waitForTarget("provider/one/" + model);
     assert.equal(
-      await get("textbox", "Target").inputValue(),
-      "provider/one/" + model,
+      await get("combobox", "Output format").getAttribute("data-value"),
+      "image",
     );
-    assert.equal(await get("combobox", "Output format").inputValue(), "image");
     assert(await button("Send message").isDisabled());
     await p.goto(site + "/models?provider=one");
     await get("link", model).click();
@@ -268,12 +293,9 @@ async function run({
       await p.getByText("Models from " + scope, { exact: true }).waitFor();
       await select("Output format", "image");
       await get("combobox", "Target").click();
-      const choices = get("listbox", "Target").getByRole("option");
+      const choices = get("listbox", "Target options").getByRole("option");
       await get("option", scope + "/" + model).waitFor();
-      assert.deepEqual(await choices.allTextContents(), [
-        "Choose an image model or route",
-        scope + "/" + model,
-      ]);
+      assert.deepEqual(await choices.allTextContents(), [scope + "/" + model]);
       await get("option", scope + "/" + model).click();
       await button("Add reference images").waitFor();
       await upload("source image", poster);

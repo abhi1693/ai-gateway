@@ -23,6 +23,8 @@ class Usage(Strict):
     estimated_usd: float | None
     priced: int
     subscriptions: int
+    local: int = 0
+    partial: int = 0
     input_tokens: int
     output_tokens: int
     cached_tokens: int
@@ -58,6 +60,8 @@ class ModelTotal(ModelPoint):
     calls: int
     reported: int
     priced: int
+    subscriptions: int = 0
+    local: int = 0
 
 
 class ActivityReport(Strict):
@@ -75,7 +79,7 @@ class ActivityReport(Strict):
 def numbers(c):
     return {
         **{k: c[k] for k in Usage.model_fields if k != "estimated_usd"},
-        "estimated_usd": c["cost"] if c["priced"] else None,
+        "estimated_usd": c["cost"] if c["priced"] or c["partial"] else None,
     }
 
 
@@ -83,7 +87,7 @@ def rank(groups, measure):
     def key(name):
         values = groups[name]
         if measure == "estimated_usd":
-            value = values["cost"] if values["priced"] else -1
+            value = values["cost"] if values["priced"] or values["partial"] else -1
         elif measure == "tokens" and not values["reported"]:
             value = -1
         else:
@@ -141,7 +145,9 @@ class Activity:
                     ModelPoint(
                         requests=c["requests"],
                         tokens=c["tokens"],
-                        estimated_usd=c["cost"] if c["priced"] else None,
+                        estimated_usd=c["cost"]
+                        if c["priced"] or c["partial"]
+                        else None,
                     )
                     for c in (series[b] for b in self.buckets)
                 ],
@@ -252,7 +258,9 @@ async def report(
                 reported=c["reported"],
                 tokens=c["tokens"],
                 priced=c["priced"],
-                estimated_usd=c["cost"] if c["priced"] else None,
+                subscriptions=c["subscriptions"],
+                local=c["local"],
+                estimated_usd=c["cost"] if c["priced"] or c["partial"] else None,
             )
             for name in models
             for c in (result.models[name],)

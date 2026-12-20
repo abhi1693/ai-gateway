@@ -219,6 +219,8 @@ async def generate(client, headers, meter, model, prompt, options, limit):
         ):
             raise VideoError("invalid_provider_response")
         container_id = identifier
+        if pricing := getattr(meter, "pricing", None):
+            pricing.count("containers", 1)
         policy = container.get("network_policy", {"type": "disabled"})
         if (
             container.get("memory_limit", "1g") != "1g"

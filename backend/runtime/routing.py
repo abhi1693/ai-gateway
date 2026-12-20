@@ -15,8 +15,11 @@ import insights
 import intent
 import policies
 from async_work import compute
+from costs import budgets, ledger
+from costs import messages as cost_messages
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
+from model_registry.resolve import bindings
 from pool import matches
 from providers import Capabilities
 from pydantic import Field, model_validator
@@ -305,7 +308,21 @@ def current_values(info):
     }
 
 
-def evaluate(c, route, cfg, item, info, data, inputs, outputs, assessment, live):
+def evaluate(
+    c,
+    route,
+    cfg,
+    item,
+    info,
+    data,
+    inputs,
+    outputs,
+    assessment,
+    live,
+    binding=None,
+    financial=None,
+    protocol=None,
+):
     model = c.model
     if not available_quota(item.get("quota"), model):
         return "Quota exhausted"
@@ -383,20 +400,22 @@ def evaluate(c, route, cfg, item, info, data, inputs, outputs, assessment, live)
         }.get(assessment.task)
         if feature and flags[feature[0]] and values.get(feature[1]) is True:
             metrics["capability_match"] = 1
-    cost = Decimal(0)
-    if c.subscription:
-        metrics["cost"] = 0.0
-    elif (
-        not codex
-        and "web_search_options" not in data
-        and not any(content_files.requirements(data))
-        and "input_usd" in values
-        and "output_usd" in values
-    ):
-        cost = (
-            Decimal(str(values["input_usd"])) * inputs
-            + Decimal(str(values["output_usd"])) * outputs
-        ) / 1000000
+    protocol = (
+        "codex"
+        if codex
+        else protocol or (info.get("image_profile") or {}).get("image_backend")
+    )
+    pricing = ledger.calculator(
+        binding, model, info, ledger.operation(data), data, protocol, time.time()
+    )
+    cost = (
+        Decimal(0)
+        if c.subscription
+        else pricing.quote(inputs, outputs, unbounded=codex)
+    )
+    if financial and (rejection := financial(c, cost, pricing.issue)):
+        return rejection
+    if cost is not None:
         metrics["cost"] = float(cost)
     if route.max_cost_usd is not None:
         if "cost" not in metrics:
@@ -432,6 +451,9 @@ def rank(
     next_step=0,
     capacity=None,
     capabilities=None,
+    registered=None,
+    financial=None,
+    protocol_for=None,
 ):
     rows = []
     ordered = route.strategy in ("ordered", "strict")
@@ -502,6 +524,9 @@ def rank(
                     outputs,
                     assessment,
                     live,
+                    (registered or {}).get(name),
+                    financial,
+                    protocol_for(name, model, options_data) if protocol_for else None,
                 )
             if reason:
                 c.reason = reason
@@ -628,9 +653,11 @@ async def simulate(engine, owner, name, body, pool, router=None):
                 if not policy.allows_route(name):
                     raise HTTPException(403, "Route not granted")
                 project = policy.narrow(cfg.projects[token.project], cfg.accounts)
-            return cfg, row, token, policy, project
+            registered = await bindings(s, row)
+            rules = await budgets.current(s, row.identity, owner, time.time())
+            return cfg, row, token, policy, project, registered, rules
 
-    cfg, row, token, policy, project = await load()
+    cfg, row, token, policy, project, registered, rules = await load()
     disabled = row.disabled
     original = cfg.routes[name]
     if body.routing_task is not None and (
@@ -725,6 +752,25 @@ async def simulate(engine, owner, name, body, pool, router=None):
             return content_files.FILE_ERRORS.get(issue, issue.replace("_", " "))
         return None
 
+    def financial(c, quote, issue):
+        from types import SimpleNamespace
+
+        reason = ledger.check_rules(
+            rules,
+            SimpleNamespace(owner=owner, identifier=token.id if token else None),
+            registered.get(c.connection),
+            c.model,
+            "route/" + name,
+            c.target,
+            quote,
+            issue,
+        )
+        return (
+            cost_messages.explanation(reason.detail, reason.cost_reason)["message"]
+            if reason
+            else None
+        )
+
     def ranked(assessment=None):
         return rank(
             route,
@@ -736,6 +782,8 @@ async def simulate(engine, owner, name, body, pool, router=None):
             data.get("max_tokens", project.max_tokens),
             assessment=assessment,
             capabilities=supported,
+            registered=registered,
+            financial=financial,
             blocked=lambda _, model: (
                 "Simulated unavailable" if model in unavailable else None
             ),
