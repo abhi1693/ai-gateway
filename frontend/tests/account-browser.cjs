@@ -200,6 +200,9 @@ async function run({ origin, cookies, first }) {
     const another = await ctx.newPage();
     await another.goto(origin + "/w/" + first + "/tokens");
     await another.getByRole("button", { name: /Switch workspace/ }).waitFor();
+    // Keep the isolation check open, but run interactions in the foreground.
+    // Chrome throttles animation frames used by Playwright in background tabs.
+    await p.bringToFront();
     await link("Design studio").click();
     await p.waitForURL(origin + second);
     await button("Switch workspace").click();
