@@ -9,15 +9,17 @@ import database as db
 import measurements
 from async_work import compute
 from connection_usage import read_quota
-from costs.pricing import valid_private_rates
+from costs.pricing import REVIEW_TTL, valid_private_rates
 from fastapi import HTTPException
 from model_facts import PRICES, SyncSettings, identity, public_id
 from model_registry.resolve import adapter
 from model_registry.schema import Price, offering_id
+from price_feeds import FEEDS, select_prices
+from price_feeds.rates import price_id
 from providers import ImageProfile
 from pydantic import Field
 from settings import Strict
-from sqlalchemy import JSON, String, any_, cast, func, text, true
+from sqlalchemy import JSON, String, any_, cast, func, or_, text, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -39,7 +41,14 @@ class OverrideInput(Strict):
     values: Overrides
 
 
+class PublicPrices(Strict):
+    source: str
+    expires: int
+    rates: list[Price]
+
+
 class Insight(Strict):
+    public_prices: PublicPrices | None = None
     model_id: str | None = None
     image_profile: ImageProfile | None = None
     reasoning_efforts: list[str] | None = None
@@ -142,17 +151,43 @@ async def persist(engine, row, items, facts, now):
 async def reference_feeds(session, config, snapshots, ranking):
     """Project only trusted public keys. Never download feeds for private URLs."""
     models = set()
+    prices = set()
     for name, snap in snapshots.items():
-        provider, _ = identity(config, name)
+        provider, sub = identity(config, name)
         for model in snap.data["models"]:
+            if not sub and (key := price_id(provider, model)):
+                prices.add(key)
             if key := public_id(provider, model):
                 models.add(key)
-    if not models:
+    feeds = await projected_feeds(session, models, prices)
+    if not ranking and models:
+        feed = db.PublicFeed
+        endpoints = ["endpoint/" + key for key in sorted(models)]
+        rows = await session.exec(
+            select(feed).where(feed.key == any_(cast(endpoints, ARRAY(String))))
+        )
+        feeds.update((f.key, f) for f in rows)
+    return feeds
+
+
+async def projected_feeds(session, models, prices):
+    if not models and not prices:
         return {}
     # These feeds are large JSON objects. Filter them in PostgreSQL before
     # transferring or deserializing them. Array binds keep query size bounded.
     feed = db.PublicFeed
     entry = func.json_each(feed.data).table_valued("key", "value")
+    filters = []
+    if models:
+        filters.append(
+            (feed.key == "openrouter")
+            & (entry.c.key == any_(cast(sorted(models), ARRAY(String))))
+        )
+    if prices:
+        filters.append(
+            feed.key.in_(tuple(FEEDS))
+            & (entry.c.key == any_(cast(sorted(prices), ARRAY(String))))
+        )
     query = (
         select(
             feed.key,
@@ -161,20 +196,10 @@ async def reference_feeds(session, config, snapshots, ranking):
         )
         .select_from(feed)
         .join(entry, true())
-        .where(
-            feed.key == "openrouter",
-            entry.c.key == any_(cast(sorted(models), ARRAY(String))),
-        )
+        .where(or_(*filters))
         .group_by(feed.key, feed.checked)
     )
-    feeds = {r.key: r for r in await session.exec(query)}
-    if not ranking and models:
-        endpoints = ["endpoint/" + key for key in sorted(models)]
-        rows = await session.exec(
-            select(feed).where(feed.key == any_(cast(endpoints, ARRAY(String))))
-        )
-        feeds.update((f.key, f) for f in rows)
-    return feeds
+    return {r.key: r for r in await session.exec(query)}
 
 
 async def registry_hints(session, config, snapshots):
@@ -195,6 +220,7 @@ async def registry_hints(session, config, snapshots):
         text("""
         SELECT id,model_id,provider,channel,upstream_id,hints,
             extract(epoch FROM reviewed::date::timestamp AT TIME ZONE 'UTC')::bigint AS checked,
+            facts->'prices' AS prices,
             facts->>'operation' AS operation, facts->'protocols' AS protocols
         FROM catalogoffering WHERE revision=(SELECT revision FROM catalogstate) AND id=ANY(:ids)
     """),
@@ -333,7 +359,9 @@ def combine(
             if ttl and (now >= checked + ttl or (label == "Provider" and failed)):
                 stale.append(label)
             for k, v in data.items():
-                if sub and k in PRICES:
+                if k in PRICES and (
+                    sub or (label in stale and k in sources and sources[k] not in stale)
+                ):
                     continue
                 facts[k] = v
                 sources[k] = label
@@ -344,7 +372,7 @@ def combine(
         else None
     )
     if entry:
-        add("Registry", entry.hints, entry.checked, 30 * 86400)
+        add("Registry", entry.hints, entry.checked, REVIEW_TTL)
     if key and (feed := feeds.get("openrouter")):
         data = feed.data.get(key, {})
         if provider != "openrouter":
@@ -364,6 +392,47 @@ def combine(
     efforts = native.pop("reasoning_efforts", None)
     image_profile = native.pop("image_profile", None)
     add("Provider", native, snap.checked, settings.metadata_catalog_seconds)
+    public = None
+    if (
+        not sub
+        and (pid := price_id(provider, model))
+        and (not entry or entry.operation in ("chat", "decision", "image"))
+        and not all(
+            sources.get(k) in ("Provider", "OpenRouter") and sources[k] not in stale
+            for k in ("input_usd", "output_usd")
+        )
+    ):
+        # Decision listings and variable prices may have no flat registry
+        # hints, so check the review date even when "add" emitted no fields.
+        reviewed = entry.prices if entry and entry.checked + REVIEW_TTL > now else ()
+        public = select_prices(
+            feeds,
+            pid,
+            now,
+            settings.metadata_price_seconds,
+            reviewed or (),
+            operation=entry.operation if entry else "chat",
+        )
+        if public:
+            source = public["source"]
+            times[source] = feeds[source].checked
+            expires.append(public["expires"])
+            if now >= public["expires"]:
+                stale.append(source)
+            # Only unconditional rates belong in the flat comparison.
+            # The calculator and detail view receive the entire rate table.
+            for k in PRICES & sources.keys():
+                if sources[k] in stale:
+                    del sources[k], facts[k]
+            for r in public["rates"]:
+                if (
+                    r["medium"] == "text"
+                    and r["unit"] in ("token", "request")
+                    and not {"tier", "min_context", "max_context"}.intersection(r)
+                ):
+                    k = r["direction"] + "_usd"
+                    if k not in sources:
+                        facts[k], sources[k] = r["usd"], source
     over = overrides.get((name, model))
     if over:
         add(
@@ -375,6 +444,7 @@ def combine(
     stats = windows.get((name, model), {})
     return {
         "model_id": entry.model_id if entry else None,
+        "public_prices": public,
         "reasoning_efforts": efforts,
         "image_profile": image_profile,
         "values": facts,

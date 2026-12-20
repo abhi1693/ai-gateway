@@ -117,7 +117,7 @@ Check `docker compose logs worker`, database connectivity, schema version, clean
 
 ### Public catalogs
 
-Check worker connectivity, upstream response status, the configured feed schedule and recent successful refreshes. The example warns after two missed intervals. Leave intentionally disabled public sync disabled. Avoid sending private model names or connection URLs to a public feed.
+Check worker connectivity, upstream response status, the configured feed schedule and recent successful refreshes. The example warns after two missed intervals. Inspect `ai_gateway_feed_age_ratio` by `feed` for OpenRouter, genai-prices, LiteLLM, models.dev, llm-prices and each Portkey file. A ratio of 1 means the refresh interval elapsed. Compare `METADATA_PRICE_SECONDS` on the worker and router if prices appear stale. Leave intentionally disabled public sync disabled. Avoid sending private model names or connection URLs to a public feed.
 
 ### Database connections
 

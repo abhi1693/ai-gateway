@@ -27,11 +27,15 @@ function usd(value?: number | boolean) {
 }
 export function price(info?: Insight) {
   if (info?.subscription) return "Subscription";
+  if (!info) return "—";
   if (
-    !info ||
-    (info.values.input_usd == null && info.values.output_usd == null)
+    info.values.request_usd &&
+    info.values.input_usd === 0 &&
+    info.values.output_usd === 0
   )
-    return "—";
+    return usd(info.values.request_usd) + " / request";
+  if (info.values.input_usd == null && info.values.output_usd == null)
+    return info.public_prices ? "Tiered" : "—";
   return usd(info.values.input_usd) + " / " + usd(info.values.output_usd);
 }
 const date = (at: number) =>
@@ -47,6 +51,7 @@ const fields = {
   output_usd: "Output / 1M",
   cache_read_usd: "Cache read / 1M",
   cache_write_usd: "Cache write / 1M",
+  request_usd: "Request fee",
   structured_outputs: "Structured output",
   web_search: "Web search",
   reasoning: "Reasoning",
@@ -146,10 +151,16 @@ export function ModelInsights({
         ) : null}
         {items.length ? (
           <DetailList items={items} />
-        ) : (
+        ) : !info?.public_prices ? (
           <p className="detail-note">
             No specifications reported for this model.
           </p>
+        ) : null}
+        {info?.public_prices && (
+          <details className="detail-more">
+            <summary>Public rates · {info.public_prices.source}</summary>
+            <Rates rates={info.public_prices.rates} />
+          </details>
         )}
         {info?.overrides?.rates?.length ? (
           <details className="detail-more">

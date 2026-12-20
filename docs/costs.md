@@ -59,6 +59,24 @@ The charge belongs to the interval in which the call was admitted, even if it fi
 | HTTP 400 · `cost_unbounded` | Read `error.cost_reason` and the message. A missing rate, unsupported output limit, automatic media size or variable search fee can prevent a safe reservation. Correct the setting or choose an eligible target. |
 | HTTP 429 · `cost_budget_exhausted` | Check the table for spent, reserved and remaining amounts. Wait for in-flight calls to finish, reduce the request or review the limit. `error.reset_at` gives a Unix timestamp when available. A request larger than the entire limit also needs to change. |
 
+## Synced prices
+
+Open **Models → Workspace models**, choose a model and expand **Public rates** to see the selected price source, units and conditions. The update time records the last successful download. Prices can differ between a direct provider and a reseller. A public entry never grants access to a model.
+
+- The gateway prefers reported charges, then workspace overrides, fresh provider rates and fixed reviewed pricing. Public tables fill gaps on trusted API connections. Subscriptions, local servers and custom endpoints never inherit these rates.
+- Each lookup uses one public source. The worker accepts exact IDs and explicit aliases. It ignores wildcard and regular-expression matches. A failed refresh leaves the previous timestamp unchanged. Once that snapshot expires, another fresh source can take its place.
+- Token rates use USD per million tokens. The gateway adds a fixed request fee once per call, even when token prices are zero. Input length selects the context tier for the whole request, including output. Dated changes and peak hours use UTC.
+- For a synced table with no requested service tier, the reservation covers the highest applicable published tier. Settlement uses measured usage and the returned service tier when available. Private rates with unspecified conditions still require a bounded quote.
+- A missing price or unsupported billing unit cannot establish a free call. If no reliable table matches, use a workspace override or provider evidence. Refreshing the feeds leaves past receipts unchanged.
+
+### Portkey coverage
+
+The worker reads a separate [Portkey pricing file](https://github.com/Portkey-AI/models#api) for each supported hosted provider. Portkey quotes cents per token or tool call. The gateway converts those amounts to USD per million tokens and USD per thousand searches. It uses the default region and synchronous service tiers. Batch discounts, custom formulas and off-peak discounts without a published schedule are excluded.
+
+The gateway checks context boundaries separately for each service tier. A missing high-context price can prevent a quote. On Fireworks, short serverless IDs also match the corresponding `accounts/fireworks/models/` resource. On OpenRouter, only a listing explicitly marked `:free` can use a Portkey table with zero input and output prices.
+
+OpenAI image token prices apply to reviewed image listings. Settlement requires the provider's text and image usage breakdown. Without a safe upper bound, strict budgets still reject the request.
+
 ## Check prices and correct past calls
 
 The gateway uses an explicit provider charge when supplied, including OpenRouter credit cost and xAI usage in USD ticks. Separately billed provider usage can leave a partial charge. Otherwise it prices recorded quantities using the applicable rate snapshot. Price rules can depend on the date, request size, tier and media options. Stale or missing rates cannot establish a full price. A model with the same name on another service does not supply a fallback rate.

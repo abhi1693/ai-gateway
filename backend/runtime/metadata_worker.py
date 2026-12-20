@@ -6,6 +6,7 @@ import logging
 import re
 import signal
 import time
+from decimal import Decimal
 
 import database as db
 import httpx
@@ -24,6 +25,8 @@ from model_facts import (
     public_id,
 )
 from model_registry.store import synchronize
+from price_feeds import FEEDS
+from router_json import unique_object
 from sqlalchemy import delete, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
@@ -31,6 +34,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 BASE = "https://openrouter.ai/api/v1/models"
 LOG = logging.getLogger("metadata")
+PRICE_URLS = {feed.url for feed in FEEDS.values()}
 
 
 async def download(client, url):
@@ -44,6 +48,11 @@ async def download(client, url):
             buf.extend(chunk)
         if url == GROK_STABLE:
             return buf.decode("ascii").strip()
+        if url in PRICE_URLS:
+            # Prevent a tiny nonzero JSON price from underflowing to a free rate.
+            return await decode(
+                buf, object_pairs_hook=unique_object, parse_float=Decimal
+            )
         return await decode(buf)
 
 
@@ -232,6 +241,11 @@ async def sync(engine, settings, transport=None, *, retry_after=None):
                     <= now - settings.metadata_catalog_seconds
                 ):
                     jobs.append(refresh("openrouter", BASE, public_catalog))
+                jobs.extend(
+                    refresh(key, feed.url, feed.parse)
+                    for key, feed in FEEDS.items()
+                    if times.get(key, 0) <= now - settings.metadata_price_seconds
+                )
                 await asyncio.gather(*jobs)
                 keys = [
                     key

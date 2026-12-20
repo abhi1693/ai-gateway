@@ -167,6 +167,32 @@ function models(data) {
     })),
     ...Object.keys(data.providers).map((n) => ({
       source: "provider/" + n,
+      ...(n === "east" && {
+        insights: {
+          "openai/gpt-oss-120b": {
+            subscription: false,
+            values: { request_usd: 0.003 },
+            sources: { request_usd: "genai-prices" },
+            times: { "genai-prices": now },
+            public_prices: {
+              source: "genai-prices",
+              expires: now + 21600,
+              rates: [
+                { direction: "input", usd: 1, max_context: 5000 },
+                { direction: "input", usd: 2, min_context: 5001 },
+                { direction: "output", usd: 2, max_context: 5000 },
+                { direction: "output", usd: 3, min_context: 5001 },
+                { direction: "output", usd: 4, tier: "priority" },
+                { direction: "request", unit: "request", usd: 0.003 },
+              ],
+            },
+            overrides: {},
+            stale: [],
+            endpoints: {},
+            windows: {},
+          },
+        },
+      }),
       ...(n === "lab" && {
         insights: {
           "tinyllama:latest": {
@@ -947,6 +973,12 @@ async function capture(browser, width, height) {
   await text("Rate limited").waitFor();
   await pickOption(p.getByLabel("Measurement window"), "5m");
   await p.getByText("No requests recorded in this window.").waitFor();
+  await go(modelUrl("east", "openai/gpt-oss-120b"));
+  await text("Request fee").waitFor();
+  await text("Public rates · genai-prices").click();
+  await text("≤ 5000 input tokens").first().waitFor();
+  await text("≥ 5001 input tokens").first().waitFor();
+  await snap("model-public-prices", text("Tier priority"));
   await go(modelUrl("lab", "tinyllama:latest"));
   await snap("model-local", text("lab/tinyllama:latest"));
   await text("No specifications reported for this model.").waitFor();

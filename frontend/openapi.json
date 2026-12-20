@@ -4160,6 +4160,16 @@
           "overrides": {
             "$ref": "#/components/schemas/Overrides"
           },
+          "public_prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicPrices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reasoning_efforts": {
             "anyOf": [
               {
@@ -7152,6 +7162,33 @@
           "quota"
         ],
         "title": "ProviderUsage",
+        "type": "object"
+      },
+      "PublicPrices": {
+        "additionalProperties": false,
+        "properties": {
+          "expires": {
+            "title": "Expires",
+            "type": "integer"
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/Price"
+            },
+            "title": "Rates",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "expires",
+          "rates"
+        ],
+        "title": "PublicPrices",
         "type": "object"
       },
       "PublishedOffering": {

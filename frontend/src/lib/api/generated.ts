@@ -903,6 +903,12 @@ export interface Overrides {
   rates?: Price[] | null;
 }
 
+export interface PublicPrices {
+  expires: number;
+  rates: Price[];
+  source: string;
+}
+
 export type InsightEndpoints = {[key: string]: {[key: string]: number | boolean}};
 
 export type InsightSources = {[key: string]: string};
@@ -919,6 +925,7 @@ export interface Insight {
   image_profile?: ImageProfile | null;
   model_id?: string | null;
   overrides: Overrides;
+  public_prices?: PublicPrices | null;
   reasoning_efforts?: string[] | null;
   sources: InsightSources;
   stale: string[];

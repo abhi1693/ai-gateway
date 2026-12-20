@@ -5,11 +5,15 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 import database as db
+from insights import projected_feeds
+from model_facts import SyncSettings
+from price_feeds import select_prices
+from price_feeds.rates import price_id
 from usage import Usage
 
 from . import budgets, ledger
 from .models import CostCall
-from .pricing import ZERO
+from .pricing import REVIEW_TTL, ZERO
 
 
 @dataclass
@@ -29,6 +33,7 @@ class Socket:
         self.meter = meter
         self.account = account
         self.binding = binding
+        self.sync = SyncSettings()
         self.models = {}
         self.active = {}
         self.previous = {}
@@ -64,9 +69,32 @@ class Socket:
                         overrides=override.data,
                     )
             model = model or "~unattributed"
-            now = time.time()
-            price = ledger.calculator(binding, model, info, "chat", {}, "codex", now)
             contract = binding.resolve(model) if binding else None
+            now = time.time()
+            # Native API turns bypass the HTTP inventory snapshot. Look up
+            # only their exact public ID in the same worker snapshots.
+            if (
+                self.account.api
+                and binding
+                and binding.provider == "openai"
+                and not binding.subscription
+                and self.sync.metadata_public_sync
+            ):
+                key = price_id(binding.provider, model)
+                feeds = await projected_feeds(s, set(), {key})
+                reviewed = (
+                    contract.prices
+                    if contract and contract.reviewed + REVIEW_TTL > now
+                    else ()
+                )
+                if public := select_prices(
+                    feeds, key, now, self.sync.metadata_price_seconds, reviewed
+                ):
+                    source = public["source"]
+                    info.update(
+                        public_prices=public, times={source: feeds[source].checked}
+                    )
+            price = ledger.calculator(binding, model, info, "chat", {}, "codex", now)
             item = CostCall(
                 owner=meter.owner,
                 trace_id=uuid4().hex,

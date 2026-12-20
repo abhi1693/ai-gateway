@@ -66,6 +66,10 @@ Prices are USD per million tokens by default. Characters are per million, search
 
 [Cost accounting](../docs/costs.md) evaluates applicable rates at dispatch and preserves the evidence for each call. It excludes registry rates older than 30 days. A published rate alone cannot establish the quantity consumed, especially for media, search or hosted containers.
 
+### Add a public price source
+
+Keep downloaded prices in the worker's PostgreSQL snapshots. To add a source, register its fixed HTTPS URL and parser in [price_feeds](../backend/runtime/price_feeds/__init__.py) in fallback order. Map its provider names to trusted gateway IDs and use the [shared rate helpers](../backend/runtime/price_feeds/rates.py) to validate units and exact model IDs. Each entry gets its own refresh timestamp and freshness metric. Exercise unit conversion, ambiguous IDs and any thresholds with synthetic data in [the feed tests](../backend/tests/test_price_feeds.py). See [Synced prices](../docs/costs.md#synced-prices) for precedence and supported uses.
+
 ## Validate, publish and recover
 
 From the repository root, validate without PostgreSQL or network access after installing the locked backend dependencies.

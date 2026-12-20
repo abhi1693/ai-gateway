@@ -39,13 +39,26 @@ async def seed(engine):
     return row
 
 
-async def test_sync_lock_refresh_and_private_ids(storage):
+async def test_sync_lock_refresh_and_private_ids(storage, monkeypatch):
+    monkeypatch.setattr(worker, "FEEDS", {"models.dev": worker.FEEDS["models.dev"]})
     row = await seed(storage)
     calls = []
 
     def send(request):
         assert "authorization" not in request.headers
         calls.append(str(request.url))
+        if request.url.host == "models.dev":
+            assert str(request.url) == "https://models.dev/api.json"
+            return httpx.Response(
+                200,
+                json={
+                    "openai": {
+                        "models": {
+                            MODEL: {"id": MODEL, "cost": {"input": 2, "output": 8}}
+                        }
+                    }
+                },
+            )
         assert request.url.host == "openrouter.ai"
         if request.url.path.endswith("/endpoints"):
             assert request.url.path == "/api/v1/models/" + KEY + "/endpoints"
@@ -84,9 +97,12 @@ async def test_sync_lock_refresh_and_private_ids(storage):
         worker.sync(storage, CONFIG, transport), worker.sync(storage, CONFIG, transport)
     )
     await worker.sync(storage, CONFIG, transport)
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert not any("private-name" in url for url in calls)
     async with AsyncSession(storage) as s, s.begin():
+        prices = await s.get(db.PublicFeed, "models.dev")
+        assert prices.data[KEY][0]["rates"][1]["usd"] == 8
+        prices.checked = 1
         feed = await s.get(db.PublicFeed, "openrouter")
         assert feed.data[KEY]["input_usd"] == 1
         feed.checked = 1
@@ -118,6 +134,8 @@ async def test_sync_lock_refresh_and_private_ids(storage):
     )
     async with AsyncSession(storage) as s:
         assert (await s.get(db.PublicFeed, "openrouter")).checked == 1
+        prices = await s.get(db.PublicFeed, "models.dev")
+        assert prices.checked == 1 and prices.data[KEY][0]["rates"][0]["usd"] == 2
 
 
 async def test_empty_public_endpoints_are_cached_but_invalid_replies_keep_evidence(
@@ -127,6 +145,8 @@ async def test_empty_public_endpoints_are_cached_but_invalid_replies_keep_eviden
     checked = int(time.time())
     endpoint = "endpoint/" + KEY
     async with AsyncSession(storage) as s, s.begin():
+        for key in worker.FEEDS:
+            s.add(db.PublicFeed(key=key, checked=checked, data={}))
         s.add(
             db.PublicFeed(
                 key="openrouter", checked=checked, data={KEY: {"context": 12000}}
@@ -176,6 +196,8 @@ async def test_mismatched_public_ids_wait_for_the_next_interval(storage, monkeyp
     now = int(time.time())
     monkeypatch.setattr(worker, "time", SimpleNamespace(time=lambda: now))
     async with AsyncSession(storage) as s, s.begin():
+        for key in worker.FEEDS:
+            s.add(db.PublicFeed(key=key, checked=now, data={}))
         s.add(
             db.PublicFeed(key="openrouter", checked=now, data={KEY: {"context": 100}})
         )
@@ -409,3 +431,51 @@ async def test_postgres_filters_feed_keys_before_returning_reference_data(storag
             },
         }
         assert await insights.reference_feeds(session, private, snapshots, True) == {}
+
+
+async def test_public_price_projection_and_expiry(storage):
+    from costs.pricing import price_book
+    from price_feeds.sources import models_dev
+
+    costs = {
+        MODEL: {"input": 2, "output": 8, "cache_read": 0},
+        "tiered": {"input": 2, "output": 8, "tiers": [{}]},
+        "unsupported": {"input": 2, "output": 8, "unrecognized": 10},
+        "invalid": {"input": -1, "output": 8},
+    }
+    models = {k: {"id": k, "cost": v} for k, v in costs.items()}
+    prices = models_dev({"openai": {"models": models}})
+    assert set(prices) == {KEY}
+    await seed(storage)
+    config = {"accounts": {"one": {"auth": "api"}}, "providers": {}}
+    async with AsyncSession(storage) as session, session.begin():
+        snap = await session.get(db.InventorySnapshot, ("local", "one"))
+        session.add(db.PublicFeed(key="models.dev", checked=100, data=prices))
+        await session.flush()
+        feeds = await insights.reference_feeds(session, config, {"one": snap}, True)
+        session.expunge(snap)
+
+    def book(now, native=None):
+        info = insights.combine(
+            "openai",
+            False,
+            MODEL,
+            native or {},
+            snap,
+            feeds,
+            {},
+            {},
+            "one",
+            now,
+            CONFIG,
+            False,
+        )
+        return {
+            r["direction"]: (r["source"], r["usd"]) for r in price_book(None, info, now)
+        }
+
+    assert book(101)["output"] == ("models.dev", 8)
+    partial = book(101, {"input_usd": 3})
+    assert partial["input"] == ("Provider", 3)
+    assert partial["output"] == ("models.dev", 8)
+    assert book(100 + CONFIG.metadata_price_seconds) == {}

@@ -17,6 +17,9 @@ models:
     inputs: [text, image]
     description: Reason through mixed text and image prompts.
   - model: mistral/mistral-small-creative
+    upstream_id: labs-mistral-small-creative
+    source: https://docs.mistral.ai/models/mistral-small-creative-25-12
+    status: deprecated
     name: Mistral Small Creative
     description: Write in a requested voice and style.
   - model: mistral/codestral-2508

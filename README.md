@@ -473,7 +473,7 @@ The signed-in account reads public specifications from `GET /api/account/catalog
 
 Use **Model activity** in workspace **Overview** or account **Activity** to search all models used in the selected period, including models grouped under **Other models** in the chart. Select a model ID to see matching logs. History stays visible after a model leaves the inventory. Calls and reported usage count toward the model that served each attempt. A request counts once against its last dispatched answer model. The table shows reporting coverage for incomplete usage and marks calls without a price as **Unpriced**.
 
-Exact provider, channel and model keys join public facts to trusted endpoints. Google resource prefixes are stripped for lookups only. Private destinations never inherit hosted pricing. Subscription connections use quota. Workspace overrides and fresh provider facts take precedence over reviewed rates. Variable prices and non-token units appear for comparison and do not populate token estimates.
+Exact provider, channel and model keys join public facts to trusted endpoints. Google resource prefixes are stripped for lookups only. Private destinations never inherit hosted pricing. Subscription connections use quota. Workspace overrides and fresh provider facts take precedence over reviewed rates. The router requires a matching price rule to estimate variable charges.
 
 The Compose `worker` and Kubernetes `metadata-worker` use the router image. Migration 023 creates the tables. The migration process seeds a fresh installation and the worker checks for reviewed YAML changes. A PostgreSQL advisory lock prevents overlapping worker passes.
 
@@ -483,7 +483,12 @@ The Compose `worker` and Kubernetes `metadata-worker` use the router image. Migr
 | `METADATA_PUBLIC_SYNC` | `true` | Enable optional external lookups. Turning this off hides previously cached external data. Local YAML and workspace measurements continue to work. |
 | `GROK_CLIENT_VERSION` | Empty | Optional `MAJOR.MINOR.PATCH` pin for the Grok OAuth protocol. Leave empty for automatic refresh. |
 | `METADATA_CATALOG_SECONDS` | `900` | Refresh OpenRouter data, including reported benchmarks, and private account inventories. |
+| `METADATA_PRICE_SECONDS` | `21600` | Refresh each shared price source independently. Range 900–86,400 seconds. |
 | `METADATA_ENDPOINT_SECONDS` | `300` | Target refresh age for OpenRouter endpoint pricing, uptime, latency and throughput. |
+
+Every six hours the worker downloads public price tables from the fixed URLs in [the feed registry](backend/runtime/price_feeds/__init__.py). It stores normalized USD rates and the last successful refresh time for each source in PostgreSQL. No model lists, workspace data or credentials are sent to pricing sources. Inference reads local snapshots. A failed or empty download leaves that source's previous snapshot and timestamp intact.
+
+For missing or expired reviewed pricing, the router selects the first fresh table matching the provider and exact model ID. It checks [Pydantic genai-prices v3](https://github.com/pydantic/genai-prices/blob/main/prices/README.md#download-data), [LiteLLM](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), [models.dev](https://models.dev/), [Portkey](https://github.com/Portkey-AI/models#api) and [llm-prices](https://www.llm-prices.com/) in that order. A reviewed listing marked variable requires a matching context, date or time schedule. See [Costs and budgets](docs/costs.md#synced-prices) for the selection and billing rules.
 
 The optional worker feed downloads [OpenRouter model data](https://openrouter.ai/docs/api/api-reference/models/get-models) and checks [endpoint statistics](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints) only for connected models matching public OpenRouter IDs. These lookups can reveal interest in those public IDs to OpenRouter. They send no prompts, account names, keys or custom URLs. The worker processes up to 100 model IDs per pass, checks for due work approximately every minute and retries failed refreshes on later passes. Expired data stays marked stale. Stale prices are excluded from cost estimates.
 

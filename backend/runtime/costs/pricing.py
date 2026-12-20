@@ -4,12 +4,13 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
-from itertools import combinations
+from itertools import combinations, product
 
 ZERO = Decimal(0)
 UNIT = Decimal("0.000000000001")
 DIVISOR = {"token": 1_000_000, "character": 1_000_000, "search": 1000}
-PRICE_FIELDS = ("input", "output", "cache_read", "cache_write")
+PRICE_FIELDS = ("input", "output", "cache_read", "cache_write", "request")
+REVIEW_TTL = 30 * 86400
 COMPLETE = {"reported", "estimated", "free"}
 NON_METERED = {"local", "subscription"}
 
@@ -39,11 +40,23 @@ def money(value):
 def price_book(contract, insight, at):
     """Keep a small, immutable copy. Stale/missing metadata grants no rate."""
     rows = []
-    if contract and contract.reviewed + 30 * 86400 > at:
+    if contract and contract.reviewed + REVIEW_TTL > at:
         rows.extend(
             {**r, "source": "Registry", "checked": contract.reviewed}
             for r in contract.prices
         )
+    public = insight.get("public_prices")
+    if (
+        public
+        and at < public["expires"]
+        and public["source"] not in insight.get("stale", ())
+    ):
+        source = public["source"]
+        for r in public["rates"]:
+            snapshot = {**r, "source": source, "checked": insight["times"][source]}
+            if r.get("tier"):
+                snapshot["variant"] = True
+            rows.append(snapshot)
     for direction in PRICE_FIELDS:
         key = direction + "_usd"
         source = insight.get("sources", {}).get(key)
@@ -51,6 +64,7 @@ def price_book(contract, insight, at):
         if (
             value is None
             or source in insight.get("stale", ())
+            or (public and source == public["source"])
             or (source == "Registry" and contract)
         ):
             continue
@@ -59,7 +73,7 @@ def price_book(contract, insight, at):
                 {
                     "medium": "text",
                     "direction": direction,
-                    "unit": "token",
+                    "unit": "request" if direction == "request" else "token",
                     "usd": value,
                     "source": source or "Provider",
                     "checked": insight.get("times", {}).get(source),
@@ -158,12 +172,21 @@ def rates_for(rows, day, inputs, options):
     """A more specific selector wins within a source. Fail closed on ambiguity."""
     rates = {}
     order = {}
+    # A published tier replaces a whole unit's schedule. If the provider
+    # omits a long-context price, don't silently apply the standard tier.
+    replaced = {
+        (r["source"], r["medium"], r["direction"])
+        for r in rows
+        if r.get("variant") and r.get("tier") == options.get("tier")
+    }
     for r in rows:
         if not applies(r, day, inputs, options):
             continue
         key = (r["medium"], r["direction"])
+        if not r.get("variant") and (r["source"], *key) in replaced:
+            continue
         weight = (
-            {"Registry": 0, "OpenRouter": 1, "Provider": 2, "Override": 3}.get(
+            {"Registry": 0, "OpenRouter": 2, "Provider": 3, "Override": 4}.get(
                 r["source"], 1
             ),
             specificity(r),
@@ -253,9 +276,24 @@ class Pricing:
             ref = body.get("id")
             if isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref):
                 self.reference = ref
-            tier = body.get("service_tier")
-            if tier in ("default", "priority", "scale", "standard", "flex"):
-                self.options["tier"] = tier
+        tier = body.get("service_tier")
+        if self.provider in (
+            "openai",
+            "openrouter",
+            "xai",
+            "gemini",
+            "fireworks",
+            "groq",
+        ) and tier in (
+            "default",
+            "priority",
+            "scale",
+            "standard",
+            "flex",
+            "fast",
+            "ultrafast",
+        ):
+            self.options["tier"] = tier
         if self.provider == "openrouter":
             host = body.get("provider")
             if isinstance(host, str) and re.fullmatch(
@@ -353,10 +391,19 @@ class Pricing:
                 )
         if unbounded:
             return self.unavailable("codex")
-        # Conditional rates cannot be bounded using an unspecified service
-        # tier or an automatic size that the provider can choose after dispatch.
+        # Synced variants have a standard fallback. Bound every published
+        # tier if the provider can choose one. Private selectors and automatic
+        # media sizes still need explicit values.
+        tiers = {None}
         selectors = ("tier", "quality", "resolution")
         for r in self.rates:
+            if (
+                self.operation in ("chat", "decision")
+                and o.get("tier") in (None, "auto")
+                and r.get("variant")
+            ):
+                tiers.add(r["tier"])
+                continue
             if applies(r, self.day, inputs, {**o, **{k: r.get(k) for k in selectors}}):
                 for key in selectors:
                     if r.get(key) and o.get(key) in (None, "auto"):
@@ -408,8 +455,9 @@ class Pricing:
                 if (n := rate.get(k)) is not None:
                     points.update(x for x in (n - 1, n, n + 1) if 0 <= x <= inputs)
         upper = ZERO
-        for n in points:
-            prices = rates_for(self.rates, self.day, n, o)
+        for n, tier in product(points, tiers):
+            options = {**o, "tier": tier} if tier else o
+            prices = rates_for(self.rates, self.day, n, options)
             total = ZERO
             for direction, quantity in (("input", n), ("output", outputs)):
                 key = ("text", direction)
@@ -616,6 +664,18 @@ class Pricing:
                     continue
                 if side == "output" and ("reasoning", "output") in prices:
                     reason = c.get("reasoning")
+                    ordinary = prices.get(("text", "output"))
+                    reasoning = prices["reasoning", "output"]
+                    if (
+                        reason is None
+                        and ordinary
+                        and reasoning
+                        and ordinary["unit"] == reasoning["unit"] == "token"
+                        and ordinary["usd"] == reasoning["usd"]
+                    ):
+                        # The reported output total is sufficient at identical rates.
+                        add("text", "output", tokens)
+                        continue
                     if reason is None or reason > tokens:
                         missing.append("Missing reasoning breakdown")
                         continue

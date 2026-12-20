@@ -15,6 +15,7 @@ import job_store
 from async_work import TLS, compute, limits
 from fastapi import Request, Response
 from model_facts import SyncSettings
+from price_feeds import FEEDS
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -637,13 +638,24 @@ class Observer:
             signals.catalog_failed.set(int(registry[1]))
             signals.catalog_offerings.set(registry[2])
             if config.metadata_public_sync:
-                checked = await conn.scalar(
-                    text("SELECT checked FROM publicfeed WHERE key='openrouter'")
+                intervals = {
+                    "openrouter": config.metadata_catalog_seconds,
+                    **dict.fromkeys(FEEDS, config.metadata_price_seconds),
+                }
+                checked = dict(
+                    (
+                        await conn.execute(
+                            text(
+                                "SELECT key, checked FROM publicfeed WHERE key=ANY(:keys)"
+                            ),
+                            {"keys": list(intervals)},
+                        )
+                    ).all()
                 )
-                signals.feeds.labels("openrouter").set(
-                    max(0, now - (checked if checked is not None else self.started))
-                    / config.metadata_catalog_seconds
-                )
+                for key, interval in intervals.items():
+                    signals.feeds.labels(key).set(
+                        max(0, now - checked.get(key, self.started)) / interval
+                    )
             else:
                 signals.feeds.clear()
         signals.database.set(1)

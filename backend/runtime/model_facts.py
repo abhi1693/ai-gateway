@@ -27,6 +27,7 @@ class SyncSettings(Environment):
     grok_client_version: str = Field(default="", pattern=rf"^({VERSION})?$")
     metadata_public_sync: bool = True
     metadata_catalog_seconds: int = Field(default=900, ge=300, le=86400)
+    metadata_price_seconds: int = Field(default=21600, ge=900, le=86400)
     metadata_endpoint_seconds: int = Field(default=300, ge=60, le=86400)
 
 
@@ -39,7 +40,7 @@ AUTHORS = {
     "deepseek": "deepseek",
     "typesafe": "typesafe",
 }
-PRICES = {"input_usd", "output_usd", "cache_read_usd", "cache_write_usd"}
+PRICES = {"input_usd", "output_usd", "cache_read_usd", "cache_write_usd", "request_usd"}
 
 
 def number(value, multiplier=1):
@@ -108,6 +109,12 @@ def native(row, provider):
             info.setdefault("output", top["max_completion_tokens"])
         prices = row.get("pricing")
         if isinstance(prices, dict):
+            # A model may publish zero token prices and bill per request.
+            fee = number(prices.get("request", 0))
+            if fee is None:
+                return clean(info)
+            if fee:
+                info["request_usd"] = fee
             for k, field in zip(
                 ("input_usd", "output_usd", "cache_read_usd", "cache_write_usd"),
                 ("prompt", "completion", "input_cache_read", "input_cache_write"),
