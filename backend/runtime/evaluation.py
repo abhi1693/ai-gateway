@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from policies import LIMIT_FIELDS
 from pydantic import Field
 from replay_checks import accepted, compile_checks
+from router_json import render
 from settings import Strict
 from token_policy import Policy
 
@@ -114,7 +115,7 @@ async def trial(engine, router, user, name, case, request):
         scope["benchmark"] = True
         await router.dispatch(scope, receive, send, token, row)
 
-    headers = {"X-AI-Trace": "true"}
+    headers = {"X-AI-Trace": "true", "Content-Type": "application/json"}
     if case.bypass_cache:
         headers["X-AI-Cache"] = "bypass"
     async with httpx.AsyncClient(
@@ -125,7 +126,7 @@ async def trial(engine, router, user, name, case, request):
         response = await execution.watched(
             request.scope,
             request.receive,
-            client.post(path, json=payload, headers=headers),
+            client.post(path, content=await compute(render, payload), headers=headers),
         )
     elapsed = round(1000 * (time.monotonic() - start))
     body = await decode(response.content)

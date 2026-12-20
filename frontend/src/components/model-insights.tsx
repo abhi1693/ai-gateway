@@ -8,6 +8,7 @@ import {
 } from "@/lib/api/generated";
 import { Panel, type Context } from "./workspace";
 import { Facts } from "./resources";
+import { imageSummary } from "./image-features";
 
 export function display(value?: number | boolean | null, unit = "") {
   if (value == null) return "—";
@@ -90,6 +91,38 @@ export function ModelInsights({
             : [];
         })}
       />
+      {info.image_profile && (
+        <Facts
+          items={[
+            [
+              "Image capabilities",
+              imageSummary(info.image_profile) +
+                (info.stale.includes("Provider") ? " · stale" : ""),
+            ],
+            [
+              "Size or aspect ratio",
+              info.image_profile.image_aspect_ratios?.join(", ") ||
+                info.image_profile.image_sizes
+                  .map((s) => s.replace("x", " × "))
+                  .join(", ") ||
+                "Model default",
+            ],
+            [
+              "Image quality",
+              info.image_profile.image_qualities.join(", ") || "Model default",
+            ],
+            [
+              "Input images",
+              (info.image_profile.image_max_inputs ?? 0) > 0
+                ? (info.image_profile.image_min_inputs ?? 0) +
+                  "–" +
+                  info.image_profile.image_max_inputs +
+                  " including the source"
+                : "Text only",
+            ],
+          ]}
+        />
+      )}
       {info.reasoning_efforts && (
         <Facts
           items={[

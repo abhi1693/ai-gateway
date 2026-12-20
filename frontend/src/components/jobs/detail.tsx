@@ -108,7 +108,7 @@ function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
             </p>
           )}
           <Transcript messages={data.input_messages} />
-          <Files items={items} />
+          <Files jobId={id} items={items} />
         </>
       )}
       {(json || text) && (
@@ -121,6 +121,7 @@ function Output({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
       )}
       {!json &&
         !previousExport &&
+        data.requested_output !== "image" &&
         text &&
         Array.isArray(data.input_messages) && <FollowUp job={job} ctx={ctx} />}
     </div>

@@ -13,6 +13,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Path, Query, Request, Response
 from jobs import PRIVATE
 from provider_errors import ProviderError
+from providers import ImageProfile
 from pydantic import Field
 from router_json import render
 from service import resolve_workspace_token
@@ -74,12 +75,9 @@ class ContinueJob(RestartJob):
     content: str = Field(min_length=1, max_length=content_files.TEXT_LIMIT)
 
 
-class JobModalities(Strict):
+class JobModalities(ImageProfile):
     input_modalities: list[str] | None
     output_modalities: list[str] | None
-    image_sizes: list[str]
-    image_qualities: list[str]
-    image_backend: Literal["openai_images", "openai_responses_image"] | None
     video_aspect_ratios: list[str]
     video_durations: list[int]
     video_backend: Literal["openai_hosted", "openrouter"] | None
@@ -88,6 +86,11 @@ class JobModalities(Strict):
 
 
 class JobCapabilities(Strict):
+    max_files: int = content_files.MAX_FILES
+    max_file_bytes: int = content_files.BYTES_LIMIT
+    image_formats: list[str] = Field(
+        default_factory=lambda: list(content_files.IMAGE_TYPES)
+    )
     variants: list[JobModalities]
     max_output_tokens: int
 
@@ -176,6 +179,7 @@ async def authorized_call(
     target=None,
     video=False,
     image=False,
+    source=None,
 ):
     """Use the same discovery and submission handlers as the API without a bearer."""
     if router is None:
@@ -212,7 +216,11 @@ async def authorized_call(
                 raise HTTPException(400, "Choose one output format.")
             purpose = "video" if video else "image" if image else None
             response = await client.get(
-                "/v1/models", params={"purpose": purpose} if purpose else None
+                "/v1/models",
+                params={"purpose": purpose} if purpose else None,
+                headers={"X-AI-Provider": source.removeprefix("provider/")}
+                if source
+                else None,
             )
         elif previous is not None:
             response = await client.post(
@@ -266,6 +274,8 @@ async def authorized_call(
             "invalid_request": "Check the messages and other Chat Completions fields.",
             "request_too_large": "Keep text under 1 MiB and attachments under 5 MiB.",
             "model_catalog_unavailable": "The model catalog is unavailable. Check your connections or enter the target manually.",
+            "route_required": "This token only allows named routes. Choose a route or another token.",
+            "provider_not_found": "This token cannot use that connection or pool. Check access or choose another target.",
             "idempotency_conflict": "This submission changed. Check Jobs before submitting again.",
             "workspace_changed": "Workspace changed. Refresh and try again.",
         }.get(code, "Check the target and the selected token’s permissions.")
@@ -342,11 +352,21 @@ def install(api, session, engine, router, require):
         token_id: str = Query(min_length=1, max_length=80),
         video: bool = False,
         image: bool = False,
+        source: str | None = Query(
+            None, pattern=r"^(provider|pool)/[a-zA-Z0-9_-]{1,48}$"
+        ),
         user=session,
     ):
         response.headers.update(PRIVATE)
         data = await authorized_call(
-            engine, router, user, token_id, revision, video=video, image=image
+            engine,
+            router,
+            user,
+            token_id,
+            revision,
+            video=video,
+            image=image,
+            source=source,
         )
         return [item["id"] for item in data["data"]]
 
@@ -372,11 +392,9 @@ def install(api, session, engine, router, require):
             max_output_tokens=min(project_limit, route_limit or project_limit),
             variants=[
                 JobModalities(
+                    **{k: v[k] for k in ImageProfile.model_fields},
                     input_modalities=v["input_modalities"],
                     output_modalities=v["output_modalities"],
-                    image_sizes=v["image_sizes"],
-                    image_qualities=v["image_qualities"],
-                    image_backend=v["image_backend"],
                     video_aspect_ratios=v["video_aspect_ratios"],
                     video_durations=v["video_durations"],
                     video_backend=v["video_backend"],

@@ -9,6 +9,7 @@ import struct
 from contextlib import ExitStack, contextmanager, suppress
 from uuid import UUID
 
+import content_files
 from async_work import compute, file_io
 
 OUTPUT_LIMIT = 8 * 1024**2
@@ -114,9 +115,17 @@ class TurnImages:
         value = item.get("result")
         if not value and name and item.get("fileId"):
             value = await file_io(_read, self.home, self.thread, name)
-        if not isinstance(value, str) or self.size + len(value) > OUTPUT_LIMIT:
+        if (
+            not isinstance(value, str)
+            or self.size + len(value) > OUTPUT_LIMIT
+            or len(self.urls) >= content_files.MAX_FILES
+        ):
             raise ValueError
         url = await compute(_data_url, value)
+        # A valid header and trailer can hide a corrupt image. Check the full
+        # file before returning any image, including automatic streamed turns.
+        ext = "png" if url.startswith("data:image/png;") else "gif"
+        await content_files.worker({"op": "extract", "files": [(ext, value)]})
         self.size += len(url)
         self.urls.append(url)
 

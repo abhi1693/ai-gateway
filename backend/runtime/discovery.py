@@ -6,6 +6,7 @@ from dataclasses import replace
 import codex_chat
 import content_files
 import grok_responses
+import image_inputs
 import intent
 import policies
 import routing
@@ -39,6 +40,7 @@ def describe(method, **fields):
 
 
 def profile(fields, flags, caps, facts, *, codex, route, model):
+    image = caps.image_profile(flags)
     params = set(codex_chat.FIELDS if codex else fields) - {
         "provider",
         "pool",
@@ -57,7 +59,7 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         )
         if caps.protocol == "openai_responses_image":
             params.update(("max_tokens", "max_completion_tokens"))
-    else:
+    elif not (image.image_editing or image.image_references):
         params.discard("image")
     if caps.video_only:
         params.intersection_update({"model", "messages", "modalities", "include_input"})
@@ -111,7 +113,10 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
             and route.output_schema
             or route.checks
             or route.reasoning_effort
-            or (route.max_output_tokens and caps.protocol in ("video", "openai_images"))
+            or (
+                route.max_output_tokens
+                and caps.protocol in ("video", "openai_images", "openrouter_images")
+            )
             or (
                 route.max_output_tokens is not None
                 and route.max_output_tokens < HOSTED_MIN_TOKENS
@@ -150,15 +155,21 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
             efforts = tuple(e for e in efforts if e in permitted)
             if not efforts:
                 return None
+    # Retain the whole image profile as one hashable unit. A union could
+    # incorrectly offer a mask on the model that only accepts references.
+    image_fields = tuple(
+        (key, tuple(value) if isinstance(value, list) else value)
+        for key, value in image
+    )
+    if image.image_min_inputs > image.image_max_inputs:
+        return None
     return (
         tuple(sorted(params)),
         efforts,
         tuple(sorted(unknown)),
         caps.inputs,
         caps.outputs,
-        caps.image_sizes,
-        caps.image_qualities,
-        caps.protocol if caps.image_only else None,
+        image_fields,
         caps.video_ratios,
         caps.video_durations,
         caps.protocol if caps.video_only else None,
@@ -177,9 +188,7 @@ def summarize(profiles):
         unknown,
         inputs,
         outputs,
-        image_sizes,
-        image_qualities,
-        image_backend,
+        image_fields,
         ratios,
         durations,
         backend,
@@ -197,9 +206,7 @@ def summarize(profiles):
                 "unconfirmed_features": unknown,
                 "input_modalities": inputs,
                 "output_modalities": outputs,
-                "image_sizes": image_sizes,
-                "image_qualities": image_qualities,
-                "image_backend": image_backend,
+                **dict(image_fields),
                 "video_aspect_ratios": ratios,
                 "video_durations": durations,
                 "video_backend": "openrouter" if backend == "video" else backend,
@@ -293,6 +300,8 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         )
         flags = cfg.features.get(n, default_policy).effective(mid, pool_flags)
         if route:
+            for feature in image_inputs.FEATURES:
+                flags[feature] = flags[feature] and getattr(route, feature)
             for feature, denied in (
                 (
                     "web_search",
@@ -308,6 +317,16 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             ):
                 if denied:
                     flags[feature] = False
+        if not flags["image_generation"] and "image" in (caps.outputs or ()):
+            if media == "image" or caps.image_only:
+                return None
+            caps = replace(caps, outputs=tuple(m for m in caps.outputs if m != "image"))
+            if not caps.outputs:
+                return None
+        if caps.image_only and not (
+            flags["image_editing"] or flags["image_references"]
+        ):
+            caps = replace(caps, inputs=("text",))
         return profile(
             FIELDS,
             flags,
@@ -485,6 +504,10 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             if route:
                 contract["strategy"] = route.strategy
                 contract["policy"] = {
+                    **{
+                        feature: getattr(route, feature)
+                        for feature in image_inputs.FEATURES
+                    },
                     "max_attempts": route.max_attempts,
                     "require_search": route.require_search,
                     "validate_output": route.validate_output,

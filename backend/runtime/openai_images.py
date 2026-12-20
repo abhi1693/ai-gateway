@@ -3,6 +3,7 @@
 import re
 
 import content_files
+import image_inputs
 from async_work import compute
 from settings import OPENAI_BASE
 
@@ -21,52 +22,53 @@ SIZES = (
 QUALITIES = ("low", "medium", "high")
 EXTENDED_QUALITIES = (*QUALITIES, "xhigh", "max")
 MODELS = re.compile(r"gpt-image-2(?:\.[56]-(?:flare|sunburst))?(?:-\d{4}-\d{2}-\d{2})?")
-MAX_PROMPT = 32_000
 
 
-def unsupported(request, *, responses, max_tokens):
-    allowed = {"model", "messages", "modalities", "image", "stream"}
-    if responses:
-        allowed.update(("max_tokens", "max_completion_tokens"))
-        limit = request.get(
-            "max_completion_tokens", request.get("max_tokens", max_tokens)
-        )
-        if limit is not None and (type(limit) is not int or limit < 16):
-            return "invalid_token_limit"
-    messages = request.get("messages", [])
-    if (
-        request.keys() - allowed
-        or len(messages) != 1
-        or messages[0].keys() != {"role", "content"}
-        or messages[0]["role"] != "user"
-        or not isinstance(messages[0]["content"], str)
-        or not messages[0]["content"].strip()
-    ):
-        return "unsupported_image_request"
-    if len(messages[0]["content"]) > MAX_PROMPT:
-        return "image_prompt_too_long"
-    return None
-
-
-def translate(request, limit, *, responses):
-    prompt = request["messages"][0]["content"]
-    options = {"output_format": "png", **request.get("image", {})}
+def translate(request, limit, *, responses, opaque=False):
+    prompt, urls = image_inputs.prompt_and_urls(request)
+    config = request.get("image", {})
+    options = {"output_format": "png"}
+    if opaque:
+        options["background"] = "opaque"
+    for field in ("size", "quality"):
+        if field in config:
+            options[field] = config[field]
+    mask = config.get("mask")
     model = request["model"]
     if not responses:
-        return OPENAI_BASE + "/images/generations", {
-            "model": model,
-            "prompt": prompt,
-            "n": 1,
-            **options,
-        }
+        data = {"model": model, "prompt": prompt, "n": 1, **options}
+        if not urls:
+            return OPENAI_BASE + "/images/generations", data
+        # The JSON edits endpoint accepts inline data URLs, including for masks.
+        # This also supports generating a new composition from references only.
+        data["images"] = [{"image_url": url} for url in urls]
+        data["store"] = False
+        if mask:
+            data["mask"] = {"image_url": mask}
+        return OPENAI_BASE + "/images/edits", data
     # This is a fixed provider-hosted operation, never a caller-supplied tool.
+    action = "edit" if image_inputs.layout(request, len(urls)).edit else "generate"
+    tool = {"type": "image_generation", "action": action, **options}
+    if mask:
+        tool["input_image_mask"] = {"image_url": mask}
+    inputs = prompt
+    if urls:
+        inputs = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": prompt},
+                    *({"type": "input_image", "image_url": url} for url in urls),
+                ],
+            }
+        ]
     return OPENAI_BASE + "/responses", {
         "model": model,
-        "input": prompt,
+        "input": inputs,
         "store": False,
         "max_output_tokens": limit,
         "max_tool_calls": 1,
-        "tools": [{"type": "image_generation", "action": "generate", **options}],
+        "tools": [tool],
         "tool_choice": {"type": "image_generation"},
     }
 
@@ -109,18 +111,8 @@ def extract(body, *, responses):
     return encoded
 
 
-async def checked_image(body, *, responses, options):
+async def checked_image(body, *, responses, options, preserve=None):
     encoded = await compute(extract, body, responses=responses)
-    try:
-        await content_files.worker(
-            {
-                "op": "check_image",
-                "data": encoded,
-                "size": options.get("size", "auto"),
-            }
-        )
-    except content_files.FileProblem as exc:
-        if str(exc) == "image_size_mismatch":
-            raise
-        raise content_files.FileProblem("invalid_provider_file") from None
-    return await compute(content_files.media_part, "png", encoded)
+    return await content_files.checked_picture(
+        encoded, expected="png", size=options.get("size", "auto"), preserve=preserve
+    )

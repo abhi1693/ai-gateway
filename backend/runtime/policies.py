@@ -3,6 +3,7 @@
 import json
 import re
 
+import image_inputs
 from contracts import Issue, compile_schema, document
 from fastapi import HTTPException
 from settings import RequestLimits
@@ -44,6 +45,9 @@ def tighten(route, data):
 
 
 def apply(route, data, project, *, task=None):
+    for feature, used in image_inputs.requested(data).items():
+        if used and not getattr(route, feature):
+            raise HTTPException(403, feature + "_disabled")
     if route.task_only and not task:
         raise HTTPException(400, "routing_task_required")
     if (

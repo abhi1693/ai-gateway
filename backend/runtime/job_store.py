@@ -76,7 +76,7 @@ def result_bytes(job, encrypted):
         "text" if "modalities" in body else "auto",
     )
     if body.get("include_input", True):
-        result["input_messages"] = content_files.history(body["messages"])
+        result["input_messages"] = content_files.history(body["messages"], body)
         result["web_search_requested"] = "web_search_options" in body
     return render(result)
 
@@ -88,6 +88,18 @@ def follow_up(job, encrypted, content):
     headers, body = json.loads(decrypt(job, "request", job.request))
     result = json.loads(decrypt(job, "response", encrypted))
     message = result["choices"][0]["message"]
+    if (
+        "image" in body.get("modalities", ())
+        and message.get("images")
+        and any(
+            part.get("type") in ("image_url", "file")
+            for turn in body["messages"]
+            if isinstance(turn["content"], list)
+            for part in turn["content"]
+        )
+    ):
+        # A text follow-up would resend the previous source and omit the result.
+        raise HTTPException(400, "image_edit_requires_new_job")
     text = message.get("content") or (message.get("audio") or {}).get("transcript")
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(400, "job_reply_unavailable")

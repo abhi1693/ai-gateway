@@ -55,12 +55,16 @@ class Provider(Strict):
         )
 
     @property
-    def video_available(self):
-        return self.openai_api or (
+    def openrouter_api(self):
+        return (
             self.provider_id in (None, "openrouter")
             and self.oauth in (None, "openrouter")
             and self.base_url.rstrip("/") == OPENROUTER_BASE
         )
+
+    @property
+    def video_available(self):
+        return self.openai_api or self.openrouter_api
 
     @model_validator(mode="after")
     def endpoint(self):
@@ -101,6 +105,10 @@ class Project(Strict):
 
 
 class FeatureFlags(Strict):
+    image_generation: bool | None = None
+    image_editing: bool | None = None
+    image_references: bool | None = None
+    image_mask: bool | None = None
     structured_output: bool | None = None
     web_search: bool | None = None
     streaming: bool | None = None
@@ -108,6 +116,10 @@ class FeatureFlags(Strict):
 
 
 FEATURE_DEFAULTS = FeatureFlags(
+    image_generation=True,
+    image_editing=True,
+    image_references=True,
+    image_mask=True,
     structured_output=True,
     web_search=False,
     streaming=True,
@@ -224,6 +236,10 @@ class RequestLimits(Strict):
 
 
 class Route(RequestLimits):
+    image_generation: bool = True
+    image_editing: bool = True
+    image_references: bool = True
+    image_mask: bool = True
     description: str = Field(default="", max_length=512)
     trial_percent: int = Field(default=0, ge=0, le=50)
     reasoning_effort: Effort | None = None

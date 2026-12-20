@@ -14,6 +14,7 @@ import httpx
 import openai_images
 import openai_video
 import openrouter_audio
+import openrouter_images
 import openrouter_video
 from async_work import compute, decode, json_response
 from catalog import bounded
@@ -41,8 +42,17 @@ class ProviderCall:
     run: Execution | None
     stack: AsyncExitStack
     delivery: content_files.Delivery | None = None
+    blocked_image: str | None = None
 
     async def result(self, body, size=0, *, checked_media=False):
+        if self.blocked_image and any(
+            (choice.get("message") or {}).get("images")
+            for choice in body.get("choices", [])
+        ):
+            if self.meter:
+                self.meter.observation.status = 403
+                self.meter.observation.success = False
+            return failure(403, self.blocked_image)
         try:
             size += await content_files.finish(
                 body, self.delivery, checked_media=checked_media
@@ -74,12 +84,14 @@ class ProviderCall:
             body, size=size, headers={"Cache-Control": "no-store"}
         )
 
-    async def codex(self, data, pool, pin, thread, turn):
+    async def codex(self, data, pool, pin, thread, turn, image_blocks):
         model, meter, stack = self.model, self.meter, self.stack
         usage = meter.stats if meter else {}
         meta = metadata(model)
         searches = meter.searches if meter else set()
-        source = codex_chat.generate(pool, pin, thread, turn, usage, searches, meter)
+        source = codex_chat.generate(
+            pool, pin, thread, turn, usage, searches, meter, image_blocks=image_blocks
+        )
         await stack.enter_async_context(aclosing(source))
         try:
             first = await anext(source)
@@ -331,11 +343,15 @@ class ProviderCall:
         if image:
             via_tool = image == "openai_responses_image"
             try:
-                picture = await openai_images.checked_image(
-                    body,
-                    responses=via_tool,
-                    options=data["tools"][0] if via_tool else data,
-                )
+                if image == "openrouter_images":
+                    picture = await openrouter_images.checked_image(body, data)
+                else:
+                    picture = await openai_images.checked_image(
+                        body,
+                        responses=via_tool,
+                        options=data["tools"][0] if via_tool else data,
+                        preserve=self.delivery.preserve if self.delivery else None,
+                    )
             except content_files.FileProblem as exc:
                 if meter:
                     meter.observation.status = 502

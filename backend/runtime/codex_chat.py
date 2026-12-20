@@ -6,6 +6,8 @@ import time
 import uuid
 from contextlib import suppress
 
+import content_files
+import image_inputs
 from async_work import compute, decode, encode, file_io
 from chat_output import stream_error
 from codex_images import OUTPUT_LIMIT, TurnImages
@@ -46,7 +48,8 @@ class Rejection(Exception):
 
     def public(self):
         return {
-            "message": ERROR_MESSAGES[self.code],
+            "message": ERROR_MESSAGES.get(self.code)
+            or content_files.FILE_ERRORS[self.code],
             "code": self.code,
             "type": self.code,
         }
@@ -130,6 +133,7 @@ def output_schema(schema):
 
 
 FIELDS = {
+    "image",
     "modalities",
     "messages",
     "model",
@@ -151,6 +155,10 @@ def translate(data, model):
         instructions.append(
             "Use image generation to return a finished image for this request."
         )
+        if data.get("image", {}).keys() - {"action"}:
+            raise ValueError("Unsupported Codex image settings")
+        if guidance := image_inputs.layout(data).instructions():
+            instructions.append(guidance)
     for msg in data["messages"]:
         if msg.keys() - {"role", "content"}:
             raise ValueError
@@ -279,7 +287,9 @@ def check_output_size(text_bytes, image_bytes):
         raise ValueError
 
 
-async def generate(pool, pin, thread, turn, usage, searches, meter=None):
+async def generate(
+    pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
+):
     deadline = asyncio.get_running_loop().time() + 180
     account = await pool.acquire(pin, thread["model"])
     if account is None:
@@ -287,6 +297,12 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
     if meter:
         meter.connection = account.name
     try:
+        image_block = (image_blocks or {}).get(account.name)
+        if image_block:
+            thread["developerInstructions"] = (
+                thread.get("developerInstructions", "")
+                + "\nReturn text only. Do not use image generation or image editing."
+            ).strip()
         async with connect(
             account.url,
             proxy=None,
@@ -380,6 +396,8 @@ async def generate(pool, pin, thread, turn, usage, searches, meter=None):
                         for item in params["turn"].get("items") or ():
                             if item.get("type") == "imageGeneration":
                                 await images.capture(item)
+                        if image_block and images.attempted:
+                            raise Rejection(403, image_block)
                         if images.unusable or (images.attempted and not images.urls):
                             raise Rejection(502, "codex_image_unavailable")
                         if not size and not images.urls:

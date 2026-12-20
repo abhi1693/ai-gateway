@@ -95,7 +95,10 @@ async def test_shipyard_research_validation_and_search_escalation(
     calls = []
     answers = []
 
-    async def generate(pool, pin, thread, turn, usage, searches, meter):
+    async def generate(
+        pool, pin, thread, turn, usage, searches, meter, *, image_blocks
+    ):
+        assert not image_blocks
         assert thread["config"]["web_search"] == "live"
         assert turn["effort"] == "high"
         assert "maxLength" not in turn["outputSchema"]["properties"]["angle"]

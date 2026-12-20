@@ -21,6 +21,17 @@ import { Workspace, type Context } from "../workspace";
 import { Missing } from "../resources";
 import { JobError, problem, jobTokens, newKey, pending } from "./shared";
 import { ImageOptions } from "./image-options";
+import { artifacts } from "./result";
+import { jobDefaults, type JobDefaults } from "./links";
+import {
+  JobImages,
+  imageConflict,
+  imageRequest,
+  orderedImages,
+  savedPhoto,
+  type Photo,
+  type ImageInputs,
+} from "./image-inputs";
 
 import {
   Attachments,
@@ -110,10 +121,12 @@ function JobForm({
   ctx,
   source,
   reuse,
+  defaults,
 }: {
   ctx: Context;
   source?: WorkspaceJob;
-  reuse?: { prompt: string; search: boolean; output?: string };
+  reuse?: { prompt: string; search: boolean; output?: string; image?: Photo };
+  defaults?: JobDefaults;
 }) {
   const { revision, tokens, owner } = ctx.data;
   const workspace = useGetWorkspace();
@@ -126,14 +139,29 @@ function JobForm({
         : "",
   );
   const initialOutput =
-    reuse?.output || (reuse && suggestedOutput(reuse.prompt)) || "auto";
-  const initialTarget = initialOutput === "video" ? "" : (source?.target ?? "");
+    reuse?.output ||
+    (reuse && suggestedOutput(reuse.prompt)) ||
+    (defaults?.image ? "image" : "auto");
+  const initialTarget =
+    initialOutput === "video" ? "" : (source?.target ?? defaults?.target ?? "");
+  const [scope, setScope] = useState(defaults?.scope);
   const [target, setTargetValue] = useState(initialTarget);
   const [clip, setClip] = useState<VideoSettings>({});
-  const [picture, setPicture] = useState<ImageSettings>({});
+  const [picture, setPicture] = useState<ImageSettings>(
+    defaults?.settings ?? {},
+  );
+  const [photos, setPhotos] = useState<ImageInputs>({
+    source: reuse?.image,
+    references: [],
+  });
+  const [photoError, setPhotoError] = useState("");
+  const [expected, setExpected] = useState(defaults?.inputs);
+  const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const ordered = orderedImages(photos);
+  const selectedFiles = ordered.map((item) => item.file);
+  const pictureRequest = imageRequest(photos, picture);
   function setTarget(value: string) {
     setClip({});
-    setPicture({});
     setTargetValue(value);
   }
   const [manual, setManual] = useState(!!initialTarget);
@@ -159,11 +187,18 @@ function JobForm({
   const selected = available.some((t) => t.id === token);
   const video = !json && output === "video";
   const image = !json && output === "image";
-  const listing = video
-    ? { ...params, video: true }
-    : image
-      ? { ...params, image: true }
-      : params;
+  const awaitingInputs =
+    image &&
+    expected &&
+    (expected.source !== !!photos.source ||
+      expected.mask !== !!photos.mask ||
+      expected.references !== photos.references.length);
+  const listing = {
+    ...params,
+    ...(scope && { source: scope }),
+    ...(video && { video: true }),
+    ...(image && { image: true }),
+  };
   const catalog = useListJobTargets(listing, {
     query: {
       queryKey: [...getListJobTargetsQueryKey(listing), owner],
@@ -204,11 +239,12 @@ function JobForm({
   const supportsImage = compatible(variants, [], "image", false);
   const supportsSearch = compatible(
     variants,
-    [],
+    image ? selectedFiles : [],
     image ? "image" : "auto",
     true,
     undefined,
-    image ? picture : undefined,
+    image ? pictureRequest : undefined,
+    ordered,
   );
   const imageOnly =
     !!variants?.length &&
@@ -259,11 +295,12 @@ function JobForm({
     !pendingCheck &&
     !compatible(
       variants,
-      files,
+      image ? selectedFiles : files,
       output,
       search,
       video ? clip : undefined,
-      image ? picture : undefined,
+      image ? pictureRequest : undefined,
+      ordered,
     );
   const suggested =
     !json && output === "auto" && !videoOnly && !imageOnly
@@ -280,21 +317,25 @@ function JobForm({
   }
   function chooseOutput(value: string) {
     changed();
+    setExpected(undefined);
     setClip({});
     setPicture({});
+    setPhotoError("");
     setOutput(value);
   }
   const submit = useSubmitWorkspaceJob({
     request: ctx.options,
     mutation: { gcTime: 0 },
   });
-  const busy = reading || submit.isPending || submit.isSuccess;
+  const busy = loadingPhotos || reading || submit.isPending || submit.isSuccess;
   const text = json ? (advanced ?? "") : prompt;
   const canSubmit =
     selected &&
     suggested !== "video" &&
     !pendingCheck &&
+    !awaitingInputs &&
     !conflict &&
+    (!image || (!photoError && files.length === 0)) &&
     (!(video || image) ||
       ((image ? supportsImage : supportsVideo) &&
         !capabilities.isError &&
@@ -317,7 +358,15 @@ function JobForm({
       setReading(true);
       request = json
         ? requestBody(text)
-        : await promptBody(text, files, output, search, voice, clip, picture);
+        : await promptBody(
+            text,
+            image ? ordered : files,
+            output,
+            search,
+            voice,
+            clip,
+            pictureRequest,
+          );
     } catch (e) {
       setError((e as Error).message);
       return;
@@ -360,11 +409,13 @@ function JobForm({
       {source && (
         <p className="job-note">
           <Link href={"/jobs/" + source.id}>Job {source.id.slice(0, 8)}</Link>{" "}
-          {reuse
-            ? initialOutput === "video"
-              ? "· Prompt copied. Choose a video model. Web search and attachments were left out."
-              : "· Latest prompt and web search setting copied. Review the target and output, then add any files you need."
-            : "has no saved input. Re-enter the prompt or request JSON to run it again."}
+          {reuse?.image
+            ? "· Using the result as the source. Enter an edit instruction and review the target."
+            : reuse
+              ? initialOutput === "video"
+                ? "· Prompt copied. Choose a video model. Web search and attachments were left out."
+                : "· Latest prompt and web search setting copied. Review the target and output, then add any files you need."
+              : "has no saved input. Re-enter the prompt or request JSON to run it again."}
         </p>
       )}
       <form onSubmit={queue} aria-busy={busy} autoComplete="off">
@@ -381,8 +432,10 @@ function JobForm({
               onChange={(e) => {
                 changed();
                 setToken(e.target.value);
-                setTarget("");
-                setManual(false);
+                const next =
+                  defaults?.target ?? (reuse?.image ? initialTarget : "");
+                setTarget(next);
+                setManual(!!next);
               }}
             >
               <option value="" disabled>
@@ -466,6 +519,23 @@ function JobForm({
               {selected && !manual && catalog.error && (
                 <JobError error={catalog.error} />
               )}
+              {scope && (
+                <div className="job-actions">
+                  <small>Models from {scope}</small>
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    disabled={busy}
+                    onClick={() => {
+                      changed();
+                      setTarget("");
+                      setScope(undefined);
+                    }}
+                  >
+                    Show all targets
+                  </Button>
+                </div>
+              )}
               {selected && (
                 <div className="job-actions">
                   {!manual && (
@@ -500,6 +570,7 @@ function JobForm({
                     onClick={() => {
                       changed();
                       setManual(!manual);
+                      setScope(undefined);
                       setTarget("");
                     }}
                   >
@@ -515,7 +586,7 @@ function JobForm({
             <Select
               {...props}
               value={json ? "json" : "prompt"}
-              disabled={busy}
+              disabled={busy || ordered.length > 0}
               onChange={(e) => {
                 changed();
                 if (e.target.value === "json" && advanced === null)
@@ -539,7 +610,7 @@ function JobForm({
             {(props) => (
               <Select
                 {...props}
-                disabled={busy}
+                disabled={busy || ordered.length > 0}
                 value={output}
                 onChange={(e) => chooseOutput(e.target.value)}
               >
@@ -572,17 +643,31 @@ function JobForm({
             )}
           </Field>
         )}
-        {nativeImages.length > 0 && (
-          <ImageOptions
-            variants={nativeImages}
-            value={picture}
-            disabled={busy}
-            onChange={(value) => {
-              changed();
-              setPicture(value);
-            }}
-          />
+        {ordered.length > 0 && (
+          <small className="wide">
+            Remove the image inputs to change the input or output format.
+          </small>
         )}
+        {image &&
+          (nativeImages.length > 0 ||
+            picture.size ||
+            picture.aspect_ratio ||
+            picture.quality) && (
+            <ImageOptions
+              variants={nativeImages}
+              value={
+                photos.preserve
+                  ? { quality: picture.quality, size: pictureRequest.size }
+                  : picture
+              }
+              fixedSize={!!photos.preserve}
+              disabled={busy}
+              onChange={(value) => {
+                changed();
+                setPicture(value);
+              }}
+            />
+          )}
         {ratios.length > 0 && (
           <Field label="Aspect ratio">
             {(props) => (
@@ -694,9 +779,12 @@ function JobForm({
               </small>
             ) : nativeImages.length > 0 ? (
               <small>
-                {onlyNative
-                  ? "OpenAI generates one PNG from a single text prompt."
-                  : "Choosing a size or quality limits this route to compatible image generators."}{" "}
+                {onlyNative &&
+                nativeImages.every(
+                  (v) => v.image_backend !== "openrouter_images",
+                )
+                  ? "OpenAI returns one PNG. Use an instruction alone or add images below."
+                  : "Only models supporting all selected image options can be used."}{" "}
                 Larger images and higher quality may cost more.
               </small>
             ) : imageOnly ? null : hosted ? (
@@ -759,7 +847,13 @@ function JobForm({
               rows={json ? 10 : 5}
               disabled={busy}
               spellCheck={false}
-              placeholder={json ? undefined : "What should the model do?"}
+              placeholder={
+                json
+                  ? undefined
+                  : image
+                    ? "Describe the image or edit. For example, replace the badge with the logo in reference 1 and keep everything else unchanged."
+                    : "What should the model do?"
+              }
               value={text}
               onChange={(e) => {
                 changed();
@@ -811,15 +905,77 @@ function JobForm({
                 )}
               </div>
             )}
-            {((!promptOnly && !emptyCatalog) || files.length > 0) && (
+            {((!image && !promptOnly && !emptyCatalog) || files.length > 0) && (
               <Attachments
                 files={files}
                 disabled={busy}
                 setFiles={(next) => {
                   changed();
                   setFiles(next);
+                  setPhotoError("");
                 }}
                 error={setError}
+              />
+            )}
+            {image && files.length > 0 && (
+              <small className="wide">
+                Assign your attachments to image inputs or remove them before
+                queuing.
+              </small>
+            )}
+            {awaitingInputs && expected && (
+              <div className="job-actions wide">
+                <small role="status">
+                  Match the route simulation before queuing.{" "}
+                  {[
+                    expected.source && "Source image",
+                    expected.references > 0 &&
+                      expected.references +
+                        (expected.references === 1
+                          ? " reference"
+                          : " references"),
+                    expected.mask && "PNG mask",
+                    expected.preserve && "Pixel protection",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  disabled={busy}
+                  onClick={() => setExpected(undefined)}
+                >
+                  Use different inputs
+                </Button>
+              </div>
+            )}
+            {image && (
+              <JobImages
+                value={photos}
+                capabilities={capabilities.data}
+                variants={imageModes}
+                disabled={busy}
+                onReading={setLoadingPhotos}
+                problem={photoError}
+                setProblem={setPhotoError}
+                attachments={files}
+                clearAttachments={() => setFiles([])}
+                onChange={(next) => {
+                  changed();
+                  if (
+                    expected &&
+                    photos.mask &&
+                    next.mask &&
+                    next.preserve !== photos.preserve
+                  )
+                    setExpected({ ...expected, preserve: !!next.preserve });
+                  setPhotos(
+                    expected?.preserve && next.mask && !photos.mask
+                      ? { ...next, preserve: true }
+                      : next,
+                  );
+                }}
               />
             )}
             {((!promptOnly && !emptyCatalog) || search) && (
@@ -843,11 +999,13 @@ function JobForm({
                   ? "Select Image under Output format to generate a picture."
                   : image && !supportsImage
                     ? "Choose a target with confirmed image output."
-                    : videoOnly && output !== "video"
-                      ? "Select Video (.mp4) under Output format to generate a clip."
-                      : video && !supportsVideo
-                        ? "This target has no confirmed video output. Choose a video model or route."
-                        : "This target can’t handle the selected attachments and output options together. Choose another model or route, or change your selection."}
+                    : image
+                      ? imageConflict(imageModes, photos)
+                      : videoOnly && output !== "video"
+                        ? "Select Video (.mp4) under Output format to generate a clip."
+                        : video && !supportsVideo
+                          ? "This target has no confirmed video output. Choose a video model or route."
+                          : "This target can’t handle the selected attachments and output options together. Choose another model or route, or change your selection."}
               </div>
             )}
           </>
@@ -877,7 +1035,11 @@ function JobForm({
           </Link>
           <Button type="submit" variant="primary" disabled={busy || !canSubmit}>
             <Icon icon={Plus} />
-            {busy ? "Queuing…" : "Queue job"}
+            {loadingPhotos
+              ? "Checking images…"
+              : busy
+                ? "Queuing…"
+                : "Queue job"}
           </Button>
         </div>
       </form>
@@ -885,7 +1047,60 @@ function JobForm({
   );
 }
 
-function ReuseJob({ ctx, id }: { ctx: Context; id: string }) {
+function EditResult({
+  ctx,
+  job,
+  filename,
+  url,
+}: {
+  ctx: Context;
+  job: WorkspaceJob;
+  filename: string;
+  url: string;
+}) {
+  const [image, setImage] = useState<Photo>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    savedPhoto(filename, url)
+      .then((photo) => {
+        if (active) setImage(photo);
+      })
+      .catch((err) => {
+        if (active)
+          setError(
+            err instanceof Error ? err.message : "Couldn’t open this image.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [filename, url]);
+  if (error)
+    return (
+      <p role="alert">
+        {error} <Link href={"/jobs/" + job.id}>View original job</Link>
+      </p>
+    );
+  if (!image) return <p role="status">Opening source image…</p>;
+  return (
+    <JobForm
+      ctx={ctx}
+      source={job}
+      reuse={{ prompt: "", search: false, output: "image", image }}
+    />
+  );
+}
+
+function ReuseJob({
+  ctx,
+  id,
+  image,
+}: {
+  ctx: Context;
+  id: string;
+  image: string | null;
+}) {
   const query = useGetWorkspaceJob(id, {
     query: {
       queryKey: [...getGetWorkspaceJobQueryKey(id), ctx.data.owner],
@@ -906,6 +1121,28 @@ function ReuseJob({ ctx, id }: { ctx: Context; id: string }) {
     return <JobError error={query.error ?? result.error} />;
   if (!query.data || result.isLoading)
     return <p role="status">Loading prompt…</p>;
+  if (image !== null) {
+    const choices = result.data?.choices;
+    const item =
+      Array.isArray(choices) && /^[1-6]$/.test(image)
+        ? artifacts(id, choices[0]?.message)[Number(image) - 1]
+        : null;
+    if (item?.kind !== "image")
+      return (
+        <p role="alert">
+          This image is unavailable.{" "}
+          <Link href={"/jobs/" + id}>View original job</Link>
+        </p>
+      );
+    return (
+      <EditResult
+        ctx={ctx}
+        job={query.data}
+        filename={item.filename}
+        url={item.url}
+      />
+    );
+  }
   const prompt = lastPrompt(result.data?.input_messages);
   if (!prompt)
     return (
@@ -956,12 +1193,25 @@ export function NewJob() {
         const from = params.get("from");
         if (from !== null)
           return /^[a-f0-9]{32}$/.test(from) ? (
-            <ReuseJob key={ctx.data.owner + from} ctx={ctx} id={from} />
+            <ReuseJob
+              key={ctx.data.owner + from + params.get("image")}
+              ctx={ctx}
+              id={from}
+              image={params.get("image")}
+            />
           ) : (
             <Missing href="/jobs" />
           );
         const id = params.get("restart");
-        if (id === null) return <JobForm key={ctx.data.owner} ctx={ctx} />;
+        if (id === null) {
+          return (
+            <JobForm
+              key={ctx.data.owner}
+              ctx={ctx}
+              defaults={jobDefaults(params)}
+            />
+          );
+        }
         return /^[a-f0-9]{32}$/.test(id) ? (
           <ReenterJob key={ctx.data.owner + id} ctx={ctx} id={id} />
         ) : (

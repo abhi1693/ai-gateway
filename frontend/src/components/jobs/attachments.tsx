@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { FileText, Paperclip, X } from "lucide-react";
-import type { JobModalities } from "@/lib/api/generated";
+import type { JobModalities, SimulationImage } from "@/lib/api/generated";
 import { Button, Icon, IconButton, Input } from "@/ui/atoms";
 
 export const documents: Record<string, string> = {
@@ -76,7 +76,16 @@ export function fileSize(size: number) {
 }
 
 export type VideoSettings = { aspect_ratio?: string; duration?: number };
-export type ImageSettings = { size?: string; quality?: string };
+export type ImageSettings = {
+  size?: string;
+  aspect_ratio?: string;
+  quality?: NonNullable<SimulationImage["quality"]>;
+};
+export type ImageRequest = ImageSettings & {
+  action?: "edit" | "generate";
+  mask?: string;
+  preserve_unmasked?: boolean;
+};
 
 export function compatible(
   variants: JobModalities[] | undefined,
@@ -84,7 +93,8 @@ export function compatible(
   output: string,
   search: boolean,
   video?: VideoSettings,
-  image?: ImageSettings,
+  image?: ImageRequest,
+  photos: { width: number; height: number }[] = [],
 ) {
   const confirmed = output === "video" || output === "image";
   if (!variants?.length) return !confirmed;
@@ -95,12 +105,35 @@ export function compatible(
       web_search,
       audio_formats,
       image_sizes,
+      image_aspect_ratios,
+      image_min_inputs = 0,
+      image_max_inputs = 6,
+      image_min_edge = 1,
+      image_max_pixels = 32 * 1024 ** 2,
       image_qualities,
+      image_editing,
+      image_references,
+      image_mask,
       video_aspect_ratios,
       video_durations,
     }) =>
       (!search || web_search) &&
+      (output !== "image" ||
+        ((image?.action !== "edit" || image_editing) &&
+          (files.length <= (image?.action === "edit" ? 1 : 0) ||
+            image_references) &&
+          (!image?.mask || image_mask))) &&
       (!image?.size || image_sizes?.includes(image.size)) &&
+      (!image?.aspect_ratio ||
+        image_aspect_ratios?.includes(image.aspect_ratio)) &&
+      (!image ||
+        (files.length >= image_min_inputs &&
+          files.length <= image_max_inputs &&
+          photos.every(
+            ({ width, height }) =>
+              Math.min(width, height) >= image_min_edge &&
+              width * height <= image_max_pixels,
+          ))) &&
       (!image?.quality || image_qualities?.includes(image.quality)) &&
       (!video?.aspect_ratio ||
         video_aspect_ratios?.includes(video.aspect_ratio)) &&
@@ -152,15 +185,27 @@ export function supportNote(
 
 export async function promptBody(
   text: string,
-  files: File[],
+  files: (File | { file: File; url: string })[],
   output: string,
   search: boolean,
   voice: string,
   video?: VideoSettings,
-  image?: ImageSettings,
+  image?: ImageRequest,
 ) {
   const content = files.length
-    ? [{ type: "text", text }, ...(await Promise.all(files.map(readFile)))]
+    ? [
+        { type: "text", text },
+        ...(await Promise.all(
+          files.map((item) =>
+            "url" in item
+              ? {
+                  type: "file",
+                  file: { filename: item.file.name, file_data: item.url },
+                }
+              : readFile(item),
+          ),
+        )),
+      ]
     : text;
   const result = mode(output);
   return {

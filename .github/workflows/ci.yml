@@ -54,7 +54,7 @@ jobs:
           DB_PASSWORD: fixture
         run: |
           uv run --project backend --locked pytest backend/tests
-          uv run --project backend --locked pytest backend/tests/monitoring_browser.py
+          uv run --project backend --locked pytest backend/tests/*_browser.py
       - run: npm --prefix frontend audit --omit=dev --audit-level=high
       - run: npm --prefix backend audit --omit=dev --audit-level=high
       - run: npm --prefix backend test

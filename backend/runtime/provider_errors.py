@@ -27,6 +27,18 @@ Param = Literal[
     "quality",
     "n",
     "prompt",
+    "images",
+    "images[0].image_url",
+    "images[1].image_url",
+    "images[2].image_url",
+    "images[3].image_url",
+    "images[4].image_url",
+    "images[5].image_url",
+    "mask",
+    "mask.image_url",
+    "tools[0].input_image_mask",
+    "tools[0].input_image_mask.image_url",
+    "tools[0].action",
     "input",
     "output_format",
     "modalities",
@@ -93,6 +105,12 @@ def explanation(detail):
     if detail.get("code") == "model_not_found":
         return "Check model access for this API project and refresh the model catalog."
     if param := detail.get("param"):
+        if "mask" in param:
+            return "OpenAI rejected the edit mask. Use a PNG with a transparent edit area matching the source PNG dimensions."
+        if param.startswith("images"):
+            index = re.fullmatch(r"images\[(\d+)\]\.image_url", param)
+            number = f" {int(index[1]) + 1}" if index else ""
+            return f"OpenAI rejected input image{number}. Check its format, size and content."
         if param.startswith("modalities"):
             return "OpenAI rejected the requested output format. Select a target that supports it."
         return f"OpenAI rejected the {param} parameter. Check this model’s supported options."

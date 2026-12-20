@@ -41,11 +41,37 @@ export function Transcript({ messages }: { messages: unknown }) {
           {turn.content && <p>{turn.content}</p>}
           {Array.isArray(turn.attachments) &&
             turn.attachments.map(
-              (file: { filename: string; bytes: number }, j: number) => (
+              (
+                file: {
+                  filename: string;
+                  bytes: number;
+                  purpose?: string;
+                  preserve_unmasked?: boolean;
+                },
+                j: number,
+              ) => (
                 <small key={j}>
                   <Icon icon={Paperclip} />
-                  <span>{file.filename}</span>
+                  <span>
+                    {file.purpose && (
+                      <strong>
+                        {file.purpose === "mask"
+                          ? "Edit mask"
+                          : file.purpose === "source"
+                            ? "Source"
+                            : "Reference " +
+                              (turn.attachments[0]?.purpose === "source"
+                                ? j
+                                : j + 1)}{" "}
+                        ·{" "}
+                      </strong>
+                    )}
+                    {file.filename}
+                  </span>
                   {fileSize(file.bytes)}
+                  {file.preserve_unmasked && (
+                    <span>Unmasked pixels preserved</span>
+                  )}
                 </small>
               ),
             )}
@@ -221,7 +247,7 @@ export function artifacts(id: string, message: ResultMessage | null) {
   return files;
 }
 
-export function Files({ items }: { items: Artifact[] }) {
+export function Files({ jobId, items }: { jobId: string; items: Artifact[] }) {
   return (
     <>
       {items.map(({ kind, ext, url, filename }, i) => (
@@ -249,6 +275,17 @@ export function Files({ items }: { items: Artifact[] }) {
                 ? " " + (i + 1)
                 : ""}
             </Link>
+            {kind === "image" && ext !== "gif" && (
+              <Link
+                variant="secondary"
+                href={"/jobs/add?from=" + jobId + "&image=" + (i + 1)}
+              >
+                Edit image
+                {items.filter((f) => f.kind === kind).length > 1
+                  ? " " + (i + 1)
+                  : ""}
+              </Link>
+            )}
           </figcaption>
         </figure>
       ))}

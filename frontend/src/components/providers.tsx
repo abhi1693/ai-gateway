@@ -1,5 +1,6 @@
 "use client";
 import { requestLink } from "./monitoring/links";
+import { NewJob } from "./jobs/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
 
 import {
@@ -362,30 +363,33 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return id && connections.some((c) => c.id === id) ? id : "";
   });
   function actions(c: Connection, compact = false) {
-    if (c.kind === "managed")
-      return <Edit href={href(c)} name={c.name} compact={compact} />;
     return (
       <div className="actions">
+        {!compact && c.id !== "typesafe" && (
+          <NewJob target={"provider/" + c.name} />
+        )}
         <Edit href={href(c)} name={c.name} compact={compact} />
-        <Confirm
-          label="Disconnect"
-          title={"Disconnect " + c.name + "?"}
-          compact={compact}
-          busy={busy}
-          action={() =>
-            run(async () => {
-              await (subscription(c) ? disconnect : remove).mutateAsync({
-                name: c.name,
-              });
-              if (!compact) location.replace("/providers/connections");
-            }, "Connection removed.")
-          }
-        >
-          {subscription(c)
-            ? "This removes the saved ChatGPT login and stops active requests."
-            : "This removes the connection, its stored credentials and its model rules."}{" "}
-          Applications using this connection will lose access.
-        </Confirm>
+        {c.kind !== "managed" && (
+          <Confirm
+            label="Disconnect"
+            title={"Disconnect " + c.name + "?"}
+            compact={compact}
+            busy={busy}
+            action={() =>
+              run(async () => {
+                await (subscription(c) ? disconnect : remove).mutateAsync({
+                  name: c.name,
+                });
+                if (!compact) location.replace("/providers/connections");
+              }, "Connection removed.")
+            }
+          >
+            {subscription(c)
+              ? "This removes the saved ChatGPT login and stops active requests."
+              : "This removes the connection, its stored credentials and its model rules."}{" "}
+            Applications using this connection will lose access.
+          </Confirm>
+        )}
       </div>
     );
   }
@@ -481,7 +485,10 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           </span>
           {actions(c)}
         </div>
-        <Link href={requestLink({ connection: c.name })}>View requests</Link>
+        <div className="job-actions">
+          <Link href={requestLink({ connection: c.name })}>View requests</Link>
+          <Link href={"/models?provider=" + route}>View models</Link>
+        </div>
         <ConnectionUsage name={c.name} />
         <Facts
           items={[
@@ -517,7 +524,6 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           ]}
         />
         <Features ctx={ctx} name={route} />
-        <Link href={"/models?provider=" + route}>View models</Link>
       </section>
     );
   }

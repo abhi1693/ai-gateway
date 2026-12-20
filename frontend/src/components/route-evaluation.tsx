@@ -255,7 +255,7 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
             className="json-input"
             disabled={running}
             value={value}
-            maxLength={512000}
+            maxLength={8 * 1024 ** 2}
             onChange={(e) => {
               setValue(e.target.value);
               setConsent(false);
@@ -267,7 +267,9 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
           Use up to 50 cases. Include messages in request, and optionally
           contains, expected_json or require_search for acceptance. Both targets
           must pass the case’s JSON checks. Only the named route receives task
-          hints. Results exclude message and answer text.
+          hints. Results exclude messages and answers. For image requests,
+          acceptance checks delivery only. Use New job to upload images, inspect
+          the result and download it.
         </small>
         {unsupportedBaseline && (
           <small className="wide" role="alert">

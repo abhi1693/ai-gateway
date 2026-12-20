@@ -157,19 +157,119 @@ def pdf_text(raw):
     return "\n\n".join(result)
 
 
-def check_image(raw, ext, *, size=None):
+def check_image(raw, ext, *, size=None, still=False, mask_for=None, preserve=False):
     from PIL import Image
 
     formats = {"png": "PNG", "jpg": "JPEG", "gif": "GIF", "webp": "WEBP"}
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
-        if pic.width * pic.height > 32 * 1024**2 or getattr(pic, "n_frames", 1) > 128:
+        if pic.width * pic.height > 32 * 1024**2:
+            raise Invalid("image_pixels_exceeded" if still else "file_too_large")
+        if getattr(pic, "n_frames", 1) > 128:
             raise Invalid("file_too_large")
+        if still and getattr(pic, "n_frames", 1) != 1:
+            raise Invalid("invalid_image_input")
         if size and size != "auto" and size != f"{pic.width}x{pic.height}":
             raise Invalid("image_size_mismatch")
         pic.verify()
     # In particular JPEG verify() alone need not read a single scan line.
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
         pic.load()
+        if preserve and (
+            ext != "png" or raw[24] != 8 or pic.getexif().get(274, 1) != 1
+        ):
+            raise Invalid("image_preservation_unsupported")
+        if mask_for:
+            if pic.size != mask_for:
+                raise Invalid("image_mask_size_mismatch")
+            if "A" not in pic.getbands() or pic.getextrema()[-1][0] != 0:
+                raise Invalid("invalid_image_mask")
+        opaque = False
+        if preserve and not mask_for:
+            # A PNG can also encode transparency via a palette or tRNS.
+            opaque = pic.convert("RGBA").getchannel("A").getextrema()[0] == 255
+        return pic.size, opaque
+
+
+def check_image_inputs(files, mask, preserve):
+    # Decode every input in the resource-limited process. Never trust MIME or
+    # file extensions alone. The mask applies to image 1, never a reference.
+    source = None
+    source_opaque = False
+    sizes = []
+    try:
+        for ext, content in files:
+            raw = base64.b64decode(content, validate=True)
+            dimensions, opaque = check_image(
+                raw, ext, still=True, preserve=preserve and source is None
+            )
+            sizes.append(dimensions)
+            if source is None:
+                source = dimensions
+                source_opaque = opaque
+    except Invalid:
+        raise
+    except (OSError, ValueError, SyntaxError, EOFError):
+        raise Invalid("invalid_image_input") from None
+    if mask:
+        try:
+            raw = base64.b64decode(mask[1], validate=True)
+            check_image(raw, "png", still=True, mask_for=source, preserve=preserve)
+        except Invalid as exc:
+            if str(exc) in (
+                "image_mask_size_mismatch",
+                "image_preservation_unsupported",
+            ):
+                raise
+            raise Invalid("invalid_image_mask") from None
+        except (OSError, ValueError, SyntaxError, EOFError):
+            raise Invalid("invalid_image_mask") from None
+    return {
+        "parts": [None] * len(files),
+        "source_size": f"{source[0]}x{source[1]}",
+        "source_opaque": source_opaque,
+        "dimensions": sizes,
+    }
+
+
+def preserve_pixels(raw, preserve):
+    """Use the real provider edit inside the mask and restore the protected pixels."""
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
+
+    def read_png(data, channel=None):
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as pic:
+            return pic.getchannel(channel) if channel else pic.convert("RGBA")
+
+    source, mask = (base64.b64decode(value, validate=True) for value in preserve)
+    original = read_png(source)
+    alpha = read_png(mask, "A")
+    generated = read_png(raw)
+    if original.size != generated.size or alpha.size != original.size:
+        raise Invalid("image_size_mismatch")
+    # A translucent replacement on a flat, opaque canvas would show through
+    # to the page or to the old object. Only use a matte when every protected
+    # pixel on the boundary agrees. Otherwise retain the provider's alpha.
+    if (
+        original.getchannel("A").getextrema()[0] == 255
+        and generated.getchannel("A").getextrema()[0] < 255
+    ):
+        protected = alpha.point([0] * 255 + [255])
+        border = ImageChops.subtract(
+            protected, protected.filter(ImageFilter.MinFilter(3))
+        )
+        if border.getbbox():
+            colors = ImageStat.Stat(original, mask=border).extrema
+            if all(low == high for low, high in colors):
+                matte = Image.new(
+                    "RGBA", generated.size, tuple(low for low, _ in colors)
+                )
+                generated = Image.alpha_composite(matte, generated)
+    result = Image.composite(original, generated, alpha)
+    result.info.clear()
+    out = io.BytesIO()
+    result.save(out, format="PNG")
+    if out.tell() > 6 * 1024**2:
+        raise Invalid("image_preservation_failed")
+    return base64.b64encode(out.getvalue()).decode("ascii")
 
 
 def mp4_boxes(raw, offset, end):
@@ -322,7 +422,8 @@ def check_audio(raw, ext):
 def extract(ext, encoded):
     raw = base64.b64decode(encoded, validate=True)
     if ext in ("png", "jpg", "gif", "webp"):
-        return check_image(raw, ext)
+        check_image(raw, ext)
+        return None
     if ext in ("wav", "mp3"):
         return check_audio(raw, ext)
     if ext == "mp4":
@@ -606,12 +707,31 @@ def main():
                     raise Invalid("document_too_large")
                 parts.append(item)
             response = {"parts": parts}
+        elif request["op"] == "check_image_inputs":
+            response = check_image_inputs(
+                request["files"], request.get("mask"), request.get("preserve", False)
+            )
         elif request["op"] == "check_image":
             raw = base64.b64decode(request["data"], validate=True)
             if not raw or len(raw) > 6 * 1024**2:
                 raise Invalid("invalid_provider_file")
-            check_image(raw, "png", size=request["size"])
-            response = {"ok": True}
+            ext = request.get("expected")
+            if not ext:
+                if raw.startswith(b"\xff\xd8\xff"):
+                    ext = "jpg"
+                elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+                    ext = "webp"
+                else:
+                    ext = "png"
+            (width, height), _ = check_image(raw, ext, size=request["size"], still=True)
+            if ratio := request.get("ratio"):
+                w, h = map(float, ratio.split(":"))
+                # Aspect-only models round to their own pixel grids.
+                if abs(width * h / (height * w) - 1) > 0.05:
+                    raise Invalid("image_ratio_mismatch")
+            response = {"ok": True, "ext": ext}
+            if request.get("preserve"):
+                response["data"] = preserve_pixels(raw, request["preserve"])
         elif request["op"] == "check_video":
             check_video(
                 base64.b64decode(request["data"], validate=True),

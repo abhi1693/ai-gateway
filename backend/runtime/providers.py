@@ -9,6 +9,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import content_files
+import image_inputs
 import openai_images
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
@@ -30,6 +31,25 @@ class ProviderChoice(Strict):
     name: str
     methods: list[Method]
     local: bool = False
+
+
+class ImageProfile(Strict):
+    """Capabilities of one delivery path, before workspace permission checks."""
+
+    image_backend: (
+        Literal["openai_images", "openai_responses_image", "openrouter_images"] | None
+    )
+    image_sizes: list[str]
+    image_aspect_ratios: list[str] = Field(default_factory=list)
+    image_qualities: list[str]
+    image_min_inputs: int = 0
+    image_max_inputs: int = content_files.MAX_FILES
+    image_min_edge: int = 1
+    image_max_pixels: int = image_inputs.MAX_PIXELS
+    image_editing: bool
+    image_references: bool
+    image_mask: bool
+    image_preserve_unmasked: bool = False
 
 
 def reasoning_levels(row):
@@ -86,6 +106,7 @@ class Capabilities:
         "openai_hosted",
         "openai_images",
         "openai_responses_image",
+        "openrouter_images",
     ] = "chat"
     streaming: bool | None = None
     web_search: bool | None = None
@@ -98,7 +119,13 @@ class Capabilities:
     video_ratios: tuple[str, ...] = ()
     video_durations: tuple[int, ...] = ()
     image_sizes: tuple[str, ...] = ()
+    image_ratios: tuple[str, ...] = ()
     image_qualities: tuple[str, ...] = ()
+    image_min_inputs: int = 0
+    image_max_inputs: int = content_files.MAX_FILES
+    image_min_edge: int = 1
+    image_max_pixels: int = image_inputs.MAX_PIXELS
+    image_format: Literal["png", "jpeg", "webp"] | None = None
     # Some chat models have dedicated media workflows under the same model ID.
     image: Capabilities | None = None
     video: Capabilities | None = None
@@ -109,7 +136,38 @@ class Capabilities:
 
     @property
     def image_only(self):
+        return self.protocol in (
+            "openai_images",
+            "openai_responses_image",
+            "openrouter_images",
+        )
+
+    @property
+    def accepts_mask(self):
         return self.protocol in ("openai_images", "openai_responses_image")
+
+    @property
+    def image_inputs(self):
+        return "image" in (self.inputs or ()) and "image" in (self.outputs or ())
+
+    def image_profile(self, flags):
+        edit = self.image_inputs and flags["image_editing"]
+        refs = self.image_inputs and flags["image_references"]
+        mask = self.accepts_mask and edit and flags["image_mask"]
+        return ImageProfile(
+            image_backend=self.protocol if self.image_only else None,
+            image_sizes=list(self.image_sizes),
+            image_aspect_ratios=list(self.image_ratios),
+            image_qualities=list(self.image_qualities),
+            image_min_inputs=self.image_min_inputs,
+            image_max_inputs=self.image_max_inputs if refs else int(edit),
+            image_min_edge=self.image_min_edge,
+            image_max_pixels=self.image_max_pixels,
+            image_editing=edit,
+            image_references=refs,
+            image_mask=mask,
+            image_preserve_unmasked=mask and bool(self.image_sizes),
+        )
 
     def for_request(self, request):
         if self.image and "image" in request.get("modalities", ()):
@@ -118,10 +176,12 @@ class Capabilities:
             return self.video
         return self
 
-    def unsupported(self, request, budget, *, max_tokens=None):
+    def unsupported(self, request, budget, *, max_tokens=None, dimensions=()):
         variant = self.for_request(request)
         if variant is not self:
-            return variant.unsupported(request, budget, max_tokens=max_tokens)
+            return variant.unsupported(
+                request, budget, max_tokens=max_tokens, dimensions=dimensions
+            )
         inputs, outputs = content_files.requirements(request)
         # Image and video generation require a confirmed delivery path.
         for media in ("image", "video"):
@@ -129,15 +189,42 @@ class Capabilities:
                 return f"unsupported_{media}_output"
         if self.image_only and "image" not in outputs:
             return "image_request_required"
-        if "image" in request:
-            options = request["image"]
-            if not self.image_sizes or (
-                options.get("size", "auto") not in ("auto", *self.image_sizes)
-                or options.get("quality", "auto") not in ("auto", *self.image_qualities)
+        if plan := image_inputs.layout(request):
+            if plan.edit and not self.image_inputs:
+                return "unsupported_image_editing"
+            if plan.references and not self.image_inputs:
+                return "unsupported_image_references"
+            if plan.mask and not self.accepts_mask:
+                return "unsupported_image_mask"
+            if plan.count < self.image_min_inputs:
+                return "image_inputs_required"
+            if plan.count > self.image_max_inputs:
+                return "image_model_input_limit"
+            if any(
+                min(w, h) < self.image_min_edge or w * h > self.image_max_pixels
+                for w, h in dimensions
+            ):
+                return "image_model_dimensions"
+            options = request.get("image", {})
+            if (
+                "aspect_ratio" in options
+                and options["aspect_ratio"] not in self.image_ratios
+            ):
+                return "unsupported_image_options"
+            if "size" in options and (
+                not self.image_sizes
+                or options["size"] not in ("auto", *self.image_sizes)
+            ):
+                return "unsupported_image_options"
+            if "quality" in options and (
+                not self.image_qualities
+                or options["quality"] not in ("auto", *self.image_qualities)
             ):
                 return "unsupported_image_options"
         if self.image_only:
-            return openai_images.unsupported(
+            if self.usage is False and budget:
+                return "usage_reporting_unavailable"
+            return image_inputs.unsupported_native(
                 request,
                 responses=self.protocol == "openai_responses_image",
                 max_tokens=max_tokens,
@@ -218,7 +305,7 @@ class Capabilities:
 
 OPENAI_IMAGE = Capabilities(
     protocol="openai_images",
-    inputs=("text",),
+    inputs=("text", "image"),
     outputs=("image",),
     image_sizes=openai_images.SIZES,
     image_qualities=openai_images.QUALITIES,

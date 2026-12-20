@@ -4,15 +4,18 @@
 import argparse
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import database
 import httpx
+import openrouter_images
 import openrouter_video
 from async_work import TLS, compute, decode, file_io
 from endpoints import provider_transport
 from provider_oauth import credential
 from providers import Capabilities, definition, reasoning_levels
+from settings import FEATURE_DEFAULTS
 from websockets.exceptions import WebSocketException
 
 ERRORS = (
@@ -104,6 +107,19 @@ async def pages(fetch, codex):
     raise ValueError
 
 
+def image_facts(info, caps):
+    path = caps.image or caps
+    if "image" not in (path.outputs or ()):
+        return
+    info["output_image"] = True
+    info["input_text"] = "text" in (path.inputs or ("text",))
+    info["output_text"] = "text" in (caps.outputs or ())
+    info["input_image"] = path.image_inputs
+    info["image_profile"] = path.image_profile(
+        FEATURE_DEFAULTS.model_dump()
+    ).model_dump()
+
+
 async def codex_models(account, facts=None):
     async def fetch(cursor):
         result = await account.rpc(
@@ -115,6 +131,16 @@ async def codex_models(account, facts=None):
             for row in result["data"]:
                 name = model_id(row.get("model", row.get("id")))
                 info = native(row, "codex")
+                info.setdefault("input_text", True)
+                image_facts(
+                    info,
+                    Capabilities(
+                        inputs=("text", "image")
+                        if info.get("input_image", True)
+                        else ("text",),
+                        outputs=("text", "image"),
+                    ),
+                )
                 levels = reasoning_levels(row)
                 if levels is not None:
                     info["reasoning"] = bool(levels)
@@ -275,8 +301,13 @@ async def http_models(
                         )
                     if caps != Capabilities():
                         discovered[name] = caps
-                    if facts is not None and levels is not None:
-                        facts[name] = {"reasoning_efforts": list(levels)}
+                    if facts is not None and (
+                        levels is not None or "image" in (caps.outputs or ())
+                    ):
+                        info = facts.setdefault(name, {})
+                        image_facts(info, caps)
+                        if levels is not None:
+                            info["reasoning_efforts"] = list(levels)
                     supported.append({"id": name})
                 data = {
                     **(data if isinstance(data, dict) else {}),
@@ -299,13 +330,62 @@ async def http_models(
                             facts[name] = native(row, item.id)
                             if (levels := reasoning_levels(row)) is not None:
                                 facts[name]["reasoning_efforts"] = list(levels)
-                        if capabilities is not None or provider.openai_api:
+                        if (
+                            capabilities is not None
+                            or facts is not None
+                            or provider.openai_api
+                        ):
                             discovered[name] = item.capabilities(row, provider=provider)
+                            if facts is not None:
+                                image_facts(facts[name], discovered[name])
                             if facts is not None and discovered[name].video:
                                 facts[name]["output_video"] = True
             return data
 
         models = await pages(fetch, False)
+        if provider.openrouter_api:
+            # The chat API omits image-only models. Never infer a new endpoint
+            # from a model ID, a third-party base URL or provider metadata.
+            try:
+                async with (
+                    asyncio.timeout(4),
+                    client.stream(
+                        "GET", openrouter_images.IMAGES + "/models"
+                    ) as response,
+                ):
+                    await check_access(response, provider)
+                    rows = await decode(
+                        b"".join([part async for part in bounded(response)])
+                    )
+                names = await compute(
+                    lambda: [
+                        (model_id(row["id"]), caps)
+                        for row in rows["data"]
+                        if isinstance(row, dict)
+                        and (caps := openrouter_images.capability(row))
+                    ]
+                )
+            except ERRORS:
+                names = []
+            for name, caps in names:
+                if name in models:
+                    chat = discovered.get(name, Capabilities())
+                    # Preserve the model's existing text path under the same ID.
+                    outputs = tuple(x for x in (chat.outputs or ()) if x != "image")
+                    caps = replace(chat, outputs=outputs or ("text",), image=caps)
+                else:
+                    models[name] = "listed"
+                discovered[name] = caps
+                if facts is not None:
+                    info = facts.setdefault(name, {})
+                    if caps.image_only:
+                        info.update(
+                            streaming=False,
+                            structured_outputs=False,
+                            web_search=False,
+                            reasoning=False,
+                        )
+                    image_facts(info, caps)
         if (
             provider.video_generation
             and item.id == "openrouter"

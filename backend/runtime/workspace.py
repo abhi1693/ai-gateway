@@ -4,6 +4,7 @@ from itertools import batched
 from typing import Literal
 
 import analytics
+import content_files
 import database as db
 import evaluation
 import httpx
@@ -402,6 +403,7 @@ def workspace_app(
         "/api/workspace/routes/{name}/evaluate",
         operation_id="evaluateRoute",
         response_model=evaluation.Result,
+        max_body_size=content_files.WIRE_LIMIT + 4096,
     )
     async def evaluate_route(
         name: Name,

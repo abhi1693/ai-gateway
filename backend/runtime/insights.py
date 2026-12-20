@@ -12,6 +12,7 @@ from async_work import compute
 from connection_usage import read_quota
 from fastapi import HTTPException
 from model_facts import DEV_IDS, PRICES, SyncSettings, identity, public_id, reference_id
+from providers import ImageProfile
 from pydantic import Field
 from settings import Strict
 from sqlalchemy import JSON, String, any_, cast, func, text, true
@@ -34,6 +35,7 @@ class OverrideInput(Strict):
 
 
 class Insight(Strict):
+    image_profile: ImageProfile | None = None
     reasoning_efforts: list[str] | None = None
     values: dict[str, float | bool]
     sources: dict[str, str]
@@ -314,6 +316,7 @@ def combine(
             stale.append("Endpoints")
     native = dict(native)
     efforts = native.pop("reasoning_efforts", None)
+    image_profile = native.pop("image_profile", None)
     add("Provider", native, snap.checked, settings.metadata_catalog_seconds)
     over = overrides.get((name, model))
     if over:
@@ -328,6 +331,7 @@ def combine(
                 ) / 1e6
     return {
         "reasoning_efforts": efforts,
+        "image_profile": image_profile,
         "values": facts,
         "sources": sources,
         "times": times,

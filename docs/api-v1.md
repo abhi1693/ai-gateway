@@ -46,7 +46,17 @@ Request images, audio or video through `modalities`. The `output_file` field onl
 
 ### Image generation
 
-Choose a target from `GET /v1/models?purpose=image`. Inspect `OPTIONS /v1/chat/completions?model=...` for a variant with `image` in `output_modalities`. If you specify `image.size` or `image.quality`, match both against the same variant’s `image_sizes` and `image_qualities`. Omit the entire `image` object for provider defaults, including on [Codex](#generated-images) and other variants without these controls.
+Use `GET /v1/models?purpose=image` with the calling token. To list a particular connection or pool, set `X-AI-Provider` to the connection name or `pool/<name>` if permitted. A route-only token must use a granted `route/<name>`. Inspect `OPTIONS /v1/chat/completions?model=...`. Match every requested feature on **one variant** with `image` in `output_modalities`.
+
+| Check | Variant fields |
+| --- | --- |
+| Edit the first image, use references or apply a mask | `image_editing`, `image_references`, `image_mask` |
+| Preserve pixels outside a same-size masked edit | `image_preserve_unmasked` |
+| Set a size **or** a ratio, plus optional quality | `image_sizes`, `image_aspect_ratios`, `image_qualities` |
+| Number of inputs, including the source and excluding the mask | `image_min_inputs`, `image_max_inputs` |
+| Smallest allowed edge and maximum pixel area per image | `image_min_edge`, `image_max_pixels` |
+
+Connection and model permissions, the selected pool and any named route all apply. The permissions are `image_generation` for all image output, `image_editing`, `image_references` and `image_mask`. Masks require source editing. Omit optional settings to use provider defaults. If no model can serve the combination, the router rejects it without dropping references, the mask or the requested size.
 
 Send this body to `POST /v1/jobs` or `POST /v1/chat/completions`, replacing the target with one listed for your token. To check the request without generating an image, first send it to `POST /v1/chat/completions/validate`.
 
@@ -59,12 +69,55 @@ Send this body to `POST /v1/jobs` or `POST /v1/chat/completions`, replacing the 
 }
 ```
 
-Direct OpenAI API key connections offer two ways to generate a single PNG from one plain user message of up to 32,000 characters.
+#### Source images, references and masks
 
-* `image_backend: "openai_images"` sends a listed GPT Image model to the [Images API](https://developers.openai.com/api/reference/resources/images/methods/generate). Omit chat token limits.
-* `image_backend: "openai_responses_image"` uses GPT-6.3 Astra with one hosted [image generation tool](https://developers.openai.com/api/docs/guides/tools-image-generation) call. The provider selects the underlying image generator. An optional `max_completion_tokens` limits the Responses call. Ordinary Astra chat still uses Chat Completions.
+Send one user message with the instruction as text. Use inline data URLs in `image_url` parts or [named file parts](#files-and-conversation-history). Replace each placeholder below with the raw base64 of that file. This example uses a 1536 × 864 source and mask.
 
-For these variants, omit prior turns, attachments, sampling, reasoning, search and structured-output settings. Use a route without a required text schema, field checks or an evaluator. A request with `["text","image"]` is also accepted. Read the base64 PNG data URL at `choices[0].message.images[0].image_url.url`. Assistant `content` can be null. The router verifies the PNG, the inline size limit and any explicit dimensions before delivery. It never downloads a provider-supplied image URL. Image generation can incur separate charges. Reported token usage does not establish the total price. Inspect the job or trace before restarting a failed generation.
+```json
+{
+  "model": "provider/studio/gpt-image-2.5-flare",
+  "messages": [{
+    "role": "user",
+    "content": [
+      {"type": "text", "text": "Replace the badge with the logo in reference 1. Use reference 2 for color. Preserve the poster text and layout."},
+      {"type": "image_url", "image_url": {"url": "data:image/png;base64,<poster>"}},
+      {"type": "image_url", "image_url": {"url": "data:image/png;base64,<logo>"}},
+      {"type": "image_url", "image_url": {"url": "data:image/png;base64,<palette>"}}
+    ]
+  }],
+  "modalities": ["image"],
+  "image": {
+    "action": "edit",
+    "mask": "data:image/png;base64,<mask>",
+    "preserve_unmasked": true,
+    "size": "1536x864",
+    "quality": "low"
+  }
+}
+```
+
+- With images, `action` defaults to `edit`. The first image is the source. Remaining images are visual references in order. With `action: "generate"`, **all** images are references for a new composition. Omit the mask and pixel protection in that case. Without images the default is generation.
+- Upload still PNG, JPEG or WebP images, at most 33,554,432 pixels each. At most six files and 5 MiB of decoded input are shared across source, references and mask. An edit with a mask therefore allows up to four references. No remote URLs, paths, animations or mixed document inputs are accepted for these edits.
+- A mask requires a PNG source and a matching PNG with an alpha channel. Transparent pixels indicate the edit area. Provide at least one fully transparent pixel. [A provider mask guides the model](https://developers.openai.com/api/docs/guides/image-generation#edit-an-image-using-a-mask) and may leave changes elsewhere.
+- `preserve_unmasked` defaults to false. When true, use upright 8-bit PNGs and a supported source size. The router requests that size automatically and rejects an explicit mismatch. It uses the provider edit under fully transparent mask pixels, copies the original under opaque pixels and blends partially transparent edges. For opaque sources it requests opaque output. If the model still returns transparency and the protected edge is one solid color, that color backs the edit so the previous object cannot show through. Otherwise provider transparency is retained. Review the boundary and the fidelity of any generated logo.
+- For an aspect-ratio model use e.g. `"image": {"action": "edit", "aspect_ratio": "16:9"}` instead of an exact size. The provider picks the dimensions. The router allows up to 5% deviation for pixel-grid rounding.
+
+#### Provider behavior and delivery
+
+| Variant | Delivery |
+| --- | --- |
+| `openai_images` | A listed GPT Image 2, Flare or Sunburst model on the official OpenAI API key connection uses [generations](https://developers.openai.com/api/reference/resources/images/methods/generate) for prompts and [edits](https://developers.openai.com/api/reference/resources/images/methods/edit) with ordered inline images for edits and reference-guided generation. The mask is separate. |
+| `openai_responses_image` | GPT-6.3 Astra on the OpenAI API key connection uses one hosted [image tool](https://developers.openai.com/api/docs/guides/tools-image-generation) call, ordered `input_image` parts and optional `input_image_mask`. The provider selects the underlying generator. Ordinary Astra chat still uses Chat Completions. |
+| `openrouter_images` | The official [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) advertises raster models, ratios and reference limits in `/images/models`. Inputs become ordered `input_references`. The router requires an inline result. This adapter has no edit mask and cannot guarantee token usage reporting. |
+| Compatible chat or [Codex](#generated-images) | A target must support both image input and output for edits or references. Ordered images travel with the instruction. Masks, size and quality controls require a variant that explicitly supports them. |
+
+For the three dedicated image adapters, use one user prompt, including any image parts. The total instruction limit is 32,000 characters including role guidance. Omit prior turns, sampling, reasoning, search and structured-output settings. Use a route without a required text schema, field checks or an evaluator. Only the Responses adapter supports an optional `max_completion_tokens` here. A request with `["text","image"]` is also accepted.
+
+Read the inline result at `choices[0].message.images[0].image_url.url`. Assistant `content` can be null. The router verifies image bytes and requested dimensions before delivery. It never downloads provider-supplied image URLs. Visible input history includes filenames, sizes and `purpose` (`source`, `reference` or `mask`) without file bytes. A mask also records `preserve_unmasked`. Set `include_input: false` to omit that history. Jobs store inputs encrypted for restart under the usual retention rules.
+
+To edit the result, start a new job with its inline image as the first input, or choose **Edit image** beside the download. Add any references and mask again. A text-only `/continue` request after a reference or source edit returns `image_edit_requires_new_job` to avoid resending the previous source.
+
+Route simulation checks requested capabilities and counts without uploading files. To simulate pixel protection set `source`, `mask` and `preserve_unmasked` to true and select the source size. Use preflight to check real files. Live evaluation checks image delivery, and visual correctness needs separate review. A failed call or a restart can incur charges. Reported tokens alone do not establish the total price. Inspect the trace before retrying.
 
 ### Video generation
 
@@ -290,8 +343,12 @@ For direct OpenAI calls, `error.provider_error` can include a provider `request_
 | 409 | `duplicate_request`, `workspace_changed`, `execution_expired`, `trace_not_completed` | Reconcile the original job or refresh authorization. A previous step may have consumed usage. |
 | 429 | `provider_busy`, `project_limit`, `token_budget_pending`, `quota_unavailable`, `route_call_limit` | Respect `Retry-After` when present. Check whether the limit is temporary, a budget gate or an incompatible request. |
 | 400 | `video_model_required`, `unsupported_video_output`, `unsupported_video_options`, `unsupported_audio_input`, `unsupported_audio_format`, `audio_model_required`, `invalid_file` | Check the formats on a single variant and verify the attachment. |
+| 400 | `image_instruction_required`, `image_source_required`, `image_inputs_required`, `invalid_image_input`, `image_pixels_exceeded`, `image_input_limit`, `image_model_input_limit`, `image_model_dimensions` | Check the instruction, image count, dimensions, type and decoded byte limits. |
+| 400 | `invalid_image_mask`, `image_mask_size_mismatch`, `image_preservation_requires_mask`, `image_preservation_size_mismatch`, `image_preservation_unsupported` | Check PNG transparency, source dimensions and pixel protection requirements. |
+| 400 | `unsupported_image_editing`, `unsupported_image_references`, `unsupported_image_mask` | Choose a compatible target or revise the requested inputs. |
+| 403 | `image_generation_disabled`, `image_editing_disabled`, `image_references_disabled`, `image_mask_disabled` | Check connection, model, pool and route permissions. |
 | 400 | `image_request_required`, `unsupported_image_output`, `unsupported_image_request`, `unsupported_image_options`, `image_prompt_too_long` | Select image output, check the target and supported settings, and use a single prompt for direct OpenAI generation. |
-| 502 | `audio_output_missing`, `image_output_missing`, `image_size_mismatch`, `image_generation_incomplete`, `image_generation_refused`, `invalid_provider_file`, `video_output_missing` | The file could not be delivered. Check the trace before retrying. |
+| 502 | `audio_output_missing`, `image_output_missing`, `image_size_mismatch`, `image_ratio_mismatch`, `image_preservation_failed`, `image_generation_incomplete`, `image_generation_refused`, `invalid_provider_file`, `video_output_missing` | The file could not be delivered. Check the trace before retrying. |
 | 502 | `codex_image_unavailable`, `output_validation_failed`, `invalid_provider_response`, `provider_unavailable` | Withhold the result. Inspect the failed attempt and usage before deciding whether to start another job. |
 | 503, 504 | `model_catalog_unavailable`, `no_eligible_model`, `configuration_unavailable`, `route_deadline_exceeded`, `provider_timeout` | Inspect readiness, eligibility, traces and upstream health. Treat missing acknowledgement as an unknown outcome. |
 

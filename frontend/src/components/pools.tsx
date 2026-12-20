@@ -1,5 +1,6 @@
 "use client";
 import { requestLink } from "./monitoring/links";
+import { NewJob } from "./jobs/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
 
 import { FeatureFields, readFeatures, PoolFeatureSummary } from "./features";
@@ -75,6 +76,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   function actions(name: string, compact = false) {
     return (
       <div className="actions">
+        {!compact && !decision && <NewJob target={"pool/" + name} />}
         <Edit name={name} href={href(name)} compact={compact} />
         <Confirm
           label="Delete"
@@ -135,11 +137,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   if (view === "detail" && row)
     return (
       <Panel title={row.name}>
-        <Link href={requestLink({ pool: row.name })}>View requests</Link>
         <div className="record-head">
           <strong>{row.provider}</strong>
           {actions(row.name)}
         </div>
+        <Link href={requestLink({ pool: row.name })}>View requests</Link>
         <Facts
           items={[
             ["X-AI-Provider", <code key="route">pool/{row.name}</code>],

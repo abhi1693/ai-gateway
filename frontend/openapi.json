@@ -922,6 +922,50 @@
       "FeatureFlags": {
         "additionalProperties": false,
         "properties": {
+          "image_editing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Editing"
+          },
+          "image_generation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Generation"
+          },
+          "image_mask": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Mask"
+          },
+          "image_references": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image References"
+          },
           "reasoning_effort": {
             "anyOf": [
               {
@@ -1016,6 +1060,96 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "ImageProfile": {
+        "additionalProperties": false,
+        "description": "Capabilities of one delivery path, before workspace permission checks.",
+        "properties": {
+          "image_aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Aspect Ratios",
+            "type": "array"
+          },
+          "image_backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai_images",
+                  "openai_responses_image",
+                  "openrouter_images"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Backend"
+          },
+          "image_editing": {
+            "title": "Image Editing",
+            "type": "boolean"
+          },
+          "image_mask": {
+            "title": "Image Mask",
+            "type": "boolean"
+          },
+          "image_max_inputs": {
+            "default": 6,
+            "title": "Image Max Inputs",
+            "type": "integer"
+          },
+          "image_max_pixels": {
+            "default": 33554432,
+            "title": "Image Max Pixels",
+            "type": "integer"
+          },
+          "image_min_edge": {
+            "default": 1,
+            "title": "Image Min Edge",
+            "type": "integer"
+          },
+          "image_min_inputs": {
+            "default": 0,
+            "title": "Image Min Inputs",
+            "type": "integer"
+          },
+          "image_preserve_unmasked": {
+            "default": false,
+            "title": "Image Preserve Unmasked",
+            "type": "boolean"
+          },
+          "image_qualities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Qualities",
+            "type": "array"
+          },
+          "image_references": {
+            "title": "Image References",
+            "type": "boolean"
+          },
+          "image_sizes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Sizes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "image_backend",
+          "image_sizes",
+          "image_qualities",
+          "image_editing",
+          "image_references",
+          "image_mask"
+        ],
+        "title": "ImageProfile",
+        "type": "object"
+      },
       "Insight": {
         "additionalProperties": false,
         "properties": {
@@ -1042,6 +1176,16 @@
             },
             "title": "Expires",
             "type": "array"
+          },
+          "image_profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "overrides": {
             "$ref": "#/components/schemas/Overrides"
@@ -1430,6 +1574,23 @@
       "JobCapabilities": {
         "additionalProperties": false,
         "properties": {
+          "image_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Formats",
+            "type": "array"
+          },
+          "max_file_bytes": {
+            "default": 5242880,
+            "title": "Max File Bytes",
+            "type": "integer"
+          },
+          "max_files": {
+            "default": 6,
+            "title": "Max Files",
+            "type": "integer"
+          },
           "max_output_tokens": {
             "title": "Max Output Tokens",
             "type": "integer"
@@ -1459,12 +1620,20 @@
             "title": "Audio Formats",
             "type": "array"
           },
+          "image_aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Aspect Ratios",
+            "type": "array"
+          },
           "image_backend": {
             "anyOf": [
               {
                 "enum": [
                   "openai_images",
-                  "openai_responses_image"
+                  "openai_responses_image",
+                  "openrouter_images"
                 ],
                 "type": "string"
               },
@@ -1474,12 +1643,49 @@
             ],
             "title": "Image Backend"
           },
+          "image_editing": {
+            "title": "Image Editing",
+            "type": "boolean"
+          },
+          "image_mask": {
+            "title": "Image Mask",
+            "type": "boolean"
+          },
+          "image_max_inputs": {
+            "default": 6,
+            "title": "Image Max Inputs",
+            "type": "integer"
+          },
+          "image_max_pixels": {
+            "default": 33554432,
+            "title": "Image Max Pixels",
+            "type": "integer"
+          },
+          "image_min_edge": {
+            "default": 1,
+            "title": "Image Min Edge",
+            "type": "integer"
+          },
+          "image_min_inputs": {
+            "default": 0,
+            "title": "Image Min Inputs",
+            "type": "integer"
+          },
+          "image_preserve_unmasked": {
+            "default": false,
+            "title": "Image Preserve Unmasked",
+            "type": "boolean"
+          },
           "image_qualities": {
             "items": {
               "type": "string"
             },
             "title": "Image Qualities",
             "type": "array"
+          },
+          "image_references": {
+            "title": "Image References",
+            "type": "boolean"
           },
           "image_sizes": {
             "items": {
@@ -1551,11 +1757,14 @@
           }
         },
         "required": [
-          "input_modalities",
-          "output_modalities",
+          "image_backend",
           "image_sizes",
           "image_qualities",
-          "image_backend",
+          "image_editing",
+          "image_references",
+          "image_mask",
+          "input_modalities",
+          "output_modalities",
           "video_aspect_ratios",
           "video_durations",
           "video_backend",
@@ -2682,6 +2891,18 @@
                   "quality",
                   "n",
                   "prompt",
+                  "images",
+                  "images[0].image_url",
+                  "images[1].image_url",
+                  "images[2].image_url",
+                  "images[3].image_url",
+                  "images[4].image_url",
+                  "images[5].image_url",
+                  "mask",
+                  "mask.image_url",
+                  "tools[0].input_image_mask",
+                  "tools[0].input_image_mask.image_url",
+                  "tools[0].action",
                   "input",
                   "output_format",
                   "modalities",
@@ -3433,6 +3654,26 @@
             ],
             "title": "Fallback Model"
           },
+          "image_editing": {
+            "default": true,
+            "title": "Image Editing",
+            "type": "boolean"
+          },
+          "image_generation": {
+            "default": true,
+            "title": "Image Generation",
+            "type": "boolean"
+          },
+          "image_mask": {
+            "default": true,
+            "title": "Image Mask",
+            "type": "boolean"
+          },
+          "image_references": {
+            "default": true,
+            "title": "Image References",
+            "type": "boolean"
+          },
           "max_attempts": {
             "default": 1,
             "maximum": 3.0,
@@ -3880,6 +4121,16 @@
       "Simulation": {
         "additionalProperties": false,
         "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimulationImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "input_tokens": {
             "default": 256,
             "exclusiveMinimum": 0.0,
@@ -4002,6 +4253,78 @@
           "revision"
         ],
         "title": "Simulation",
+        "type": "object"
+      },
+      "SimulationImage": {
+        "additionalProperties": false,
+        "properties": {
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,2}(\\.[0-9]{1,3})?:[1-9][0-9]{0,2}(\\.[0-9]{1,3})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio"
+          },
+          "mask": {
+            "default": false,
+            "title": "Mask",
+            "type": "boolean"
+          },
+          "preserve_unmasked": {
+            "default": false,
+            "title": "Preserve Unmasked",
+            "type": "boolean"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality"
+          },
+          "references": {
+            "default": 0,
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "References",
+            "type": "integer"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "pattern": "^(auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "source": {
+            "default": false,
+            "title": "Source",
+            "type": "boolean"
+          }
+        },
+        "title": "SimulationImage",
         "type": "object"
       },
       "Span": {
@@ -5475,6 +5798,23 @@
               "default": false,
               "title": "Image",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(provider|pool)/[a-zA-Z0-9_-]{1,48}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
             }
           }
         ],

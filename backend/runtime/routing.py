@@ -10,6 +10,7 @@ from weakref import WeakValueDictionary
 import codex_chat
 import content_files
 import database as db
+import image_inputs
 import insights
 import intent
 import policies
@@ -17,7 +18,8 @@ from async_work import compute
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
 from pool import matches
-from pydantic import Field
+from providers import Capabilities
+from pydantic import Field, model_validator
 from settings import FeaturePolicy, Strict
 from sqlalchemy import bindparam
 from sqlalchemy.orm import load_only
@@ -52,7 +54,55 @@ class Candidate(Strict):
     metrics: dict[str, float] = Field(default_factory=dict)
 
 
+class SimulationImage(Strict):
+    source: bool = False
+    aspect_ratio: str | None = Field(default=None, pattern=image_inputs.RATIO)
+    references: int = Field(default=0, ge=0, le=content_files.MAX_FILES)
+    mask: bool = False
+    preserve_unmasked: bool = False
+    size: str | None = Field(
+        default=None, pattern=r"^(auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3})$"
+    )
+    quality: Literal["auto", "low", "medium", "high", "xhigh", "max"] | None = None
+
+    @model_validator(mode="after")
+    def validate_images(self):
+        if self.aspect_ratio and self.size:
+            raise ValueError("Choose image size or aspect ratio")
+        if self.mask and not self.source:
+            raise ValueError("A mask requires a source image")
+        if self.preserve_unmasked and (not self.mask or self.size in (None, "auto")):
+            raise ValueError(
+                "Simulating pixel protection requires a mask and the source size"
+            )
+        if self.source + self.references + self.mask > content_files.MAX_FILES:
+            raise ValueError("Too many image inputs")
+        return self
+
+    def apply(self, data):
+        # Only the shape is needed for capability checks. The classifier sees
+        # the separately supplied text, never images or these placeholders.
+        data["modalities"] = ["image"]
+        data["image"] = {
+            "action": "edit" if self.source else "generate",
+            **self.model_dump(
+                include={"size", "quality", "aspect_ratio"}, exclude_none=True
+            ),
+        }
+        if self.mask:
+            data["image"]["mask"] = ""
+        if count := int(self.source) + self.references:
+            data["messages"][0]["content"] = [
+                {"type": "text", "text": "Simulation"},
+                *(
+                    {"type": "image_url", "image_url": {"url": ""}}
+                    for _ in range(count)
+                ),
+            ]
+
+
 class Simulation(Strict):
+    image: SimulationImage | None = None
     simulate_candidate: bool = False
     prompt: str | None = Field(default=None, max_length=16000)
     revision: int
@@ -74,6 +124,7 @@ class Simulation(Strict):
 def requested(data):
     fmt = data.get("response_format")
     return {
+        **image_inputs.requested(data),
         "web_search": "web_search_options" in data,
         "structured_output": fmt is not None and fmt != {"type": "text"},
         "streaming": data.get("stream"),
@@ -274,6 +325,8 @@ def evaluate(c, route, cfg, item, info, data, inputs, outputs, assessment, live)
         if not used:
             continue
         if not flags[feature]:
+            if live and feature in image_inputs.FEATURES:
+                return feature + "_disabled"
             return feature.replace("_", " ").capitalize() + " blocked"
         key = {
             "structured_output": "structured_outputs",
@@ -607,6 +660,10 @@ async def simulate(engine, owner, name, body, pool, router=None):
         "messages": [{"role": "user", "content": "Simulation"}],
         "stream": body.streaming,
     }
+    if body.image:
+        if body.streaming:
+            raise HTTPException(400, "file_stream_unsupported")
+        body.image.apply(data)
     if body.web_search:
         data["web_search_options"] = {}
     if body.structured and not route.send_schema:
@@ -625,6 +682,49 @@ async def simulate(engine, owner, name, body, pool, router=None):
     )
     unavailable = set(body.unavailable_models)
 
+    def supported(connection, model, options):
+        info = details[connection]["insights"][model]
+        profile = info.get("image_profile") or {}
+        backend = profile.get("image_backend")
+        if not body.image:
+            if backend in ("openai_images", "openrouter_images") and not info.get(
+                "values", {}
+            ).get("output_text"):
+                return content_files.FILE_ERRORS["image_request_required"]
+            return None
+        if "Provider" in info.get("stale", []):
+            return "Refresh the connection’s model catalog"
+        if not profile:
+            return "Image output unavailable or unconfirmed"
+        if body.image.preserve_unmasked and not profile.get("image_preserve_unmasked"):
+            return (
+                "Pixel protection unavailable. Check the model and refresh its catalog."
+            )
+        if policies.requires_text(route) or body.structured:
+            return content_files.FILE_ERRORS["image_requires_unstructured_route"]
+        caps = Capabilities(
+            protocol=backend or "chat",
+            inputs=("text", "image") if profile["image_editing"] else ("text",),
+            outputs=("image",),
+            image_sizes=tuple(profile["image_sizes"]),
+            image_ratios=tuple(profile.get("image_aspect_ratios", ())),
+            image_min_inputs=profile.get("image_min_inputs", 0),
+            image_max_inputs=profile.get("image_max_inputs", content_files.MAX_FILES),
+            image_qualities=tuple(profile["image_qualities"]),
+            usage=False if backend == "openrouter_images" else None,
+        )
+        if issue := caps.unsupported(
+            options,
+            bool(
+                (policy and policy.budget)
+                or route.max_tokens_per_call
+                or route.max_total_tokens
+            ),
+            max_tokens=project.max_tokens,
+        ):
+            return content_files.FILE_ERRORS.get(issue, issue.replace("_", " "))
+        return None
+
     def ranked(assessment=None):
         return rank(
             route,
@@ -635,6 +735,7 @@ async def simulate(engine, owner, name, body, pool, router=None):
             body.input_tokens,
             data.get("max_tokens", project.max_tokens),
             assessment=assessment,
+            capabilities=supported,
             blocked=lambda _, model: (
                 "Simulated unavailable" if model in unavailable else None
             ),
@@ -657,6 +758,12 @@ def input_estimate(data):
     # Base64 is a transport encoding. Never count it as prompt text or quote
     # text-only prices for media. Leave room for each provider's media tokens.
     reserve = 0
+    if "mask" in data.get("image", {}):
+        data = {
+            **data,
+            "image": {k: v for k, v in data["image"].items() if k != "mask"},
+        }
+        reserve += 4096
     if any(isinstance(m["content"], list) for m in data["messages"]):
         messages = []
         for m in data["messages"]:

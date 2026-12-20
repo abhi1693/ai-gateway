@@ -735,6 +735,8 @@ def test_provider_catalog_and_chat_contract(name, base):
             "Bearer secret" if not item.local else None
         )
         if req.method == "GET":
+            if name == "openrouter" and str(req.url) == base + "/images/models":
+                return httpx.Response(200, json={"data": []})
             assert str(req.url) == base + (
                 "/models/user" if name == "openrouter" else "/models"
             )

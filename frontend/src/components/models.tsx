@@ -1,6 +1,7 @@
 "use client";
 import { modelKey as key } from "./model-link";
 import { requestLink } from "./monitoring/links";
+import { NewJob } from "./jobs/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
 
 import { CopyField } from "@/ui/molecules/fields";
@@ -119,6 +120,18 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   function actions(m: Model, compact = false) {
     return (
       <div className="actions">
+        {!compact && m.info?.image_profile && m.enabled && m.visible && (
+          <>
+            <NewJob target={"provider/" + m.provider + "/" + m.name} image={{}}>
+              Create image job
+            </NewJob>
+            {group && (
+              <NewJob target={"pool/" + group + "/" + m.name} image={{}}>
+                Use pool for image job
+              </NewJob>
+            )}
+          </>
+        )}
         <Edit href={href(m)} name={m.name} compact={compact} />
         {m.explicit && (
           <Confirm

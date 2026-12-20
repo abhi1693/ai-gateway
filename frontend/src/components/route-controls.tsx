@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Button, Input, Label, Select, Textarea } from "@/ui/atoms";
 import type { Check, Route, Step, Catalog } from "@/lib/api/generated";
+import { imageKeys, imageLabels } from "./image-features";
 
 const levels = [
   "none",
@@ -176,9 +177,20 @@ export function Features({ route }: { route?: Route }) {
         value={route?.reasoning_effort}
         label="Route effort"
       />
+      {imageKeys.map((key) => (
+        <Label className="check" key={key}>
+          <Input
+            type="checkbox"
+            name={key}
+            defaultChecked={route?.[key] ?? true}
+          />
+          Allow {imageLabels[key].toLowerCase()}
+        </Label>
+      ))}
       <small className="wide">
-        Connection and pool permissions still apply. Conflicting effort requests
-        are rejected. Web search may send queries to external services.
+        Image output is required for edits. Masks require a source image.
+        Connection, model and pool permissions still apply. Conflicting effort
+        requests are rejected. Web search may send queries to external services.
       </small>
     </>
   );
@@ -519,6 +531,7 @@ export function controls(
     ),
     strict_limits: form.has("strict_limits"),
     streaming: form.has("streaming"),
+    ...Object.fromEntries(imageKeys.map((k) => [k, form.has(k)])),
     structured_output: text("structured_output") as Route["structured_output"],
     web_search: text("web_search") as Route["web_search"],
     reasoning_effort: text("reasoning_effort") || null,

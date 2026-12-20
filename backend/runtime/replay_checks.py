@@ -1,5 +1,6 @@
 """Apply the same case-level acceptance criteria to a route and a direct baseline."""
 
+from content_files import read_url, size_of
 from contracts import Issue, compile_schema, document
 from policies import canonical, generation_schema
 
@@ -29,17 +30,33 @@ def accepted(body, case, schemas):
             return False
         (choice,) = body["choices"]
         searches = body.get("web_search_calls")
-        content = choice["message"]["content"]
+        content = choice["message"].get("content")
         if (
             choice.get("finish_reason") != "stop"
             or choice["message"].get("refusal")
-            or not isinstance(content, str)
-            or not content.strip()
             or (case.require_search and (type(searches) is not int or searches <= 0))
-            or not all(fragment in content for fragment in case.contains)
         ):
             return False
         obj = (case.request.get("response_format") or {}).get("type") == "json_object"
+        if "image" in case.request.get("modalities", []):
+            images = choice["message"].get("images")
+            if not isinstance(images, list) or not images:
+                return False
+            for image in images:
+                if image["type"] != "image_url":
+                    return False
+                _, encoded = read_url(image["image_url"]["url"], "image")
+                size_of(encoded)
+            # The router already decoded and checked these images. Delivery
+            # can be measured here. Visual correctness needs separate review.
+            if not (case.contains or schemas or obj or case.expected_json is not None):
+                return True
+        if (
+            not isinstance(content, str)
+            or not content.strip()
+            or not all(fragment in content for fragment in case.contains)
+        ):
+            return False
         if schemas or obj or case.expected_json is not None:
             value = document(content)
             if obj and not isinstance(value, dict):

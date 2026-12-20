@@ -8,6 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import image_inputs
 from async_work import complete, compute, decode, limits
 from fastapi import HTTPException
 from router_json import render
@@ -18,6 +19,7 @@ TEXT_LIMIT = 1024**2
 WIRE_LIMIT = 8 * 1024**2
 MAX_FILES = 6
 BYTES_LIMIT = 5 * 1024**2
+IMAGE_TYPES = ("png", "jpg", "webp")
 DOCUMENTS = {
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -42,8 +44,31 @@ INPUT_MODES = {"image_url": "image", "video_url": "video", "input_audio": "audio
 FILE_ERRORS = {
     "image_request_required": "Choose Image as the output format for this image model.",
     "image_requires_unstructured_route": "Choose a route without a required text schema, field checks or answer evaluation.",
-    "unsupported_image_options": "Choose a supported image size and quality for this target.",
-    "unsupported_image_request": "This image generator accepts one plain user prompt. Remove attachments, prior messages and chat-only options.",
+    "unsupported_image_options": "Choose a supported size or aspect ratio and a compatible quality for this target.",
+    "image_inputs_required": "This model needs an input image. Add an image or choose a text-to-image model.",
+    "image_model_input_limit": "The source and references exceed this model's input count. Check the target's image limits.",
+    "image_model_dimensions": "An input image is outside this model's minimum edge or maximum pixel limits. Resize it or choose another target.",
+    "image_ratio_mismatch": "The provider returned a different aspect ratio. Try another supported ratio or model.",
+    "unsupported_image_request": "Use one user message with a text instruction and optional images. Remove prior turns and chat-only settings.",
+    "image_source_required": "Attach a source image to edit or choose generation without a mask.",
+    "image_instruction_required": "Describe what to generate or which parts of the source to edit.",
+    "image_edit_requires_new_job": "Start a new image job with the returned image as the source. Add any references and mask again.",
+    "invalid_image_input": "Use still PNG, JPEG or WebP images. Check that each file opens and matches its declared type.",
+    "image_pixels_exceeded": "Choose a smaller image. Each file can contain at most 33,554,432 pixels.",
+    "image_input_limit": "Use up to 6 files totaling 5 MiB, including the source, references and mask.",
+    "invalid_image_mask": "Use a PNG source and a PNG mask with an alpha channel. Make the area to edit fully transparent.",
+    "image_mask_size_mismatch": "The mask must match the source image's pixel dimensions, independent of the output size.",
+    "image_preservation_requires_mask": "To keep unmasked pixels unchanged, provide a PNG source and edit mask.",
+    "image_preservation_size_mismatch": "Use a supported output size matching the source or turn off unmasked pixel protection.",
+    "image_preservation_unsupported": "Use an upright, 8-bit PNG source and mask for unmasked pixel protection.",
+    "image_preservation_failed": "Could not preserve the source pixels within the output limits. Try a smaller PNG.",
+    "unsupported_image_editing": "This target cannot edit a source image. Choose a target with image editing.",
+    "unsupported_image_references": "This target cannot use reference images. Choose another image model or route.",
+    "unsupported_image_mask": "Choose an image model that accepts masks, or remove the edit mask.",
+    "image_generation_disabled": "Image output is blocked by the connection, pool, model or route.",
+    "image_editing_disabled": "Editing a source image is blocked by the connection, pool, model or route.",
+    "image_references_disabled": "Reference images are blocked by the connection, pool, model or route.",
+    "image_mask_disabled": "Edit masks are blocked by the connection, pool, model or route.",
     "image_prompt_too_long": "Shorten the image prompt to 32,000 characters or fewer.",
     "image_size_mismatch": "The image dimensions did not match the requested size.",
     "image_generation_incomplete": "OpenAI stopped before generating the image. Check the output token limit.",
@@ -197,9 +222,65 @@ def video_duration(value):
     return type(value) is int and 0 < value <= 3600
 
 
+def image_options(data, formats):
+    options = data.get("image", {})
+    if (
+        not isinstance(options, dict)
+        or ("image" in data and not options)
+        or options.keys()
+        - {"size", "aspect_ratio", "quality", "action", "mask", "preserve_unmasked"}
+        or (
+            "aspect_ratio" in options
+            and (
+                "size" in options
+                or not image_inputs.valid_ratio(options["aspect_ratio"])
+            )
+        )
+        or type(options.get("preserve_unmasked", False)) is not bool
+        or options.get("action", "generate") not in ("generate", "edit")
+        or not isinstance(options.get("size", "auto"), str)
+        or not re.fullmatch(
+            r"auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3}", options.get("size", "auto")
+        )
+        or options.get("quality", "auto")
+        not in ("auto", "low", "medium", "high", "xhigh", "max")
+    ):
+        raise FileProblem("unsupported_image_options")
+    plan = image_inputs.layout(data, len(formats))
+    if not plan:
+        raise FileProblem("unsupported_image_options")
+    if (plan.edit and not formats) or (plan.mask and not plan.edit):
+        raise FileProblem("image_source_required")
+    if options.get("preserve_unmasked") and not plan.mask:
+        raise FileProblem("image_preservation_requires_mask")
+    if formats:
+        if any(ext not in IMAGE_TYPES for ext in formats):
+            raise FileProblem("invalid_image_input")
+        messages = data["messages"]
+        if len(messages) != 1 or messages[0]["role"] != "user":
+            raise FileProblem("unsupported_image_request")
+        parts = messages[0]["content"]
+        if not any(p["type"] == "text" and p["text"].strip() for p in parts):
+            raise FileProblem("image_instruction_required")
+        if any(p.get("image_url", {}).get("detail", "auto") != "auto" for p in parts):
+            raise FileProblem("unsupported_image_options")
+    if plan.mask:
+        try:
+            ext, encoded = read_url(options["mask"], "image")
+            if ext != "png" or formats[0] != "png":
+                raise FileProblem("invalid_image_mask")
+            return size_of(encoded), len(encoded)
+        except FileProblem:
+            raise FileProblem("invalid_image_mask") from None
+    return 0, 0
+
+
 def validate(data, wire_size):
     """Validate shape and limits before storing the original request in the queue."""
-    count = size = encoded_size = 0
+    size = encoded_size = 0
+    formats = []
+    modes = data.get("modalities", ["text"])
+    picture = isinstance(modes, list) and "image" in modes
     for m in data["messages"]:
         parts = m["content"]
         if isinstance(parts, str):
@@ -213,11 +294,20 @@ def validate(data, wire_size):
         for part in parts:
             info = part_info(part)
             if info:
-                count += 1
+                formats.append(info[1])
                 size += info[3]
                 encoded_size += len(info[2])
-                if size > BYTES_LIMIT or count > MAX_FILES:
-                    raise FileProblem("file_too_large")
+                if size > BYTES_LIMIT or len(formats) > MAX_FILES:
+                    raise FileProblem(
+                        "image_input_limit" if picture else "file_too_large"
+                    )
+    if picture or "image" in data:
+        if not picture:
+            raise FileProblem("unsupported_image_options")
+        mask_size, mask_encoded = image_options(data, formats)
+        if size + mask_size > BYTES_LIMIT or len(formats) + bool(mask_size) > MAX_FILES:
+            raise FileProblem("image_input_limit")
+        encoded_size += mask_encoded
     if wire_size - encoded_size > TEXT_LIMIT:
         raise OverflowError
     if "output_file" in data:
@@ -236,7 +326,6 @@ def validate(data, wire_size):
             raise FileProblem("unsupported_output_format")
     if "include_input" in data and type(data["include_input"]) is not bool:
         raise FileProblem("invalid_request")
-    modes = data.get("modalities", ["text"])
     if (
         not isinstance(modes, list)
         or not 1 <= len(modes) <= 2
@@ -245,23 +334,6 @@ def validate(data, wire_size):
         or (len(modes) == 2 and "text" not in modes)
     ):
         raise FileProblem("invalid_modalities")
-    if "image" in data:
-        options = data["image"]
-        if (
-            "image" not in modes
-            or not isinstance(options, dict)
-            or not options
-            or options.keys() - {"size", "quality"}
-            or not all(
-                isinstance(v, str) and 1 <= len(v) <= 16 for v in options.values()
-            )
-            or not re.fullmatch(
-                r"auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3}", options.get("size", "auto")
-            )
-            or options.get("quality", "auto")
-            not in ("auto", "low", "medium", "high", "xhigh", "max")
-        ):
-            raise FileProblem("unsupported_image_options")
     if "video" in data:
         options = data["video"]
         if (
@@ -304,7 +376,7 @@ def requirements(data):
     return inputs, set(data.get("modalities", ())) - {"text"}
 
 
-def history(messages):
+def history(messages, data=None):
     # Keep attachments out of model selection, approval checks, and prompt echoes.
     result = []
     for m in messages:
@@ -327,6 +399,21 @@ def history(messages):
                 entry["attachments"] = refs
         entry["content"] = content
         result.append(entry)
+    if data and "image" in data.get("modalities", ()) and len(result) == 1:
+        files = result[0].get("attachments", [])
+        plan = image_inputs.layout(data, len(files))
+        if plan.mask:
+            _, encoded = read_url(data["image"]["mask"], "image")
+            files.append(
+                {
+                    "filename": "mask.png",
+                    "mime_type": "image/png",
+                    "bytes": size_of(encoded),
+                    "preserve_unmasked": data["image"].get("preserve_unmasked", False),
+                }
+            )
+        for part, role in zip(files, plan.roles(), strict=True):
+            part["purpose"] = role
     return result
 
 
@@ -337,6 +424,16 @@ def contract():
         "files": {
             "max_count": MAX_FILES,
             "max_total_bytes": BYTES_LIMIT,
+            "image_inputs": {
+                "formats": list(IMAGE_TYPES),
+                "source": "first image for edit",
+                "actions": ["generate", "edit"],
+                "mask": "inline PNG with transparent edit area, same dimensions as PNG source",
+                "mask_counts_as_file": True,
+                "preserve_unmasked": "optional, requires a mask and a supported output size matching the PNG source",
+                "max_pixels": image_inputs.MAX_PIXELS,
+                "aspect_ratio": "choose either size or aspect_ratio from one variant",
+            },
             "max_extracted_bytes": 512 * 1024,
             "inline_only": True,
             "documents": list(DOCUMENTS),
@@ -442,6 +539,9 @@ class Delivery:
     media: str | None
     audio_format: str | None
     prompt: list | None
+    # Validated PNG data is kept only for the duration of an opted-in edit.
+    preserve: tuple[str, str] | None = None
+    opaque: bool = False
 
 
 async def prepare(data, scope):
@@ -454,28 +554,45 @@ async def prepare(data, scope):
         and not scope.get("intent_decision")
     )
     messages = data["messages"]
+    preserve = None
+    opaque = False
     multipart = any(isinstance(m["content"], list) for m in messages)
     visible = None
     if multipart:
-        visible = await compute(history, messages)
+        visible = await compute(history, messages, data)
     elif echo:
         visible = history(messages)
+    # Pixel protection belongs in the visible mask metadata, never in provider
+    # arguments, including on text-only generation with an explicit false value.
+    options = data.get("image", {})
+    keep = options.pop("preserve_unmasked", False)
     if multipart:
         scope["chat_history"] = visible
         files = await compute(collect, messages)
         try:
-            extracted = (
-                (
-                    await worker(
-                        {
-                            "op": "extract",
-                            "files": [(ext, value) for _, ext, value, _ in files],
-                        }
-                    )
-                )["parts"]
-                if files
-                else []
-            )
+            editing = "image" in data.get("modalities", ())
+            mask = options.get("mask")
+            extracted = []
+            if files:
+                inline_mask = await compute(read_url, mask, "image") if mask else None
+                checked = await worker(
+                    {
+                        "op": "check_image_inputs" if editing else "extract",
+                        "files": [(ext, value) for _, ext, value, _ in files],
+                        "mask": inline_mask,
+                        "preserve": keep,
+                    }
+                )
+                extracted = checked["parts"]
+                if editing:
+                    scope["image_dimensions"] = checked["dimensions"]
+                if keep:
+                    source_size = checked["source_size"]
+                    if options.get("size", "auto") not in ("auto", source_size):
+                        raise FileProblem("image_preservation_size_mismatch")
+                    options["size"] = source_size
+                    opaque = checked["source_opaque"]
+                    preserve = (files[0][2], inline_mask[1])
         except FileProblem as exc:
             raise HTTPException(400, str(exc)) from None
         data["messages"] = await compute(normalize, messages, files, extracted)
@@ -487,7 +604,39 @@ async def prepare(data, scope):
         media,
         data.get("audio", {}).get("format"),
         visible if echo else None,
+        preserve,
+        opaque,
     )
+
+
+async def checked_picture(encoded, *, expected, size="auto", ratio=None, preserve=None):
+    """Verify inline provider output in the same sandbox as input files."""
+    if not isinstance(encoded, str) or not encoded:
+        raise FileProblem("image_output_missing")
+    try:
+        result = await worker(
+            {
+                "op": "check_image",
+                "data": encoded,
+                "size": size,
+                "expected": expected,
+                "ratio": ratio,
+                "preserve": preserve,
+            }
+        )
+        if preserve:
+            if not result.get("data"):
+                raise FileProblem("image_preservation_failed")
+            encoded = result["data"]
+    except FileProblem as exc:
+        if str(exc) in (
+            "image_size_mismatch",
+            "image_preservation_failed",
+            "image_ratio_mismatch",
+        ):
+            raise
+        raise FileProblem("invalid_provider_file") from None
+    return await compute(media_part, result["ext"], encoded)
 
 
 def provider_media(choices, delivery):

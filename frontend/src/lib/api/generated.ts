@@ -158,6 +158,33 @@ export interface Capacity {
   quota: Quota | null;
 }
 
+export type ImageProfileImageBackend = typeof ImageProfileImageBackend[keyof typeof ImageProfileImageBackend] | null;
+
+
+export const ImageProfileImageBackend = {
+  openai_images: 'openai_images',
+  openai_responses_image: 'openai_responses_image',
+  openrouter_images: 'openrouter_images',
+} as const;
+
+/**
+ * Capabilities of one delivery path, before workspace permission checks.
+ */
+export interface ImageProfile {
+  image_aspect_ratios?: string[];
+  image_backend: ImageProfileImageBackend;
+  image_editing: boolean;
+  image_mask: boolean;
+  image_max_inputs?: number;
+  image_max_pixels?: number;
+  image_min_edge?: number;
+  image_min_inputs?: number;
+  image_preserve_unmasked?: boolean;
+  image_qualities: string[];
+  image_references: boolean;
+  image_sizes: string[];
+}
+
 export interface Overrides {
   context?: number | null;
   input_usd?: number | null;
@@ -178,6 +205,7 @@ export type InsightWindows = {[key: string]: {[key: string]: number}};
 export interface Insight {
   endpoints: InsightEndpoints;
   expires?: number[];
+  image_profile?: ImageProfile | null;
   overrides: Overrides;
   reasoning_efforts?: string[] | null;
   sources: InsightSources;
@@ -352,6 +380,18 @@ export const ProviderErrorParam = {
   quality: 'quality',
   n: 'n',
   prompt: 'prompt',
+  images: 'images',
+  'images[0]image_url': 'images[0].image_url',
+  'images[1]image_url': 'images[1].image_url',
+  'images[2]image_url': 'images[2].image_url',
+  'images[3]image_url': 'images[3].image_url',
+  'images[4]image_url': 'images[4].image_url',
+  'images[5]image_url': 'images[5].image_url',
+  mask: 'mask',
+  maskimage_url: 'mask.image_url',
+  'tools[0]input_image_mask': 'tools[0].input_image_mask',
+  'tools[0]input_image_maskimage_url': 'tools[0].input_image_mask.image_url',
+  'tools[0]action': 'tools[0].action',
   input: 'input',
   output_format: 'output_format',
   modalities: 'modalities',
@@ -449,6 +489,10 @@ export interface Evaluator {
 }
 
 export interface FeatureFlags {
+  image_editing?: boolean | null;
+  image_generation?: boolean | null;
+  image_mask?: boolean | null;
+  image_references?: boolean | null;
   reasoning_effort?: boolean | null;
   streaming?: boolean | null;
   structured_output?: boolean | null;
@@ -493,6 +537,7 @@ export type JobModalitiesImageBackend = typeof JobModalitiesImageBackend[keyof t
 export const JobModalitiesImageBackend = {
   openai_images: 'openai_images',
   openai_responses_image: 'openai_responses_image',
+  openrouter_images: 'openrouter_images',
 } as const;
 
 export type JobModalitiesVideoBackend = typeof JobModalitiesVideoBackend[keyof typeof JobModalitiesVideoBackend] | null;
@@ -505,8 +550,17 @@ export const JobModalitiesVideoBackend = {
 
 export interface JobModalities {
   audio_formats: string[];
+  image_aspect_ratios?: string[];
   image_backend: JobModalitiesImageBackend;
+  image_editing: boolean;
+  image_mask: boolean;
+  image_max_inputs?: number;
+  image_max_pixels?: number;
+  image_min_edge?: number;
+  image_min_inputs?: number;
+  image_preserve_unmasked?: boolean;
   image_qualities: string[];
+  image_references: boolean;
   image_sizes: string[];
   input_modalities: string[] | null;
   output_modalities: string[] | null;
@@ -517,6 +571,9 @@ export interface JobModalities {
 }
 
 export interface JobCapabilities {
+  image_formats?: string[];
+  max_file_bytes?: number;
+  max_files?: number;
   max_output_tokens: number;
   variants: JobModalities[];
 }
@@ -838,6 +895,10 @@ export interface Route {
   escalate_on?: ('empty_output' | 'incomplete_output' | 'invalid_json_object' | 'schema_mismatch' | 'search_missing' | 'check_failed' | 'evaluation_failed')[] | null;
   evaluator?: Evaluator | null;
   fallback_model?: string | null;
+  image_editing?: boolean;
+  image_generation?: boolean;
+  image_mask?: boolean;
+  image_references?: boolean;
   /**
      * @minimum 1
      * @maximum 3
@@ -951,7 +1012,34 @@ export interface RouteChange {
   route: Route;
 }
 
+export type SimulationImageQuality = typeof SimulationImageQuality[keyof typeof SimulationImageQuality] | null;
+
+
+export const SimulationImageQuality = {
+  auto: 'auto',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  max: 'max',
+} as const;
+
+export interface SimulationImage {
+  aspect_ratio?: string | null;
+  mask?: boolean;
+  preserve_unmasked?: boolean;
+  quality?: SimulationImageQuality;
+  /**
+     * @minimum 0
+     * @maximum 6
+     */
+  references?: number;
+  size?: string | null;
+  source?: boolean;
+}
+
 export interface Simulation {
+  image?: SimulationImage | null;
   /**
      * @maximum 10000000
      * @exclusiveMinimum 0
@@ -1205,6 +1293,7 @@ export type ListJobTargetsParams = {
   token_id: string;
   video?: boolean;
   image?: boolean;
+  source?: string | null;
 };
 
 export type GetWorkspaceJobResult200 = { [key: string]: unknown };

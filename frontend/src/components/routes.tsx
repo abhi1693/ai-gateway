@@ -1,6 +1,10 @@
 "use client";
 import { useState } from "react";
 import { RouteSections } from "./route-report";
+import { imageSummary } from "./image-features";
+import { ImageOptions } from "./jobs/image-options";
+import { NewJob } from "./jobs/links";
+import type { ImageSettings } from "./jobs/attachments";
 import {
   Budgets,
   Checks,
@@ -883,6 +887,35 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
   const decision = route?.decision;
   const [task, setTask] = useState("");
   const [taskId, setTaskId] = useState("");
+  const [image, setImage] = useState(false);
+  const [source, setSource] = useState(false);
+  const [mask, setMask] = useState(false);
+  const [options, setOptions] = useState<ImageSettings>({});
+  const catalog = useListModels({
+    query: { enabled: image, refetchOnWindowFocus: false },
+  });
+  const members = new Set(
+    route
+      ? targets(route).flatMap((target) =>
+          target.startsWith("pool/")
+            ? ctx.data.pools[target.slice(5)]
+            : [target],
+        )
+      : [],
+  );
+  const imageModels = image
+    ? (catalog.data ?? [])
+        .filter((item) => members.has(item.source.split("/")[1]))
+        .flatMap((item) =>
+          Object.entries(item.insights ?? {}).flatMap(([model, info]) =>
+            (!route?.models?.length || route.models.includes(model)) &&
+            info.image_profile &&
+            item.models?.[model] !== "disabled"
+              ? [info.image_profile]
+              : [],
+          ),
+        )
+    : [];
   const decisionKey =
     decision &&
     (Object.hasOwn(ctx.data.providers, decision.connection)
@@ -966,6 +999,15 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
               streaming: form.has("stream"),
               web_search: form.has("search"),
               structured: form.has("structured"),
+              image: image
+                ? {
+                    ...options,
+                    source,
+                    mask,
+                    preserve_unmasked: form.has("preserve_unmasked"),
+                    references: Number(form.get("references")),
+                  }
+                : null,
               reasoning_effort: String(form.get("effort")) || null,
             },
           });
@@ -1052,43 +1094,139 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
           structured: "Structured output",
         }).map(([k, v]) => (
           <Label className="check" key={k}>
-            <Input name={k} type="checkbox" />
+            <Input
+              name={k}
+              type="checkbox"
+              disabled={image && (k === "stream" || k === "structured")}
+            />
             {v}
           </Label>
         ))}
+        <Label className="check wide">
+          <Input
+            type="checkbox"
+            checked={image}
+            onChange={(event) => setImage(event.target.checked)}
+          />
+          Simulate image output
+        </Label>
+        {image && (
+          <>
+            <small className="wide">
+              Test the required image capabilities without sending files. Upload
+              the images in Jobs.
+            </small>
+            <Label className="check">
+              <Input
+                type="checkbox"
+                checked={source}
+                onChange={(event) => {
+                  setSource(event.target.checked);
+                  if (!event.target.checked) setMask(false);
+                }}
+              />
+              Edit a source image
+            </Label>
+            <Label className="check">
+              <Input
+                type="checkbox"
+                checked={mask}
+                disabled={!source}
+                onChange={(event) => setMask(event.target.checked)}
+              />
+              Use an edit mask
+            </Label>
+            <Label>
+              Reference images
+              <Input
+                type="number"
+                name="references"
+                min="0"
+                max={6 - Number(source) - Number(mask)}
+                required
+                defaultValue="0"
+              />
+            </Label>
+            <ImageOptions
+              variants={imageModels}
+              value={options}
+              onChange={setOptions}
+              disabled={sim.isPending}
+            />
+            {mask && (
+              <>
+                <Label className="check">
+                  <Input
+                    key={options.size}
+                    name="preserve_unmasked"
+                    type="checkbox"
+                    disabled={
+                      !options.size ||
+                      !imageModels.some(
+                        (v) =>
+                          v.image_preserve_unmasked &&
+                          v.image_sizes.includes(options.size!),
+                      )
+                    }
+                  />
+                  Keep unmasked pixels unchanged
+                </Label>
+                <small>
+                  Select the source size to simulate pixel protection. Jobs
+                  verifies the source and mask when you upload them.
+                </small>
+              </>
+            )}
+            {catalog.isError && (
+              <small className="wide" role="alert">
+                Refresh Models to check available image sizes and quality.
+              </small>
+            )}
+          </>
+        )}
         <div className="actions wide">
-          <Button variant="primary" disabled={sim.isPending}>
+          <Button
+            variant="primary"
+            disabled={sim.isPending || (image && catalog.isLoading)}
+          >
             {route?.decision ? "Run decision" : "Simulate"}
           </Button>
         </div>
       </form>
       {sim.isError && (
         <p role="alert">
-          {route?.decision
-            ? (new Map([
-                [
-                  "token_rate_limit",
-                  "The token has reached its request rate limit.",
-                ],
-                [
-                  "token_budget_exhausted",
-                  "The token has no remaining budget.",
-                ],
-                [
-                  "token_budget_pending",
-                  "Another request is using this token’s budget. Try again after it finishes.",
-                ],
-                [
-                  "invalid_decision_response",
-                  "The classifier returned invalid probabilities. Try another decision model.",
-                ],
-                [
-                  "decision_model_unavailable",
-                  "The selected decision model is unavailable. Check its connection and model access.",
-                ],
-              ]).get(sim.error instanceof Error ? sim.error.message : "") ??
-              "Decision failed. Check token access, output budget and workspace revision.")
-            : "Simulation failed. Check token access, output budget and workspace revision."}
+          {new Map([
+            [
+              "token_rate_limit",
+              "The token has reached its request rate limit.",
+            ],
+            ["image_generation_disabled", "This route blocks image output."],
+            [
+              "image_editing_disabled",
+              "This route blocks source image editing.",
+            ],
+            [
+              "image_references_disabled",
+              "This route blocks reference images.",
+            ],
+            ["image_mask_disabled", "This route blocks edit masks."],
+            ["token_budget_exhausted", "The token has no remaining budget."],
+            [
+              "token_budget_pending",
+              "Another request is using this token’s budget. Try again after it finishes.",
+            ],
+            [
+              "invalid_decision_response",
+              "The classifier returned invalid probabilities. Try another decision model.",
+            ],
+            [
+              "decision_model_unavailable",
+              "The selected decision model is unavailable. Check its connection and model access.",
+            ],
+          ]).get(sim.error instanceof Error ? sim.error.message : "") ??
+            (route?.decision
+              ? "Decision failed. Check token access, output budget and workspace revision."
+              : "Simulation failed. Check token access, output budget and workspace revision.")}
         </p>
       )}
       {sim.data && (
@@ -1098,6 +1236,11 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
               ? "Selected " + sim.data[0].connection + " / " + sim.data[0].model
               : "No eligible model"}
           </h3>
+          {image && winner && sim.variables?.data.image && (
+            <NewJob target={"route/" + name} image={sim.variables.data.image}>
+              Create image job with this route
+            </NewJob>
+          )}
           {assessment && (
             <Facts
               items={[
@@ -1284,6 +1427,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   function actions(id: string, compact = false) {
     return (
       <div className="actions">
+        {!compact && <NewJob target={"route/" + id} />}
         <Edit href={href(id)} name={id} compact={compact} />
         <Confirm
           compact={compact}
@@ -1423,6 +1567,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                 "Structured · " + (row.structured_output ?? "allow"),
               ].join(" / "),
             ],
+            ["Image permissions", imageSummary(row)],
             [
               "Execution budgets",
               [

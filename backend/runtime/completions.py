@@ -13,10 +13,12 @@ import discovery
 import execution
 import grok_responses
 import httpx
+import image_inputs
 import intent
 import jobs
 import journal
 import openai_images
+import openrouter_images
 import policies
 import routing
 import timeline
@@ -258,7 +260,17 @@ def install(
         return value
 
     async def choose(
-        route, project, policy, meter, admission, data, assess, run, *, preview=False
+        route,
+        project,
+        policy,
+        meter,
+        admission,
+        data,
+        assess,
+        run,
+        *,
+        preview=False,
+        dimensions=(),
     ):
         before = time.monotonic()
         names = sorted(
@@ -362,6 +374,7 @@ def install(
                         or route.max_tokens_per_call
                     ),
                     max_tokens=project.max_tokens,
+                    dimensions=dimensions,
                 )
                 if unsupported == "unsupported_reasoning_effort":
                     return "Unsupported reasoning effort"
@@ -492,7 +505,8 @@ def install(
         if not run.attempted:
             for candidate in rows:
                 if candidate.reason in content_files.FILE_ERRORS:
-                    raise HTTPException(400, candidate.reason)
+                    status = 403 if candidate.reason.endswith("_disabled") else 400
+                    raise HTTPException(status, candidate.reason)
         return None
 
     discovery.install(api, cfg, disabled, selection, discover, support_for, snapshots)
@@ -744,6 +758,7 @@ def install(
                         None,
                         run,
                         preview=True,
+                        dimensions=request.scope.get("image_dimensions", ()),
                     )
                     eligible = sum(c.status != "excluded" for c in rows or ())
                     return discovery.validation(
@@ -815,7 +830,10 @@ def install(
                 flags = cfg.features.get(n, default_policy).effective(model, group)
                 caps = support_for(n, model).for_request(data)
                 issue = denied_feature(data, flags) or caps.unsupported(
-                    data, policy and policy.budget, max_tokens=project.max_tokens
+                    data,
+                    policy and policy.budget,
+                    max_tokens=project.max_tokens,
+                    dimensions=request.scope.get("image_dimensions", ()),
                 )
                 if issue:
                     continue
@@ -907,6 +925,7 @@ def install(
                 data,
                 request.scope["assess"],
                 run,
+                dimensions=request.scope.get("image_dimensions", ()),
             )
             if choice is None:
                 if index:
@@ -1032,6 +1051,14 @@ def install(
         )
         allowed = []
         errors = []
+        # A chat or Codex turn can emit an image even in Automatic mode.
+        # Keep vision-to-text working, but enforce output policy on delivery.
+        implicit_images = (
+            image_inputs.requested({**data, "modalities": ["image"]})
+            if not decision and "image" not in data.get("modalities", ())
+            else {}
+        )
+        image_blocks = {}
         for member in members:
             flags = cfg.features.get(member, default_policy).effective(
                 model, pool_flags
@@ -1039,11 +1066,21 @@ def install(
             if denied := denied_feature(data, flags):
                 errors.append((403, denied))
             elif unsupported := support_for(member, model).unsupported(
-                data, policy and policy.budget, max_tokens=project.max_tokens
+                data,
+                policy and policy.budget,
+                max_tokens=project.max_tokens,
+                dimensions=request.scope.get("image_dimensions", ()),
             ):
                 errors.append((400, unsupported))
             else:
                 allowed.append(member)
+                for feature, used in implicit_images.items():
+                    if used and (
+                        not flags[feature]
+                        or (routed and not getattr(run.route, feature))
+                    ):
+                        image_blocks[member] = feature + "_disabled"
+                        break
         if not allowed:
             return failure(*errors[0])
         if allowed[0] in cfg.accounts:
@@ -1071,7 +1108,14 @@ def install(
             cursors[route] = index + 1
         meter = run.meter if run else request.scope.get("token_meter")
 
-        call = ProviderCall(model, meter, run, stack, request.scope.get("delivery"))
+        call = ProviderCall(
+            model,
+            meter,
+            run,
+            stack,
+            request.scope.get("delivery"),
+            blocked_image=image_blocks.get(source_name),
+        )
         # Only translate a copy. Policies, pricing and output measurement must
         # see the original chat fields, even for Responses-based providers.
         original = data
@@ -1160,7 +1204,7 @@ def install(
                 return failure(400, "unsupported_codex_request")
             if rejection := await admit():
                 return rejection
-            return await call.codex(data, pool, pin, thread, turn)
+            return await call.codex(data, pool, pin, thread, turn, image_blocks)
         url, headers, tls, token_field = bindings[source_name]
         data = dict(original)
         if "max_tokens" in data and "max_completion_tokens" in data:
@@ -1181,10 +1225,18 @@ def install(
                 stream_options={"include_usage": True},
                 audio={**data["audio"], "format": "pcm16"},
             )
-        if support.image_only:
-            url, data = openai_images.translate(
-                original, budget, responses=support.protocol == "openai_responses_image"
+        if support.protocol == "openrouter_images":
+            url, data = await compute(openrouter_images.translate, original, support)
+        elif support.image_only:
+            url, data = await compute(
+                openai_images.translate,
+                original,
+                budget,
+                responses=support.protocol == "openai_responses_image",
+                opaque=bool(call.delivery and call.delivery.opaque),
             )
+        elif "image" in data.get("modalities", ()):
+            data = image_inputs.chat_request(data)
         responses = support.protocol == "responses"
         include_usage = data.get("stream_options") == {"include_usage": True}
         if responses:

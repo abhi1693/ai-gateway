@@ -4,15 +4,28 @@ import { Button, Select, Label } from "@/ui/atoms";
 import { useSaveFeatures, type FeatureFlags } from "@/lib/api/generated";
 import { Panel, type Context } from "./workspace";
 import { Facts } from "./resources";
+import { imageLabels } from "./image-features";
 
 const labels = {
   structured_output: "Structured output (JSON)",
   web_search: "Web search",
   streaming: "Streaming",
   reasoning_effort: "Reasoning effort",
+  ...imageLabels,
 } satisfies Record<keyof FeatureFlags, string>;
 const keys = Object.keys(labels) as (keyof FeatureFlags)[];
 const status = (v: boolean) => (v ? "Allowed" : "Blocked");
+
+function dependency(key: keyof FeatureFlags, flags: FeatureFlags) {
+  if (
+    key !== "image_generation" &&
+    Object.hasOwn(imageLabels, key) &&
+    flags.image_generation === false
+  )
+    return "Blocked by image output setting";
+  if (key === "image_mask" && flags.image_editing === false)
+    return "Blocked by source image editing setting";
+}
 
 export function Features({
   ctx,
@@ -43,16 +56,20 @@ export function Features({
     (model ? policy?.defaults?.[key] : null) ??
     data.feature_defaults[key] ??
     false;
-  if (!edit)
+  if (!edit) {
+    const effective = Object.fromEntries(
+      keys.map((key) => [key, flags?.[key] ?? base(key)]),
+    );
     return (
       <Facts
         items={keys.map((k) => [
           labels[k],
-          status(flags?.[k] ?? base(k)) +
-            (flags?.[k] == null ? " · inherited" : ""),
+          dependency(k, effective) ??
+            status(effective[k]) + (flags?.[k] == null ? " · inherited" : ""),
         ])}
       />
     );
+  }
   return (
     <Panel title={model ? "Model features" : "Default features"}>
       <p>
@@ -130,6 +147,11 @@ export function FeatureFields({
         </Label>
       ))}
       <small className="wide">
+        Image output is required for generation and edits. Masks also require
+        source image editing. Only models with matching capabilities can run a
+        job.
+      </small>
+      <small className="wide">
         Web search lets clients request hosted search with{" "}
         <code>web_search_options</code>. Searches may share queries externally
         and incur charges.
@@ -143,7 +165,8 @@ export function PoolFeatureSummary({ flags }: { flags?: FeatureFlags }) {
     <Facts
       items={keys.map((k) => [
         labels[k],
-        flags?.[k] == null ? "Inherit from connection" : status(flags[k]),
+        dependency(k, flags ?? {}) ??
+          (flags?.[k] == null ? "Inherit from connection" : status(flags[k])),
       ])}
     />
   );
