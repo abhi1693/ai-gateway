@@ -24,6 +24,167 @@ import type {
 } from '@tanstack/react-query';
 
 import { request } from './request';
+export interface SignedInAccount {
+  email: string | null;
+  expires: number;
+  id: string;
+  label: string | null;
+  name: string | null;
+}
+
+export interface WorkspaceSummary {
+  created: number;
+  description: string;
+  id: string;
+  is_default: boolean;
+  name: string;
+  token_count: number;
+  /** @minimum 1 */
+  version: number;
+}
+
+export interface AccountInfo {
+  accounts: SignedInAccount[];
+  active_account: string;
+  csrf_token: string;
+  email: string | null;
+  name: string | null;
+  workspaces: WorkspaceSummary[];
+}
+
+export interface AccountLabel {
+  /** @maxLength 50 */
+  label: string;
+}
+
+export interface AccountLogin {
+  create_account?: boolean;
+}
+
+export interface AccountSelection {
+  /** @pattern ^[a-f0-9]{32}$ */
+  account_id: string;
+}
+
+export type AccountTokenStatus = typeof AccountTokenStatus[keyof typeof AccountTokenStatus];
+
+
+export const AccountTokenStatus = {
+  active: 'active',
+  expired: 'expired',
+  paused: 'paused',
+  no_accounts: 'no_accounts',
+  budget_blocked: 'budget_blocked',
+  pending: 'pending',
+} as const;
+
+export interface AccountToken {
+  created: number;
+  expires: number | null;
+  id: string;
+  last_used: number | null;
+  name: string;
+  status: AccountTokenStatus;
+  workspace_id: string;
+}
+
+export interface ActivityGroup {
+  cache_input: number;
+  cached_tokens: number;
+  calls: number;
+  completed: number;
+  decision_hits: number;
+  estimated_usd: number | null;
+  id: string | null;
+  input_tokens: number;
+  lookups: number;
+  name: string;
+  output_tokens: number;
+  priced: number;
+  reported: number;
+  requests: number;
+  retries: number;
+  subscriptions: number;
+  tokens: number;
+  workspace_id: string | null;
+}
+
+export interface Usage {
+  cache_input: number;
+  cached_tokens: number;
+  calls: number;
+  completed: number;
+  decision_hits: number;
+  estimated_usd: number | null;
+  input_tokens: number;
+  lookups: number;
+  output_tokens: number;
+  priced: number;
+  reported: number;
+  requests: number;
+  retries: number;
+  subscriptions: number;
+  tokens: number;
+}
+
+export interface ModelPoint {
+  estimated_usd: number | null;
+  requests: number;
+  tokens: number;
+}
+
+export interface ModelActivity {
+  cache_input: number;
+  cached_tokens: number;
+  calls: number;
+  completed: number;
+  decision_hits: number;
+  estimated_usd: number | null;
+  id: string | null;
+  input_tokens: number;
+  lookups: number;
+  name: string;
+  output_tokens: number;
+  priced: number;
+  reported: number;
+  requests: number;
+  retries: number;
+  subscriptions: number;
+  tokens: number;
+  trend: ModelPoint[];
+  workspace_id: string | null;
+}
+
+export interface UsagePoint {
+  cache_input: number;
+  cached_tokens: number;
+  calls: number;
+  completed: number;
+  decision_hits: number;
+  estimated_usd: number | null;
+  input_tokens: number;
+  lookups: number;
+  output_tokens: number;
+  priced: number;
+  reported: number;
+  requests: number;
+  retries: number;
+  start: number;
+  subscriptions: number;
+  tokens: number;
+}
+
+export interface ActivityReport {
+  as_of: number;
+  current: Usage;
+  models: ModelActivity[];
+  previous: Usage | null;
+  start: number;
+  tokens: ActivityGroup[];
+  trend: UsagePoint[];
+  workspaces: ActivityGroup[];
+}
+
 export type AssessmentProbabilities = {[key: string]: number};
 
 export type AssessmentUsage = {[key: string]: number} | null;
@@ -68,6 +229,12 @@ export interface Assessment {
 
 export interface Authorization {
   url: string;
+}
+
+export interface BrowserAccounts {
+  accounts: SignedInAccount[];
+  active_account: string | null;
+  csrf_token: string;
 }
 
 export interface Call {
@@ -433,8 +600,10 @@ export interface Job {
   estimated_usd: number | null;
   evaluation: boolean;
   http_status: number | null;
+  input_tokens: number | null;
   model: string | null;
   outcome: string;
+  output_tokens: number | null;
   policy_id: string | null;
   provider_error?: ProviderError | null;
   provider_status: number | null;
@@ -453,6 +622,7 @@ export interface Job {
   trace_id: string;
   validation: string | null;
   variant: string | null;
+  workspace_id: string;
 }
 
 export interface Span {
@@ -578,9 +748,46 @@ export interface JobCapabilities {
   variants: JobModalities[];
 }
 
+export interface LogEntry {
+  accepted: boolean | null;
+  attempts: number;
+  calls: Call[];
+  connection: string | null;
+  created: number;
+  duration_ms: number | null;
+  effort: string | null;
+  error: string | null;
+  estimated_usd: number | null;
+  evaluation: boolean;
+  http_status: number | null;
+  input_tokens: number | null;
+  model: string | null;
+  outcome: string;
+  output_tokens: number | null;
+  policy_id: string | null;
+  provider_error?: ProviderError | null;
+  provider_status: number | null;
+  queue_wait_ms: number | null;
+  reason: string | null;
+  request_id: string | null;
+  requested: string;
+  retries: number;
+  revision: number | null;
+  sent: boolean | null;
+  status: number | null;
+  streaming: boolean | null;
+  token_id: string;
+  token_label: string;
+  tokens: number | null;
+  trace_id: string;
+  validation: string | null;
+  variant: string | null;
+  workspace_id: string;
+}
+
 export interface Jobs {
   as_of: number;
-  items: Job[];
+  items: LogEntry[];
   next_cursor: string | null;
 }
 
@@ -1131,6 +1338,18 @@ export interface TokenEdit {
   project: string;
 }
 
+export type TokenInfoStatus = typeof TokenInfoStatus[keyof typeof TokenInfoStatus];
+
+
+export const TokenInfoStatus = {
+  active: 'active',
+  expired: 'expired',
+  paused: 'paused',
+  no_accounts: 'no_accounts',
+  budget_blocked: 'budget_blocked',
+  pending: 'pending',
+} as const;
+
 export interface TokenInfo {
   created: number;
   id: string;
@@ -1140,6 +1359,7 @@ export interface TokenInfo {
   policy: Policy;
   project: string;
   requests: number;
+  status: TokenInfoStatus;
   unreported: number;
   used: number;
 }
@@ -1191,6 +1411,28 @@ export interface VideoSetting {
   revision: number;
 }
 
+export interface WorkspaceDeletion {
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  name: string;
+  /** @minimum 1 */
+  version: number;
+}
+
+export interface WorkspaceEdit {
+  /** @maxLength 500 */
+  description?: string;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  name: string;
+  /** @minimum 1 */
+  version: number;
+}
+
 export type WorkspaceInfoDisabled = {[key: string]: string[]};
 
 export type WorkspaceInfoFeatures = {[key: string]: FeaturePolicy};
@@ -1229,6 +1471,16 @@ export interface WorkspaceInfo {
   rules: WorkspaceInfoRules;
   subscriptions: string[];
   tokens: TokenInfo[];
+}
+
+export interface WorkspaceInput {
+  /** @maxLength 500 */
+  description?: string;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  name: string;
 }
 
 export type WorkspaceJobStatus = typeof WorkspaceJobStatus[keyof typeof WorkspaceJobStatus];
@@ -1274,6 +1526,168 @@ export interface WorkspaceJobs {
   items: WorkspaceJob[];
 }
 
+export interface WorkspaceVersion {
+  /** @minimum 1 */
+  version: number;
+}
+
+export type GetAccountActivityParams = {
+  period?: GetAccountActivityPeriod;
+  mode?: GetAccountActivityMode;
+  measure?: GetAccountActivityMeasure;
+  workspace_id?: string | null;
+};
+
+export type GetAccountActivityPeriod = typeof GetAccountActivityPeriod[keyof typeof GetAccountActivityPeriod];
+
+
+export const GetAccountActivityPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type GetAccountActivityMode = typeof GetAccountActivityMode[keyof typeof GetAccountActivityMode];
+
+
+export const GetAccountActivityMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type GetAccountActivityMeasure = typeof GetAccountActivityMeasure[keyof typeof GetAccountActivityMeasure];
+
+
+export const GetAccountActivityMeasure = {
+  tokens: 'tokens',
+  requests: 'requests',
+  estimated_usd: 'estimated_usd',
+} as const;
+
+export type ListAccountLogsParams = {
+  period?: ListAccountLogsPeriod;
+  mode?: ListAccountLogsMode;
+  target?: string | null;
+  pool?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  token_id?: string | null;
+  request_id?: string | null;
+  trace_id?: string | null;
+  policy_id?: string | null;
+  revision?: number | null;
+  variant?: ListAccountLogsVariant;
+  outcome?: ListAccountLogsOutcome;
+  feedback?: ListAccountLogsFeedback;
+  validation?: ListAccountLogsValidation;
+  reason?: string | null;
+  stream?: boolean | null;
+  min_ms?: number | null;
+  cursor?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  workspace_id?: string | null;
+};
+
+export type ListAccountLogsPeriod = typeof ListAccountLogsPeriod[keyof typeof ListAccountLogsPeriod];
+
+
+export const ListAccountLogsPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type ListAccountLogsMode = typeof ListAccountLogsMode[keyof typeof ListAccountLogsMode];
+
+
+export const ListAccountLogsMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type ListAccountLogsVariant = typeof ListAccountLogsVariant[keyof typeof ListAccountLogsVariant] | null;
+
+
+export const ListAccountLogsVariant = {
+  control: 'control',
+  candidate: 'candidate',
+  held: 'held',
+} as const;
+
+export type ListAccountLogsOutcome = typeof ListAccountLogsOutcome[keyof typeof ListAccountLogsOutcome] | null;
+
+
+export const ListAccountLogsOutcome = {
+  pending: 'pending',
+  completed: 'completed',
+  recovered: 'recovered',
+  failed: 'failed',
+  deadline: 'deadline',
+  cancelled: 'cancelled',
+  interrupted: 'interrupted',
+} as const;
+
+export type ListAccountLogsFeedback = typeof ListAccountLogsFeedback[keyof typeof ListAccountLogsFeedback] | null;
+
+
+export const ListAccountLogsFeedback = {
+  accepted: 'accepted',
+  rejected: 'rejected',
+  unrated: 'unrated',
+} as const;
+
+export type ListAccountLogsValidation = typeof ListAccountLogsValidation[keyof typeof ListAccountLogsValidation] | null;
+
+
+export const ListAccountLogsValidation = {
+  invalid: 'invalid',
+  valid: 'valid',
+  unchecked: 'unchecked',
+} as const;
+
+export type GetAccountLogParams = {
+  workspace_id?: string | null;
+};
+
+export type GetWorkspaceActivityParams = {
+  period?: GetWorkspaceActivityPeriod;
+  mode?: GetWorkspaceActivityMode;
+  measure?: GetWorkspaceActivityMeasure;
+};
+
+export type GetWorkspaceActivityPeriod = typeof GetWorkspaceActivityPeriod[keyof typeof GetWorkspaceActivityPeriod];
+
+
+export const GetWorkspaceActivityPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type GetWorkspaceActivityMode = typeof GetWorkspaceActivityMode[keyof typeof GetWorkspaceActivityMode];
+
+
+export const GetWorkspaceActivityMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type GetWorkspaceActivityMeasure = typeof GetWorkspaceActivityMeasure[keyof typeof GetWorkspaceActivityMeasure];
+
+
+export const GetWorkspaceActivityMeasure = {
+  tokens: 'tokens',
+  requests: 'requests',
+  estimated_usd: 'estimated_usd',
+} as const;
+
 export type ListWorkspaceJobsParams = {
   status?: 'queued' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'expired' | 'interrupted' | 'active' | null;
   token_id?: string | null;
@@ -1318,6 +1732,91 @@ export type ListJobTargetsParams = {
 
 export type GetWorkspaceJobResult200 = { [key: string]: unknown };
 
+export type ListWorkspaceLogsParams = {
+  period?: ListWorkspaceLogsPeriod;
+  mode?: ListWorkspaceLogsMode;
+  target?: string | null;
+  pool?: string | null;
+  connection?: string | null;
+  model?: string | null;
+  token_id?: string | null;
+  request_id?: string | null;
+  trace_id?: string | null;
+  policy_id?: string | null;
+  revision?: number | null;
+  variant?: ListWorkspaceLogsVariant;
+  outcome?: ListWorkspaceLogsOutcome;
+  feedback?: ListWorkspaceLogsFeedback;
+  validation?: ListWorkspaceLogsValidation;
+  reason?: string | null;
+  stream?: boolean | null;
+  min_ms?: number | null;
+  cursor?: string | null;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type ListWorkspaceLogsPeriod = typeof ListWorkspaceLogsPeriod[keyof typeof ListWorkspaceLogsPeriod];
+
+
+export const ListWorkspaceLogsPeriod = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+  '30d': '30d',
+} as const;
+
+export type ListWorkspaceLogsMode = typeof ListWorkspaceLogsMode[keyof typeof ListWorkspaceLogsMode];
+
+
+export const ListWorkspaceLogsMode = {
+  live: 'live',
+  evaluation: 'evaluation',
+} as const;
+
+export type ListWorkspaceLogsVariant = typeof ListWorkspaceLogsVariant[keyof typeof ListWorkspaceLogsVariant] | null;
+
+
+export const ListWorkspaceLogsVariant = {
+  control: 'control',
+  candidate: 'candidate',
+  held: 'held',
+} as const;
+
+export type ListWorkspaceLogsOutcome = typeof ListWorkspaceLogsOutcome[keyof typeof ListWorkspaceLogsOutcome] | null;
+
+
+export const ListWorkspaceLogsOutcome = {
+  pending: 'pending',
+  completed: 'completed',
+  recovered: 'recovered',
+  failed: 'failed',
+  deadline: 'deadline',
+  cancelled: 'cancelled',
+  interrupted: 'interrupted',
+} as const;
+
+export type ListWorkspaceLogsFeedback = typeof ListWorkspaceLogsFeedback[keyof typeof ListWorkspaceLogsFeedback] | null;
+
+
+export const ListWorkspaceLogsFeedback = {
+  accepted: 'accepted',
+  rejected: 'rejected',
+  unrated: 'unrated',
+} as const;
+
+export type ListWorkspaceLogsValidation = typeof ListWorkspaceLogsValidation[keyof typeof ListWorkspaceLogsValidation] | null;
+
+
+export const ListWorkspaceLogsValidation = {
+  invalid: 'invalid',
+  valid: 'valid',
+  unchecked: 'unchecked',
+} as const;
+
 export type GetMonitoringParams = {
   period?: GetMonitoringPeriod;
   mode?: GetMonitoringMode;
@@ -1339,91 +1838,6 @@ export type GetMonitoringMode = typeof GetMonitoringMode[keyof typeof GetMonitor
 export const GetMonitoringMode = {
   live: 'live',
   evaluation: 'evaluation',
-} as const;
-
-export type ListExecutionsParams = {
-  period?: ListExecutionsPeriod;
-  mode?: ListExecutionsMode;
-  target?: string | null;
-  pool?: string | null;
-  connection?: string | null;
-  model?: string | null;
-  token_id?: string | null;
-  request_id?: string | null;
-  trace_id?: string | null;
-  policy_id?: string | null;
-  revision?: number | null;
-  variant?: ListExecutionsVariant;
-  outcome?: ListExecutionsOutcome;
-  feedback?: ListExecutionsFeedback;
-  validation?: ListExecutionsValidation;
-  reason?: string | null;
-  stream?: boolean | null;
-  min_ms?: number | null;
-  cursor?: string | null;
-  /**
-   * @minimum 1
-   * @maximum 100
-   */
-  limit?: number;
-};
-
-export type ListExecutionsPeriod = typeof ListExecutionsPeriod[keyof typeof ListExecutionsPeriod];
-
-
-export const ListExecutionsPeriod = {
-  '1h': '1h',
-  '24h': '24h',
-  '7d': '7d',
-  '30d': '30d',
-} as const;
-
-export type ListExecutionsMode = typeof ListExecutionsMode[keyof typeof ListExecutionsMode];
-
-
-export const ListExecutionsMode = {
-  live: 'live',
-  evaluation: 'evaluation',
-} as const;
-
-export type ListExecutionsVariant = typeof ListExecutionsVariant[keyof typeof ListExecutionsVariant] | null;
-
-
-export const ListExecutionsVariant = {
-  control: 'control',
-  candidate: 'candidate',
-  held: 'held',
-} as const;
-
-export type ListExecutionsOutcome = typeof ListExecutionsOutcome[keyof typeof ListExecutionsOutcome] | null;
-
-
-export const ListExecutionsOutcome = {
-  pending: 'pending',
-  completed: 'completed',
-  recovered: 'recovered',
-  failed: 'failed',
-  deadline: 'deadline',
-  cancelled: 'cancelled',
-  interrupted: 'interrupted',
-} as const;
-
-export type ListExecutionsFeedback = typeof ListExecutionsFeedback[keyof typeof ListExecutionsFeedback] | null;
-
-
-export const ListExecutionsFeedback = {
-  accepted: 'accepted',
-  rejected: 'rejected',
-  unrated: 'unrated',
-} as const;
-
-export type ListExecutionsValidation = typeof ListExecutionsValidation[keyof typeof ListExecutionsValidation] | null;
-
-
-export const ListExecutionsValidation = {
-  invalid: 'invalid',
-  valid: 'valid',
-  unchecked: 'unchecked',
 } as const;
 
 export type DeletePoolParams = {
@@ -1492,6 +1906,836 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getGetAccountUrl = () => {
+
+
+
+
+  return `/api/account`
+}
+
+/**
+ * @summary Account
+ */
+export const getAccount = async ( options?: Parameters<typeof request>[1]): Promise<AccountInfo> => {
+
+  return request<AccountInfo>(getGetAccountUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountQueryKey = () => {
+    const queryKey = [
+    `/api/account`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccount>>, unknown>;
+    }
+
+
+export const getGetAccountQueryOptions = <TData = Awaited<ReturnType<typeof getAccount>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccount>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccount>>> = ({ signal }) => getAccount({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccount>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccount>>, TError> }
+}
+
+export type GetAccountQueryResult = NonNullable<Awaited<ReturnType<typeof getAccount>>>
+export type GetAccountQueryError = unknown
+
+
+/** @summary Account */
+export function useGetAccount<TData = Awaited<ReturnType<typeof getAccount>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccount>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccount>>,
+          TError,
+          Awaited<ReturnType<typeof getAccount>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccount>>, TError> }
+/** @summary Account */
+export function useGetAccount<TData = Awaited<ReturnType<typeof getAccount>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccount>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccount>>,
+          TError,
+          Awaited<ReturnType<typeof getAccount>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccount>>, TError> }
+/** @summary Account */
+export function useGetAccount<TData = Awaited<ReturnType<typeof getAccount>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccount>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccount>>, TError> }
+/** @summary Account */
+export function useGetAccount<TData = Awaited<ReturnType<typeof getAccount>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccount>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccount>>, TError> } {
+
+  const queryOptions = getGetAccountQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccount>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAccountActivityUrl = (params?: GetAccountActivityParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/activity?${stringifiedParams}` : `/api/account/activity`
+}
+
+/**
+ * @summary Account Activity
+ */
+export const getAccountActivity = async (params?: GetAccountActivityParams, options?: Parameters<typeof request>[1]): Promise<ActivityReport> => {
+
+  return request<ActivityReport>(getGetAccountActivityUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountActivityQueryKey = (params?: GetAccountActivityParams,) => {
+    const queryKey = [
+    `/api/account/activity`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountActivity>>, HTTPValidationError>;
+    }
+
+
+export const getGetAccountActivityQueryOptions = <TData = Awaited<ReturnType<typeof getAccountActivity>>, TError = HTTPValidationError>(params?: GetAccountActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountActivity>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountActivityQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountActivity>>> = ({ signal }) => getAccountActivity(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountActivity>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountActivity>>, TError> }
+}
+
+export type GetAccountActivityQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountActivity>>>
+export type GetAccountActivityQueryError = HTTPValidationError
+
+
+/** @summary Account Activity */
+export function useGetAccountActivity<TData = Awaited<ReturnType<typeof getAccountActivity>>, TError = HTTPValidationError>(
+ params: undefined |  GetAccountActivityParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountActivity>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountActivity>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountActivity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountActivity>>, TError> }
+/** @summary Account Activity */
+export function useGetAccountActivity<TData = Awaited<ReturnType<typeof getAccountActivity>>, TError = HTTPValidationError>(
+ params?: GetAccountActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountActivity>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountActivity>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountActivity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountActivity>>, TError> }
+/** @summary Account Activity */
+export function useGetAccountActivity<TData = Awaited<ReturnType<typeof getAccountActivity>>, TError = HTTPValidationError>(
+ params?: GetAccountActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountActivity>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountActivity>>, TError> }
+/** @summary Account Activity */
+export function useGetAccountActivity<TData = Awaited<ReturnType<typeof getAccountActivity>>, TError = HTTPValidationError>(
+ params?: GetAccountActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountActivity>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountActivity>>, TError> } {
+
+  const queryOptions = getGetAccountActivityQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountActivity>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListAccountLogsUrl = (params?: ListAccountLogsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/logs?${stringifiedParams}` : `/api/account/logs`
+}
+
+/**
+ * @summary Account Logs
+ */
+export const listAccountLogs = async (params?: ListAccountLogsParams, options?: Parameters<typeof request>[1]): Promise<Jobs> => {
+
+  return request<Jobs>(getListAccountLogsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAccountLogsQueryKey = (params?: ListAccountLogsParams,) => {
+    const queryKey = [
+    `/api/account/logs`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listAccountLogs>>, HTTPValidationError>;
+    }
+
+
+export const getListAccountLogsQueryOptions = <TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAccountLogsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAccountLogs>>> = ({ signal }) => listAccountLogs(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> }
+}
+
+export type ListAccountLogsQueryResult = NonNullable<Awaited<ReturnType<typeof listAccountLogs>>>
+export type ListAccountLogsQueryError = HTTPValidationError
+
+
+/** @summary Account Logs */
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+ params: undefined |  ListAccountLogsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAccountLogs>>,
+          TError,
+          Awaited<ReturnType<typeof listAccountLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> }
+/** @summary Account Logs */
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+ params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAccountLogs>>,
+          TError,
+          Awaited<ReturnType<typeof listAccountLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> }
+/** @summary Account Logs */
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+ params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> }
+/** @summary Account Logs */
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+ params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> } {
+
+  const queryOptions = getListAccountLogsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAccountLogUrl = (traceId: string,
+    params?: GetAccountLogParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/account/logs/${traceId}?${stringifiedParams}` : `/api/account/logs/${traceId}`
+}
+
+/**
+ * @summary Account Log
+ */
+export const getAccountLog = async (traceId: string,
+    params?: GetAccountLogParams, options?: Parameters<typeof request>[1]): Promise<Detail> => {
+
+  return request<Detail>(getGetAccountLogUrl(traceId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountLogQueryKey = (traceId: string,
+    params?: GetAccountLogParams,) => {
+    const queryKey = [
+    `/api/account/logs/${traceId}`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountLog>>, HTTPValidationError>;
+    }
+
+
+export const getGetAccountLogQueryOptions = <TData = Awaited<ReturnType<typeof getAccountLog>>, TError = HTTPValidationError>(traceId: string,
+    params?: GetAccountLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountLogQueryKey(traceId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountLog>>> = ({ signal }) => getAccountLog(traceId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: traceId !== null && traceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountLog>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLog>>, TError> }
+}
+
+export type GetAccountLogQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountLog>>>
+export type GetAccountLogQueryError = HTTPValidationError
+
+
+/** @summary Account Log */
+export function useGetAccountLog<TData = Awaited<ReturnType<typeof getAccountLog>>, TError = HTTPValidationError>(
+ traceId: string,
+    params: undefined |  GetAccountLogParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLog>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountLog>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountLog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLog>>, TError> }
+/** @summary Account Log */
+export function useGetAccountLog<TData = Awaited<ReturnType<typeof getAccountLog>>, TError = HTTPValidationError>(
+ traceId: string,
+    params?: GetAccountLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLog>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountLog>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountLog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLog>>, TError> }
+/** @summary Account Log */
+export function useGetAccountLog<TData = Awaited<ReturnType<typeof getAccountLog>>, TError = HTTPValidationError>(
+ traceId: string,
+    params?: GetAccountLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLog>>, TError> }
+/** @summary Account Log */
+export function useGetAccountLog<TData = Awaited<ReturnType<typeof getAccountLog>>, TError = HTTPValidationError>(
+ traceId: string,
+    params?: GetAccountLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountLog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLog>>, TError> } {
+
+  const queryOptions = getGetAccountLogQueryOptions(traceId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountLog>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAccountTokensUrl = () => {
+
+
+
+
+  return `/api/account/tokens`
+}
+
+/**
+ * @summary Tokens
+ */
+export const getAccountTokens = async ( options?: Parameters<typeof request>[1]): Promise<AccountToken[]> => {
+
+  return request<AccountToken[]>(getGetAccountTokensUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountTokensQueryKey = () => {
+    const queryKey = [
+    `/api/account/tokens`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountTokens>>, unknown>;
+    }
+
+
+export const getGetAccountTokensQueryOptions = <TData = Awaited<ReturnType<typeof getAccountTokens>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountTokens>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountTokensQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountTokens>>> = ({ signal }) => getAccountTokens({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountTokens>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountTokens>>, TError> }
+}
+
+export type GetAccountTokensQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountTokens>>>
+export type GetAccountTokensQueryError = unknown
+
+
+/** @summary Tokens */
+export function useGetAccountTokens<TData = Awaited<ReturnType<typeof getAccountTokens>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountTokens>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountTokens>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountTokens>>, TError> }
+/** @summary Tokens */
+export function useGetAccountTokens<TData = Awaited<ReturnType<typeof getAccountTokens>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountTokens>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountTokens>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountTokens>>, TError> }
+/** @summary Tokens */
+export function useGetAccountTokens<TData = Awaited<ReturnType<typeof getAccountTokens>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountTokens>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountTokens>>, TError> }
+/** @summary Tokens */
+export function useGetAccountTokens<TData = Awaited<ReturnType<typeof getAccountTokens>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountTokens>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountTokens>>, TError> } {
+
+  const queryOptions = getGetAccountTokensQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountTokens>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateWorkspaceUrl = () => {
+
+
+
+
+  return `/api/account/workspaces`
+}
+
+/**
+ * @summary Create
+ */
+export const createWorkspace = async (workspaceInput: WorkspaceInput, options?: Parameters<typeof request>[1]): Promise<WorkspaceSummary> => {
+
+  return request<WorkspaceSummary>(getCreateWorkspaceUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(workspaceInput)
+  }
+);}
+
+
+
+
+
+export const getCreateWorkspaceMutationKey = () => ['createWorkspace'] as const;
+
+export const getCreateWorkspaceMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkspace>>, TError,CreateWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof createWorkspace>>, TError,CreateWorkspaceMutationVariables, TContext> => {
+
+const mutationKey = getCreateWorkspaceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createWorkspace>>, CreateWorkspaceMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createWorkspace(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateWorkspaceMutationResult = NonNullable<Awaited<ReturnType<typeof createWorkspace>>>
+    export type CreateWorkspaceMutationBody = WorkspaceInput
+    export type CreateWorkspaceMutationError = HTTPValidationError
+    export type CreateWorkspaceMutationVariables = {data: WorkspaceInput}
+
+    /** @summary Create */
+export const useCreateWorkspace = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkspace>>, TError,CreateWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createWorkspace>>,
+        TError,
+        CreateWorkspaceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateWorkspaceMutationOptions(options), queryClient);
+    }
+
+export const getDeleteWorkspaceUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/account/workspaces/${workspaceId}`
+}
+
+/**
+ * @summary Remove
+ */
+export const deleteWorkspace = async (workspaceId: string,
+    workspaceDeletion: WorkspaceDeletion, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getDeleteWorkspaceUrl(workspaceId),
+  {
+    ...options,
+    method: 'DELETE',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(workspaceDeletion)
+  }
+);}
+
+
+
+
+
+export const getDeleteWorkspaceMutationKey = () => ['deleteWorkspace'] as const;
+
+export const getDeleteWorkspaceMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspace>>, TError,DeleteWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspace>>, TError,DeleteWorkspaceMutationVariables, TContext> => {
+
+const mutationKey = getDeleteWorkspaceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteWorkspace>>, DeleteWorkspaceMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  deleteWorkspace(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteWorkspaceMutationResult = NonNullable<Awaited<ReturnType<typeof deleteWorkspace>>>
+    export type DeleteWorkspaceMutationBody = WorkspaceDeletion
+    export type DeleteWorkspaceMutationError = HTTPValidationError
+    export type DeleteWorkspaceMutationVariables = {workspaceId: string;data: WorkspaceDeletion}
+
+    /** @summary Remove */
+export const useDeleteWorkspace = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspace>>, TError,DeleteWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteWorkspace>>,
+        TError,
+        DeleteWorkspaceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteWorkspaceMutationOptions(options), queryClient);
+    }
+
+export const getUpdateWorkspaceUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/account/workspaces/${workspaceId}`
+}
+
+/**
+ * @summary Edit
+ */
+export const updateWorkspace = async (workspaceId: string,
+    workspaceEdit: WorkspaceEdit, options?: Parameters<typeof request>[1]): Promise<WorkspaceSummary> => {
+
+  return request<WorkspaceSummary>(getUpdateWorkspaceUrl(workspaceId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(workspaceEdit)
+  }
+);}
+
+
+
+
+
+export const getUpdateWorkspaceMutationKey = () => ['updateWorkspace'] as const;
+
+export const getUpdateWorkspaceMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWorkspace>>, TError,UpdateWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateWorkspace>>, TError,UpdateWorkspaceMutationVariables, TContext> => {
+
+const mutationKey = getUpdateWorkspaceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateWorkspace>>, UpdateWorkspaceMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  updateWorkspace(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateWorkspaceMutationResult = NonNullable<Awaited<ReturnType<typeof updateWorkspace>>>
+    export type UpdateWorkspaceMutationBody = WorkspaceEdit
+    export type UpdateWorkspaceMutationError = HTTPValidationError
+    export type UpdateWorkspaceMutationVariables = {workspaceId: string;data: WorkspaceEdit}
+
+    /** @summary Edit */
+export const useUpdateWorkspace = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWorkspace>>, TError,UpdateWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateWorkspace>>,
+        TError,
+        UpdateWorkspaceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateWorkspaceMutationOptions(options), queryClient);
+    }
+
+export const getSetDefaultWorkspaceUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/account/workspaces/${workspaceId}/default`
+}
+
+/**
+ * @summary Choose
+ */
+export const setDefaultWorkspace = async (workspaceId: string,
+    workspaceVersion: WorkspaceVersion, options?: Parameters<typeof request>[1]): Promise<WorkspaceSummary> => {
+
+  return request<WorkspaceSummary>(getSetDefaultWorkspaceUrl(workspaceId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(workspaceVersion)
+  }
+);}
+
+
+
+
+
+export const getSetDefaultWorkspaceMutationKey = () => ['setDefaultWorkspace'] as const;
+
+export const getSetDefaultWorkspaceMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDefaultWorkspace>>, TError,SetDefaultWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof setDefaultWorkspace>>, TError,SetDefaultWorkspaceMutationVariables, TContext> => {
+
+const mutationKey = getSetDefaultWorkspaceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setDefaultWorkspace>>, SetDefaultWorkspaceMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  setDefaultWorkspace(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetDefaultWorkspaceMutationResult = NonNullable<Awaited<ReturnType<typeof setDefaultWorkspace>>>
+    export type SetDefaultWorkspaceMutationBody = WorkspaceVersion
+    export type SetDefaultWorkspaceMutationError = HTTPValidationError
+    export type SetDefaultWorkspaceMutationVariables = {workspaceId: string;data: WorkspaceVersion}
+
+    /** @summary Choose */
+export const useSetDefaultWorkspace = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDefaultWorkspace>>, TError,SetDefaultWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setDefaultWorkspace>>,
+        TError,
+        SetDefaultWorkspaceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetDefaultWorkspaceMutationOptions(options), queryClient);
+    }
 
 export const getGetWorkspaceUrl = () => {
 
@@ -1585,6 +2829,115 @@ export function useGetWorkspace<TData = Awaited<ReturnType<typeof getWorkspace>>
   const queryOptions = getGetWorkspaceQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspace>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetWorkspaceActivityUrl = (params?: GetWorkspaceActivityParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/activity?${stringifiedParams}` : `/api/workspace/activity`
+}
+
+/**
+ * @summary Workspace Activity
+ */
+export const getWorkspaceActivity = async (params?: GetWorkspaceActivityParams, options?: Parameters<typeof request>[1]): Promise<ActivityReport> => {
+
+  return request<ActivityReport>(getGetWorkspaceActivityUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceActivityQueryKey = (params?: GetWorkspaceActivityParams,) => {
+    const queryKey = [
+    `/api/workspace/activity`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, HTTPValidationError>;
+    }
+
+
+export const getGetWorkspaceActivityQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceActivity>>, TError = HTTPValidationError>(params?: GetWorkspaceActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceActivity>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceActivityQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceActivity>>> = ({ signal }) => getWorkspaceActivity(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceActivity>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, TError> }
+}
+
+export type GetWorkspaceActivityQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceActivity>>>
+export type GetWorkspaceActivityQueryError = HTTPValidationError
+
+
+/** @summary Workspace Activity */
+export function useGetWorkspaceActivity<TData = Awaited<ReturnType<typeof getWorkspaceActivity>>, TError = HTTPValidationError>(
+ params: undefined |  GetWorkspaceActivityParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceActivity>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceActivity>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceActivity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, TError> }
+/** @summary Workspace Activity */
+export function useGetWorkspaceActivity<TData = Awaited<ReturnType<typeof getWorkspaceActivity>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceActivity>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceActivity>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceActivity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, TError> }
+/** @summary Workspace Activity */
+export function useGetWorkspaceActivity<TData = Awaited<ReturnType<typeof getWorkspaceActivity>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceActivity>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, TError> }
+/** @summary Workspace Activity */
+export function useGetWorkspaceActivity<TData = Awaited<ReturnType<typeof getWorkspaceActivity>>, TError = HTTPValidationError>(
+ params?: GetWorkspaceActivityParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceActivity>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, TError> } {
+
+  const queryOptions = getGetWorkspaceActivityQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2851,6 +4204,217 @@ export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWo
 
 
 
+export const getListWorkspaceLogsUrl = (params?: ListWorkspaceLogsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/logs?${stringifiedParams}` : `/api/workspace/logs`
+}
+
+/**
+ * @summary Listing
+ */
+export const listWorkspaceLogs = async (params?: ListWorkspaceLogsParams, options?: Parameters<typeof request>[1]): Promise<Jobs> => {
+
+  return request<Jobs>(getListWorkspaceLogsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListWorkspaceLogsQueryKey = (params?: ListWorkspaceLogsParams,) => {
+    const queryKey = [
+    `/api/workspace/logs`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, HTTPValidationError>;
+    }
+
+
+export const getListWorkspaceLogsQueryOptions = <TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListWorkspaceLogsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listWorkspaceLogs>>> = ({ signal }) => listWorkspaceLogs(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> }
+}
+
+export type ListWorkspaceLogsQueryResult = NonNullable<Awaited<ReturnType<typeof listWorkspaceLogs>>>
+export type ListWorkspaceLogsQueryError = HTTPValidationError
+
+
+/** @summary Listing */
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+ params: undefined |  ListWorkspaceLogsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkspaceLogs>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkspaceLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> }
+/** @summary Listing */
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+ params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkspaceLogs>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkspaceLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> }
+/** @summary Listing */
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+ params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> }
+/** @summary Listing */
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+ params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> } {
+
+  const queryOptions = getListWorkspaceLogsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetWorkspaceLogUrl = (traceId: string,) => {
+
+
+
+
+  return `/api/workspace/logs/${traceId}`
+}
+
+/**
+ * @summary Execution
+ */
+export const getWorkspaceLog = async (traceId: string, options?: Parameters<typeof request>[1]): Promise<Detail> => {
+
+  return request<Detail>(getGetWorkspaceLogUrl(traceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceLogQueryKey = (traceId: string,) => {
+    const queryKey = [
+    `/api/workspace/logs/${traceId}`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceLog>>, HTTPValidationError>;
+    }
+
+
+export const getGetWorkspaceLogQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceLog>>, TError = HTTPValidationError>(traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceLogQueryKey(traceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceLog>>> = ({ signal }) => getWorkspaceLog(traceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: traceId !== null && traceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLog>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLog>>, TError> }
+}
+
+export type GetWorkspaceLogQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceLog>>>
+export type GetWorkspaceLogQueryError = HTTPValidationError
+
+
+/** @summary Execution */
+export function useGetWorkspaceLog<TData = Awaited<ReturnType<typeof getWorkspaceLog>>, TError = HTTPValidationError>(
+ traceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLog>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceLog>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceLog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLog>>, TError> }
+/** @summary Execution */
+export function useGetWorkspaceLog<TData = Awaited<ReturnType<typeof getWorkspaceLog>>, TError = HTTPValidationError>(
+ traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLog>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceLog>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceLog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLog>>, TError> }
+/** @summary Execution */
+export function useGetWorkspaceLog<TData = Awaited<ReturnType<typeof getWorkspaceLog>>, TError = HTTPValidationError>(
+ traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLog>>, TError> }
+/** @summary Execution */
+export function useGetWorkspaceLog<TData = Awaited<ReturnType<typeof getWorkspaceLog>>, TError = HTTPValidationError>(
+ traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceLog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLog>>, TError> } {
+
+  const queryOptions = getGetWorkspaceLogQueryOptions(traceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceLog>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getListModelsUrl = () => {
 
 
@@ -3052,217 +4616,6 @@ export function useGetMonitoring<TData = Awaited<ReturnType<typeof getMonitoring
   const queryOptions = getGetMonitoringQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getMonitoring>>, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getListExecutionsUrl = (params?: ListExecutionsParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/workspace/monitoring/requests?${stringifiedParams}` : `/api/workspace/monitoring/requests`
-}
-
-/**
- * @summary Listing
- */
-export const listExecutions = async (params?: ListExecutionsParams, options?: Parameters<typeof request>[1]): Promise<Jobs> => {
-
-  return request<Jobs>(getListExecutionsUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListExecutionsQueryKey = (params?: ListExecutionsParams,) => {
-    const queryKey = [
-    `/api/workspace/monitoring/requests`, ...(params ? [params] : [])
-    ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listExecutions>>, HTTPValidationError>;
-    }
-
-
-export const getListExecutionsQueryOptions = <TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>>, request?: SecondParameter<typeof request>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListExecutionsQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listExecutions>>> = ({ signal }) => listExecutions(params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
-}
-
-export type ListExecutionsQueryResult = NonNullable<Awaited<ReturnType<typeof listExecutions>>>
-export type ListExecutionsQueryError = HTTPValidationError
-
-
-/** @summary Listing */
-export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
- params: undefined |  ListExecutionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listExecutions>>,
-          TError,
-          Awaited<ReturnType<typeof listExecutions>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
-/** @summary Listing */
-export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
- params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listExecutions>>,
-          TError,
-          Awaited<ReturnType<typeof listExecutions>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
-/** @summary Listing */
-export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
- params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> }
-/** @summary Listing */
-export function useListExecutions<TData = Awaited<ReturnType<typeof listExecutions>>, TError = HTTPValidationError>(
- params?: ListExecutionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listExecutions>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> } {
-
-  const queryOptions = getListExecutionsQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listExecutions>>, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getGetExecutionUrl = (traceId: string,) => {
-
-
-
-
-  return `/api/workspace/monitoring/requests/${traceId}`
-}
-
-/**
- * @summary Execution
- */
-export const getExecution = async (traceId: string, options?: Parameters<typeof request>[1]): Promise<Detail> => {
-
-  return request<Detail>(getGetExecutionUrl(traceId),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetExecutionQueryKey = (traceId: string,) => {
-    const queryKey = [
-    `/api/workspace/monitoring/requests/${traceId}`
-    ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getExecution>>, HTTPValidationError>;
-    }
-
-
-export const getGetExecutionQueryOptions = <TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>>, request?: SecondParameter<typeof request>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetExecutionQueryKey(traceId);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getExecution>>> = ({ signal }) => getExecution(traceId, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: traceId !== null && traceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
-}
-
-export type GetExecutionQueryResult = NonNullable<Awaited<ReturnType<typeof getExecution>>>
-export type GetExecutionQueryError = HTTPValidationError
-
-
-/** @summary Execution */
-export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
- traceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getExecution>>,
-          TError,
-          Awaited<ReturnType<typeof getExecution>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
-/** @summary Execution */
-export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
- traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getExecution>>,
-          TError,
-          Awaited<ReturnType<typeof getExecution>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
-/** @summary Execution */
-export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
- traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> }
-/** @summary Execution */
-export function useGetExecution<TData = Awaited<ReturnType<typeof getExecution>>, TError = HTTPValidationError>(
- traceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getExecution>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> } {
-
-  const queryOptions = getGetExecutionQueryOptions(traceId,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getExecution>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5619,6 +6972,397 @@ export const useStartGrok = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getStartGrokMutationOptions(options), queryClient);
+    }
+
+export const getGetBrowserAccountsUrl = () => {
+
+
+
+
+  return `/auth/accounts`
+}
+
+/**
+ * @summary Browser Accounts
+ */
+export const getBrowserAccounts = async ( options?: Parameters<typeof request>[1]): Promise<BrowserAccounts> => {
+
+  return request<BrowserAccounts>(getGetBrowserAccountsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBrowserAccountsQueryKey = () => {
+    const queryKey = [
+    `/auth/accounts`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getBrowserAccounts>>, unknown>;
+    }
+
+
+export const getGetBrowserAccountsQueryOptions = <TData = Awaited<ReturnType<typeof getBrowserAccounts>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBrowserAccounts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBrowserAccountsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBrowserAccounts>>> = ({ signal }) => getBrowserAccounts({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBrowserAccounts>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getBrowserAccounts>>, TError> }
+}
+
+export type GetBrowserAccountsQueryResult = NonNullable<Awaited<ReturnType<typeof getBrowserAccounts>>>
+export type GetBrowserAccountsQueryError = unknown
+
+
+/** @summary Browser Accounts */
+export function useGetBrowserAccounts<TData = Awaited<ReturnType<typeof getBrowserAccounts>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBrowserAccounts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBrowserAccounts>>,
+          TError,
+          Awaited<ReturnType<typeof getBrowserAccounts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getBrowserAccounts>>, TError> }
+/** @summary Browser Accounts */
+export function useGetBrowserAccounts<TData = Awaited<ReturnType<typeof getBrowserAccounts>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBrowserAccounts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBrowserAccounts>>,
+          TError,
+          Awaited<ReturnType<typeof getBrowserAccounts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getBrowserAccounts>>, TError> }
+/** @summary Browser Accounts */
+export function useGetBrowserAccounts<TData = Awaited<ReturnType<typeof getBrowserAccounts>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBrowserAccounts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getBrowserAccounts>>, TError> }
+/** @summary Browser Accounts */
+export function useGetBrowserAccounts<TData = Awaited<ReturnType<typeof getBrowserAccounts>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBrowserAccounts>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getBrowserAccounts>>, TError> } {
+
+  const queryOptions = getGetBrowserAccountsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getBrowserAccounts>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAddAccountUrl = () => {
+
+
+
+
+  return `/auth/accounts/add`
+}
+
+/**
+ * @summary Add Account
+ */
+export const addAccount = async (accountLogin: AccountLogin, options?: Parameters<typeof request>[1]): Promise<Registration> => {
+
+  return request<Registration>(getAddAccountUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(accountLogin)
+  }
+);}
+
+
+
+
+
+export const getAddAccountMutationKey = () => ['addAccount'] as const;
+
+export const getAddAccountMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addAccount>>, TError,AddAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof addAccount>>, TError,AddAccountMutationVariables, TContext> => {
+
+const mutationKey = getAddAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addAccount>>, AddAccountMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  addAccount(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddAccountMutationResult = NonNullable<Awaited<ReturnType<typeof addAccount>>>
+    export type AddAccountMutationBody = AccountLogin
+    export type AddAccountMutationError = HTTPValidationError
+    export type AddAccountMutationVariables = {data: AccountLogin}
+
+    /** @summary Add Account */
+export const useAddAccount = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addAccount>>, TError,AddAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof addAccount>>,
+        TError,
+        AddAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAddAccountMutationOptions(options), queryClient);
+    }
+
+export const getRemoveAccountUrl = () => {
+
+
+
+
+  return `/auth/accounts/remove`
+}
+
+/**
+ * @summary Remove Account
+ */
+export const removeAccount = async (accountSelection: AccountSelection, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getRemoveAccountUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(accountSelection)
+  }
+);}
+
+
+
+
+
+export const getRemoveAccountMutationKey = () => ['removeAccount'] as const;
+
+export const getRemoveAccountMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAccount>>, TError,RemoveAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAccount>>, TError,RemoveAccountMutationVariables, TContext> => {
+
+const mutationKey = getRemoveAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAccount>>, RemoveAccountMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  removeAccount(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveAccountMutationResult = NonNullable<Awaited<ReturnType<typeof removeAccount>>>
+    export type RemoveAccountMutationBody = AccountSelection
+    export type RemoveAccountMutationError = HTTPValidationError
+    export type RemoveAccountMutationVariables = {data: AccountSelection}
+
+    /** @summary Remove Account */
+export const useRemoveAccount = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAccount>>, TError,RemoveAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeAccount>>,
+        TError,
+        RemoveAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemoveAccountMutationOptions(options), queryClient);
+    }
+
+export const getSwitchAccountUrl = () => {
+
+
+
+
+  return `/auth/accounts/switch`
+}
+
+/**
+ * @summary Switch Account
+ */
+export const switchAccount = async (accountSelection: AccountSelection, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getSwitchAccountUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(accountSelection)
+  }
+);}
+
+
+
+
+
+export const getSwitchAccountMutationKey = () => ['switchAccount'] as const;
+
+export const getSwitchAccountMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof switchAccount>>, TError,SwitchAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof switchAccount>>, TError,SwitchAccountMutationVariables, TContext> => {
+
+const mutationKey = getSwitchAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof switchAccount>>, SwitchAccountMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  switchAccount(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SwitchAccountMutationResult = NonNullable<Awaited<ReturnType<typeof switchAccount>>>
+    export type SwitchAccountMutationBody = AccountSelection
+    export type SwitchAccountMutationError = HTTPValidationError
+    export type SwitchAccountMutationVariables = {data: AccountSelection}
+
+    /** @summary Switch Account */
+export const useSwitchAccount = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof switchAccount>>, TError,SwitchAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof switchAccount>>,
+        TError,
+        SwitchAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSwitchAccountMutationOptions(options), queryClient);
+    }
+
+export const getLabelAccountUrl = (accountId: string,) => {
+
+
+
+
+  return `/auth/accounts/${accountId}`
+}
+
+/**
+ * @summary Label Account
+ */
+export const labelAccount = async (accountId: string,
+    accountLabel: AccountLabel, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getLabelAccountUrl(accountId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(accountLabel)
+  }
+);}
+
+
+
+
+
+export const getLabelAccountMutationKey = () => ['labelAccount'] as const;
+
+export const getLabelAccountMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof labelAccount>>, TError,LabelAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof labelAccount>>, TError,LabelAccountMutationVariables, TContext> => {
+
+const mutationKey = getLabelAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof labelAccount>>, LabelAccountMutationVariables> = (props) => {
+          const {accountId,data} = props ?? {};
+
+          return  labelAccount(accountId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LabelAccountMutationResult = NonNullable<Awaited<ReturnType<typeof labelAccount>>>
+    export type LabelAccountMutationBody = AccountLabel
+    export type LabelAccountMutationError = HTTPValidationError
+    export type LabelAccountMutationVariables = {accountId: string;data: AccountLabel}
+
+    /** @summary Label Account */
+export const useLabelAccount = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof labelAccount>>, TError,LabelAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof labelAccount>>,
+        TError,
+        LabelAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getLabelAccountMutationOptions(options), queryClient);
     }
 
 export const getSignOutUrl = () => {

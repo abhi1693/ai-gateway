@@ -293,8 +293,8 @@ input:user-invalid {
 .grid-frame th[aria-sort] {
   color: var(--action);
 }
-.grid-frame th:last-child,
-.grid-frame td:last-child {
+.grid-frame th[data-row-action],
+.grid-frame td[data-row-action] {
   text-align: right;
   width: 1%;
   white-space: nowrap;

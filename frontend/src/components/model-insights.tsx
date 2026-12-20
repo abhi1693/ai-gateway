@@ -139,7 +139,7 @@ export function ModelInsights({
       )}
       {quota && (
         <>
-          <h3>Connection quota</h3>
+          <h3>Provider account quota</h3>
           <small>
             Checked {date(quota.checked_at)}{" "}
             {quota.model && " · " + quota.model}
@@ -269,7 +269,7 @@ export function MetadataForm({
       <p>
         Enter limits in tokens and prices in USD per million tokens. Leave a
         field empty to use the source value. These settings only affect this
-        connection’s estimates and displayed limits.
+        provider account’s estimates and displayed limits.
       </p>
       <form
         key={JSON.stringify(info.overrides)}

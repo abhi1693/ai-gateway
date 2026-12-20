@@ -189,8 +189,9 @@ export function Features({ route }: { route?: Route }) {
       ))}
       <small className="wide">
         Image output is required for edits. Masks require a source image.
-        Connection, model and pool permissions still apply. Conflicting effort
-        requests are rejected. Web search may send queries to external services.
+        Provider account, model and pool permissions still apply. Conflicting
+        effort requests are rejected. Web search may send queries to external
+        services.
       </small>
     </>
   );
@@ -408,14 +409,14 @@ export function EvaluationModel({
             verdict can be wrong.
           </small>
           <Label>
-            Evaluator connection
+            Evaluator provider account
             <Select
               name="review_connection"
               required
               value={connection}
               onChange={(e) => setConnection(e.target.value)}
             >
-              <option value="">Choose a connection</option>
+              <option value="">Choose a provider account</option>
               {connections.map((v) => (
                 <option value={v} key={v}>
                   {v}

@@ -57,6 +57,7 @@ def check_images(origin, idp):
             input=json.dumps(
                 {
                     "origin": origin,
+                    "workspace": client.headers["X-Workspace-ID"],
                     "cookies": dict(client.cookies),
                     "model": FLARE,
                     "source": SOURCE,

@@ -250,3 +250,66 @@ class Aggregate:
 
     def metrics(self):
         return Metrics(**self.totals().model_dump(include=set(Metrics.model_fields)))
+
+
+class Breakdown:
+    """Additive activity counters for hourly rollups and unsummarized periods."""
+
+    def __init__(self):
+        self.total = Counter()
+        self.models = defaultdict(Counter)
+        self.tokens = defaultdict(Counter)
+
+    def add(self, token_id, data, delivery):
+        outcome = terminal(data, delivery)
+        if outcome == "pending":
+            return
+        request = Counter(
+            requests=1,
+            completed=int(outcome == "completed"),
+            retries=data.get("retries", 0),
+            decision_hits=int(data.get("decision_cache") == "hit"),
+            lookups=int(data.get("decision_cache") in ("hit", "miss")),
+        )
+        # Charge calls to their own model (including retries and classifiers).
+        # Count the original request once, at the last dispatched answer.
+        last = None
+        for item in data.get("attempts", []) + data.get("auxiliary", []):
+            if not item.get("dispatched"):
+                continue
+            model = item.get("reported_model") or item["model"]
+            if item.get("role", "answer") == "answer":
+                last = model
+            usage = item.get("usage") or {}
+            cost = item.get("usage_estimate_usd")
+            prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
+            cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+            measure = {
+                "calls": 1,
+                "tokens": item.get("tokens") or 0,
+                "reported": int(item.get("tokens") is not None),
+                "priced": int(cost is not None),
+                "cost": cost or 0,
+                "subscriptions": int(bool(item.get("subscription"))),
+                "input_tokens": prompt or 0,
+                "output_tokens": usage.get(
+                    "completion_tokens", usage.get("output_tokens")
+                )
+                or 0,
+                "cached_tokens": cached or 0,
+                "cache_input": (prompt or 0) if cached is not None else 0,
+            }
+            request.update(measure)
+            self.models[model].update(measure)
+        if last:
+            self.models[last]["requests"] += 1
+            self.models[last]["completed"] += int(outcome == "completed")
+        self.total.update(request)
+        self.tokens[token_id].update(request)
+
+    def dump(self):
+        return {
+            "total": dict(self.total),
+            "models": dict(self.models),
+            "tokens": dict(self.tokens),
+        }

@@ -1,0 +1,807 @@
+:root {
+  --series-0: #128675;
+  --series-1: #536fc5;
+  --series-2: #db9131;
+  --series-3: #b45385;
+  --series-4: #538439;
+  --series-5: #7a55b0;
+  --series-6: #419cc0;
+  --series-7: #bf5a49;
+  --series-8: #788d8a;
+}
+.profile-layout,
+.usage-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+.usage-report {
+  container: report / inline-size;
+}
+.profile-identity {
+  gap: var(--space-3);
+}
+.profile-identity svg.lucide {
+  width: 42px;
+  height: 42px;
+  color: var(--action);
+  stroke-width: 1.35;
+}
+.profile-identity small,
+.usage-report small,
+.account-panel dt,
+.token-highlights dt {
+  color: var(--muted);
+}
+.account-panel,
+.activity-metric {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  min-width: 0;
+}
+.account-panel h2 {
+  font-size: 1rem;
+  letter-spacing: -0.015em;
+}
+.account-panel h2 small {
+  display: inline;
+  font-weight: 450;
+  letter-spacing: normal;
+}
+.usage-heading,
+.report-filters,
+.section-tabs,
+.segments,
+.usage-heading > a {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+.usage-heading {
+  justify-content: space-between;
+}
+.usage-heading > a {
+  margin-left: auto;
+  font-size: var(--support);
+  font-weight: 530;
+  gap: var(--space-1);
+  text-decoration: none;
+}
+.usage-heading > a:hover {
+  text-decoration: underline;
+}
+.report-filters {
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.report-filters .ui-select {
+  width: auto;
+  max-width: min(100%, 15rem);
+}
+.report-filters select {
+  font-size: var(--support);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.usage-report .section-tabs,
+.log-screen .section-tabs {
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+.section-tabs :is(.ui-button, a) {
+  font-size: var(--support);
+  font-weight: 530;
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  margin-bottom: -1px;
+  text-decoration: none;
+  color: var(--muted);
+}
+.section-tabs .quiet[aria-pressed="true"],
+.section-tabs .quiet[aria-pressed="true"]:hover {
+  color: var(--action);
+  border-bottom-color: var(--action);
+  font-weight: 650;
+}
+.section-tabs .quiet:hover {
+  border-color: transparent;
+}
+.segments {
+  width: fit-content;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.segments button.ui-button {
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
+.segments button:is(:hover, [aria-pressed="true"]) {
+  color: var(--action);
+  background: white;
+  box-shadow: 0 1px 4px #153c361a;
+}
+.activity-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+.activity-metric {
+  padding: 14px;
+}
+.activity-metric dt {
+  color: var(--muted);
+  font-size: var(--support);
+}
+.activity-metric dd {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  align-items: center;
+  margin: var(--space-1) 0;
+  font-size: 1.4rem;
+  font-weight: 640;
+  letter-spacing: -0.025em;
+}
+.activity-metric dd span {
+  min-width: 0;
+}
+.activity-metric .spark {
+  width: 37%;
+  min-width: 0;
+  color: var(--action);
+  opacity: 0.75;
+  flex-shrink: 5;
+}
+.activity-metric small {
+  font-size: 0.78rem;
+  display: block;
+}
+.activity-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.usage-chart-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(230px, 1fr);
+  gap: var(--space-6);
+  margin-top: var(--space-4);
+}
+.usage-report.account-panel .usage-chart-layout {
+  margin-top: 0;
+}
+.top-models {
+  border-left: 1px solid var(--line);
+  padding-left: var(--space-6);
+}
+.usage-rank {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-rank li {
+  margin-top: var(--space-4);
+  font-size: var(--support);
+}
+.usage-rank li > div:first-child {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.usage-rank strong {
+  flex-shrink: 0;
+  font-weight: 570;
+}
+.usage-rank a {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 540;
+}
+.usage-rank a:hover {
+  color: var(--action);
+  text-decoration: underline;
+}
+.usage-rank small {
+  display: inline;
+  margin-left: var(--space-2);
+}
+.rank-meter {
+  height: 5px;
+  background: var(--paper);
+  border-radius: 4px;
+  margin-top: 6px;
+}
+.rank-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+.usage-total {
+  font-size: 1.85rem;
+  letter-spacing: -0.035em;
+  font-weight: 620;
+}
+.usage-chart,
+.chart-empty {
+  container: chart / inline-size;
+  margin: var(--space-6) 0 var(--space-3);
+}
+.usage-chart {
+  font-size: 0.78rem;
+}
+.chart-space {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  min-height: 178px;
+  margin-bottom: 32px;
+  padding-right: 20px;
+}
+.usage-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: end;
+  color: var(--muted);
+  position: relative;
+}
+.usage-scale span {
+  line-height: 1;
+  transform: translateY(-50%);
+}
+.usage-scale span:last-child {
+  transform: translateY(50%);
+}
+.plot-area {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  border-bottom: 1px solid var(--line);
+}
+.chart-guide {
+  position: absolute;
+  width: 100%;
+  border-top: 1px dashed var(--line);
+  pointer-events: none;
+  z-index: -1;
+}
+.chart-interval {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.chart-interval[data-active="true"] {
+  background: #eef6f2;
+}
+.chart-interval > span {
+  width: 65%;
+  max-width: 52px;
+  min-height: 1px;
+}
+.chart-interval > span:last-of-type {
+  border-radius: 3px 3px 0 0;
+}
+.chart-interval small {
+  position: absolute;
+  bottom: -25px;
+  display: block;
+  white-space: nowrap;
+  font-size: 0.75rem;
+}
+.chart-tooltip {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  max-width: 78%;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  z-index: 2;
+}
+.chart-tooltip.align-end {
+  right: 3px;
+  left: auto;
+}
+.chart-tooltip div {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+.chart-tooltip div span,
+.usage-chart figcaption span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.usage-chart i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.usage-chart figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.chart-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  min-height: 160px;
+  color: var(--muted);
+}
+.usage-report > .chart-empty {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin: 0;
+  padding: 24px;
+}
+.chart-empty h2 {
+  font-size: 1rem;
+  color: var(--ink);
+}
+.token-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  margin: var(--space-4) 0;
+  gap: 12px 0;
+}
+.token-highlights div {
+  padding-inline: var(--space-6);
+  border-left: 1px solid var(--line);
+}
+.token-highlights div:first-child {
+  border: 0;
+  padding-left: 0;
+}
+.token-highlights dt {
+  font-size: 0.83rem;
+}
+.token-highlights dd {
+  font-size: var(--support);
+  margin: 0;
+  font-weight: 570;
+}
+.account-tokens h2 .pill {
+  margin-left: 4px;
+}
+@container report (max-width: 980px) {
+  .activity-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container report (max-width: 740px) {
+  .usage-chart-layout,
+  .activity-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+  .top-models {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: var(--space-4) 0 0;
+  }
+}
+/* Activity and Logs use different containers but share these filters. */
+@container (max-width: 740px) {
+  .report-filters {
+    width: 100%;
+  }
+  .report-filters .ui-select {
+    flex: 1 1 145px;
+    max-width: 100%;
+  }
+  .report-filters .ui-select > select {
+    padding-inline: 10px 32px;
+  }
+}
+@container (max-width: 550px) {
+  .report-filters .ui-select:has(select[aria-label="Workspace"]) {
+    flex-basis: 100%;
+  }
+}
+@container report (max-width: 550px) {
+  .activity-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .activity-metric:last-child {
+    grid-column: 1/-1;
+  }
+  .activity-metric .spark {
+    max-width: 85px;
+  }
+  .activity-metric {
+    padding: 10px;
+  }
+  .activity-metric dd {
+    font-size: 1.24rem;
+  }
+  .section-tabs :is(.ui-button, a) {
+    padding-inline: 7px;
+  }
+  .segments button.ui-button {
+    padding-inline: 7px;
+  }
+  .usage-heading > a {
+    margin-inline: 0;
+  }
+  .account-panel {
+    padding: 12px;
+  }
+}
+@container chart (max-width: 500px) {
+  .chart-interval .minor-tick {
+    display: none;
+  }
+  .chart-space {
+    min-height: 150px;
+  }
+}
+@media (max-width: 760px) {
+  .token-highlights div {
+    padding-inline: 12px;
+  }
+  .token-highlights div:last-child {
+    padding: 0;
+    border: 0;
+    flex-basis: 100%;
+  }
+}
+
+.log-screen .section-tabs {
+  border-bottom: 1px solid var(--line);
+}
+.log-screen .monitor-updated {
+  margin-left: auto;
+}
+.log-screen > .data-table .grid-frame {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.log-screen .grid-frame td small {
+  font-size: 0.765rem;
+  margin-top: 0;
+  color: var(--muted);
+}
+.log-screen .grid-frame .job-status {
+  font-size: 0.75rem;
+}
+.log-screen .grid-frame code {
+  font-size: 0.79rem;
+  color: var(--action);
+}
+.log-screen .log-filters {
+  border-block: 1px solid var(--line);
+  margin-bottom: -4px;
+}
+.log-screen .log-filters > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--support);
+}
+.log-screen .log-filters > summary::after {
+  content: "+";
+  font-weight: 400;
+}
+.log-screen .log-filters[open] > summary::after {
+  content: "−";
+}
+.log-screen .log-filters > search {
+  display: block;
+  padding: var(--space-3) 0;
+}
+.log-screen .log-filters summary:hover {
+  text-decoration: underline;
+}
+.log-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(800px, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.log-drawer::backdrop {
+  background: rgba(11, 38, 36, 0.22);
+}
+body:has(.log-drawer[open]) {
+  overflow: hidden;
+}
+.log-drawer > header {
+  position: sticky;
+  top: 0;
+  z-index: var(--floating);
+  background: white;
+  padding: 12px var(--space-4);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.log-drawer .actions {
+  margin-left: auto;
+  gap: 4px;
+}
+.log-drawer .monitor {
+  padding: var(--space-4);
+}
+.log-drawer .monitor-title h2 {
+  font-size: 1.1rem;
+}
+.log-drawer .monitor .monitor-groups {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+}
+.log-drawer .monitor-groups section {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.log-drawer .monitor h2 {
+  font-size: 1.05rem;
+}
+.log-drawer .monitor-bar {
+  font-size: var(--support);
+}
+.trace-metadata textarea {
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+  font-size: 0.8rem;
+  font-family: monospace;
+}
+@container results (min-width: 1000px) {
+  .shell .log-screen .grid-frame :is(th, td) {
+    padding-inline: 8px;
+    font-size: 0.83rem;
+  }
+  .shell .log-screen .grid-frame td {
+    min-width: 86px;
+  }
+}
+@container results (width < 1000px) {
+  .shell[data-scope] .grid-frame tbody tr {
+    padding-inline: 10px;
+  }
+  .shell[data-scope] .grid-frame tbody tr td {
+    padding: 0;
+  }
+  .shell[data-scope] .grid-frame .pager {
+    padding-inline: 10px;
+  }
+  .log-screen .grid-frame td small {
+    display: inline;
+    margin-left: 6px;
+  }
+  .log-screen .grid-frame td:first-child small {
+    display: block;
+    margin: 0;
+  }
+}
+@media (max-width: 550px) {
+  .log-drawer > header {
+    padding: 8px;
+  }
+  .log-drawer > header h2 {
+    font-size: 0.95rem;
+  }
+  .log-drawer .monitor {
+    padding: 12px;
+  }
+}
+.log-screen .log-trend {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0 var(--space-4);
+  background: var(--surface);
+}
+.log-trend summary {
+  font-size: var(--support);
+  cursor: pointer;
+  padding: 10px 0;
+}
+.log-trend summary span {
+  margin-left: 14px;
+  color: var(--muted);
+}
+.log-trend .usage-chart {
+  padding: 0 8px 4px;
+  margin-top: 8px;
+}
+.log-trend .chart-space {
+  min-height: 82px;
+}
+@media (max-width: 620px) {
+  .log-trend summary span {
+    display: block;
+    margin: 2px 0 0;
+  }
+  .log-screen .log-trend {
+    padding: 0 10px;
+  }
+  .log-trend .chart-space {
+    min-height: 65px;
+  }
+}
+
+/* Account identity is separate from the workspace selector. */
+.rail footer > .account-trigger {
+  padding: 8px 6px;
+  width: 100%;
+}
+.account-avatar {
+  flex: 0 0 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--forest);
+  background: var(--selected);
+  display: inline-grid;
+  place-content: center;
+  font-weight: 650;
+  font-size: 0.89rem;
+}
+.account-id {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  line-height: 1.4;
+  gap: 2px;
+}
+.account-id strong {
+  font-size: var(--support);
+  font-weight: 600;
+}
+.account-id small {
+  font-size: 0.765rem;
+  font-weight: 450;
+}
+.account-trigger .account-id > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-dialog {
+  width: min(94vw, 480px);
+  padding: var(--space-4);
+}
+.account-dialog p {
+  margin: var(--space-2) 0;
+  color: var(--muted);
+  font-size: var(--support);
+}
+.account-dialog ul {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-4) 0;
+  border-bottom: 1px solid var(--line);
+}
+.account-dialog li {
+  padding-block: 6px;
+  border-top: 1px solid var(--line);
+}
+.account-choice,
+.account-entry,
+.account-actions,
+.account-selected {
+  display: flex;
+  align-items: center;
+}
+.account-entry {
+  gap: 2px;
+}
+.account-choice {
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.shell .account-entry .ui-button.account-choice {
+  padding-block: 8px;
+}
+.account-entry .account-choice[aria-current] {
+  border: 1px solid transparent;
+}
+.account-id > * {
+  white-space: normal;
+}
+.account-selected {
+  font-size: 0.8rem;
+  gap: 3px;
+  font-weight: 560;
+  color: var(--action);
+}
+.account-selected svg {
+  width: 16px;
+}
+.account-entry > .square {
+  color: var(--muted);
+  flex: none;
+}
+.account-actions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.account-dialog form,
+.account-registration {
+  display: grid;
+  gap: var(--space-2);
+  background: var(--paper);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+}
+.account-dialog .actions {
+  justify-content: flex-end;
+}
+.account-dialog input {
+  width: 100%;
+}
+.monitor-updated {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+}
+.usage-heading > .monitor-updated {
+  margin-inline-start: auto;
+}
+@media (max-width: 500px) {
+  .account-id strong {
+    font-size: 0.83rem;
+  }
+  .account-entry .account-choice {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .account-entry .account-id {
+    min-width: min(75px, 100%);
+  }
+  .account-entry .account-avatar {
+    display: none;
+  }
+  .account-selected {
+    font-size: 0;
+  }
+  .account-actions button {
+    width: 100%;
+  }
+}

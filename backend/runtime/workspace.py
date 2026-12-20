@@ -1,8 +1,9 @@
-"""Personal workspace pages and APIs for signed-in users."""
+"""Account and workspace pages and APIs for signed-in users."""
 
 from itertools import batched
 from typing import Literal
 
+import accounts
 import analytics
 import content_files
 import database as db
@@ -33,7 +34,7 @@ from settings import (
 )
 from subscriptions import routes
 from telemetry import Observer
-from token_policy import Policy
+from token_policy import Policy, TokenState
 from web import mount_pages
 
 
@@ -82,6 +83,7 @@ class TokenEdit(Token):
 
 
 class TokenInfo(Strict):
+    status: TokenState
     pending: bool
     policy: Policy
     requests: int
@@ -236,7 +238,8 @@ def workspace_app(
     entries, choices = catalog(
         login.allowed_endpoints if login else [], clients.google_enabled
     )
-    require = auth_routes(api, engine, login, transport)
+    account, require = auth_routes(api, engine, login, transport)
+    account_session = Depends(account)
     session = Depends(require)
 
     @api.exception_handler(Exception)
@@ -249,6 +252,14 @@ def workspace_app(
             headers["X-Request-ID"] = clock.id
         return JSONResponse(
             {"detail": "Internal server error"}, status_code=500, headers=headers
+        )
+
+    @api.exception_handler(db.WorkspaceMissing)
+    async def missing_workspace(request, exc):
+        return JSONResponse(
+            {"detail": "Workspace not found"},
+            status_code=404,
+            headers={"Cache-Control": "no-store"},
         )
 
     @api.exception_handler(SQLAlchemyError)
@@ -279,17 +290,22 @@ def workspace_app(
     async def run(user, action, **kw):
         try:
             result = await db.mutate(engine, user["owner"], action, **kw)
+        except db.WorkspaceMissing:
+            raise
         except db.ConnectionConflict as exc:
             raise HTTPException(409, str(exc)) from None
         except (ValueError, OSError):
             raise HTTPException(400, "Invalid operation") from None
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
-    mount_pages(api, require)
-    monitoring.install(api, session, engine, pools)
+    accounts.install(api, account_session, engine, subscriptions)
+    mount_pages(api, account, require)
+    monitoring.install(api, session, account_session, engine, pools)
     workspace_jobs.install(api, session, engine, router, require)
     routes(api, session, subscriptions)
-    provider_oauth.routes(api, session, engine, entries, clients, transport)
+    provider_oauth.routes(
+        api, session, account_session, engine, entries, clients, transport
+    )
 
     @api.put(
         "/api/workspace/providers/{name}/video",
@@ -320,7 +336,7 @@ def workspace_app(
     )
     async def models(user=session):
         async with db.AsyncSession(engine) as session:
-            row = await session.get(db.Workspace, user["owner"])
+            row = await db.require_workspace(session, user["owner"])
         pool = (pools or {}).get(row.id)
         items = await model_insights.refresh(
             engine, row, list(pool.accounts) if pool else []

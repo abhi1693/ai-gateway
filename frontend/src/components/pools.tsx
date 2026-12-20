@@ -1,4 +1,5 @@
 "use client";
+import { visit, replacePage, scopedHref } from "@/lib/navigation";
 import { requestLink } from "./monitoring/links";
 import { NewJob } from "./jobs/links";
 import { Button, Link, Input, Select, Label } from "@/ui/atoms";
@@ -89,11 +90,12 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                 name,
                 params: { revision: data.revision },
               });
-              if (!compact) location.replace("/pools");
+              if (!compact) replacePage("/pools");
             }, "Pool deleted.")
           }
         >
-          Connections stay available individually. Requests targeting pool/
+          Provider accounts stay available individually. Requests targeting
+          pool/
           {name} will stop working.
         </Confirm>
       </div>
@@ -111,7 +113,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             <Button
               onClick={() => {
                 setFilter("");
-                history.replaceState(null, "", "/pools");
+                history.replaceState(null, "", scopedHref("/pools"));
               }}
             >
               Show all pools
@@ -120,7 +122,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         }
         add="Add pool"
         href="/pools"
-        empty="No pools yet. Group connections to share requests."
+        empty="No pools yet. Group provider accounts to share requests."
         columns={[
           {
             label: "Pool",
@@ -128,8 +130,12 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             render: (r) => <Link href={href(r.name)}>{r.name}</Link>,
           },
           { label: "Provider", value: (r) => r.provider },
-          { label: "Connections", value: (r) => r.members.join(", ") },
-          { label: "Actions", render: (r) => actions(r.name, true) },
+          { label: "Provider accounts", value: (r) => r.members.join(", ") },
+          {
+            label: "Actions",
+            rowAction: true,
+            render: (r) => actions(r.name, true),
+          },
         ]}
       />
     );
@@ -145,11 +151,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         <Facts
           items={[
             ["X-AI-Provider", <code key="route">pool/{row.name}</code>],
-            ["Connections", row.members.join(", ")],
+            ["Provider accounts", row.members.join(", ")],
             [
               "Selection",
               Object.hasOwn(data.providers, row.members[0])
-                ? "Round robin among available connections"
+                ? "Round robin among available accounts"
                 : "Account availability and usage limits",
             ],
           ]}
@@ -165,18 +171,18 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           </>
         )}
         <p>
-          Only connections allowed by the token and model settings can serve a
-          request.
+          Only provider accounts allowed by the token and model settings can
+          serve a request.
         </p>
       </Panel>
     );
   if (!groups.length)
     return (
-      <Panel title="Two matching connections required">
+      <Panel title="Two matching accounts required">
         <p>
-          <Link href="/providers/connections/add">Add another connection</Link>{" "}
-          with the same provider and connection type. A connection can belong to
-          one pool.
+          <Link href="/providers/connections/add">Add another account</Link>{" "}
+          with the same provider and account type. An account can belong to one
+          pool.
         </p>
       </Panel>
     );
@@ -193,7 +199,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               name,
               data: { revision: data.revision, members, features },
             });
-            location.assign(href(name));
+            visit(href(name));
           }, "Pool saved.");
         }}
       >
@@ -246,8 +252,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             ))}
         </div>
         <small className="wide">
-          Choose at least two connections. Each can belong to one pool. Clients
-          can still select an individual connection.
+          Choose at least two provider accounts. Each can belong to one pool.
+          Clients can still select an individual account.
         </small>
         {!decision && (
           <>
@@ -256,8 +262,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               <p>
                 These settings apply to every model routed through this pool.
                 Block disables a feature across the pool. Allow enables it where
-                supported unless a connection or model explicitly blocks it.
-                Direct requests keep their own settings.
+                supported unless a provider account or model explicitly blocks
+                it. Direct requests keep their own settings.
               </p>
             </div>
             <FeatureFields key={kind} flags={flags} busy={busy} />
@@ -289,7 +295,7 @@ export function Pools({ view }: { view: View }) {
       description={
         view === "list"
           ? undefined
-          : "Share requests across selected connections from the same provider."
+          : "Share requests across selected provider accounts from the same provider."
       }
     >
       {(ctx) => <Body ctx={ctx} view={view} />}

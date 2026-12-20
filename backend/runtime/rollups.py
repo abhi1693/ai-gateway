@@ -3,11 +3,12 @@
 from collections import defaultdict
 
 import database as db
-from aggregates import Aggregate, last_connection
+from aggregates import Aggregate, Breakdown, last_connection
 from sqlalchemy import and_, delete, or_, select, text
 
 HOUR = 3600
 RETENTION = 30 * 86400
+STEPS = {"1h": 300, "24h": HOUR, "7d": 86400, "30d": 86400}
 WINDOWS = {"1h": HOUR, "24h": 24 * HOUR, "7d": 7 * 86400, "30d": RETENTION}
 
 
@@ -46,7 +47,12 @@ def activity(owner, start, end):
     table = db.RequestLog
     return (
         select(
-            table.created, table.requested, table.data, table.monitor, table.delivery
+            table.created,
+            table.requested,
+            table.data,
+            table.monitor,
+            table.delivery,
+            table.token_id,
         )
         .where(table.owner == owner, table.created >= start, table.created < end)
         .execution_options(yield_per=250)
@@ -91,16 +97,25 @@ async def refresh(engine, now, interrupted=0, *, limit=120):
             ).first()
             if marker is None:
                 continue
-            live, evaluation = Groups(), Groups()
-            async for _, requested, data, monitor, delivery in await session.stream(
-                activity(owner, bucket, bucket + HOUR)
-            ):
+            groups = {mode: (Groups(), Breakdown()) for mode in ("live", "evaluation")}
+            async for (
+                _,
+                requested,
+                data,
+                monitor,
+                delivery,
+                token_id,
+            ) in await session.stream(activity(owner, bucket, bucket + HOUR)):
                 if data["outcome"] == "pending":
                     break
-                group = evaluation if data.get("benchmark") else live
+                group, usage = groups["evaluation" if data.get("benchmark") else "live"]
+                usage.add(token_id, data, delivery)
                 group.add(requested, data, monitor, delivery)
             else:
-                marker.data = {"live": live.dump(), "evaluation": evaluation.dump()}
+                marker.data = {
+                    mode: {**group.dump(), "activity": usage.dump()}
+                    for mode, (group, usage) in groups.items()
+                }
                 marker.refreshed = now
 
 
@@ -145,7 +160,7 @@ async def window(session, owner, start, end, mode, step):
         query = query.where(
             or_(*(and_(created >= lo, created < hi) for lo, hi in gaps))
         )
-    async for created, requested, data, monitor, delivery in await session.stream(
+    async for created, requested, data, monitor, delivery, _ in await session.stream(
         query
     ):
         if bool(data.get("benchmark")) != (mode == "evaluation"):

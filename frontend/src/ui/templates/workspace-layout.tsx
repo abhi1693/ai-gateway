@@ -1,22 +1,20 @@
 "use client";
 import { useRef, type ReactNode } from "react";
+import { ArrowLeft, Menu, X, type LucideIcon } from "lucide-react";
+import { Icon, IconButton, Link } from "../atoms";
 import {
-  ArrowLeft,
-  LogOut,
-  Menu,
-  Settings,
-  X,
-  type LucideIcon,
-} from "lucide-react";
-import { Button, Icon, IconButton, Link } from "../atoms";
-import { CopyField } from "../molecules/fields";
+  WorkspaceSwitcher,
+  type WorkspaceChoice,
+} from "../organisms/workspace-switcher";
 type Destination = readonly [string, string, LucideIcon];
 export function PageHeader({
   title,
+  icon,
   parent,
   action,
 }: {
   title: string;
+  icon?: ReactNode;
   parent?: Destination;
   action?: ReactNode;
 }) {
@@ -29,7 +27,10 @@ export function PageHeader({
         </Link>
       )}
       <header className="page-header">
-        <h1>{title}</h1>
+        <h1>
+          {icon}
+          {title}
+        </h1>
         {action}
       </header>
     </>
@@ -39,17 +40,17 @@ export function WorkspaceLayout({
   links,
   current,
   brand,
-  owner,
-  logout,
-  busy,
+  accountControl,
+  workspace,
+  choices,
   children,
 }: {
   links: readonly Destination[];
   current: string;
   brand: ReactNode;
-  owner?: string;
-  logout: () => void;
-  busy: boolean;
+  accountControl?: ReactNode;
+  workspace?: string;
+  choices?: WorkspaceChoice[];
   children: ReactNode;
 }) {
   const drawer = useRef<HTMLDialogElement>(null);
@@ -72,7 +73,14 @@ export function WorkspaceLayout({
             />
           )}
         </div>
-        <nav aria-label="Workspace">
+        {choices && <WorkspaceSwitcher {...{ choices, workspace }} />}
+        {workspace && (
+          <Link href="/account/workspaces" className="rail-back">
+            <Icon icon={ArrowLeft} />
+            Account
+          </Link>
+        )}
+        <nav aria-label={workspace ? "Workspace" : "Account"}>
           {links.map(([label, url, glyph]) => (
             <Link
               key={url}
@@ -85,26 +93,16 @@ export function WorkspaceLayout({
             </Link>
           ))}
         </nav>
-        {owner && (
-          <footer>
-            <details>
-              <summary>
-                <Icon icon={Settings} />
-                Workspace
-              </summary>
-              <CopyField label="Workspace ID" value={owner} />
-            </details>
-            <Button variant="quiet" disabled={busy} onClick={logout}>
-              <Icon icon={LogOut} />
-              Sign out
-            </Button>
-          </footer>
-        )}
+        {accountControl && <footer>{accountControl}</footer>}
       </div>
     );
   }
   return (
-    <div className="shell">
+    <div
+      className="shell"
+      data-scope={workspace ? "workspace" : "account"}
+      data-section={current}
+    >
       <Link className="skip" href="#content">
         Skip to content
       </Link>
@@ -117,12 +115,19 @@ export function WorkspaceLayout({
           aria-haspopup="dialog"
           onClick={() => drawer.current?.showModal()}
         />
-        {current}
+        <span className="mobile-context">
+          {workspace && <small>{workspace}</small>}
+          {current}
+        </span>
         <Link href={links[0][1]} aria-label="AI Router home">
           {brand}
         </Link>
       </div>
-      <dialog ref={drawer} className="drawer" aria-label="Workspace navigation">
+      <dialog
+        ref={drawer}
+        className="drawer"
+        aria-label={workspace ? "Workspace navigation" : "Account navigation"}
+      >
         {sidebar(true)}
       </dialog>
       <main id="content" tabIndex={-1}>

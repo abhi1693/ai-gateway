@@ -64,6 +64,44 @@ def test_openrouter_loopback_still_redirects(storage, origin):
         assert c.post(CANCEL, json=state).status_code == 404
 
 
+def test_redirect_binds_original_workspace_even_when_other_tab_changes_default(storage):
+    idp = IdP()
+    origin = "http://localhost:4501"
+    calls = []
+
+    def exchange(data):
+        calls.append(data["code"])
+        return httpx.Response(200, json={"key": "synthetic-credential"})
+
+    api = application(storage, idp, exchange, origin)
+    with TestClient(api, base_url=origin, follow_redirects=False) as c:
+        first = sign_in(c, idp)["owner"]
+        link = c.post(START).json()["url"]
+        state = parse_qs(urlsplit(link).query)["state"][0]
+        other = c.post("/api/account/workspaces", json={"name": "Other"}).json()
+        c.headers["X-Workspace-ID"] = other["id"]
+        assert c.put(
+            "/api/account/workspaces/" + other["id"] + "/default", json={"version": 1}
+        ).is_success
+        assert (
+            c.get(CALLBACK, params={"error": "denied"}).headers["location"]
+            == "/account/workspaces?oauth=openrouter_failed"
+        )
+        callback = {"state": state, "code": "grant"}
+        assert (
+            c.get(CALLBACK, params=callback).headers["location"]
+            == "/w/" + first + "/models"
+        )
+        assert c.get(CALLBACK, params=callback).status_code == 404
+        assert c.get("/api/workspace").json()["providers"] == {}
+        c.headers["X-Workspace-ID"] = first
+        assert (
+            c.get("/api/workspace").json()["providers"]["studio"]["oauth"]
+            == "openrouter"
+        )
+        assert calls == ["grant"]
+
+
 async def test_openrouter_lan_keeps_address_private_and_exchanges_code_once(storage):
     idp = IdP()
     calls = []
@@ -162,7 +200,9 @@ def test_openrouter_aborts_before_issuing_a_key_for_changed_workspace(storage, o
             result = c.get(CALLBACK, params=params)
             assert (
                 result.headers["location"]
-                == "/providers/connections?oauth=openrouter_failed"
+                == "/w/"
+                + c.headers["X-Workspace-ID"]
+                + "/providers/connections?oauth=openrouter_failed"
             )
             assert c.get(CALLBACK, params=params).status_code == 404
         assert set(c.get("/api/workspace").json()["providers"]) == {"other"}

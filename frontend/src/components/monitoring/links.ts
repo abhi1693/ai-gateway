@@ -1,7 +1,6 @@
-import type { ListExecutionsParams } from "@/lib/api/generated";
+import type { ListAccountLogsParams } from "@/lib/api/generated";
 
-export const root = "/monitoring";
-export const list = root + "/requests";
+export const list = "/logs";
 export const tracePattern = /^[a-f0-9]{32}$/;
 export const periods = {
   "1h": "Last hour",
@@ -9,7 +8,7 @@ export const periods = {
   "7d": "Last 7 days",
   "30d": "Last 30 days",
 };
-export const modes = { live: "Live traffic", evaluation: "Evaluations" };
+
 export const outcomes = [
   "completed",
   "recovered",
@@ -27,7 +26,7 @@ export const checks = ["valid", "invalid", "unchecked"] as const;
 // token label into links, redirects, or API requests.
 export function filters(
   input: URLSearchParams | FormData,
-): ListExecutionsParams {
+): ListAccountLogsParams {
   function match(name: string, pattern: RegExp) {
     const v = String(input.get(name) ?? "").trim();
     return pattern.test(v) ? v : undefined;
@@ -43,6 +42,10 @@ export function filters(
   const stream = choice("stream", ["true", "false"]);
   return {
     period: choice("period", ["1h", "24h", "7d", "30d"] as const) ?? "24h",
+    ...(typeof window !== "undefined" &&
+    location.pathname.startsWith("/account/")
+      ? { workspace_id: match("workspace_id", tracePattern) }
+      : {}),
     mode: input.get("mode") === "evaluation" ? "evaluation" : "live",
     target: match("target", /^(route|pool|provider)\/[a-zA-Z0-9_-]{1,48}$/),
     pool: match("pool", name),
@@ -63,16 +66,22 @@ export function filters(
     feedback: choice("feedback", feedback),
   };
 }
-function query(values: ListExecutionsParams) {
+function query(values: ListAccountLogsParams) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
     if (value != null && value !== "") params.set(key, String(value));
   }
+  if (
+    typeof window !== "undefined" &&
+    /^\/(?:account\/|w\/[a-f0-9]{32}\/)logs(?:\/|$)/.test(location.pathname) &&
+    new URLSearchParams(location.search).get("view") === "calls"
+  )
+    params.set("view", "calls");
   return params.size ? "?" + params.toString() : "";
 }
-export function requestLink(values: ListExecutionsParams = {}) {
+export function requestLink(values: ListAccountLogsParams = {}) {
   return list + query(values);
 }
-export function traceLink(id: string, values: ListExecutionsParams = {}) {
+export function traceLink(id: string, values: ListAccountLogsParams = {}) {
   return list + "/" + encodeURIComponent(id) + query(values);
 }

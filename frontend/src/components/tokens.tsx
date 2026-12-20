@@ -1,4 +1,5 @@
 "use client";
+import { visit, replacePage } from "@/lib/navigation";
 import { requestLink } from "./monitoring/links";
 import { Badge, Button, Link, Input, Select, Label } from "@/ui/atoms";
 
@@ -190,7 +191,7 @@ function Editor({
         {data.native_projects.includes(project) && (
           <small className="wide">
             This project allows native Codex access only when the token has no
-            route, connection, model, rate or usage restrictions.
+            route, provider account, model, rate or usage restrictions.
           </small>
         )}
         <fieldset className="wide">
@@ -221,7 +222,7 @@ function Editor({
           )}
           <small>
             {routes === null ? (
-              "Direct connections, pools and routes are available within the grants below."
+              "Direct provider accounts, pools and routes are available within the grants below."
             ) : Object.keys(data.routes).length ? (
               "Choose at least one route. Direct calls are blocked. Include its answer, decision and evaluation models in the grants below."
             ) : (
@@ -232,7 +233,7 @@ function Editor({
           </small>
         </fieldset>
         <fieldset className="wide">
-          <legend>Connections</legend>
+          <legend>Provider accounts</legend>
           <Label className="check">
             <Input
               type="checkbox"
@@ -241,7 +242,7 @@ function Editor({
                 setConnections(e.target.checked ? null : items.map((i) => i.id))
               }
             />
-            Include all current and future connections
+            Include all current and future provider accounts
           </Label>
           <div className="token-grid">
             {items.map((i) => (
@@ -264,16 +265,16 @@ function Editor({
           </div>
           {!items.length ? (
             <small>
-              No connections available.{" "}
+              No provider accounts available.{" "}
               <Link href="/providers/connections/add">Connect a provider</Link>
             </small>
           ) : (
             <small>
               {connections === null
-                ? "New connections are included automatically."
+                ? "New provider accounts are included automatically."
                 : allowed.size
-                  ? "Only checked connections can be used. Select one OpenAI account to pin it."
-                  : "Select at least one connection."}
+                  ? "Only checked provider accounts can be used. Select one OpenAI account to pin it."
+                  : "Select at least one provider account."}
             </small>
           )}
         </fieldset>
@@ -322,7 +323,7 @@ function Editor({
               </div>
               <small>
                 {models.length} selected · A model ID applies across the
-                selected connections.
+                selected provider accounts.
               </small>
             </>
           )}
@@ -474,7 +475,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           action={() =>
             run(async () => {
               await revoke.mutateAsync({ identifier });
-              if (!compact) location.replace("/tokens");
+              if (!compact) replacePage("/tokens");
             }, "Token revoked.")
           }
         >
@@ -489,7 +490,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return (
       <Secret
         value={secret.token}
-        done={() => location.replace("/tokens/" + secret.id)}
+        done={() => replacePage("/tokens/" + secret.id)}
       />
     );
   if (view === "list")
@@ -499,15 +500,6 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         add="Add token"
         href="/tokens"
         rows={data.tokens}
-        tools={
-          <Button
-            disabled={busy}
-            onClick={() => void run(async () => {}, "Usage refreshed.")}
-          >
-            <RefreshCw />
-            Refresh
-          </Button>
-        }
         empty="Create a token for your first application."
         columns={[
           {
@@ -521,13 +513,17 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             ),
           },
           { label: "Status", value: state, render: badge },
-          { label: "Connections", value: scope },
+          { label: "Provider accounts", value: scope },
           {
             label: "Last request",
             value: (t) => t.last_used ?? 0,
             render: (t) => (t.last_used ? format(t.last_used) : "Never"),
           },
-          { label: "Actions", render: (t) => actions(t, true) },
+          {
+            label: "Actions",
+            rowAction: true,
+            render: (t) => actions(t, true),
+          },
         ]}
       />
     );
@@ -540,7 +536,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         ctx={ctx}
         close={(value) => {
           if (value) setSecret(value);
-          else location.assign(t ? href(t) : "/tokens");
+          else visit(t ? href(t) : "/tokens");
         }}
       />
     );
@@ -565,7 +561,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               ? p.routes.map((r) => "route/" + r).join(", ") || "No routes"
               : "Direct, pools and routes",
           ],
-          ["Connections", scope(t)],
+          ["Provider accounts", scope(t)],
           ["Models", p.models?.join(", ") ?? "All enabled"],
           ["Created", format(t.created)],
           ["Expiration", p.expires ? format(p.expires) : "No expiration"],
@@ -599,6 +595,7 @@ export function Tokens({ view }: { view: View }) {
   return (
     <Workspace
       title="API tokens"
+      pollWorkspace={view === "list" || view === "detail"}
       page={pages[view]}
       description={descriptions[view]}
     >

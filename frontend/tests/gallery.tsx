@@ -22,7 +22,7 @@ import "@/app/features.css";
 import "@/ui/workspace.css";
 const links = [
   ["Controls", "#controls", Database],
-  ["Connections", "#connections", Plug],
+  ["Provider accounts", "#connections", Plug],
   ["Limits", "#limits", Layers],
   ["Fields", "#fields", Box],
   ["Copy", "#copy", KeyRound],
@@ -33,13 +33,7 @@ function Gallery() {
   const [notice, setNotice] = useState("");
   const [fail, setFail] = useState(true);
   return (
-    <WorkspaceLayout
-      brand={<Brand />}
-      links={links}
-      current="Controls"
-      busy={false}
-      logout={() => {}}
-    >
+    <WorkspaceLayout brand={<Brand />} links={links} current="Controls">
       <div id="controls">
         <PageHeader title="Shared controls" />
         <p>Local preview with sample data. Changes last until you reload.</p>
@@ -48,10 +42,10 @@ function Gallery() {
           <div className="toolbar">
             <Button
               variant="primary"
-              onClick={() => setNotice("Connection added.")}
+              onClick={() => setNotice("Provider account added.")}
             >
               <Icon icon={Plus} />
-              Add connection
+              Add account
             </Button>
             <Button onClick={() => setNotice("")}>Cancel</Button>
             <Button disabled>Save changes</Button>
@@ -61,11 +55,11 @@ function Gallery() {
               busy={false}
               action={async () => {
                 await new Promise((resolve) => setTimeout(resolve, 800));
-                if (fail) return "This connection is in use.";
+                if (fail) return "This provider account is in use.";
                 setNotice("Disconnected.");
               }}
             >
-              Applications using this connection will lose access.
+              Applications using this provider account will lose access.
             </Confirm>
             <Label className="check">
               <Input
@@ -81,7 +75,7 @@ function Gallery() {
         <section className="panel" id="fields">
           <h2>Fields</h2>
           <div className="toolbar">
-            <Field label="Connection name" hint="Use a unique name.">
+            <Field label="Account name" hint="Use a unique name.">
               {(props) => <Input {...props} defaultValue="personal" />}
             </Field>
             <Label>
@@ -95,7 +89,7 @@ function Gallery() {
               value={name}
               onChange={setName}
               choices={rows.map((label) => ({ label, value: label }))}
-              label="Search connections"
+              label="Search provider accounts"
             />
           </div>
           <Field
@@ -117,12 +111,12 @@ function Gallery() {
           </div>
         </section>
         <section id="connections" className="panel">
-          <h2>Connections</h2>
+          <h2>Provider accounts</h2>
           <Table
-            label="connections"
+            label="provider accounts"
             rows={rows}
             columns={[
-              { label: "Connection", value: (v) => v },
+              { label: "Provider account", value: (v) => v },
               {
                 label: "Status",
                 render: (v) => (
@@ -133,6 +127,7 @@ function Gallery() {
               },
               {
                 label: "Actions",
+                rowAction: true,
                 render: (v) => (
                   <Button onClick={() => setName(v)} disabled={v === name}>
                     Select
@@ -140,7 +135,7 @@ function Gallery() {
                 ),
               },
             ]}
-            empty="No connections."
+            empty="No provider accounts."
           />
         </section>
         <section className="panel" id="copy">

@@ -74,8 +74,8 @@ export function Features({
     <Panel title={model ? "Model features" : "Default features"}>
       <p>
         {model
-          ? "Inherit each setting from this connection or override it for this model."
-          : "These permissions apply to all models on this connection unless a model overrides them."}{" "}
+          ? "Inherit each setting from this provider account or override it for this model."
+          : "These permissions apply to all models on this provider account unless a model overrides them."}{" "}
         The upstream model must support each requested feature.
       </p>
       <form
@@ -139,7 +139,7 @@ export function FeatureFields({
             <option value="">
               {base
                 ? "Inherit · " + status(base(k))
-                : "Inherit from connection"}
+                : "Inherit from provider account"}
             </option>
             <option value="allow">Allow</option>
             <option value="block">Block</option>
@@ -166,7 +166,9 @@ export function PoolFeatureSummary({ flags }: { flags?: FeatureFlags }) {
       items={keys.map((k) => [
         labels[k],
         dependency(k, flags ?? {}) ??
-          (flags?.[k] == null ? "Inherit from connection" : status(flags[k])),
+          (flags?.[k] == null
+            ? "Inherit from provider account"
+            : status(flags[k])),
       ])}
     />
   );

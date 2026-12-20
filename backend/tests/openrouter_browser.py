@@ -15,7 +15,13 @@ def connect(origin, idp):
         subprocess.run(
             ["node", "tests/openrouter-browser.cjs"],
             cwd=Path(__file__).resolve().parents[2] / "frontend",
-            input=json.dumps({"origin": origin, "cookies": dict(c.cookies)}),
+            input=json.dumps(
+                {
+                    "origin": origin,
+                    "workspace": c.headers["X-Workspace-ID"],
+                    "cookies": dict(c.cookies),
+                }
+            ),
             text=True,
             timeout=60,
             check=True,

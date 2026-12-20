@@ -1,7 +1,9 @@
 "use client";
+import { visit } from "@/lib/navigation";
 import { requestLink, traceLink } from "./monitoring/links";
 import { useState, type ReactNode } from "react";
-import { RotateCcw, RefreshCw } from "lucide-react";
+import { poll } from "@/lib/api/polling";
+import { RotateCcw } from "lucide-react";
 import { Button, Label, Link, Select } from "@/ui/atoms";
 import {
   useGetRouteReport,
@@ -239,8 +241,8 @@ function History({
   return (
     <>
       <p>
-        Review saved policies or restore one as a new version. Current
-        connection permissions, project grants and token limits still apply.
+        Review saved policies or restore one as a new version. Current provider
+        account permissions, project grants and token limits still apply.
       </p>
       {versions.map((v, i) => (
         <div key={v.revision} className="route-version">
@@ -278,7 +280,7 @@ function History({
                         name,
                         data: { revision: ctx.data.revision, route: v.route },
                       });
-                      location.assign("/routes/" + name);
+                      visit("/routes/" + name);
                     }, "Version restored.")
                   }
                 >
@@ -308,10 +310,10 @@ function ReportView({
   history: boolean;
 }) {
   const [days, setDays] = useState(7);
-  const { data, isFetching, isError, refetch } = useGetRouteReport(
+  const { data, isError } = useGetRouteReport(
     name,
     { days },
-    { query: { retry: 1 } },
+    { query: poll(30_000) },
   );
   return (
     <section className="panel">
@@ -339,14 +341,6 @@ function ReportView({
               </Select>
             </Label>
           )}
-          <Button
-            type="button"
-            disabled={isFetching}
-            onClick={() => void refetch()}
-          >
-            <RefreshCw />
-            Refresh
-          </Button>
         </div>
       </div>
       {isError ? (

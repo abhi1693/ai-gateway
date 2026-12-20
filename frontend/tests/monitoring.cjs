@@ -1,8 +1,11 @@
 const assert = require("node:assert/strict");
 const trace = "b79d70d7b8ea4455aa85cef97fc08051";
 const request = "a4dfd819bda2b37c";
-function fixture(now, quota) {
+function fixture(now) {
   const job = {
+    workspace_id: "0123456789abcdef0123456789abcdef",
+    input_tokens: 1300,
+    output_tokens: 2320,
     trace_id: trace,
     request_id: request,
     created: now - 300,
@@ -91,186 +94,53 @@ function fixture(now, quota) {
     recommendation:
       "Review the caller's rejection reason and its application checks before changing the route.",
   };
-  const trend = Array.from({ length: 24 }, (_, i) => {
-    const completed = [
-        7, 8, 14, 18, 15, 23, 20, 19, 12, 6, 8, 12, 22, 23, 13, 15, 20, 18, 16,
-        12, 13, 21, 22, 18,
-      ][i],
-      failed = i % 5 === 2 ? 1 : 0;
-    return {
-      start: now - (24 - i) * 3600,
-      requests: completed + failed,
-      completed,
-      failed,
-      p95_ms: 3000 + i * 100,
-    };
-  });
-  const total = trend.reduce((n, t) => n + t.requests, 0);
-  const current = {
-    requests: total,
-    completed: total - 5,
-    retries: 16,
-    recovered: 14,
-    failed: 3,
-    timed_out: 1,
-    cancelled: 1,
-    interrupted: 0,
-    pending: 2,
-    checked: 185,
-    invalid: 10,
-    unchecked: 2,
-    rated: 300,
-    accepted: 296,
-    p50_ms: 2038,
-    p95_ms: 4300,
-    p99_ms: 6300,
-    p95_router_ms: 43,
-    decision_hits: 12,
-    lookup_count: 27,
-    unknown_usage: 2,
-    tokens: 636902,
-    cached_input_tokens: 145302,
-    reasoning_tokens: 49680,
-    classifier_tokens: 1620,
-    evaluator_tokens: 670,
-    web_operations: 9,
-    searches: 7,
-    usage_estimate_usd: null,
-    tokens_per_accepted: null,
-    usd_per_accepted: null,
-    calls: total + 37,
-    classifiers: 15,
-    evaluators: 6,
-    unknown_prices: total,
-    final_checked: 175,
-    final_valid: 175,
-    final_unchecked: 2,
-    sent: total - 5,
-    unobserved_writes: 0,
-    outcomes: {
-      completed: total - 5,
-      failed: 3,
-      cancelled: 1,
-      deadline: 1,
-      interrupted: 0,
-    },
-  };
-  const previous = {
-    ...current,
-    requests: 310,
-    completed: 305,
-    rated: 245,
-    accepted: 244,
-    p95_ms: 4540,
-    sent: 305,
-    tokens: 574534,
-  };
-  const changes = (names) =>
-    names.map((name, i) => ({
-      name,
-      current: i
-        ? {
-            ...current,
-            requests: 88,
-            tokens: 97420,
-            unknown_usage: 0,
-            completed: 87,
-            accepted: 71,
-            rated: 72,
-            recovered: 2,
-            p95_ms: 2650,
-          }
-        : {
-            ...current,
-            requests: total - 88,
-            tokens: current.tokens - 97420,
-            completed: total - 92,
-            accepted: 225,
-            rated: 228,
-            recovered: 12,
-          },
-      previous: i
-        ? { ...previous, requests: 85, completed: 83, p95_ms: 2400 }
-        : { ...previous, requests: 225, completed: 222 },
-      warnings: [],
-    }));
-  const overview = {
-    as_of: now,
-    start: now - 86400,
-    period: "24h",
-    mode: "live",
-    summarized_hours: 23,
-    last_rollup: now - 600,
-    available_since: now - 86400 * 5,
-    current,
-    previous,
-    trend,
-    targets: changes(["route/studio", "pool/openai"]),
-    connections: changes(["personal", "research"]),
-    queue: {
-      queued: 2,
-      running: 1,
-      cancelling: 0,
-      oldest_seconds: 8,
-      overdue: 0,
-    },
-    capacity: [
-      {
-        name: "personal",
-        pool: "openai",
-        active: 2,
-        limit: null,
-        exhausted: false,
-        quota,
-      },
-      {
-        name: "lab",
-        pool: null,
-        active: 0,
-        limit: 8,
-        quota: null,
-        exhausted: null,
-      },
-    ],
-    exhausted_pools: [],
-    resets: [],
-    projects: { _personal: 2 },
-    project_limits: { _personal: 4, editorial: 4 },
-    latency: {
-      "outcome.completed": {
-        samples: total - 5,
-        p50_ms: 2038,
-        p95_ms: 4300,
-        p99_ms: 6300,
-      },
-      "phase.ranking": { samples: total, p50_ms: 4, p95_ms: 7, p99_ms: 17 },
-    },
-  };
-  return (r, url) => {
-    const suffix = url.pathname.slice("/api/workspace/monitoring".length);
+  return (r, url, empty) => {
+    const suffix = url.pathname.slice("/api/workspace".length);
     const params = url.searchParams;
-    if (!suffix)
+    if (suffix === "/activity") {
+      const current = {
+        requests: empty ? 0 : 1,
+        completed: empty ? 0 : 1,
+        calls: empty ? 0 : calls.length,
+        tokens: empty ? 0 : job.tokens,
+        reported: empty ? 0 : calls.length,
+        input_tokens: empty ? 0 : job.input_tokens,
+        output_tokens: empty ? 0 : job.output_tokens,
+        decision_hits: 0,
+        lookups: empty ? 0 : 1,
+        retries: empty ? 0 : job.retries,
+        estimated_usd: null,
+        priced: 0,
+        subscriptions: empty ? 0 : 1,
+        cache_input: 0,
+        cached_tokens: 0,
+      };
+      const trend = [{ ...current, start: now - 300 }];
       return r.fulfill({
-        json:
-          params.get("mode") === "evaluation"
-            ? {
-                ...overview,
-                mode: "evaluation",
-                current: { ...current, requests: 0, pending: 0 },
-              }
-            : { ...overview, period: params.get("period") ?? "24h" },
+        json: {
+          as_of: now,
+          start: now - 3600,
+          current,
+          previous: null,
+          trend,
+          workspaces: [],
+          models: [{ ...current, id: job.model, name: job.model, trend }],
+          tokens: [{ ...current, id: job.token_id, name: job.token_label }],
+        },
       });
-    if (suffix === "/requests/" + trace) return r.fulfill({ json: detail });
-    if (suffix === "/requests")
+    }
+    if (suffix === "/logs/" + trace) return r.fulfill({ json: detail });
+    if (suffix === "/logs")
       return r.fulfill({
         json: {
           as_of: now,
           items: params.has("cursor")
             ? []
             : [
-                job,
+                { ...job, calls },
                 {
                   ...job,
+                  calls: [],
                   trace_id: "1".repeat(32),
                   attempts: 1,
                   retries: 0,
@@ -289,21 +159,19 @@ function fixture(now, quota) {
 }
 async function check(p, { go, link, button, text, snap, width }) {
   if (width <= 900) await button("Open menu").click();
-  await link("Monitoring").click();
-  await snap("monitoring", text("Finished requests"));
-  assert.match(
-    await link("Recovered").getAttribute("href"),
-    /outcome=recovered/,
-  );
-  await text("Latency by outcome and phase").click();
-  await text("Phase · ranking").waitFor();
-  await p.getByLabel("Group results by").selectOption("connections");
-  await p.getByRole("link", { name: "Requests for personal" }).waitFor();
-  await link("View requests").click();
+  await link("Overview").click();
+  for (const tab of ["Provider health", "Diagnostics", "Explore"])
+    assert.equal(await button(tab).count(), 0);
+  await button("Trends").click();
+  await snap("overview-trends", text("Request outcomes"));
+  assert.equal(await p.getByText(/NaN/).count(), 0);
+  await button("Summary").click();
+  await link("View logs").click();
   await snap(
     "requests",
     p.locator(".job-status").filter({ hasText: "Recovered" }).first(),
   );
+  await p.locator(".log-filters summary").first().click();
   await p.getByLabel("Requested target").selectOption("route/studio");
   await text("More filters").click();
   await p.getByLabel("Workspace revision").fill("4");
@@ -317,10 +185,11 @@ async function check(p, { go, link, button, text, snap, width }) {
   assert.equal(new URL(p.url()).searchParams.get("token_id"), "notebook");
   assert(!p.url().includes("Research"));
   await link("Open trace " + trace).click();
+  await link("Open full details").click();
   await snap("trace", p.getByText(/Schema mismatch/));
   await text("Rejected").waitFor();
   await text("3,620").waitFor();
-  await link("Back to requests").click();
+  await link("Back to logs").click();
   await p.getByLabel("Minimum duration (ms)").waitFor();
   assert.equal(await p.getByLabel("Minimum duration (ms)").inputValue(), "350");
   await link("Older requests").click();
@@ -330,18 +199,14 @@ async function check(p, { go, link, button, text, snap, width }) {
   await input.fill(trace);
   await input.press("Enter");
   await text("Timeline").waitFor();
-  await go("/monitoring");
-  await p
-    .getByRole("combobox", { name: "Traffic", exact: true })
-    .selectOption("evaluation");
-  await button("Apply").click();
-  await snap("monitoring-empty", text("No evaluations in this period"));
+  await go("/logs?mode=evaluation");
+  await snap("evaluation-logs", link("Exit evaluations"));
   await input.fill(request);
   await input.press("Enter");
   await p.waitForURL(/request_id=/);
   assert.equal(new URL(p.url()).searchParams.get("request_id"), request);
   assert.equal(new URL(p.url()).searchParams.get("mode"), "evaluation");
-  await go("/monitoring/requests/" + "f".repeat(32));
+  await go("/logs/" + "f".repeat(32));
   await p.getByText(/This trace is unavailable/).waitFor();
 }
 module.exports = { fixture, check };

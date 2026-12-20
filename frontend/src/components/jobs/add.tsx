@@ -1,4 +1,5 @@
 "use client";
+import { replacePage } from "@/lib/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import {
@@ -83,13 +84,13 @@ function VideoAccess({ ctx }: { ctx: Context }) {
         No video generator is available to this token.{" "}
         {current
           ? details?.provider_id === "openai"
-            ? "Enable OpenAI-hosted video on this connection and refresh. Model and container charges apply."
-            : "Enable text-to-video on an OpenRouter connection, then refresh. Provider charges apply."
+            ? "Enable OpenAI-hosted video on this provider account and refresh. Model and container charges apply."
+            : "Enable text-to-video on an OpenRouter account, then refresh. Provider charges apply."
           : enabled
             ? "Check enabled models, token access and usage limits. Refresh after making changes."
             : canAdd
-              ? "Add an OpenAI API key or OpenRouter connection and enable video. Provider charges apply."
-              : "Check your connections, enabled models and token access."}
+              ? "Add an OpenAI API key or OpenRouter account and enable video. Provider charges apply."
+              : "Check your provider accounts, enabled models and token access."}
       </span>
       <Link
         variant="secondary"
@@ -110,8 +111,8 @@ function VideoAccess({ ctx }: { ctx: Context }) {
           : enabled
             ? "Check tokens"
             : canAdd
-              ? "Add connection"
-              : "Check connections"}
+              ? "Add provider account"
+              : "Check provider accounts"}
       </Link>
     </div>
   );
@@ -385,7 +386,7 @@ function JobForm({
           idempotency_key: key.current,
         },
       });
-      window.location.replace("/jobs/" + job.id);
+      replacePage("/jobs/" + job.id);
     } catch (e) {
       setError(problem(e));
     }
@@ -757,7 +758,7 @@ function JobForm({
             {image && emptyCatalog ? (
               <small>
                 No image generator is available to this token. Check model
-                access and enabled connections, then refresh.
+                access and enabled provider accounts, then refresh.
               </small>
             ) : noVideo ? (
               <VideoAccess ctx={ctx} />

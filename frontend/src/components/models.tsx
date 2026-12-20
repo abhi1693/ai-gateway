@@ -1,4 +1,5 @@
 "use client";
+import { visit, replacePage } from "@/lib/navigation";
 import { modelKey as key } from "./model-link";
 import { requestLink } from "./monitoring/links";
 import { NewJob } from "./jobs/links";
@@ -145,7 +146,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                   name: m.provider,
                   params: { model: m.name },
                 });
-                if (!compact) location.replace("/models");
+                if (!compact) replacePage("/models");
               }, "Rule removed. Default access restored.")
             }
           >
@@ -204,7 +205,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                 </>
               ),
             },
-            { label: "Connection", value: (m) => m.provider },
+            { label: "Provider account", value: (m) => m.provider },
             {
               label: "Context / input",
               value: (m) =>
@@ -241,7 +242,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               label: "Rule",
               value: (m) => (m.explicit ? "Workspace" : "Automatic"),
             },
-            { label: "Actions", render: (m) => actions(m, true) },
+            {
+              label: "Actions",
+              rowAction: true,
+              render: (m) => actions(m, true),
+            },
           ]}
         />
       );
@@ -285,7 +290,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                   ]
                 : []),
               [
-                "Connections",
+                "Provider accounts",
                 row.accounts.join(", ") || "Outside current catalog",
               ],
               ["Default for", row.defaults.join(", ") || "None reported"],
@@ -333,7 +338,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                   name,
                   data: { model, enabled: fields.get("access") === "enabled" },
                 });
-                location.assign("/models/" + key(name, model));
+                visit("/models/" + key(name, model));
               }, "Model access updated.");
             }}
           >
@@ -409,7 +414,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           {" · "}
           {c.checked && "Showing the last saved catalog. "}
           {c.error === "catalog unavailable"
-            ? "Check this connection’s credentials and endpoint."
+            ? "Check this provider account’s credentials and endpoint."
             : c.error}
         </p>
       ))}

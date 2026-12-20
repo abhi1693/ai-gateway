@@ -3,7 +3,8 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 
-async function run({ origin, cookies }) {
+async function run({ origin, workspace, cookies }) {
+  const site = origin + "/w/" + workspace;
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   try {
     const ctx = await browser.newContext({
@@ -55,7 +56,7 @@ async function run({ origin, cookies }) {
       await input.fill(text);
       await finish.click();
     };
-    await p.goto(origin + "/providers/connections/add");
+    await p.goto(site + "/providers/connections/add");
     await button(/^OpenRouter/).click();
     await button(/^OAuth/).click();
     await p.getByLabel("Account name").fill("studio");
@@ -76,7 +77,7 @@ async function run({ origin, cookies }) {
     assert.equal(await input.inputValue(), "");
     // Starting in another tab invalidates this attempt just like its timeout.
     const another = await ctx.newPage();
-    await another.goto(origin + "/providers/connections/add");
+    await another.goto(site + "/providers/connections/add");
     await another.getByRole("button", { name: /^OpenRouter/ }).click();
     await another.getByRole("button", { name: /^OAuth/ }).click();
     await another
@@ -98,9 +99,9 @@ async function run({ origin, cookies }) {
     assert(!(await p.locator("body").innerText()).includes("private-detail"));
     await begin();
     await submit("signed-grant");
-    await p.waitForURL(origin + "/models");
+    await p.waitForURL(site + "/models");
     await p.setViewportSize({ width: 1366, height: 900 });
-    await p.goto(origin + "/providers/connections/provider-studio/edit");
+    await p.goto(site + "/providers/connections/provider-studio/edit");
     assert.equal(await p.getByLabel("Account name").isEditable(), false);
     await begin();
     if (process.env.BROWSER_ARTIFACTS)
@@ -109,7 +110,7 @@ async function run({ origin, cookies }) {
         fullPage: true,
       });
     await submit("replacement-grant");
-    await p.waitForURL(origin + "/models");
+    await p.waitForURL(site + "/models");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

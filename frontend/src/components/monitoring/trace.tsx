@@ -1,17 +1,25 @@
 "use client";
+import { nextPoll, poll } from "@/lib/api/polling";
 import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { workspaceHref } from "@/lib/navigation";
 import { Link } from "@/ui/atoms";
 import { CopyField } from "@/ui/molecules/fields";
 import {
-  getGetExecutionQueryKey,
-  useGetExecution,
+  getGetWorkspaceLogQueryOptions,
+  getGetAccountLogQueryOptions,
   type Call,
   type Detail,
 } from "@/lib/api/generated";
-import { Workspace, type Context } from "../workspace";
+import {
+  Account,
+  Workspace,
+  type Context,
+  type AccountContext,
+} from "../workspace";
 import { getConnections, href } from "../connections";
 import { modelKey } from "../model-link";
-import { filters, requestLink, tracePattern } from "./links";
+import { filters, requestLink, traceLink, tracePattern } from "./links";
 import {
   date,
   label,
@@ -19,7 +27,7 @@ import {
   number,
   Problem,
   rating,
-  Refresh,
+  Updated,
   Status,
   usd,
 } from "./shared";
@@ -109,9 +117,9 @@ function CallDetail({
 }: {
   item: Call;
   index: number;
-  ctx: Context;
+  ctx: Context | AccountContext;
 }) {
-  const connection = getConnections(ctx.data).find(
+  const connection = ("owner" in ctx.data ? getConnections(ctx.data) : []).find(
     (x) => x.name === c.connection,
   );
   const check = c.validation
@@ -139,7 +147,7 @@ function CallDetail({
             {connection ? (
               <Link href={href(connection)}>{c.connection}</Link>
             ) : (
-              (c.connection ?? "Unknown connection")
+              (c.connection ?? "Unknown provider account")
             )}
             {c.effort && " · " + c.effort}
           </small>
@@ -202,29 +210,42 @@ function CallDetail({
     </li>
   );
 }
-function TraceBody({ ctx }: { ctx: Context }) {
+export function TraceBody({
+  ctx,
+  selected,
+}: {
+  ctx: Context | AccountContext;
+  selected?: string;
+}) {
   const params = filters(new URLSearchParams(location.search));
-  const id = location.pathname.split("/").at(-1) ?? "";
+  const id = selected ?? location.pathname.split("/").at(-1) ?? "";
   const valid = tracePattern.test(id);
-  const q = useGetExecution(id, {
-    query: {
-      enabled: valid,
-      queryKey: [...getGetExecutionQueryKey(id), ctx.data.owner],
-      retry: false,
-      refetchInterval: (query) =>
-        query.state.data?.job.outcome === "pending" ? 5000 : false,
-    },
-    request: ctx.options,
+  const workspace = "owner" in ctx.data ? ctx.data : undefined;
+  const q = useQuery({
+    ...(workspace
+      ? getGetWorkspaceLogQueryOptions(id)
+      : getGetAccountLogQueryOptions(id, {
+          workspace_id: params.workspace_id,
+        })),
+    enabled: valid,
+    ...poll(),
+    refetchInterval: ({ state }) =>
+      nextPoll(
+        state.error,
+        state.data?.job.outcome === "pending" ? 5000 : 30_000,
+      ),
   });
   const data = q.data;
   const j = data?.job;
   const [kind, name] = j?.requested.split("/") ?? [];
-  const token = ctx.data.tokens.find((t) => t.id === j?.token_id);
-  const conn = getConnections(ctx.data).find((c) => c.name === j?.connection);
+  const owner = ctx.account.workspaces.find((w) => w.id === j?.workspace_id);
+  const conn = (workspace ? getConnections(workspace) : []).find(
+    (c) => c.name === j?.connection,
+  );
   const settings =
-    kind === "route" && Object.hasOwn(ctx.data.routes, name)
+    kind === "route" && workspace && Object.hasOwn(workspace.routes, name)
       ? "/routes/" + name
-      : kind === "pool" && Object.hasOwn(ctx.data.pools, name)
+      : kind === "pool" && workspace && Object.hasOwn(workspace.pools, name)
         ? "/pools/" + name
         : kind === "provider" && conn
           ? href(conn)
@@ -232,14 +253,12 @@ function TraceBody({ ctx }: { ctx: Context }) {
   return (
     <div className="monitor">
       <div className="monitor-bar">
-        <Link href={requestLink(params)}>Back to requests</Link>
-        {valid && (
-          <Refresh
-            time={q.dataUpdatedAt / 1000 || undefined}
-            busy={q.isFetching}
-            refresh={() => void q.refetch()}
-          />
+        {selected ? (
+          <Link href={traceLink(id, params)}>Open full details</Link>
+        ) : (
+          <Link href={requestLink(params)}>Back to logs</Link>
         )}
+        {valid && <Updated time={q.dataUpdatedAt / 1000 || undefined} />}
       </div>
       {!valid ? (
         <p role="alert">Invalid trace ID.</p>
@@ -260,9 +279,17 @@ function TraceBody({ ctx }: { ctx: Context }) {
                 )}
               </h2>
               <Status job={j} />
-              <strong>{j.evaluation ? "Evaluation" : "Live traffic"}</strong>
+              {j.evaluation && <strong>Evaluation</strong>}
             </div>
             <p className="monitor-help">
+              {!workspace && owner && (
+                <>
+                  <Link href={workspaceHref(owner.id, traceLink(id))}>
+                    {owner.name}
+                  </Link>{" "}
+                  ·{" "}
+                </>
+              )}
               {date(j.created)} · {ms(j.duration_ms)} · {number(j.attempts)}{" "}
               {j.attempts === 1 ? "answer attempt" : "answer attempts"} ·{" "}
               {number(j.retries)} {j.retries === 1 ? "retry" : "retries"}
@@ -279,6 +306,22 @@ function TraceBody({ ctx }: { ctx: Context }) {
                 />
               )}
             </div>
+          </section>
+          <Timeline data={data} />
+          <section>
+            <h2>Provider calls</h2>
+            {data.calls.length ? (
+              <ol className="monitor-calls">
+                {data.calls.map((c, i) => (
+                  <CallDetail key={i} item={c} index={i} ctx={ctx} />
+                ))}
+              </ol>
+            ) : (
+              <p>No provider calls recorded.</p>
+            )}
+          </section>
+          <section>
+            <h2>Request metadata</h2>
             <div className="monitor-groups">
               <section>
                 <h3>Decision</h3>
@@ -293,6 +336,9 @@ function TraceBody({ ctx }: { ctx: Context }) {
                       j.policy_id ? (
                         <Link
                           href={requestLink({
+                            workspace_id: workspace
+                              ? undefined
+                              : j.workspace_id,
                             policy_id: j.policy_id,
                             period: "30d",
                             mode: j.evaluation ? "evaluation" : "live",
@@ -323,8 +369,13 @@ function TraceBody({ ctx }: { ctx: Context }) {
                   rows={[
                     [
                       "API token",
-                      token ? (
-                        <Link href={"/tokens/" + token.id}>
+                      owner ? (
+                        <Link
+                          href={workspaceHref(
+                            owner.id,
+                            "/tokens/" + j.token_id,
+                          )}
+                        >
                           {j.token_label}
                         </Link>
                       ) : (
@@ -332,7 +383,7 @@ function TraceBody({ ctx }: { ctx: Context }) {
                       ),
                     ],
                     [
-                      "Connection",
+                      "Provider account",
                       conn ? (
                         <Link href={href(conn)}>{j.connection}</Link>
                       ) : (
@@ -433,27 +484,30 @@ function TraceBody({ ctx }: { ctx: Context }) {
             </div>
             <p className="monitor-note">{data.recommendation}</p>
           </section>
-          <section>
-            <h2>Provider calls</h2>
-            {data.calls.length ? (
-              <ol className="monitor-calls">
-                {data.calls.map((c, i) => (
-                  <CallDetail key={i} item={c} index={i} ctx={ctx} />
-                ))}
-              </ol>
-            ) : (
-              <p>No provider calls recorded.</p>
-            )}
-          </section>
-          <Timeline data={data} />
+          <details className="trace-metadata">
+            <summary>View JSON</summary>
+            <small>
+              Diagnostic fields only. Prompts, output, files and credentials are
+              excluded.
+            </small>
+            <CopyField
+              label="Trace metadata"
+              multiline
+              value={JSON.stringify(data, null, 2)}
+            />
+          </details>
         </>
       )}
     </div>
   );
 }
-export function Trace() {
-  return (
-    <Workspace title="Monitoring" page="Request details">
+export function Trace({ account = false }: { account?: boolean }) {
+  return account ? (
+    <Account title="Logs" page="Request details">
+      {(ctx) => <TraceBody ctx={ctx} />}
+    </Account>
+  ) : (
+    <Workspace title="Logs" page="Request details">
       {(ctx) => <TraceBody ctx={ctx} />}
     </Workspace>
   );

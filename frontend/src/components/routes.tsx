@@ -1,4 +1,5 @@
 "use client";
+import { visit, replacePage } from "@/lib/navigation";
 import { useState } from "react";
 import { RouteSections } from "./route-report";
 import { imageSummary } from "./image-features";
@@ -241,8 +242,8 @@ function Editor({
   }
   if (!connections.length)
     return (
-      <Panel title="No chat connections">
-        <Link href="/providers/connections/add">Add a connection</Link> to
+      <Panel title="No chat provider accounts">
+        <Link href="/providers/connections/add">Add a provider account</Link> to
         create your first route.
       </Panel>
     );
@@ -306,7 +307,7 @@ function Editor({
               name: id,
               data: { route, revision: data.revision },
             });
-            location.assign(href(id));
+            visit(href(id));
           }, "Route saved.");
         }}
       >
@@ -362,7 +363,7 @@ function Editor({
           {strategy === "intent" && (
             <>
               <Label>
-                Decision connection
+                Decision provider account
                 <Select
                   required
                   value={judge}
@@ -371,7 +372,7 @@ function Editor({
                     setModel("");
                   }}
                 >
-                  <option value="">Choose a connection</option>
+                  <option value="">Choose a provider account</option>
                   {[
                     ...data.subscriptions,
                     ...data.managed_accounts,
@@ -409,7 +410,7 @@ function Editor({
               <small className="wide">
                 The classifier receives the routing task or the latest user
                 message. This extra call uses the caller’s token and budget.
-                Only the connections and pools below can answer.
+                Only the provider accounts and pools below can answer.
               </small>
               <Label className="wide check">
                 <Input
@@ -458,7 +459,7 @@ function Editor({
                       ? "Missing metrics earn zero points."
                       : "Models without the required metric are excluded."}
           </small>
-          <h3 className="wide">Connections and pools</h3>
+          <h3 className="wide">Provider accounts and pools</h3>
           <div className="wide token-grid">
             {[...groups, ...connections].map((v) => (
               <Label className="check" key={v}>
@@ -472,7 +473,7 @@ function Editor({
             ))}
           </div>
           <small className="wide">
-            Select at least one target. A direct connection uses its own
+            Select at least one target. A direct provider account uses its own
             permissions even when it belongs to a pool.
           </small>
           <Label className="wide check">
@@ -1221,7 +1222,7 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
             ],
             [
               "decision_model_unavailable",
-              "The selected decision model is unavailable. Check its connection and model access.",
+              "The selected decision model is unavailable. Check the provider account and model permissions.",
             ],
           ]).get(sim.error instanceof Error ? sim.error.message : "") ??
             (route?.decision
@@ -1325,7 +1326,7 @@ function Simulator({ ctx, name }: { ctx: Context; name: string }) {
             )}
           {skipped.length > 0 && (
             <p>
-              Simulated unavailable across all connections ·{" "}
+              Simulated unavailable across all provider accounts ·{" "}
               {skipped.join(", ")}
             </p>
           )}
@@ -1440,12 +1441,12 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                 name: id,
                 params: { revision: data.revision },
               });
-              if (!compact) location.replace("/routes");
+              if (!compact) replacePage("/routes");
             }, "Route deleted.")
           }
         >
-          Clients using route/{id} will stop working. Connections and pools
-          remain available.
+          Clients using route/{id} will stop working. Provider accounts and
+          pools remain available.
         </Confirm>
       </div>
     );
@@ -1457,7 +1458,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         rows={Object.entries(routes)}
         add="Add route"
         href="/routes"
-        empty="No routes yet. Add a route to compare models across connections."
+        empty="No routes yet. Add a route to compare models across provider accounts."
         columns={[
           {
             label: "Route",
@@ -1478,7 +1479,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             label: "Models",
             value: ([, r]) => r.models?.length || "All eligible",
           },
-          { label: "Actions", render: ([id]) => actions(id, true) },
+          {
+            label: "Actions",
+            rowAction: true,
+            render: ([id]) => actions(id, true),
+          },
         ]}
       />
     );

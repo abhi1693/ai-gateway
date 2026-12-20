@@ -1,13 +1,14 @@
 "use client";
 
 import { Link } from "@/ui/atoms";
+import { localPage } from "@/lib/navigation";
 import { Pencil } from "lucide-react";
 import type { ReactNode } from "react";
 export { Table, type Column } from "@/ui/organisms/table";
 export { Confirm } from "@/ui/organisms/confirm";
 export type View = "list" | "add" | "detail" | "edit";
 export function recordId() {
-  const parts = window.location.pathname.split("/");
+  const parts = localPage().split("/");
   return parts[1] === "providers" ? parts[3] : parts[2];
 }
 export function Missing({ href }: { href: string }) {

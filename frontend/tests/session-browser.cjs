@@ -1,0 +1,130 @@
+// The external redirect goes only to the test server's synthetic OIDC consent page.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+
+async function run({ origin }) {
+  const browser = await chromium.launch({ headless: true, channel: "chrome" });
+  try {
+    const ctx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const errors = [];
+    let person = "first";
+    await ctx.route("**/*", async (r) => {
+      const url = new URL(r.request().url());
+      if (url.origin === origin) return r.continue();
+      if (
+        url.origin === "https://login.test" &&
+        url.pathname === "/authorize"
+      ) {
+        return r.fulfill({
+          status: 302,
+          headers: {
+            location: origin + "/test/consent/" + person + url.search,
+          },
+        });
+      }
+      errors.push(url.host);
+      return r.abort();
+    });
+    const p = await ctx.newPage();
+    ctx.setDefaultTimeout(8500);
+    const action = (name) => p.getByRole("button", { name, exact: true });
+    const workspace = (tab) =>
+      tab.getByRole("link", { name: "Default workspace", exact: true });
+    const selection = () => action("Switch account").click();
+    const shot = async (name) => {
+      assert(
+        await p.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+      );
+      if (process.env.BROWSER_ARTIFACTS)
+        await p.screenshot({
+          path: process.env.BROWSER_ARTIFACTS + "/" + name + ".png",
+          animations: "disabled",
+        });
+    };
+    const label = async (value) => {
+      await p.getByRole("button", { name: /^Label Account / }).click();
+      await p.getByLabel("Account label", { exact: true }).fill(value);
+      await action("Save label").click();
+      await action("Label " + value).waitFor();
+    };
+    const dialog = p.getByRole("dialog", { name: "Switch account" });
+    p.on("pageerror", (e) => errors.push(e.message));
+    await Promise.all([
+      p.waitForResponse((r) => r.url() === origin + "/auth/accounts"),
+      p.goto(origin),
+    ]);
+    await action("Create account").click();
+    await workspace(p).waitFor();
+    const initial = await workspace(p).getAttribute("href");
+    const secondTab = await ctx.newPage();
+    await secondTab.goto(origin + initial);
+    await secondTab
+      .getByRole("heading", { name: "Overview", exact: true })
+      .waitFor();
+    await selection();
+    await label("Personal");
+    person = "cancel";
+    await action("Add account").click();
+    await p.getByText(/Sign-in cancelled/).waitFor();
+    assert.equal(await workspace(p).getAttribute("href"), initial);
+    await selection();
+    person = "second";
+    await action("Add account").click();
+    await dialog.getByText(/isn’t registered/).waitFor();
+    await action("Create account").click();
+    await p.getByText("Account connected.").waitFor();
+    const second = await workspace(p).getAttribute("href");
+    assert.notEqual(second, initial);
+    await secondTab.waitForURL(origin + "/account/workspaces");
+    await workspace(secondTab).waitFor();
+    assert.equal(await workspace(secondTab).getAttribute("href"), second);
+    await secondTab.close();
+    await selection();
+    await label("Research");
+    await shot("account-switcher");
+    await action("Switch to Personal").click();
+    await p.waitForFunction(
+      (href) =>
+        document.querySelector(".data-table a")?.getAttribute("href") === href,
+      initial,
+    );
+    assert.equal(await workspace(p).getAttribute("href"), initial);
+    await workspace(p).click();
+    await p.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    await p.setViewportSize({ width: 390, height: 844 });
+    await action("Open menu").click();
+    await selection();
+    await action("Switch to Research").waitFor();
+    await shot("account-switcher-mobile");
+    await p.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await selection();
+    await action("Sign out of Personal").click();
+    await p.getByRole("heading", { name: "Choose an account" }).waitFor();
+    await shot("account-chooser");
+    person = "third";
+    await action("Add account").click();
+    await p.getByText(/isn’t registered/).waitFor();
+    await action("Create account").waitFor();
+    await p.getByRole("button", { name: /Research/ }).click();
+    await workspace(p).waitFor();
+    assert.equal(await workspace(p).getAttribute("href"), second);
+    await action("Open menu").click();
+    await selection();
+    assert.equal(await action("Switch to Personal").count(), 0);
+    await action("Sign out").click();
+    await p.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+run(JSON.parse(readFileSync(0, "utf8"))).catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

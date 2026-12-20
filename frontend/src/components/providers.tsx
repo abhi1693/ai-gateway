@@ -1,7 +1,8 @@
 "use client";
+import { visit, replacePage, scopedHref, localPage } from "@/lib/navigation";
 import { requestLink } from "./monitoring/links";
 import { NewJob } from "./jobs/links";
-import { Button, Link, Input, Select, Label } from "@/ui/atoms";
+import { Button, Link, Input, Label } from "@/ui/atoms";
 
 import {
   ProviderIcon,
@@ -11,13 +12,12 @@ import {
   href,
   type Connection,
 } from "./connections";
-import { Field, SearchField } from "@/ui/molecules/fields";
+import { Field } from "@/ui/molecules/fields";
 import { ConnectionUsage } from "./usage";
 import { Features } from "./features";
 import { useState, useRef, useEffect } from "react";
 import { ArrowLeft, ArrowRight, KeyRound, Link2 } from "lucide-react";
 import {
-  Table,
   Confirm,
   Edit,
   Facts,
@@ -38,7 +38,15 @@ import {
   type ProviderChoiceMethodsItem as Method,
 } from "@/lib/api/generated";
 
-const labels = { oauth: "OAuth", api_key: "API key", keyless: "No key" };
+import {
+  ProviderDirectory,
+  ProviderAccounts,
+  ProviderActions,
+  methodDescription,
+  providerGroups,
+  groupHref,
+  methodLabels as labels,
+} from "./provider-directory";
 type Selection = {
   provider: ProviderChoice;
   method?: Method;
@@ -59,7 +67,7 @@ function Connect({
   const update = useUpdateProvider({ request: options });
   const [selected, select] = useState<Selection | undefined>(initial);
   const [locked, lock] = useState(false);
-  const [search, setSearch] = useState("");
+
   const heading = useRef<HTMLHeadingElement>(null);
   const chooser = useRef<HTMLHeadingElement>(null);
   function change(next?: Selection) {
@@ -95,58 +103,15 @@ function Connect({
           <h2 ref={chooser} tabIndex={-1}>
             Choose a provider
           </h2>
-          <SearchField
-            label="Search providers"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+          <ProviderDirectory
+            data={data}
+            choose={(item) =>
+              change({
+                provider: item,
+                method: item.methods.length === 1 ? item.methods[0] : undefined,
+              })
+            }
           />
-          {!data.provider_catalog.some((p) =>
-            p.name.toLowerCase().includes(search.toLowerCase()),
-          ) && <p>No matching providers.</p>}
-          {[false, true].map((local) => {
-            const choices = data.provider_catalog.filter(
-              (p) =>
-                !!p.local === local &&
-                p.name.toLowerCase().includes(search.toLowerCase()),
-            );
-            if (!choices.length) return null;
-            return (
-              <div key={String(local)}>
-                {data.provider_catalog.some((p) => p.local) && (
-                  <h3 className="eyebrow">
-                    {local ? "Self-hosted" : "Hosted providers"}
-                  </h3>
-                )}
-                <div className="provider-grid">
-                  {choices.map((item) => (
-                    <Button
-                      type="button"
-                      key={item.id}
-                      onClick={() =>
-                        change({
-                          provider: item,
-                          method:
-                            item.methods.length === 1
-                              ? item.methods[0]
-                              : undefined,
-                        })
-                      }
-                    >
-                      <ProviderIcon id={item.id} />
-                      <span className="provider-label">
-                        {item.name}
-                        <small>
-                          {item.id === "typesafe" && "Jev decisions · "}
-                          {item.methods.map((m) => labels[m]).join(" or ")}
-                        </small>
-                      </span>
-                      <ArrowRight />
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
         </section>
       ) : (
         <section className="panel connect-panel">
@@ -155,11 +120,13 @@ function Connect({
               className="back"
               disabled={locked || busy}
               onClick={() =>
-                change(
-                  method && !editing && provider.methods.length > 1
-                    ? { provider }
-                    : undefined,
-                )
+                initial
+                  ? visit(groupHref(provider.id))
+                  : change(
+                      method && !editing && provider.methods.length > 1
+                        ? { provider }
+                        : undefined,
+                    )
               }
             >
               <ArrowLeft />
@@ -187,19 +154,7 @@ function Connect({
                     {m === "api_key" ? <KeyRound /> : <Link2 />}
                     <span className="provider-label">
                       {labels[m]}
-                      <small>
-                        {m === "oauth"
-                          ? provider.id === "openrouter"
-                            ? "Authorize a new key on OpenRouter"
-                            : provider.id === "gemini"
-                              ? "Sign in with Google using your Cloud project"
-                              : provider.id === "xai"
-                                ? "Use your Grok subscription"
-                                : "Use your ChatGPT subscription"
-                          : m === "api_key"
-                            ? "Use an API key over HTTPS"
-                            : "Connect without a credential"}
-                      </small>
+                      <small>{methodDescription(provider.id, m)}</small>
                     </span>
                     <ArrowRight />
                   </Button>
@@ -240,13 +195,13 @@ function Connect({
                       mutation.reset();
                     }
                     form.reset();
-                    location.assign("/providers/connections/provider-" + name);
+                    visit("/providers/connections/provider-" + name);
                   },
-                  editing ? "Connection updated." : "Provider connected.",
+                  editing ? "Provider account updated." : "Provider connected.",
                 );
               }}
             >
-              <Field label="Connection name">
+              <Field label="Account name">
                 {(props) => (
                   <Input
                     {...props}
@@ -354,14 +309,14 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           ? "Google authorization failed or was cancelled. Check your Cloud project and try again."
           : "OpenRouter authorization failed or was cancelled. Start again to connect your account.",
       );
-      history.replaceState(null, "", "/providers/connections");
+      history.replaceState(null, "", scopedHref("/providers/connections"));
     }
   }, [view]);
   const connections = getConnections(data);
-  const [filter, setFilter] = useState(() => {
-    const id = new URLSearchParams(location.search).get("provider");
-    return id && connections.some((c) => c.id === id) ? id : "";
-  });
+  const params = new URLSearchParams(location.search);
+  const group = params.has("provider")
+    ? providerGroups(data).find((p) => p.id === params.get("provider"))
+    : undefined;
   function actions(c: Connection, compact = false) {
     return (
       <div className="actions">
@@ -380,84 +335,42 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                 await (subscription(c) ? disconnect : remove).mutateAsync({
                   name: c.name,
                 });
-                if (!compact) location.replace("/providers/connections");
-              }, "Connection removed.")
+                if (!compact) replacePage(groupHref(c.id));
+              }, "Provider account removed.")
             }
           >
             {subscription(c)
               ? "This removes the saved ChatGPT login and stops active requests."
-              : "This removes the connection, its stored credentials and its model rules."}{" "}
-            Applications using this connection will lose access.
+              : "This removes the provider account, its stored credentials and its model rules."}{" "}
+            Applications using this provider account will lose access.
           </Confirm>
         )}
       </div>
     );
   }
-  if (view === "add") return <Connect ctx={ctx} />;
+  if (view === "add") {
+    const choice = group?.choice;
+    const method = choice?.methods.find((m) => m === params.get("method"));
+    return (
+      <Connect
+        ctx={ctx}
+        initial={choice ? { provider: choice, method } : undefined}
+      />
+    );
+  }
   if (view === "list")
     return (
       <>
         {failed && <p role="alert">{failed}</p>}
-        <Table
-          rows={connections.filter((c) => !filter || c.id === filter)}
-          tools={
-            <Select
-              aria-label="Filter by provider"
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
-                history.replaceState(
-                  null,
-                  "",
-                  location.pathname +
-                    (e.target.value
-                      ? "?provider=" + encodeURIComponent(e.target.value)
-                      : ""),
-                );
-              }}
-            >
-              <option value="">All providers</option>
-              {Array.from(new Map(connections.map((c) => [c.id, c.brand]))).map(
-                ([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ),
-              )}
-            </Select>
-          }
-          label="connections"
-          add="Add connection"
-          href="/providers/connections"
-
-          empty={
-            filter
-              ? "No matching connections."
-              : "Connect a provider account or add a self-hosted endpoint."
-          }
-          columns={[
-            {
-              label: "Connection",
-              value: (c) => c.name,
-              render: (c) => (
-                <Link className="identity" href={href(c)}>
-                  <ProviderIcon id={c.id} />
-                  {c.name}
-                </Link>
-              ),
-            },
-            { label: "Provider", value: (c) => c.brand },
-            { label: "Authentication", value: (c) => c.auth },
-            {
-              label: "Pool",
-              value: (c) =>
-                Object.entries(data.pools).find(([, group]) =>
-                  group.includes(c.name),
-                )?.[0] ?? "—",
-            },
-            { label: "Actions", render: (c) => actions(c, true) },
-          ]}
-        />
+        {group ? (
+          <ProviderAccounts
+            group={group}
+            data={data}
+            actions={(c) => actions(c, true)}
+          />
+        ) : (
+          <ProviderDirectory data={data} />
+        )}
       </>
     );
   const c = connections.find(
@@ -479,10 +392,10 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return (
       <section className="panel">
         <div className="record-head">
-          <span className="identity">
+          <Link className="identity" href={groupHref(c.id)}>
             <ProviderIcon id={c.id} />
             {c.brand}
-          </span>
+          </Link>
           {actions(c)}
         </div>
         <div className="job-actions">
@@ -536,7 +449,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           <p>
             {c.id === "openai"
               ? "For video requests, compatible models such as GPT-6.3 Astra can create an animation in an OpenAI-hosted container. OpenAI bills for the model and container. Ordinary chat stays unchanged."
-              : "Include OpenRouter’s text-to-video models in this connection. Generating a video can incur charges. These models require explicit video output and can’t be used with token budgets."}
+              : "Include OpenRouter’s text-to-video models in this provider account. Generating a video can incur charges. These models require explicit video output and can’t be used with token budgets."}
           </p>
           <form
             key={String(details.video_generation)}
@@ -575,7 +488,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           </form>
         </Panel>
       )}
-      <Panel title="Connection name">
+      <Panel title="Account name">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -590,8 +503,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                   revision: data.revision,
                 },
               });
-              location.replace(href({ ...c, name }));
-            }, "Connection renamed.");
+              replacePage(href({ ...c, name }));
+            }, "Provider account renamed.");
           }}
         >
           <Label>
@@ -627,27 +540,37 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           onLock={lock}
         />
       ) : (
-        <p>Connection settings are unavailable for this provider.</p>
+        <p>Account settings are unavailable for this provider.</p>
       )}
     </>
   );
 }
 export function Providers({ view }: { view: View }) {
   const pages = {
-    list: undefined,
-    add: "Add connection",
+    list: (data: Context["data"]) => {
+      const id = new URLSearchParams(location.search).get("provider");
+      const group = id && providerGroups(data).find((group) => group.id === id);
+      return group
+        ? {
+            title: group.name,
+            icon: <ProviderIcon id={group.id} />,
+            action: <ProviderActions group={group} />,
+          }
+        : "Provider accounts";
+    },
+    add: "Add account",
     edit: (data: Context["data"]) => {
       const c = getConnections(data).find(
-        (c) => href(c) + "/edit" === location.pathname,
+        (c) => href(c) + "/edit" === localPage(),
       );
-      return c ? "Edit " + c.name : "Edit connection";
+      return c ? "Edit " + c.name : "Edit account";
     },
     detail: (data: Context["data"]) =>
-      getConnections(data).find((c) => href(c) === location.pathname)?.name ??
-      "Connection details",
+      getConnections(data).find((c) => href(c) === localPage())?.name ??
+      "Account details",
   };
   return (
-    <Workspace title="Connections" page={pages[view]}>
+    <Workspace title="Provider accounts" page={pages[view]}>
       {(ctx) => <Body ctx={ctx} view={view} />}
     </Workspace>
   );

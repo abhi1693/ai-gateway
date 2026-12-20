@@ -1,7 +1,7 @@
 "use client";
 import { Button, Link, Select, IconButton } from "@/ui/atoms";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -22,6 +22,8 @@ import {
 import { SearchField } from "../molecules/fields";
 export type Column<T> = {
   label: string;
+  /** Keep a compact row action beside the title when columns stack. */
+  rowAction?: boolean;
   value?: (row: T) => string | number;
   render?: (row: T) => ReactNode;
 };
@@ -33,6 +35,7 @@ export function Table<T>({
   href,
   add,
   tools,
+  compact = false,
   pager,
   empty,
 }: {
@@ -43,6 +46,8 @@ export function Table<T>({
   href?: string;
   add?: string;
   tools?: ReactNode;
+  /** Omit search and pagination when the whole collection fits on one page. */
+  compact?: boolean;
   /** Cursor-paginated results are searched and ordered on the server. */
   pager?: ReactNode;
   empty: string;
@@ -62,7 +67,12 @@ export function Table<T>({
     columns: definitions,
     state: { globalFilter: search, sorting },
     onGlobalFilterChange: setSearch,
-    onSortingChange: setSorting,
+    onSortingChange: (change) => {
+      setSorting(change);
+      table.setPageIndex(0);
+    },
+    // Background polling can replace the rows while the user is reading.
+    autoResetPageIndex: false,
     globalFilterFn: "includesString",
     manualPagination: pager !== undefined,
     getCoreRowModel: getCoreRowModel(),
@@ -72,16 +82,25 @@ export function Table<T>({
   });
   const { pageIndex, pageSize } = table.getState().pagination;
   const total = table.getFilteredRowModel().rows.length;
+  useEffect(() => {
+    const last = Math.max(0, Math.ceil(total / pageSize) - 1);
+    if (pager === undefined && pageIndex > last) table.setPageIndex(last);
+  }, [pager, pageIndex, pageSize, total, table]);
   return (
     <section aria-label={label} className="data-table">
       {pager !== undefined ? (
+        tools
+      ) : compact && rows.length <= 10 && !search ? (
         tools
       ) : (
         <div className="list-tools">
           <SearchField
             label={"Search " + label}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              table.setPageIndex(0);
+            }}
           />
           {tools}
           <Select
@@ -89,7 +108,9 @@ export function Table<T>({
             aria-label="Sort results"
             value={sorting.length ? JSON.stringify(sorting[0]) : ""}
             onChange={(e) =>
-              setSorting(e.target.value ? [JSON.parse(e.target.value)] : [])
+              table.setSorting(
+                e.target.value ? [JSON.parse(e.target.value)] : [],
+              )
             }
           >
             <option value="">Original order</option>
@@ -125,6 +146,7 @@ export function Table<T>({
                     return (
                       <th
                         key={h.id}
+                        data-row-action={columns[h.index].rowAction}
                         scope="col"
                         aria-sort={
                           direction === "asc"
@@ -158,7 +180,11 @@ export function Table<T>({
               {table.getRowModel().rows.map((r) => (
                 <tr key={r.id}>
                   {r.getVisibleCells().map((c, i) => (
-                    <td key={c.id} data-label={columns[i].label}>
+                    <td
+                      key={c.id}
+                      data-label={columns[i].label}
+                      data-row-action={columns[i].rowAction}
+                    >
                       {columns[i].render?.(r.original) ??
                         String(c.getValue() ?? "")}
                     </td>
@@ -171,15 +197,16 @@ export function Table<T>({
         {!total && (
           <p className="empty">{search ? "No matching results." : empty}</p>
         )}
-        {pager ?? (
-          <Pager
-            pageIndex={pageIndex}
-            pageSize={pageSize}
-            total={total}
-            setPage={table.setPageIndex}
-            setPageSize={table.setPageSize}
-          />
-        )}
+        {pager ??
+          (compact && rows.length <= 10 && !search ? null : (
+            <Pager
+              pageIndex={pageIndex}
+              pageSize={pageSize}
+              total={total}
+              setPage={table.setPageIndex}
+              setPageSize={table.setPageSize}
+            />
+          ))}
       </div>
     </section>
   );

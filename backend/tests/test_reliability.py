@@ -1,6 +1,7 @@
 """End-to-end reliability contracts through the real router and a private database."""
 
 import asyncio
+import json
 from asyncio import Event
 
 import database as db
@@ -610,18 +611,16 @@ async def test_upgrade_existing_project_preserves_grants_and_starts_journal(
     }
     secret = db.seal("local", "a", base_url, "synthetic")
     async with AsyncSession(engine) as s, s.begin():
-        s.add(
-            db.Workspace(
-                id="local",
-                registered_at=100,
-                identity="owner",
-                revision=7,
-                config=config,
-                rules={"a": {"n": False}},
-                credentials={"a": secret},
-            )
+        await s.exec(
+            db.text("""INSERT INTO workspace
+                (id, registered_at, identity, revision, config, rules, credentials)
+                VALUES ('local', 100, 'owner', 7, :config, :rules, :credentials)"""),
+            params={
+                "config": json.dumps(config),
+                "rules": json.dumps({"a": {"n": False}}),
+                "credentials": json.dumps({"a": secret}),
+            },
         )
-        await s.flush()
         s.add(
             db.ApiToken(
                 owner="local",

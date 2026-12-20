@@ -21,13 +21,16 @@
 .shell h1 {
   font-size: var(--title);
 }
+.page-header h1 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .page-header,
 .rail-heading,
 .mobile-bar,
-.activity,
 .combo,
-.combo li,
-.rail summary {
+.combo li {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -53,7 +56,7 @@
   top: 0;
   height: 100dvh;
   overflow: auto;
-  background: var(--rail);
+  background: #eef3f0;
   border-right: 1px solid var(--line);
 }
 .rail {
@@ -63,13 +66,11 @@
   padding: var(--gutter) var(--space-2) var(--space-4);
 }
 .rail-heading {
-  margin: 0 0 var(--space-6) var(--space-3);
+  margin: 0 0 var(--space-4) var(--space-2);
   justify-content: space-between;
 }
 .rail a,
-.mobile-bar a,
-.activity,
-.overview a {
+.mobile-bar a {
   color: inherit;
   text-decoration: none;
 }
@@ -81,8 +82,7 @@
   gap: var(--space-1);
 }
 .rail nav a,
-.rail footer > .ui-button,
-.rail summary {
+.rail footer > .ui-button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -98,8 +98,7 @@
   cursor: pointer;
 }
 .rail nav a:hover,
-.rail footer > .ui-button:hover,
-.rail summary:hover {
+.rail footer > .ui-button:hover {
   background: var(--hover);
 }
 .rail nav [aria-current] {
@@ -119,7 +118,6 @@
 .rail footer > .ui-button {
   width: 100%;
 }
-.rail .secret,
 .facts .secret {
   padding: 0;
   margin: 0;
@@ -240,42 +238,9 @@
 .combo [aria-selected="true"] svg {
   margin-left: auto;
 }
-.dashboard h2 {
-  font-size: var(--section);
-  letter-spacing: -0.04em;
-}
-.first-use {
-  text-align: center;
-  padding: 10vh 0;
-}
-.first-use svg.lucide-plug {
-  width: 44px;
-  height: 44px;
-  margin-bottom: 16px;
-}
-.attention {
-  display: grid;
-  gap: 8px;
-}
-.dashboard .connection-usage {
-  border: 0;
-  padding: 0;
-  margin: var(--space-6) 0;
-  gap: var(--space-4);
-}
 .usage-line:first-child {
   justify-content: flex-start;
   gap: var(--space-6);
-}
-.usage-line .square {
-  margin-left: auto;
-}
-.overview a {
-  font-size: var(--body);
-  font-weight: 500;
-}
-.overview a:hover {
-  text-decoration: underline;
 }
 .usage-grid {
   gap: var(--space-8);
@@ -322,56 +287,10 @@
   font-size: 1.08rem;
   margin-top: var(--space-2);
 }
-.overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
-  gap: var(--space-8);
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-6);
-}
-.overview h2 {
-  margin-bottom: var(--space-4);
-}
-.overview table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-}
-.overview th,
-.overview td,
-.activity {
-  border-bottom: 1px solid var(--border);
-  height: var(--row-height);
-  padding: 4px;
-  text-align: left;
-}
-.overview th {
-  font-weight: 550;
-}
-.overview .identity,
-.overview .activity {
-  font-weight: 650;
-  font-size: 1.1rem;
-}
-.overview .identity .provider-icon {
-  width: 30px;
-}
-.activity {
-  height: auto;
-  min-height: 74px;
-  padding-block: 12px;
-  gap: var(--space-4);
-}
-.activity small {
-  font-weight: 400;
-}
-.activity > svg:last-child {
-  margin-left: auto;
-}
 .grid-frame .actions {
   gap: 4px;
 }
-.grid-frame td:last-child {
+.grid-frame td[data-row-action] {
   min-width: auto;
 }
 .grid-frame td:has(dialog[open]) {
@@ -382,28 +301,6 @@
 }
 .grid-frame dialog {
   overflow-wrap: anywhere;
-}
-@media (min-width: 1100px) {
-  .dashboard .usage-grid {
-    gap: 0;
-  }
-  .dashboard .usage-card {
-    padding-right: var(--space-6);
-    font-size: 1.25rem;
-  }
-  .dashboard .usage-card + .usage-card {
-    border-left: 1px solid var(--line);
-    padding-left: var(--space-6);
-    padding-right: 0;
-  }
-}
-@media (max-width: 1150px) {
-  .overview {
-    grid-template-columns: 1fr;
-  }
-  .overview section {
-    min-width: 0;
-  }
 }
 @media (max-width: 900px) {
   .shell {
@@ -467,7 +364,7 @@
   .grid-frame td:first-child {
     min-width: 150px;
   }
-  .grid-frame td:not(:first-child, :last-child) {
+  .grid-frame td:not(:first-child, [data-row-action]) {
     min-width: 105px;
   }
 }
@@ -509,15 +406,17 @@
     height: auto;
   }
   .grid-frame tbody tr td:first-child {
-    grid-area: 1/1;
     font-size: 1rem;
   }
-  .grid-frame tbody tr td:last-child {
+  .grid-frame tbody tr:has(td[data-row-action]) td:first-child {
+    grid-area: 1/1;
+  }
+  .grid-frame tbody tr td[data-row-action] {
     width: auto;
     justify-self: end;
     grid-area: 1/2;
   }
-  .grid-frame td:not(:first-child, :last-child)::before {
+  .grid-frame td:not(:first-child, [data-row-action])::before {
     content: attr(data-label) " · ";
     color: var(--muted);
     font-size: var(--support);
@@ -543,43 +442,12 @@
     padding-inline: 12px;
     font-size: var(--support);
   }
-  .dashboard .connection-usage {
-    margin: var(--space-4) 0;
-  }
   .usage-line:first-child {
     gap: var(--space-2);
     justify-content: space-between;
   }
-  .usage-line:has(.combo) .square {
-    margin: 0;
-  }
-  .usage-line .combo {
-    width: min(65%, 235px);
-  }
   .combo ul {
     width: 100%;
-  }
-  .overview {
-    padding-top: var(--space-4);
-    gap: var(--space-6);
-  }
-  .overview h2 {
-    margin-bottom: var(--space-3);
-  }
-  .overview td span {
-    display: none;
-  }
-  .overview th,
-  .overview td,
-  .overview .identity,
-  .overview a {
-    font-size: var(--support);
-  }
-  .overview td {
-    text-align: center;
-  }
-  .overview .identity {
-    gap: 4px;
   }
   .usage-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -589,4 +457,196 @@
 .combo > input[aria-expanded="true"] + svg {
   rotate: 180deg;
   color: var(--action);
+}
+
+.opening {
+  display: grid;
+  justify-items: center;
+  place-content: center;
+  min-height: 100dvh;
+  gap: var(--space-4);
+}
+
+.workspace-picker {
+  position: relative;
+  margin-bottom: var(--space-3);
+}
+.workspace-picker > .ui-button {
+  text-align: left;
+  width: 100%;
+  padding: 8px 7px;
+  gap: 5px;
+}
+.workspace-picker > .ui-button svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.workspace-picker > .ui-button span,
+.workspace-popover a span,
+.mobile-context {
+  min-width: 0;
+  flex: 1;
+}
+.workspace-picker strong,
+.workspace-picker small,
+.mobile-context small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.workspace-picker strong {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.workspace-picker small,
+.switch-label,
+.mobile-context small {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.755rem;
+}
+.workspace-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  z-index: var(--floating);
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  padding: 5px;
+  border-radius: var(--radius);
+  max-height: calc(100dvh - 150px);
+  overflow: auto;
+}
+.workspace-options {
+  max-height: min(40vh, 320px);
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+}
+.workspace-popover .lookup {
+  margin: 6px 0;
+  padding-inline: 6px;
+}
+.switch-label,
+.workspace-options > small {
+  display: block;
+  padding: 5px 8px;
+}
+.rail .workspace-popover a,
+.rail-back,
+.account-profile {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px;
+  border-radius: 5px;
+  min-height: var(--control);
+  font-size: 0.83rem;
+  font-weight: 500;
+}
+.rail .rail-back,
+.rail .account-profile {
+  padding-inline: var(--space-3);
+  color: var(--muted);
+}
+.rail .rail-back {
+  margin-block: -4px 6px;
+}
+.workspace-popover a:is(:hover, [aria-current]),
+.rail-back:hover,
+.account-profile:hover {
+  background: var(--hover);
+}
+.workspace-popover svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.rail nav a,
+.rail footer > .ui-button {
+  font-size: 0.91rem;
+  min-height: max(37px, var(--control));
+  gap: 10px;
+}
+.rail nav svg,
+.rail footer svg {
+  width: 18px;
+  height: 18px;
+}
+.rail nav a[href$="/providers/connections"] {
+  margin-top: 14px;
+}
+.shell[data-scope="account"]:not([data-section="Logs"]) .content {
+  max-width: 1320px;
+  margin-inline: auto;
+}
+.shell[data-scope="account"] .page-header + p {
+  font-size: 0.92rem;
+}
+.shell[data-scope="account"] .grid-frame {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+.shell[data-scope="account"] .grid-frame tbody tr:last-child td {
+  border-bottom: none;
+}
+.shell[data-scope="account"] .grid-frame:has(.pager) .grid-scroll {
+  border-bottom: 1px solid var(--line);
+}
+.shell[data-scope="account"] .grid-frame :is(th, td) {
+  padding-inline: 14px;
+}
+.workspace-name,
+.workspace-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.workspace-name .pill {
+  font-size: 0.72rem;
+  padding: 1px 8px;
+}
+.workspace-name svg,
+.workspace-count svg {
+  color: var(--muted);
+  width: 16px;
+  height: 16px;
+}
+.workspace-description {
+  color: var(--muted);
+  white-space: pre-line;
+}
+.workspace-form {
+  width: min(92vw, 490px);
+  padding: var(--space-6);
+}
+.workspace-form form {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 1rem;
+}
+.workspace-form p,
+.workspace-form .secret {
+  margin: 0;
+}
+.workspace-form .secret {
+  padding: 0;
+  background: none;
+}
+.workspace-form textarea {
+  min-height: 94px;
+}
+.workspace-form small {
+  display: block;
+  color: var(--muted);
+}
+.workspace-form .actions {
+  margin-top: 4px;
+}
+.workspace-form .actions .primary {
+  min-height: var(--control);
 }

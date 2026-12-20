@@ -1,4 +1,5 @@
 "use client";
+import { visit } from "@/lib/navigation";
 import { Button, Link, Input, Label } from "@/ui/atoms";
 
 import { useEffect, useState } from "react";
@@ -50,7 +51,7 @@ function OpenRouterCodeForm({
         onClose();
       } else {
         await complete.mutateAsync({ data: { attempt, code } });
-        location.assign("/models");
+        visit("/models");
       }
     } catch (e) {
       if (e instanceof ApiError) {
@@ -65,7 +66,7 @@ function OpenRouterCodeForm({
         onClose(e.message);
       } else {
         onClose(
-          "Connection interrupted. Check your connections before trying again.",
+          "Connection interrupted. Check your provider accounts before trying again.",
         );
       }
     } finally {
@@ -179,7 +180,7 @@ export function SubscriptionForm({
         const { attempt, url } = await router.mutateAsync({ name: label });
         router.reset();
         if (attempt) setApproval({ attempt, url });
-        else location.assign(url);
+        else visit(url);
         return;
       }
       if (google) {
@@ -187,7 +188,7 @@ export function SubscriptionForm({
           name: label,
           data: { project },
         });
-        location.assign(result.url);
+        visit(result.url);
         return;
       }
       const challenge = await (grok ? xai : chatgpt).mutateAsync({
@@ -215,7 +216,7 @@ export function SubscriptionForm({
         const result = await poll({ attempt });
         if (stopped) return;
         if (result.status === "connected") {
-          location.assign("/models");
+          visit("/models");
           return;
         }
         timer = setTimeout(() => check(attempt), 3000);

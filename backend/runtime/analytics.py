@@ -160,7 +160,7 @@ def sample(row):
 
 async def report(engine, owner, name, days):
     async with db.AsyncSession(engine) as s:
-        workspace = await s.get(db.Workspace, owner)
+        workspace = await db.require_workspace(s, owner)
         route = db.configuration(workspace).routes.get(name)
         if not route:
             raise HTTPException(404, "Unknown route")

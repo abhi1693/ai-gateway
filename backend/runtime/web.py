@@ -17,7 +17,7 @@ if not ROOT.exists():
 ASSETS = ROOT / "_next" if (ROOT / "_next").is_dir() else None
 
 
-def mount_pages(api, require):
+def mount_pages(api, account, require):
     if ASSETS is not None:
         api.mount("/_next", StaticFiles(directory=ASSETS, check_dir=False), name="next")
 
@@ -25,7 +25,11 @@ def mount_pages(api, require):
         async def render(request: Request):
             if slug != "index":
                 try:
-                    await require(request)
+                    await (
+                        require(request)
+                        if "workspace_id" in request.path_params
+                        else account(request)
+                    )
                 except HTTPException as exc:
                     if exc.status_code != 401:
                         raise
@@ -63,18 +67,31 @@ def mount_pages(api, require):
         return RedirectResponse("/", 303)
 
     api.add_api_route("/", page("index"), methods=["GET"], include_in_schema=False)
+    for section in ("workspaces", "profile", "activity", "logs"):
+        api.add_api_route(
+            "/account/" + section,
+            page("account/" + section),
+            methods=["GET"],
+            include_in_schema=False,
+        )
     api.add_api_route(
-        "/providers", page("providers"), methods=["GET"], include_in_schema=False
+        "/account/logs/{trace_id}",
+        page("account/logs/record"),
+        methods=["GET"],
+        include_in_schema=False,
     )
+    prefix = "/w/{workspace_id}"
     for url, template in (
+        ("/overview", "overview"),
+        ("/logs", "logs"),
         ("/jobs", "jobs"),
         ("/jobs/add", "jobs/add"),
         ("/jobs/{job_id}", "jobs/record"),
-        ("/monitoring", "monitoring"),
-        ("/monitoring/requests", "monitoring/requests"),
-        ("/monitoring/requests/{trace_id}", "monitoring/requests/record"),
+        ("/logs/{trace_id}", "logs/record"),
     ):
-        api.add_api_route(url, page(template), methods=["GET"], include_in_schema=False)
+        api.add_api_route(
+            prefix + url, page(template), methods=["GET"], include_in_schema=False
+        )
     for section in ("providers/connections", "pools", "routes", "models", "tokens"):
         for route, template in (
             ("", ""),
@@ -85,7 +102,7 @@ def mount_pages(api, require):
             # Resolve only fixed export paths. IDs are matched against the
             # signed-in workspace by the page and never become file paths.
             api.add_api_route(
-                "/" + section + route,
+                prefix + "/" + section + route,
                 page(section + template),
                 methods=["GET"],
                 include_in_schema=False,

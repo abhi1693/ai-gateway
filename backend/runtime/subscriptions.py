@@ -6,6 +6,7 @@ import secrets
 import shutil
 from dataclasses import dataclass
 from typing import Literal
+from weakref import WeakValueDictionary
 
 import database as db
 from async_work import decode, file_io
@@ -148,7 +149,8 @@ class Subscriptions:
         self.engine = engine
         self.workers = workers
         self.pending = {}
-        self.locks = {}
+        # Only active sign-ins and workspace mutations need to retain a lock.
+        self.locks = WeakValueDictionary()
         self.starting = set()
         self.expirations = set()
 

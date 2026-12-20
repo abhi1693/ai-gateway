@@ -1,4 +1,5 @@
 "use client";
+import { visit } from "@/lib/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { Download, FileText, Paperclip, Send } from "lucide-react";
 import {
@@ -110,7 +111,7 @@ export function FollowUp({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
           idempotency_key: key.current,
         },
       });
-      window.location.assign("/jobs/" + next.id);
+      visit("/jobs/" + next.id);
     } catch (e) {
       setError(problem(e));
     }

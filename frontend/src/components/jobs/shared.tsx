@@ -1,3 +1,4 @@
+import { visit } from "@/lib/navigation";
 import { useRef, useState } from "react";
 import { CircleStop, RotateCcw } from "lucide-react";
 import type {
@@ -144,7 +145,7 @@ function RestartDialog({ job, ctx, compact }: JobProps) {
               idempotency_key: key.current,
             },
           });
-          window.location.assign("/jobs/" + child.id);
+          visit("/jobs/" + child.id);
         } catch (error) {
           return problem(error);
         }

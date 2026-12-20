@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, Plus } from "lucide-react";
+import { nextPoll, poll } from "@/lib/api/polling";
 import {
   getListWorkspaceJobsQueryKey,
   useListWorkspaceJobs,
@@ -10,7 +11,7 @@ import {
   type WorkspaceJob,
   type WorkspaceJobsCounts,
 } from "@/lib/api/generated";
-import { Button, Icon, Link, Select } from "@/ui/atoms";
+import { Icon, Link, Select } from "@/ui/atoms";
 import { SearchField } from "@/ui/molecules/fields";
 import { Pager, Table } from "@/ui/organisms/table";
 import { Workspace, type Context } from "../workspace";
@@ -61,13 +62,12 @@ function JobList({ ctx }: { ctx: Context }) {
   const query = useListWorkspaceJobs(params, {
     query: {
       queryKey: [...getListWorkspaceJobsQueryKey(params), ctx.data.owner],
-      refetchOnWindowFocus: "always",
+      ...poll(),
       refetchInterval: ({ state }) =>
-        state.error
-          ? false
-          : count(state.data?.counts ?? {}, "active")
-            ? 3000
-            : 15000,
+        nextPoll(
+          state.error,
+          count(state.data?.counts ?? {}, "active") ? 3000 : 15000,
+        ),
     },
   });
   const data = query.isError ? undefined : query.data;
@@ -116,10 +116,6 @@ function JobList({ ctx }: { ctx: Context }) {
           </option>
         ))}
       </Select>
-      <Button type="button" onClick={refresh} disabled={query.isFetching}>
-        <Icon icon={RefreshCw} />
-        Refresh
-      </Button>
       <Link variant="primary" className="add-record" href="/jobs/add">
         <Icon icon={Plus} />
         New job
@@ -189,6 +185,7 @@ function JobList({ ctx }: { ctx: Context }) {
         },
         {
           label: "Actions",
+          rowAction: true,
           render: (j) => (
             <div className="actions">
               <RestartJob compact job={j} ctx={ctx} />

@@ -1,13 +1,19 @@
 # Monitoring AI Router
 
-Open [Monitoring](http://localhost:4501/monitoring) in a signed-in workspace. It uses the router, PostgreSQL and the existing metadata worker. No external service or new credential is required. The operator integrations below are optional and disabled by default.
+Open [Activity](http://localhost:4501/account/activity) or [Logs](http://localhost:4501/account/logs) to review all of your workspaces together. Use the workspace filter to narrow the account view. Enter a workspace for **Overview** and **Logs** scoped to that workspace. The router, PostgreSQL and the existing metadata worker supply the data. No external service or new credential is required. The operator integrations below are optional and disabled by default.
+
+Account **Activity** and workspace **Overview** compare periods, rank models and tokens, and break down usage over time. The report counts a request once against the final answer model. Dispatched calls contribute their own reported usage, including failed attempts and classification. Estimated USD covers only priced calls. Missing prices and subscription usage are not evidence of zero cost. Token counts depend on what each provider reports. Compare periods with similar reporting coverage. Identical model IDs can span workspaces. Token rows retain the issuing workspace.
+
+**Logs** shows individual requests or provider calls. Open a row for timings, the routing timeline and a copy of the recorded metadata. The raw JSON view uses the same sanitized fields as the detail page. Prompts, responses, uploaded files, API keys and provider credentials are excluded.
+
+Reports update automatically. The newest log page and open pending traces poll every five seconds. Older pages and finished traces poll every 30 seconds. Activity and Overview poll every ten seconds for the last hour or 24 hours and every 30 seconds for longer periods. Hidden tabs pause and refresh when visible again. A transient error slows polling to at most one attempt every 30 seconds.
 
 ## Follow a request
 
 1. Save the response headers `X-Request-ID` and, when present, `X-AI-Trace-ID` alongside your application's own job ID. The router generates both. A caller-supplied request ID never determines either value.
-2. Paste the 32-character trace ID into **Monitoring**. The request page shows the target, policy version and fingerprint, rollout variant, account, model, effort, decision cache, call sequence, checks, usage, outcome, HTTP status and application feedback. An application can use the [feedback contract](api-v1.md) to record its own acceptance decision.
-3. For a 16-character request ID, select the traffic type and search the retained history. If there was no admission, use the ID in the operator log. Authentication errors, invalid input, throttling, duplicate submissions and capacity refusals before admission never create a workspace execution.
-4. **View requests** opens the newest 25 jobs. Filter by target, connection, pool, model, API token, variant, policy ID, workspace revision, outcome, feedback, validation, streaming, duration or reason. **Recovered** narrows completed jobs to those with a retry. Token filters use opaque IDs. Connection and model searches include auxiliary calls and discarded attempts. Selecting both matches a single call. Older pages use the last row as a cursor. Start again at **Newest** if its token was deleted or the record expired.
+2. Paste the 32-character trace ID into **Logs**. The request page shows the target, policy version and fingerprint, rollout variant, account, model, effort, decision cache, call sequence, checks, usage, outcome, HTTP status and application feedback. An application can use the [feedback contract](api-v1.md) to record its own acceptance decision.
+3. For a 16-character request ID, search the retained history. If there was no admission, use the ID in the operator log. Authentication errors, invalid input, throttling, duplicate submissions and capacity refusals before admission never create a workspace execution.
+4. **Logs** starts with the newest requests. Filter by target, connection, pool, model, API token, variant, policy ID, workspace revision, outcome, feedback, validation, streaming, duration or reason. **Recovered** narrows completed jobs to those with a retry. Token filters use opaque IDs. Connection and model searches include auxiliary calls and discarded attempts. Selecting both matches a single call. Older pages use the last row as a cursor. Start again at **Newest** if its token was deleted or the record expired.
 
 Response status, terminal outcome, router delivery and caller acceptance are distinct. A stream can begin with HTTP 200 and fail before its terminal event. A router write confirms the final ASGI send, including the completion marker for a successful stream. The router cannot confirm the client received those bytes. Application feedback can reject a structurally valid answer.
 
@@ -19,7 +25,9 @@ For example, suppose a classifier reports 120 tokens. A first model uses 1,400 t
 
 ## Read the numbers
 
-Select the last hour, 24 hours, 7 days or 30 days. **Live traffic** excludes evaluation jobs. **Evaluations** includes only jobs marked for evaluation. Classifier and evaluator calls within a live job stay with that job. Current connection capacity and recent reset attempts are shared operational observations for the workspace.
+Select the last hour, 24 hours, 7 days or 30 days. Reports exclude evaluation jobs by default. Open a link with `mode=evaluation` to view only evaluation jobs. Select **Exit evaluations** to return. Classifier and evaluator calls within an ordinary job stay with that job.
+
+The following definitions cover the reports and the additional metrics available through `GET /api/workspace/monitoring`.
 
 | Measure | Meaning |
 | --- | --- |
@@ -34,25 +42,26 @@ Select the last hour, 24 hours, 7 days or 30 days. **Live traffic** excludes eva
 | Per accepted answer | All cohort consumption divided by accepted answers. Requires at least one acceptance, ratings on all completions and complete usage. USD also requires known prices for all jobs. Charges on subscriptions stay unknown. Usage estimates can differ from invoices. |
 | Capacity | Latest observed quota, active slots, credits, reset times and project limits. Subscription checks come from the account cache, HTTP limits from provider headers. Observations older than five minutes are stale. Absence of data gives no assurance of capacity. |
 
-The overview refreshes every 30 seconds and shows the snapshot time. Previous-period comparisons require an equal period within retained history and activity in that period. A new workspace marks a partial current period. The 30-day view has no earlier full period. Connection rows group by the last recorded answer connection. A drill-down can also show earlier calls on that connection.
+The workspace monitoring API returns the snapshot time. Previous-period comparisons require an equal period within retained history and activity in that period. A new workspace marks a partial current period. The 30-day view has no earlier full period. Connection rows group by the last recorded answer connection. A drill-down can also show earlier calls on that connection.
 
-An exhausted pool warning needs fresh evidence from every member. Acceptance warnings require at least 20 ratings and 80% feedback coverage in both windows. Schema warnings require at least 20 checked attempts in both windows. A warning requires non-overlapping confidence intervals in the adverse direction. Follow the filtered links and compare like policies, versions and traffic before acting. Alerts never change routes.
+An exhausted pool warning needs fresh evidence from every member. Acceptance warnings require at least 20 ratings and 80% feedback coverage in both windows. Schema warnings require at least 20 checked attempts in both windows. A warning requires non-overlapping confidence intervals in the adverse direction. Use log filters to compare like policies, versions and traffic before acting. Alerts never change routes.
 
 ### Background jobs
 
-**Current capacity** shows pending work for the signed-in workspace across all its tokens. Queued jobs have no inference trace until admission. The request list shows queue wait separately from execution duration. On a background trace, **Saved** means the router committed a response for retrieval. It does not establish that the caller downloaded or accepted the answer. Use application feedback for that decision. Queued, cancelled before admission and expired before admission jobs do not contribute to the execution success rate.
+The monitoring API includes pending work for the signed-in workspace across all its tokens. Queued jobs have no inference trace until admission. The request list shows queue wait separately from execution duration. On a background trace, **Saved** means the router committed a response for retrieval. It does not establish that the caller downloaded or accepted the answer. Use application feedback for that decision. Queued, cancelled before admission and expired before admission jobs do not contribute to the execution success rate.
 
 ## History and privacy
 
-The browser reads three owner-scoped endpoints using a verified workspace session.
+Browser reports require a signed-in account. The account endpoints accept an optional `workspace_id` filter. The workspace endpoints require `X-Workspace-ID`. The router checks ownership for every read, including pagination and direct trace links.
 
-| GET path | Result |
-| --- | --- |
-| `/api/workspace/monitoring` | Overview, trend, comparison and capacity |
-| `/api/workspace/monitoring/requests` | Filtered list and next cursor |
-| `/api/workspace/monitoring/requests/{trace_id}` | One execution with timings and calls |
+| Account GET path | Workspace GET path | Result |
+| --- | --- | --- |
+| `/api/account/activity` | `/api/workspace/activity` | Current and previous usage, trends and rankings |
+| `/api/account/logs` | `/api/workspace/logs` | Filtered requests with calls and next cursor |
+| `/api/account/logs/{trace_id}` | `/api/workspace/logs/{trace_id}` | One execution with timings and calls |
+| — | `/api/workspace/monitoring` | Workspace comparisons, warnings and capacity |
 
-The server derives ownership from the session. API tokens cannot access these endpoints. `GET /v1/traces` continues to expose the latest 50 traces within the current credential and permission scope. Session pages use fixed static exports, no-store responses and a no-referrer policy. Share IDs only with people authorized to see the request.
+API tokens cannot access these endpoints. `GET /v1/traces` continues to expose the latest 50 traces within the current credential and permission scope. Session pages use fixed static exports, no-store responses and a no-referrer policy. Share IDs only with people authorized to see the request.
 
 The [background jobs API](api-v1.md#background-inference) stores temporary encrypted content separately from monitoring. Monitoring endpoints and operator metrics never expose that content. Opening a successful job in the signed-in workspace automatically loads the saved result, including the visible conversation and generated files, until expiry or erasure. The Jobs table and status events contain metadata only. A follow-up creates a separately retained job and copies conversation context into its encrypted input. Migration 018 retains encrypted job inputs for manual restart through the 24-hour history window. Each restarted job gets its own trace when admitted. Migration 017 adds a nullable provider HTTP status to failed job records. Previous failures retain their original router status only. Treat PostgreSQL backups and the encryption key accordingly.
 

@@ -131,25 +131,50 @@ def usage(activity, period, now):
     )
 
 
+TokenState = Literal[
+    "active", "expired", "paused", "no_accounts", "budget_blocked", "pending"
+]
+
+
+def snapshot(policy: Policy, activity: dict, now: float):
+    """One display status for the workspace and account token lists."""
+    current = usage(activity, policy.period, now)
+    pending = bool(
+        policy.budget
+        and activity.get("pending")
+        and window(policy.period, activity["pending"]) == window(policy.period, now)
+    )
+    used, unreported = current.get("tokens", 0), current.get("unreported", 0)
+    status: TokenState = "active"
+    if policy.expires and policy.expires <= now:
+        status = "expired"
+    elif policy.paused:
+        status = "paused"
+    elif policy.connections == []:
+        status = "no_accounts"
+    elif policy.budget and (used >= policy.budget or unreported):
+        status = "budget_blocked"
+    elif pending:
+        status = "pending"
+    return {
+        "status": status,
+        "used": used,
+        "unreported": unreported,
+        "pending": pending,
+    }
+
+
 def describe(t):
     policy = Policy.model_validate(t.policy)
-    current = usage(t.activity, policy.period, time.time())
     return {
         "id": t.id,
         "name": t.label,
         "created": t.created,
         "project": t.project,
         "policy": policy.model_dump(),
-        "pending": bool(
-            policy.budget
-            and t.activity.get("pending")
-            and window(policy.period, t.activity["pending"])
-            == window(policy.period, time.time())
-        ),
+        **snapshot(policy, t.activity, time.time()),
         "last_used": t.activity.get("last_used"),
         "requests": t.activity.get("requests", 0),
-        "used": current.get("tokens", 0),
-        "unreported": current.get("unreported", 0),
     }
 
 

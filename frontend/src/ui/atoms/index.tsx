@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
+import { scopedHref } from "@/lib/navigation";
 import { ChevronDown, type LucideIcon } from "lucide-react";
 type Variant = "primary" | "secondary" | "quiet" | "danger" | "destructive";
 const classes = (...items: (string | undefined | false)[]) =>
@@ -43,6 +44,7 @@ export function Link({
   return (
     <a
       {...props}
+      href={props.href && scopedHref(props.href)}
       className={classes(variant && "button", variant, className)}
     />
   );

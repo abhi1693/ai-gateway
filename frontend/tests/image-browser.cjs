@@ -14,6 +14,7 @@ function file(name, url) {
 
 async function run({
   origin,
+  workspace,
   cookies,
   model,
   source,
@@ -24,6 +25,7 @@ async function run({
   animatedWebp,
   result,
 }) {
+  const site = origin + "/w/" + workspace;
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const context = await browser.newContext({
     viewport: { width: 1366, height: 900 },
@@ -68,7 +70,7 @@ async function run({
       });
   };
   try {
-    await p.goto(origin + "/routes/art");
+    await p.goto(site + "/routes/art");
     await p.getByLabel("Simulate image output").check();
     await p.getByLabel("Edit a source image").check();
     await p.getByLabel("Use an edit mask").check();
@@ -211,7 +213,7 @@ async function run({
       ["Create image job", "provider/one/" + model],
       ["Use pool for image job", "pool/studio/" + model],
     ]) {
-      await p.goto(origin + "/models?provider=one");
+      await p.goto(site + "/models?provider=one");
       await get("link", model).click();
       await get("link", action).waitFor();
       await p
@@ -227,7 +229,7 @@ async function run({
       ["/providers/connections/provider-one", "provider/one"],
       ["/pools/studio", "pool/studio"],
     ]) {
-      await p.goto(origin + path);
+      await p.goto(site + path);
       await get("link", "New job").waitFor();
       await capture(scope.split("/")[0], 1366);
       await get("link", "New job").click();
@@ -249,7 +251,7 @@ async function run({
       assert(await button("Queue job").isDisabled());
     }
     await p.goto(
-      origin + "/jobs/add?imageTarget=provider%2Fnetwork%2Fvendor%2Fphoto",
+      site + "/jobs/add?imageTarget=provider%2Fnetwork%2Fvendor%2Fphoto",
     );
     await select("Image aspect ratio", "16:9");
     await get("textbox", "Prompt").fill("Edit this poster.");

@@ -23,7 +23,6 @@ from settings import Environment, Name, Provider, Strict
 from sqlalchemy import delete, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 # Shared public device client used by Grok Build integrations.
@@ -161,14 +160,6 @@ def tokens(data, kind, project, previous=None):
     }
 
 
-async def locked(session, owner):
-    return (
-        await session.exec(
-            select(db.Workspace).where(db.Workspace.id == owner).with_for_update()
-        )
-    ).one()
-
-
 def credential(engine, row, name):
     kind = row.config["providers"][name].get("oauth")
     if kind:
@@ -249,7 +240,7 @@ async def abandon(engine, owner, name, ticket):
 
 async def release(engine, owner, revision, name, url, ticket, original, replacement):
     async with AsyncSession(engine) as session, session.begin():
-        row = await locked(session, owner)
+        row = await db.require_workspace(session, owner, lock=True)
         lease = db.OAuthRefresh
         released = await session.scalar(
             delete(lease)
@@ -374,7 +365,7 @@ async def save(engine, user, attempt, kind, data):
     )
     url = destination(kind)[1]
     async with AsyncSession(engine) as session, session.begin():
-        row = await locked(session, user["owner"])
+        row = await db.require_workspace(session, user["owner"], lock=True)
         if (
             row.revision != attempt.revision
             or row.identity != user["identity"]
@@ -413,7 +404,7 @@ async def exchange_openrouter(code, verifier, transport):
     )
 
 
-def routes(api, session, engine, entries, clients, transport):
+def routes(api, session, account_session, engine, entries, clients, transport):
     from subscriptions import Challenge, Progress
 
     # One short-lived authorization per provider per workspace, bound to
@@ -423,8 +414,29 @@ def routes(api, session, engine, entries, clients, transport):
     async def revision(owner, name, kind):
         async with AsyncSession(engine) as s:
             row = await s.get(db.Workspace, owner)
+            if not row:
+                raise HTTPException(404, "Workspace not found")
             validate(row, name, kind)
             return row.revision
+
+    async def callback_user(account, kind, state):
+        # Redirects cannot carry the workspace header. Only the initiating
+        # session and the one-time state can select the original workspace.
+        for (owner, provider), (expected, attempt) in pending.items():
+            if (
+                provider == kind
+                and state == expected
+                and attempt.csrf == account["csrf"]
+            ):
+                async with AsyncSession(engine) as s:
+                    if await s.scalar(
+                        db.owned_workspaces(account["identity"]).where(
+                            db.Workspace.id == owner
+                        )
+                    ):
+                        return {**account, "owner": owner}
+                break
+        raise HTTPException(404, "Authorization expired. Start again.")
 
     async def begin(user, name, kind, secret, ttl, **kwargs):
         owner = user["owner"]
@@ -538,20 +550,25 @@ def routes(api, session, engine, entries, clients, transport):
         return JSONResponse({"status": "connected"}, headers=PRIVATE)
 
     @api.get(OPENROUTER_CALLBACK, include_in_schema=False)
-    async def openrouter_callback(request: Request, user=session):
+    async def openrouter_callback(request: Request, account=account_session):
         query = request.query_params
-        failure = RedirectResponse(
-            "/providers/connections?oauth=openrouter_failed", 303, headers=PRIVATE
-        )
         # OpenRouter omits state on denial. Never consume another pending grant.
         if not query.get("state"):
-            return failure
+            return RedirectResponse(
+                "/account/workspaces?oauth=openrouter_failed", 303, headers=PRIVATE
+            )
+        user = await callback_user(account, "openrouter", query["state"])
+        prefix = "/w/" + user["owner"]
         flow = take_openrouter(user, query.get("state"), manual=False)
         try:
             await finish_openrouter(user, flow, clean(query.get("code")))
         except (ValueError, HTTPException, SQLAlchemyError):
-            return failure
-        return RedirectResponse("/models", 303, headers=PRIVATE)
+            return RedirectResponse(
+                prefix + "/providers/connections?oauth=openrouter_failed",
+                303,
+                headers=PRIVATE,
+            )
+        return RedirectResponse(prefix + "/models", 303, headers=PRIVATE)
 
     @api.post(
         "/api/workspace/gemini/{name}/login",
@@ -583,8 +600,10 @@ def routes(api, session, engine, entries, clients, transport):
         )
 
     @api.get(CALLBACK, include_in_schema=False)
-    async def callback(request: Request, user=session):
+    async def callback(request: Request, account=account_session):
         query = request.query_params
+        user = await callback_user(account, "gemini", query.get("state"))
+        prefix = "/w/" + user["owner"]
         key, flow = find(user, "gemini", query.get("state"))
         pending.pop(key)
         try:
@@ -602,9 +621,9 @@ def routes(api, session, engine, entries, clients, transport):
             await save(engine, user, flow, "gemini", data)
         except ERRORS:
             return RedirectResponse(
-                "/providers/connections?oauth=failed", 303, headers=PRIVATE
+                prefix + "/providers/connections?oauth=failed", 303, headers=PRIVATE
             )
-        return RedirectResponse("/models", 303, headers=PRIVATE)
+        return RedirectResponse(prefix + "/models", 303, headers=PRIVATE)
 
     @api.post(
         "/api/workspace/xai/{name}/login",

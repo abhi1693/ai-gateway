@@ -1,5 +1,7 @@
 # AI Router · P1 workspace baseline
 
+> Historical design reference. See [Account and workspaces](../../../README.md#account-and-workspaces) for current navigation.
+
 18 December 2026 · Current UI at `e2b8d26` · Decisions for design review
 
 ## Agreed direction

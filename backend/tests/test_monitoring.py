@@ -39,7 +39,7 @@ from token_policy import Policy
 from workspace import workspace_app
 
 BASE = "/api/workspace/monitoring"
-JOBS = BASE + "/requests"
+JOBS = "/api/workspace/logs"
 TOKEN = "metrics-token-" + ("z" * 36)
 
 
@@ -956,8 +956,14 @@ def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_pa
 
     monkeypatch.setattr(web, "ROOT", tmp_path / "web")
     root = tmp_path / "web"
-    (root / "monitoring" / "requests").mkdir(parents=True)
-    for slug in ("monitoring", "monitoring/requests", "monitoring/requests/record"):
+    for slug in (
+        "overview",
+        "logs",
+        "logs/record",
+        "account/logs",
+        "account/logs/record",
+    ):
+        (root / slug).parent.mkdir(parents=True, exist_ok=True)
         (root / (slug + ".html")).write_text(slug)
     api = workspace_app(
         storage,
@@ -968,20 +974,25 @@ def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_pa
     )
     for index in range(2):
         with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
-            assert c.get("/monitoring").status_code == 303
+            assert c.get("/account/logs").status_code == 303
+            assert c.get("/w/" + "a" * 32 + "/overview").status_code == 303
             assert idp.login(c, "user" + str(index), register=True).status_code == 303
+            prefix = "/w/" + c.headers["X-Workspace-ID"]
             for url in (
-                "/monitoring",
-                "/monitoring/requests",
-                "/monitoring/requests/" + "a" * 32,
+                prefix + "/overview",
+                prefix + "/logs",
+                prefix + "/logs/" + "a" * 32,
+                "/account/logs",
+                "/account/logs/" + "a" * 32,
             ):
                 reply = c.get(url)
                 assert reply.status_code == 200
                 assert "no-store" in reply.headers["cache-control"]
                 assert reply.headers["referrer-policy"] == "no-referrer"
                 if url.endswith("a" * 32):
-                    assert reply.text == "monitoring/requests/record"
-            assert c.get("/monitoring/add").status_code != 200
+                    assert reply.text.endswith("logs/record")
+            assert c.get("/w/" + "a" * 32 + "/logs").status_code == 404
+            assert c.get("/monitoring").status_code != 200
 
 
 @pytest.mark.parametrize(

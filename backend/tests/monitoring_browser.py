@@ -67,6 +67,7 @@ def check_browser(origin, idp):
             input=json.dumps(
                 {
                     "origin": origin,
+                    "workspace": client.headers["X-Workspace-ID"],
                     "cookies": dict(client.cookies),
                     "trace": trace,
                     "request": reply.headers["x-request-id"],

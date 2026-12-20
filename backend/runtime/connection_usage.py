@@ -155,7 +155,7 @@ def activity_update(meter, previous, total):
 async def get_usage(engine, pools, owner, name):
     async def load():
         async with db.AsyncSession(engine) as s:
-            row = await s.get(db.Workspace, owner)
+            row = await db.require_workspace(s, owner)
             subscription = (
                 row.config["accounts"].get(name, {}).get("auth", "chatgpt") == "chatgpt"
                 and name in row.config["accounts"]

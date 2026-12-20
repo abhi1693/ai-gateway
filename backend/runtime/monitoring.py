@@ -1,8 +1,9 @@
-"""AsyncSession-only workspace monitoring. Select the owner in SQL before decoding anything."""
+"""Account and workspace monitoring. Restrict ownership in SQL before decoding any records."""
 
 import time
 from typing import Annotated, Literal
 
+import activity
 import database as db
 import job_store
 import rollups
@@ -119,7 +120,14 @@ class QueryFields(BaseModel):
     limit: int = Field(25, ge=1, le=100)
 
 
+class AccountLogFields(QueryFields):
+    workspace_id: TraceId | None = None
+
+
 class Job(Strict):
+    workspace_id: str
+    input_tokens: int | None
+    output_tokens: int | None
     trace_id: str
     request_id: str | None
     created: float
@@ -150,12 +158,6 @@ class Job(Strict):
     accepted: bool | None
     reason: str | None
     error: str | None
-
-
-class Jobs(Strict):
-    items: list[Job]
-    next_cursor: str | None
-    as_of: float
 
 
 class Span(Strict):
@@ -189,6 +191,16 @@ class Call(Strict):
     output_tokens: int | None
     reasoning_tokens: int | None
     cached_tokens: int | None
+
+
+class LogEntry(Job):
+    calls: list[Call]
+
+
+class Jobs(Strict):
+    items: list[LogEntry]
+    next_cursor: str | None
+    as_of: float
 
 
 class Detail(Strict):
@@ -328,7 +340,7 @@ async def capacity(s, owner, pool, now):
 async def overview(engine, owner, period="24h", mode="live", pool=None, *, now=None):
     now = now if now is not None else time.time()
     duration = rollups.WINDOWS[period]
-    step = {"1h": 300, "24h": 3600, "7d": 86400, "30d": 86400}[period]
+    step = rollups.STEPS[period]
     start = now - duration
     async with db.AsyncSession(engine) as s:
         await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
@@ -405,7 +417,20 @@ def entry(log, label):
     validation = last.get("validation")
     if not validation and last.get("schema_valid") is not None:
         validation = "passed" if last["schema_valid"] else "schema_mismatch"
+    usage = [
+        x.get("usage") or {}
+        for x in answers + data.get("auxiliary", [])
+        if x.get("dispatched")
+    ]
+
+    def total(key, alternate):
+        values = [item.get(key, item.get(alternate)) for item in usage]
+        return sum(values) if values and None not in values else None
+
     return Job(
+        workspace_id=log.owner,
+        input_tokens=total("prompt_tokens", "input_tokens"),
+        output_tokens=total("completion_tokens", "output_tokens"),
         trace_id=log.trace_id,
         request_id=monitor.get("request_id"),
         created=log.created,
@@ -534,12 +559,18 @@ def recommend(job):
     return "The application accepted this result."
 
 
+def in_scope(column, scope):
+    # A workspace is a verified ID. An account is a SQL subquery restricted
+    # to its registered workspaces, including on cursor and detail lookups.
+    return column == scope if isinstance(scope, str) else column.in_(scope)
+
+
 def query(owner, row=db.RequestLog):
     token = db.ApiToken
     return (
         select(row, token.label)
         .join(token, and_(token.id == row.token_id, token.owner == row.owner))
-        .where(row.owner == owner)
+        .where(in_scope(row.owner, owner))
     )
 
 
@@ -580,7 +611,7 @@ def page_query(owner, f, now, position=None):
     row = db.RequestLog
     data = cast(row.data, JSONB)
     statement = select(row).where(
-        row.owner == owner,
+        in_scope(row.owner, owner),
         row.created >= now - rollups.WINDOWS[f.period],
         func.coalesce(row.data["benchmark"].as_boolean(), False)
         == (f.mode == "evaluation"),
@@ -720,13 +751,16 @@ async def requests(engine, owner, f):
         if f.cursor:
             position = await s.scalar(
                 select(row.created).where(
-                    row.owner == owner,
+                    in_scope(row.owner, owner),
                     row.trace_id == f.cursor,
                     row.created >= now - rollups.RETENTION,
                 )
             )
         rows = (await s.exec(page_query(owner, f, now, position))).all()
-        items = [entry(record, label) for record, label in rows[: f.limit]]
+        items = [
+            LogEntry(**entry(record, label).model_dump(), calls=call_details(record))
+            for record, label in rows[: f.limit]
+        ]
     return Jobs(
         items=items,
         next_cursor=items[-1].trace_id if len(rows) > f.limit else None,
@@ -734,7 +768,74 @@ async def requests(engine, owner, f):
     )
 
 
-def install(api, session, engine, pools):
+def install(api, session, account_session, engine, pools):
+    @api.get(
+        "/api/account/activity",
+        operation_id="getAccountActivity",
+        response_model=activity.ActivityReport,
+    )
+    async def account_activity(
+        response: Response,
+        period: Window = "24h",
+        mode: Traffic = "live",
+        measure: activity.Measure = "tokens",
+        workspace_id: TraceId | None = None,
+        user=account_session,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return await activity.report(
+            engine, user["identity"], workspace_id, period, mode, measure
+        )
+
+    @api.get(
+        "/api/workspace/activity",
+        operation_id="getWorkspaceActivity",
+        response_model=activity.ActivityReport,
+    )
+    async def workspace_activity(
+        response: Response,
+        period: Window = "24h",
+        mode: Traffic = "live",
+        measure: activity.Measure = "tokens",
+        user=session,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        return await activity.report(
+            engine, user["identity"], user["owner"], period, mode, measure
+        )
+
+    @api.get("/api/account/logs", operation_id="listAccountLogs", response_model=Jobs)
+    async def account_logs(
+        response: Response,
+        filters: Annotated[AccountLogFields, Query()],
+        user=account_session,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        owners = db.owned_workspaces(user["identity"])
+        if filters.workspace_id:
+            owners = owners.where(db.Workspace.id == filters.workspace_id)
+            async with db.AsyncSession(engine) as s:
+                if not await s.scalar(owners):
+                    raise HTTPException(404, "Workspace not found")
+        return await requests(engine, owners, filters)
+
+    @api.get(
+        "/api/account/logs/{trace_id}",
+        operation_id="getAccountLog",
+        response_model=Detail,
+    )
+    async def account_log(
+        trace_id: TraceId,
+        response: Response,
+        workspace_id: TraceId | None = None,
+        user=account_session,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        owners = db.owned_workspaces(user["identity"])
+        if workspace_id:
+            owners = owners.where(db.Workspace.id == workspace_id)
+        return await details(engine, owners, trace_id)
+
     @api.get(
         "/api/workspace/monitoring",
         operation_id="getMonitoring",
@@ -748,8 +849,8 @@ def install(api, session, engine, pools):
         return await overview(engine, owner, period, mode, (pools or {}).get(owner))
 
     @api.get(
-        "/api/workspace/monitoring/requests",
-        operation_id="listExecutions",
+        "/api/workspace/logs",
+        operation_id="listWorkspaceLogs",
         response_model=Jobs,
     )
     async def listing(
@@ -759,8 +860,8 @@ def install(api, session, engine, pools):
         return await requests(engine, user["owner"], filters)
 
     @api.get(
-        "/api/workspace/monitoring/requests/{trace_id}",
-        operation_id="getExecution",
+        "/api/workspace/logs/{trace_id}",
+        operation_id="getWorkspaceLog",
         response_model=Detail,
     )
     async def execution(trace_id: TraceId, response: Response, user=session):

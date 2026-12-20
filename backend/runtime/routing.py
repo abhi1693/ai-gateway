@@ -601,7 +601,7 @@ def reports(pool):
 async def simulate(engine, owner, name, body, pool, router=None):
     async def load():
         async with db.AsyncSession(engine) as s:
-            row = await s.get(db.Workspace, owner)
+            row = await db.require_workspace(s, owner)
             cfg = db.configuration(row)
             if name not in cfg.routes:
                 raise HTTPException(404, "Unknown route")

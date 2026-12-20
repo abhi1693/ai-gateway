@@ -1,3 +1,9 @@
+import { workspaceId } from "../navigation";
+
+// A full navigation creates a new query cache and a new binding. Old tabs
+// must never render a response belonging to a freshly switched cookie.
+let binding: string | undefined;
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -10,12 +16,29 @@ export async function request<T>(
   url: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (
+    binding &&
+    (options.method ?? "GET") === "GET" &&
+    url.startsWith("/api/")
+  ) {
+    headers.set("X-CSRF-Token", binding);
+  }
+  if (/^\/api\/workspace(?:[/?]|$)/.test(url)) {
+    const id = workspaceId();
+    if (!id) throw new ApiError(400, "Select a workspace to continue.");
+    headers.set("X-Workspace-ID", id);
+  }
   const response = await fetch(url, {
     ...options,
+    headers,
     credentials: "same-origin",
     cache: "no-store",
   });
   if (!response.ok) {
+    if (binding && response.status === 401 && url.startsWith("/api/")) {
+      location.replace("/");
+    }
     const body = await response.json().catch(() => null);
     throw new ApiError(
       response.status,
@@ -24,7 +47,19 @@ export async function request<T>(
         : "Request failed. Check the form and try again.",
     );
   }
-  if (response.headers.get("content-type")?.includes("application/json"))
-    return response.json();
+  if (
+    response.status !== 204 &&
+    response.headers.get("content-type")?.includes("application/json")
+  ) {
+    const data = await response.json();
+    if (url === "/api/account" && data?.csrf_token) {
+      binding ??= data.csrf_token;
+      if (binding !== data.csrf_token) {
+        location.replace("/");
+        throw new ApiError(401, "Sign-in changed.");
+      }
+    }
+    return data;
+  }
   return undefined as T;
 }

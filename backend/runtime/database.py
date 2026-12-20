@@ -45,7 +45,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 class Workspace(SQLModel, table=True):
     id: str = Field(primary_key=True)
-    identity: str | None = Field(default=None, unique=True)
+    identity: str | None = None
+    name: str = "Default workspace"
+    description: str = ""
+    is_default: bool = True
+    # Editing the display name must not interrupt requests authorized against revision.
+    version: int = 1
     registered_at: int | None = None
     revision: int = 1
     config: dict = Field(sa_column=Column(JSON))
@@ -284,31 +289,55 @@ def configuration(row):
     return Settings.model_validate(raw)
 
 
-async def workspace_for_login(s, who, *, register: bool):
-    # Serialize simultaneous first callbacks for this identity across API processes.
+async def lock_account(s, who):
+    # Serialize registration and workspace lifecycle changes across API processes.
     await s.exec(
         text("SELECT pg_advisory_xact_lock(:key)"), params={"key": int(who[:15], 16)}
     )
+
+
+def new_workspace(who, **metadata):
+    return Workspace(
+        id=secrets.token_hex(16),
+        identity=who,
+        registered_at=int(time.time()),
+        config={"providers": {}, "projects": {}, "accounts": {}, "auto_reset": False},
+        **metadata,
+    )
+
+
+def owned_workspaces(who):
+    return select(Workspace.id).where(
+        Workspace.identity == who, Workspace.registered_at.is_not(None)
+    )
+
+
+class WorkspaceMissing(ValueError):
+    """The workspace was removed between session validation and this read."""
+
+
+async def require_workspace(session, owner, *, lock=False):
+    row = await session.get(Workspace, owner, with_for_update=lock)
+    if row is None:
+        raise WorkspaceMissing("Workspace not found")
+    return row
+
+
+async def workspace_for_login(s, who, *, register: bool):
+    await lock_account(s, who)
     row = (
-        await s.exec(select(Workspace).where(Workspace.identity == who))
+        await s.exec(
+            select(Workspace).where(Workspace.identity == who, Workspace.is_default)
+        )
     ).one_or_none()
     if not register:
         return row if row and row.registered_at is not None else None
     if not row:
-        row = Workspace(
-            id=secrets.token_hex(16),
-            identity=who,
-            config={
-                "providers": {},
-                "projects": {},
-                "accounts": {},
-                "auto_reset": False,
-            },
-        )
+        row = new_workspace(who)
         s.add(row)
-    if row.registered_at is None:
+    elif row.registered_at is None:
         row.registered_at = int(time.time())
-        await s.flush()
+    await s.flush()
     return row
 
 
@@ -457,11 +486,7 @@ async def mutate(
     from catalog import model_id
 
     async with AsyncSession(db) as s, s.begin():
-        row = (
-            await s.exec(
-                select(Workspace).where(Workspace.id == owner).with_for_update()
-            )
-        ).one()
+        row = await require_workspace(s, owner, lock=True)
         raw = json.loads(json.dumps(row.config))
         providers = raw["providers"]
         if action == "show":

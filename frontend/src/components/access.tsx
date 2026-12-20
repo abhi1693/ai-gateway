@@ -1,23 +1,25 @@
 "use client";
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
-import { useGetWorkspace, useRegisterAccount } from "@/lib/api/generated";
+import { useGetBrowserAccounts, useRegisterAccount } from "@/lib/api/generated";
 import { ApiError } from "@/lib/api/request";
+import { ChooseAccount, useSessionChanges } from "./account/sign-ins";
 import { Brand } from "./brand";
 
 export function Access() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const workspace = useGetWorkspace();
+  useSessionChanges();
+  const account = useGetBrowserAccounts();
   const register = useRegisterAccount();
   useEffect(() => {
     if (new URLSearchParams(location.search).get("registration") === "required")
       setMessage("No account found. Choose Create account to get started.");
-    if (workspace.data) location.replace("/providers");
-    const e = workspace.error;
+    if (account.data?.active_account) location.replace("/account/workspaces");
+    const e = account.error;
     if (e && !(e instanceof ApiError && e.status === 401))
       setMessage("Sign-in is temporarily unavailable.");
-  }, [workspace.data, workspace.error]);
+  }, [account.data, account.error]);
   async function begin() {
     setBusy(true);
     try {
@@ -81,7 +83,7 @@ export function Access() {
           </svg>
         </div>
         <div>
-          <h2>One workspace for your AI providers.</h2>
+          <h2>One router for your AI providers.</h2>
           <p>
             Connect endpoints, choose the models your apps can use and issue a
             token for each app.
@@ -90,15 +92,21 @@ export function Access() {
       </section>
       <section className="auth">
         <div>
-          <h1>Welcome to AI Router</h1>
-          <p>Sign in to your workspace or create an account.</p>
-          <p role="alert">{message}</p>
-          <a className="button primary" href="/auth/login">
-            Sign in <ArrowRight />
-          </a>
-          <button type="button" disabled={busy} onClick={begin}>
-            {busy ? "Opening registration…" : "Create account"}
-          </button>
+          {account.data && !account.data.active_account ? (
+            <ChooseAccount session={account.data} />
+          ) : (
+            <>
+              <h1>Welcome to AI Router</h1>
+              <p>Sign in to your account or create one.</p>
+              <p role="alert">{message}</p>
+              <a className="button primary" href="/auth/login">
+                Sign in <ArrowRight />
+              </a>
+              <button type="button" disabled={busy} onClick={begin}>
+                {busy ? "Opening registration…" : "Create account"}
+              </button>
+            </>
+          )}
         </div>
       </section>
     </main>

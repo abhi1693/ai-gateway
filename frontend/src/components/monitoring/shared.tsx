@@ -1,20 +1,10 @@
-import { Button, Icon, Input, Label, Link, Select } from "@/ui/atoms";
-import { RefreshCw, Search } from "lucide-react";
+import { visit, scopedHref } from "@/lib/navigation";
+import { Button, Icon, Input, Label, Link } from "@/ui/atoms";
+import { Search } from "lucide-react";
 import type { ReactNode } from "react";
-import type {
-  GetMonitoringParams,
-  Job,
-  ListExecutionsParams,
-} from "@/lib/api/generated";
+import type { Job, ListAccountLogsParams } from "@/lib/api/generated";
 import { ApiError } from "@/lib/api/request";
-import {
-  list,
-  modes,
-  periods,
-  requestLink,
-  traceLink,
-  tracePattern,
-} from "./links";
+import { list, requestLink, traceLink, tracePattern } from "./links";
 
 export const number = (value?: number | null) =>
   value == null
@@ -42,61 +32,17 @@ export const usd = (value: number | null) =>
       });
 export const label = (s: string) =>
   s.replaceAll("_", " ").replace(/^./, (v) => v.toUpperCase());
-export const ratio = (num: number, den: number) =>
-  den ? number((100 * num) / den) + "%" : "—";
 export const rating = (j: Job) =>
   j.accepted == null ? "Unrated" : j.accepted ? "Accepted" : "Rejected";
 
-export function Scope({ value }: { value: GetMonitoringParams }) {
+export function Updated({ time }: { time?: number }) {
+  if (!time) return null;
+  const stamp = new Date(time * 1000);
   return (
-    <>
-      <Label>
-        Period
-        <Select name="period" defaultValue={value.period}>
-          {Object.entries(periods).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </Select>
-      </Label>
-      <Label>
-        Traffic
-        <Select name="mode" defaultValue={value.mode}>
-          {Object.entries(modes).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </Select>
-      </Label>
-    </>
-  );
-}
-export function Refresh({
-  time,
-  busy,
-  refresh,
-}: {
-  time?: number;
-  busy: boolean;
-  refresh: () => void;
-}) {
-  return (
-    <div className="monitor-refresh">
-      {time && (
-        <small>
-          As of{" "}
-          <time dateTime={new Date(time * 1000).toISOString()}>
-            {date(time)}
-          </time>
-        </small>
-      )}
-      <Button type="button" onClick={refresh} disabled={busy}>
-        <Icon icon={RefreshCw} />
-        Refresh
-      </Button>
-    </div>
+    <small className="monitor-updated" title={date(time)}>
+      Updated{" "}
+      <time dateTime={stamp.toISOString()}>{stamp.toLocaleTimeString()}</time>
+    </small>
   );
 }
 export function Problem({
@@ -123,11 +69,11 @@ export function Problem({
     </div>
   );
 }
-export function Lookup({ params }: { params: ListExecutionsParams }) {
+export function Lookup({ params }: { params: ListAccountLogsParams }) {
   return (
     <search className="monitor-lookup" aria-label="Find request">
       <form
-        action={list}
+        action={scopedHref(list)}
         method="get"
         onSubmit={(e) => {
           e.preventDefault();
@@ -135,11 +81,12 @@ export function Lookup({ params }: { params: ListExecutionsParams }) {
             .trim()
             .toLowerCase();
           // An exact ID should find its record even outside the current period.
-          location.assign(
+          visit(
             tracePattern.test(id)
               ? traceLink(id, params)
               : requestLink({
                   request_id: id,
+                  workspace_id: params.workspace_id,
                   period: "30d",
                   mode: params.mode,
                 }),

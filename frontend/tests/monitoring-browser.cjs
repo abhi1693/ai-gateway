@@ -3,8 +3,10 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 
-async function run({ origin, cookies, trace, request }) {
+async function run({ origin, workspace, cookies, trace, request }) {
+  const site = origin + "/w/" + workspace;
   const browser = await chromium.launch({ channel: "chrome", headless: true });
+  let page;
   try {
     const context = await browser.newContext();
     await context.route("**/*", (route) =>
@@ -21,7 +23,7 @@ async function run({ origin, cookies, trace, request }) {
         sameSite: "Lax",
       })),
     );
-    const page = await context.newPage();
+    page = await context.newPage();
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.name));
@@ -33,19 +35,81 @@ async function run({ origin, cookies, trace, request }) {
     const link = (name) => page.getByRole("link", { name, exact: true });
     const select = (name, key) =>
       page.getByRole("combobox", { name, exact: true }).selectOption(key);
-    await page.goto(origin + "/monitoring");
-    await link("Recovered").waitFor();
+    await page.clock.install();
+    let activities = 0,
+      lists = 0,
+      details = 0;
+    // Vary only the reported totals and labels on the second and later responses.
+    // Real session, permissions, pagination and other fields come from PostgreSQL.
+    await page.route(
+      /\/api\/(workspace|account)\/(activity|logs)\b/,
+      async (route) => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.origin !== origin) return route.abort();
+        if (!req.headers()["x-csrf-token"]) errors.push("unbound request");
+        const response = await route.fetch();
+        const data = await response.json();
+        if (url.pathname.endsWith("/activity")) {
+          activities++;
+          if (activities > 1) data.current.tokens = 20 + activities;
+        } else if (url.pathname.endsWith("/logs")) {
+          lists++;
+          if (lists > 1) data.items[0].token_label = "Notebook " + lists;
+        } else details++;
+        await route.fulfill({ response, json: data });
+      },
+    );
+    await page.goto(site + "/overview");
     await page
-      .locator(".monitor-stats")
+      .getByRole("heading", { name: "Overview", exact: true })
+      .waitFor();
+    await page
+      .locator(".activity-metric")
       .getByText("20", { exact: true })
       .waitFor();
-    await link("Recovered").click();
+    const visibility = async (value) =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, "visibilityState", {
+          value,
+          configurable: true,
+        });
+        document.dispatchEvent(
+          new Event("visibilitychange", { bubbles: true }),
+        );
+      }, value);
+    await page.clock.fastForward(10_100);
+    await page
+      .locator(".activity-metric")
+      .getByText("22", { exact: true })
+      .waitFor();
+    await visibility("hidden");
+    await page.clock.fastForward(21_000);
+    assert.equal(activities, 2);
+    await visibility("visible");
+    await page
+      .locator(".activity-metric")
+      .getByText("23", { exact: true })
+      .waitFor();
+    await link("View logs").click();
+    await page
+      .locator(".job-status")
+      .filter({ hasText: "Recovered" })
+      .first()
+      .waitFor();
+    await page.locator(".log-filters summary").first().click();
     const record = link("Open trace " + trace);
     await record.waitFor();
     await select("Requested target", "route/studio");
     await page.getByLabel("Model", { exact: true }).fill("m");
+    await page.clock.fastForward(5_100);
+    await page.getByText("Notebook 2", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByLabel("Model", { exact: true }).inputValue(),
+      "m",
+    );
     await page.getByText("More filters", { exact: true }).click();
-    await select("Connection", "solo");
+    await select("Provider account", "solo");
     await select("Schema attempt", "invalid");
     await select("Response", "false");
     await page
@@ -54,16 +118,50 @@ async function run({ origin, cookies, trace, request }) {
     await page.waitForURL(/validation=invalid/);
     await record.click();
     await page.getByText("Timeline", { exact: true }).waitFor();
-    await page.getByText("Rejected", { exact: true }).waitFor();
-    await link("Back to requests").click();
+    const refresh = page.waitForResponse((r) =>
+      new URL(r.url()).pathname.endsWith("/logs/" + trace),
+    );
+    await page.clock.fastForward(30_500);
+    await refresh;
+    assert.equal(details, 2);
+    assert.equal(
+      await page
+        .getByRole("dialog")
+        .getByLabel("Trace ID", { exact: true })
+        .inputValue(),
+      trace,
+    );
+    await page
+      .getByRole("dialog")
+      .getByText("Rejected", { exact: true })
+      .waitFor();
+    await page.getByRole("button", { name: "Close request details" }).click();
     await record.waitFor();
     const lookup = page.getByLabel("Trace or request ID");
     await lookup.fill(request);
     await lookup.press("Enter");
     await page.waitForURL(/request_id=/);
     await record.waitFor();
+    await page.goto(origin + "/account/activity");
+    await page.getByRole("heading", { name: "Top API tokens" }).waitFor();
+    const count = activities;
+    await page.clock.fastForward(10_100);
+    await page
+      .locator(".activity-metric")
+      .getByText(String(21 + count), { exact: true })
+      .waitFor();
+    await page.goto(origin + "/account/logs");
+    await record.waitFor();
+    const previous = lists;
+    await page.clock.fastForward(5_100);
+    await page
+      .getByRole("cell", {
+        name: new RegExp("^Notebook " + (previous + 1) + "\\b"),
+      })
+      .waitFor();
     assert.deepEqual(errors, []);
   } finally {
+    await page?.unrouteAll({ behavior: "wait" });
     await browser.close();
   }
 }

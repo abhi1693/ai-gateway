@@ -11,7 +11,14 @@ from workspace import workspace_app
 
 
 async def run_browser(
-    storage, monkeypatch, allowed_endpoints, handler, check_browser, *, host="127.0.0.1"
+    storage,
+    monkeypatch,
+    allowed_endpoints,
+    handler,
+    check_browser,
+    *,
+    host="127.0.0.1",
+    setup=None,
 ):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
     monkeypatch.setenv("METADATA_PUBLIC_SYNC", "false")
@@ -37,6 +44,8 @@ async def run_browser(
             httpx.MockTransport(authorize),
             router=router,
         )
+        if setup:
+            setup(app, idp)
         app.mount("/", router)
         server = uvicorn.Server(
             uvicorn.Config(app, ws="none", access_log=False, log_level="error")

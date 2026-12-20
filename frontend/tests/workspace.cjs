@@ -69,6 +69,7 @@ const empty = {
   disabled: {},
   tokens: [],
 };
+const prefix = "/w/" + empty.owner;
 function fixture() {
   return {
     ...empty,
@@ -92,6 +93,7 @@ function fixture() {
       created: now - 604800,
       last_used: now - 500,
       pending: false,
+      status: i ? "paused" : "active",
       policy: {
         period: "month",
         connections: i ? null : ["codex/personal"],
@@ -209,17 +211,51 @@ async function capture(browser, width, height) {
   await p.clock.setFixedTime(new Date(now * 1000));
   p.setDefaultTimeout(4500);
   let data = null;
-  const observe = monitoring.fixture(now, usage(true).quota);
+  const observe = monitoring.fixture(now);
   p.on("pageerror", (e) => errors.push(e.message));
   await ctx.route("**/*", async (r) => {
     const req = r.request(),
       u = new URL(req.url()),
-      s = u.pathname;
+      s = u.pathname.startsWith(prefix + "/")
+        ? u.pathname.slice(prefix.length)
+        : u.pathname;
     const reject = () => {
       errors.push(req.method() + " " + s);
       return r.abort();
     };
     if (u.origin !== origin) return reject();
+    if (s === "/api/account" || s === "/auth/accounts")
+      return data
+        ? r.fulfill({
+            json: {
+              csrf_token: data.csrf_token,
+              active_account: "a".repeat(32),
+              accounts: [
+                {
+                  id: "a".repeat(32),
+                  name: "Example",
+                  email: null,
+                  expires: now + 3600,
+                },
+              ],
+              name: null,
+              email: null,
+              workspaces: [
+                {
+                  id: data.owner,
+                  name: "Default workspace",
+                  description: "",
+                  version: 1,
+                  is_default: true,
+                  created: now,
+                  token_count: data.tokens.length,
+                },
+              ],
+            },
+          })
+        : r.fulfill({ status: 401, json: { detail: "Sign in" } });
+    if (s.startsWith("/api/workspace"))
+      assert.equal(req.headers()["x-workspace-id"], empty.owner);
     if (
       req.method() === "POST" &&
       s === "/api/workspace/providers/openai" &&
@@ -450,7 +486,12 @@ async function capture(browser, width, height) {
       return r.fulfill({ json: { revision: ++data.revision } });
     }
     if (req.method() !== "GET") return reject();
-    if (s.startsWith("/api/workspace/monitoring") && data) return observe(r, u);
+    if (
+      (s === "/api/workspace/activity" ||
+        s.startsWith("/api/workspace/logs")) &&
+      data
+    )
+      return observe(r, u, data.tokens.length === 0);
     if (s === "/api/workspace")
       return data
         ? r.fulfill({ json: data })
@@ -462,11 +503,8 @@ async function capture(browser, width, height) {
     if (s === "/favicon.ico") return r.fulfill({ status: 204 });
     let rel = s === "/" ? "index.html" : s.slice(1);
     if (!s.startsWith("/_next/")) {
-      if (s === "/providers") rel = "providers.html";
-      else if (s === "/monitoring" || s === "/monitoring/requests")
-        rel = s.slice(1) + ".html";
-      else if (/^\/monitoring\/requests\/[a-f0-9]{32}$/.test(s))
-        rel = "monitoring/requests/record.html";
+      if (["/overview", "/logs"].includes(s)) rel = s.slice(1) + ".html";
+      else if (/^\/logs\/[a-f0-9]{32}$/.test(s)) rel = "logs/record.html";
       else if (s !== "/") {
         const match = s.match(
           /^\/(providers\/connections|models|pools|routes|tokens)(?:\/([\w-]+)(\/edit)?)?$/,
@@ -487,24 +525,22 @@ async function capture(browser, width, height) {
       return reject();
     return r.fulfill({ path: file });
   });
-  const go = (route) => p.goto(origin + route);
+  const go = (route) => p.goto(origin + (route === "/" ? "" : prefix) + route);
   const snap = async (name, ready) => {
     await ready.first().waitFor({ state: "visible" });
     await p.evaluate(async () => {
       await document.fonts.ready;
       await Promise.all([...document.images].map((img) => img.decode()));
     });
-    const route = new URL(p.url()).pathname;
-    if (route === "/providers") {
+    const route = new URL(p.url()).pathname.replace(prefix, "");
+    if (route === "/overview") {
       assert.equal(
         await p.getByText(/^(Add connection|View connection)$/).count(),
         0,
       );
     }
-    if (
-      ["/providers/connections", "/models", "/pools", "/tokens"].includes(route)
-    ) {
-      const add = p.locator('a[href="' + route + '/add"]');
+    if (["/models", "/pools", "/tokens"].includes(route)) {
+      const add = p.locator('a[href="' + prefix + route + '/add"]');
       assert.equal(await add.count(), 1);
       assert(
         await add.evaluate((el) => {
@@ -552,15 +588,14 @@ async function capture(browser, width, height) {
   await go("/");
   await snap("00-access", link("Sign in"));
   data = { ...empty };
-  await go("/providers");
+  await go("/overview");
   await snap("01-empty", text("Connect your first provider"));
   if (width <= 900) await button("Open menu").click();
-  await link("Connections").click();
-  await link("Add connection").click();
-  await snap("02-add", text("Choose a provider"));
-  await button(/^OpenAI/).click();
-  await snap("03-method", text("How would you like to connect?"));
-  await button(/^API key/).click();
+  await link("Provider accounts").click();
+  await snap("02-add", link("Manage OpenAI accounts"));
+  await link("Manage OpenAI accounts").click();
+  await snap("03-method", link("Add with OAuth"));
+  await link("Add API key").click();
   await snap("04-credentials", p.locator("input[name=key]"));
   await p.locator("input[name=key]").fill("synthetic-only");
   await button(/^Connect OpenAI/).click();
@@ -568,37 +603,24 @@ async function capture(browser, width, height) {
   await link("View models").click();
   await snap("06-discovered", link(id));
   data = fixture();
-  await go("/providers");
+  await go("/overview");
 
-  await link("Requests for personal").first().waitFor();
-  await snap("07-dashboard", text("66%"));
-  await p.getByLabel("Traffic period").selectOption("7d");
-  await link("Requests for personal").first().waitFor();
+  await snap("07-overview", text("Top API tokens"));
+  await p
+    .getByRole("combobox", { name: "Period", exact: true })
+    .selectOption("7d");
+  await link("View logs").waitFor();
   const history = new URL(
-    await link("Requests for personal").first().getAttribute("href"),
+    await link("View logs").getAttribute("href"),
     p.url(),
   );
-  assert.equal(history.searchParams.get("connection"), "personal");
   assert.equal(history.searchParams.get("period"), "7d");
-  assert.equal(history.searchParams.get("mode"), "live");
-  assert.deepEqual(
-    await p
-      .locator("progress")
-      .evaluateAll((items) => items.map((x) => x.value)),
-    [66, 8],
-  );
-  const combo = p.getByRole("combobox", { name: "Usage connection" });
-  await combo.press("ArrowDown");
-  await p.getByRole("option", { name: "research" }).waitFor();
-  await combo.press("Escape");
-  assert.equal(await combo.inputValue(), "personal");
-  await combo.fill("lab");
-  await combo.press("Enter");
-  await p.getByText(/No rate limits reported/).waitFor();
-  await link("OpenAI connections").first().click();
+  await go("/providers/connections?provider=openai");
   await snap("08-filter", link("personal"));
   assert.equal(await p.locator("tbody tr").count(), 2);
-  await p.getByLabel("Filter by provider").selectOption("");
+  await go("/providers/connections");
+  await snap("provider-directory", link("Manage Groq accounts"));
+  await link("Manage Groq accounts").click();
   await snap("09-connections", link("east"));
   assert(
     await p
@@ -607,7 +629,7 @@ async function capture(browser, width, height) {
         items.every((x) => x.getBoundingClientRect().width >= 36),
       ),
   );
-  if (width >= 1440) assert.deepEqual(shots.at(-1).rows, [48, 48, 48, 48, 48]);
+  if (width >= 1440) assert.deepEqual(shots.at(-1).rows, [48, 48]);
   const trigger = button("Disconnect east?");
   await trigger.click();
   const modal = p.getByRole("dialog");
@@ -616,8 +638,15 @@ async function capture(browser, width, height) {
   await p.keyboard.press("Escape");
   await modal.waitFor({ state: "hidden" });
   assert(await trigger.evaluate((el) => el === document.activeElement));
+  await go("/providers/connections?provider=openai");
   await link("personal").click();
   await snap("10-detail", text("8%"));
+  assert.deepEqual(
+    await p
+      .locator("progress")
+      .evaluateAll((items) => items.map((x) => x.value)),
+    [66, 8],
+  );
   await link("Edit personal").click();
   await snap("11-reconnect", button("Continue with ChatGPT"));
   if (width <= 900) {
@@ -670,7 +699,7 @@ async function capture(browser, width, height) {
   );
   await p.keyboard.press("Escape");
   assert.equal(await providerFilter.inputValue(), "personal");
-  await p.locator('a[href="/models/' + key + '"]').click();
+  await p.locator('a[href="' + prefix + "/models/" + key + '"]').click();
   await snap("13-routes", p.locator("input[readonly]").last());
   await p.getByText("410 ms", { exact: true }).waitFor();
   await p.getByLabel("Measurement window").selectOption("5m");
@@ -755,7 +784,7 @@ async function capture(browser, width, height) {
   await go("/routes/studio/edit");
   await p.getByLabel("Strategy").selectOption("intent");
   assert.equal(await button("Save route").isDisabled(), true);
-  await p.getByLabel("Decision connection").selectOption("decisions");
+  await p.getByLabel("Decision provider account").selectOption("decisions");
   await p.getByLabel("Decision model").selectOption("jev-latest");
   await p.locator('select[name="routine_tiebreak"]').selectOption("gpt-5.4");
   await button("Save route").click();

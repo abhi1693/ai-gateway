@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { Progress, IconButton } from "@/ui/atoms";
+import { useEffect, useState } from "react";
+import { poll } from "@/lib/api/polling";
+import { Progress } from "@/ui/atoms";
 import { quotaLabel } from "./quota";
-import { RefreshCw } from "lucide-react";
 import {
   useGetProviderUsage,
   type UsageWindow,
@@ -84,15 +84,10 @@ function Activity({ title, totals }: { title: string; totals: Totals }) {
   );
 }
 
-export function ConnectionUsage({
-  name,
-  selector,
-}: {
-  name: string;
-  selector?: ReactNode;
-}) {
-  const { data, isFetching, isError, refetch, dataUpdatedAt } =
-    useGetProviderUsage(name, { query: { refetchInterval: 60_000, retry: 1 } });
+export function ConnectionUsage({ name }: { name: string }) {
+  const { data, isError, dataUpdatedAt } = useGetProviderUsage(name, {
+    query: poll(60_000),
+  });
   const [now, tick] = useState(() => Date.now() / 1000);
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now() / 1000), 15000);
@@ -102,19 +97,11 @@ export function ConnectionUsage({
   return (
     <section className="connection-usage" aria-label="Usage and limits">
       <div className="usage-line">
-        <h2>{selector ? "Quota" : "Usage and limits"}</h2>
-        {selector}
-        <IconButton
-          variant="quiet"
-          icon={RefreshCw}
-          label={isFetching ? "Refreshing usage" : "Refresh usage"}
-          onClick={() => void refetch()}
-          disabled={isFetching}
-        />
+        <h2>Usage and limits</h2>
       </div>
       {!data && !isError && <small role="status">Loading usage…</small>}
       {isError ? (
-        <span role="alert">Couldn’t refresh usage. Try again.</span>
+        <span role="alert">Usage is temporarily unavailable.</span>
       ) : (
         data && (
           <>
@@ -149,37 +136,22 @@ export function ConnectionUsage({
             ) : (
               <span>
                 {data.subscription
-                  ? "Account limits are unavailable. Check the connection or try again."
+                  ? "Account limits are unavailable. Check the provider account or try again."
                   : "No rate limits reported. Limits appear when the provider returns them with a request."}
               </span>
             )}
-            {selector ? (
-              <div className="quota-today">
-                <b>Today · UTC</b>
-                <span>
-                  {(data.day.requests ?? 0).toLocaleString()} requests ·{" "}
-                  {(data.day.tokens ?? 0).toLocaleString()} reported tokens
-                </span>
-                {!!data.day.unreported && (
-                  <span>{data.day.unreported} missing token counts</span>
-                )}
-              </div>
-            ) : (
-              <>
-                <div className="usage-line">
-                  <b>Inference traffic through this router · UTC</b>
-                  <span>
-                    {data.last_used
-                      ? "Last used " + date(data.last_used)
-                      : "No recorded requests"}
-                  </span>
-                </div>
-                <div className="usage-grid">
-                  <Activity title="Today" totals={data.day} />
-                  <Activity title="This month" totals={data.month} />
-                </div>
-              </>
-            )}
+            <div className="usage-line">
+              <b>Inference traffic through this router · UTC</b>
+              <span>
+                {data.last_used
+                  ? "Last used " + date(data.last_used)
+                  : "No recorded requests"}
+              </span>
+            </div>
+            <div className="usage-grid">
+              <Activity title="Today" totals={data.day} />
+              <Activity title="This month" totals={data.month} />
+            </div>
           </>
         )
       )}

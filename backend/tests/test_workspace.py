@@ -7,7 +7,8 @@ import database as db
 import httpx
 import jwt
 import pytest
-from auth import COOKIE, Login, challenge
+from auth import Login, challenge
+from browser_sessions import COOKIE
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from providers import definition
@@ -90,6 +91,9 @@ class IdP:
             callback["register"] = "1"
         response = client.get("/auth/callback", params=callback)
         assert client.get("/auth/callback", params=callback).status_code == 400
+        if response.status_code == 303 and response.headers["location"] == "/":
+            account = client.get("/api/account").json()
+            client.headers["X-Workspace-ID"] = account["workspaces"][0]["id"]
         return response
 
 
@@ -151,18 +155,18 @@ def test_public_home_and_private_workspace(storage):
         assert "Create account" in home.text
         assert 'href="/register"' not in home.text
         assert client.get("/register").headers["location"] == "/"
-        paths = ["/providers"] + [
+        paths = ["/overview"] + [
             f"/{section}{suffix}"
             for section in ("providers/connections", "pools", "models", "tokens")
             for suffix in ("", "/add", "/sample", "/sample/edit")
         ]
         for path in paths:
-            assert client.get(path).headers["location"] == "/"
+            assert client.get("/w/" + "0" * 32 + path).headers["location"] == "/"
         assert client.get("/api/workspace").status_code == 401
         login = idp.login(client, "user", register=True)
         assert login.status_code == 303 and login.headers["location"] == "/"
         for path in paths:
-            page = client.get(path)
+            page = client.get("/w/" + client.headers["X-Workspace-ID"] + path)
             assert page.status_code == 200
             assert "/_next/static/" in page.text
             assert "sha256-" in page.headers["content-security-policy"]
@@ -200,6 +204,7 @@ async def test_browser_session_survives_recreation_and_respects_identity_boundar
         row.data = {**row.data, "policy": db.digest(cfg.model_dump_json())}
     with start(cfg) as upgraded:
         upgraded.cookies.set(COOKIE, sid)
+        upgraded.headers["X-Workspace-ID"] = expected["owner"]
         assert upgraded.get("/api/workspace").json() == expected
     await db.bootstrap(storage)
     async with AsyncSession(storage) as session:
@@ -217,6 +222,7 @@ async def test_browser_session_survives_recreation_and_respects_identity_boundar
     )
     with start(revised) as restarted:
         restarted.cookies.set(COOKIE, sid)
+        restarted.headers["X-Workspace-ID"] = expected["owner"]
         refreshed = restarted.get("/api/workspace").json()
         assert refreshed["owner"] == expected["owner"]
         assert refreshed["provider_catalog"] != expected["provider_catalog"]
@@ -535,9 +541,10 @@ async def test_per_user_crud_and_revocation(storage):
                 assert "user-secret" not in repr(row)
 
 
-async def test_local_workspace_tokens_and_restart(storage):
+async def test_registered_workspace_tokens_and_restart(storage):
     from unittest.mock import AsyncMock
 
+    owner = "ab" * 16
     pool = AsyncMock()
     pool.visible_models.return_value = {"m", "other"}
 
@@ -550,11 +557,12 @@ async def test_local_workspace_tokens_and_restart(storage):
 
     def router_app():
         api = workspace_app(storage)
-        api.mount("/", Router(storage, {"local": pool}))
+        api.mount("/", Router(storage, {owner: pool}))
         return api
 
     async with AsyncSession(storage) as session, session.begin():
         row = await session.get(db.Workspace, "local")
+        row.id = owner
         assert not row.identity
         assert (await session.exec(select(db.ApiToken))).first() is None
         row.identity = db.identity(ISSUER, "alice")
@@ -586,14 +594,14 @@ async def test_local_workspace_tokens_and_restart(storage):
             "/api/workspace/tokens", headers=headers, json={"name": "test"}
         ).json()["token"]
     assert models(project) == models(person) == {"provider/one/m", "provider/one/other"}
-    await db.mutate(storage, "local", "disable", name="one", model="m")
+    await db.mutate(storage, owner, "disable", name="one", model="m")
     await db.bootstrap(storage)
     assert models(project) == models(person) == {"provider/one/other"}
-    await db.mutate(storage, "local", "enable", name="one", model="m")
+    await db.mutate(storage, owner, "enable", name="one", model="m")
     assert "provider/one/m" in models(person)
     async with AsyncSession(storage) as s:
         assert await s.get(db.ApiToken, person) is None
-        assert (await s.get(db.ApiToken, db.digest(person))).owner == "local"
+        assert (await s.get(db.ApiToken, db.digest(person))).owner == owner
 
 
 async def test_provider_update_never_moves_credentials(storage):
@@ -967,7 +975,8 @@ async def test_delegated_provider(storage, monkeypatch, kind):
                 client.get(oauth.CALLBACK, params={"state": "wrong"}).status_code == 404
             )
             assert (
-                client.get(oauth.CALLBACK, params=args).headers["location"] == "/models"
+                client.get(oauth.CALLBACK, params=args).headers["location"]
+                == "/w/" + client.headers["X-Workspace-ID"] + "/models"
             )
             assert client.get(oauth.CALLBACK, params=args).status_code == 404
         else:
@@ -1362,7 +1371,10 @@ async def test_openrouter_authorization(storage):
             c.get(callback, params={"state": "bad", "code": "approval"}).status_code
             == 404
         )
-        assert c.get(callback, params=args).headers["location"] == "/models"
+        assert (
+            c.get(callback, params=args).headers["location"]
+            == "/w/" + c.headers["X-Workspace-ID"] + "/models"
+        )
         assert c.get(callback, params=args).status_code == 404
         response = c.get("/api/workspace")
         assert "synthetic-secret" not in response.text
@@ -1885,18 +1897,22 @@ async def test_upgrade_preserves_account_rules_and_reset_history(empty_database)
     with pytest.raises(RuntimeError):
         await db.require_current(engine)
     async with AsyncSession(engine) as s, s.begin():
-        s.add(
-            db.Workspace(
-                id="workspace",
-                config=Settings(
-                    projects={"app": {"providers": ["codex"]}},
-                    accounts={"a": {}, "b": {}},
-                    providers={"http": {"base_url": URL}},
-                ).model_dump(),
-                rules={"codex": {"m": False}, "a": {"m": True}},
-            )
+        # Insert using the actual 008 columns, independent of the current ORM.
+        config = Settings(
+            projects={"app": {"providers": ["codex"]}},
+            accounts={"a": {}, "b": {}},
+            providers={"http": {"base_url": URL}},
         )
-        await s.flush()
+        await s.exec(
+            db.text("""
+            INSERT INTO workspace (id, revision, config, rules, credentials)
+            VALUES ('workspace', 1, :config, :rules, '{}')
+        """),
+            params={
+                "config": config.model_dump_json(),
+                "rules": json.dumps({"codex": {"m": False}, "a": {"m": True}}),
+            },
+        )
         s.add(
             db.ResetAttempt(
                 owner="workspace",

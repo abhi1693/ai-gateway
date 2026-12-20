@@ -1,8 +1,9 @@
 "use client";
+import { nextPoll, poll } from "@/lib/api/polling";
 
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import {
   getGetWorkspaceJobQueryKey,
   getGetWorkspaceJobResultQueryKey,
@@ -195,9 +196,10 @@ function Details({ ctx, id }: { ctx: Context; id: string }) {
   const query = useGetWorkspaceJob(id, {
     query: {
       queryKey: [...getGetWorkspaceJobQueryKey(id), ctx.data.owner],
-      refetchOnWindowFocus: "always",
+      ...poll(),
       refetchInterval: ({ state }) => {
-        if (state.error || !state.data) return false;
+        if (state.error) return nextPoll(state.error);
+        if (!state.data) return false;
         return pending(state.data.status)
           ? 2000
           : state.data.status === "succeeded"
@@ -226,14 +228,6 @@ function Details({ ctx, id }: { ctx: Context; id: string }) {
         <div className="record-head">
           <h2>{job.target ?? "Unknown target"}</h2>
           <div className="job-actions">
-            <Button
-              type="button"
-              disabled={query.isFetching}
-              onClick={() => void query.refetch()}
-            >
-              <Icon icon={RefreshCw} />
-              Refresh
-            </Button>
             <RestartJob job={job} ctx={ctx} />
             <JobAction
               job={job}
