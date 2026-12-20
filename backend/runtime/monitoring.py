@@ -167,6 +167,11 @@ class Span(Strict):
 
 
 class Call(Strict):
+    provider_id: str | None = None
+    model_id: str | None = None
+    offering_id: str | None = None
+    operation: str | None = None
+    catalog_revision: str | None = None
     role: str
     model: str
     reported_model: str | None
@@ -486,6 +491,11 @@ def call_details(row):
                     model=item["model"],
                     reported_model=item.get("reported_model"),
                     connection=link.get("connection"),
+                    provider_id=link.get("provider_id"),
+                    model_id=link.get("model_id"),
+                    offering_id=link.get("offering_id"),
+                    operation=link.get("operation"),
+                    catalog_revision=link.get("catalog_revision"),
                     target=link.get("target"),
                     start_ms=start + offset if start is not None else None,
                     duration_ms=max(0, duration - offset)

@@ -976,7 +976,7 @@ async def test_delegated_provider(storage, monkeypatch, kind):
             )
             assert (
                 client.get(oauth.CALLBACK, params=args).headers["location"]
-                == "/w/" + client.headers["X-Workspace-ID"] + "/models"
+                == "/w/" + client.headers["X-Workspace-ID"] + "/models?provider=my"
             )
             assert client.get(oauth.CALLBACK, params=args).status_code == 404
         else:
@@ -1373,7 +1373,7 @@ async def test_openrouter_authorization(storage):
         )
         assert (
             c.get(callback, params=args).headers["location"]
-            == "/w/" + c.headers["X-Workspace-ID"] + "/models"
+            == "/w/" + c.headers["X-Workspace-ID"] + "/models?provider=work"
         )
         assert c.get(callback, params=args).status_code == 404
         response = c.get("/api/workspace")
@@ -1499,7 +1499,61 @@ def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
         )
 
 
+async def test_fixed_provider_urls_reject_overrides(storage, monkeypatch):
+    # Even an approved destination is not interchangeable with a hosted endpoint.
+    monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", '["192.168.23.0/24"]')
+    cfg = Login(
+        issuer=ISSUER,
+        origin=ORIGIN,
+        client_id="client",
+        allowed_endpoints=["openai", URL],
+    )
+    idp = IdP()
+    api = workspace_app(storage, cfg, httpx.MockTransport(idp))
+    with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
+        idp.login(c, "owner", register=True)
+        info = c.get("/api/workspace").json()
+        headers = {"origin": ORIGIN, "X-CSRF-Token": info["csrf_token"]}
+        for name, provider_id, url, method in [
+            ("hosted", "openai", "https://api.openai.com/v1", "api_key"),
+            ("configured", definition(URL).id, URL, "keyless"),
+        ]:
+            path = "/api/workspace/providers/" + name
+            body = {"provider_id": provider_id, "method": method}
+            if method == "api_key":
+                body["api_key"] = "first-key"
+            override = {**body, "base_url": "https://192.168.23.10/v1"}
+            denied = c.post(path, headers=headers, json=override)
+            assert denied.status_code == 422
+            assert "fixed" in denied.json()["detail"]
+            assert name not in c.get("/api/workspace").json()["providers"]
+            assert c.post(path, headers=headers, json=body).is_success
+            update = {"provider_id": provider_id, "method": method, "concurrency": 3}
+            assert c.put(
+                path, headers=headers, json={**update, "base_url": url + "/"}
+            ).is_success
+            before = c.get("/api/workspace").json()
+            if method == "api_key":
+                override["api_key"] = "replacement-key"
+            for target in (override["base_url"], url + "/other"):
+                denied = c.put(
+                    path, headers=headers, json={**override, "base_url": target}
+                )
+                assert denied.status_code == 422
+                assert "fixed" in denied.json()["detail"]
+            after = c.get("/api/workspace").json()
+            assert before["revision"] == after["revision"]
+            assert after["providers"][name]["base_url"] == url
+            assert after["providers"][name]["concurrency"] == 3
+        async with AsyncSession(storage) as session:
+            row = await session.get(db.Workspace, info["owner"])
+            assert db.read_key(row, "hosted") == "first-key"
+
+
 async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
+    monkeypatch.setenv(
+        "LOCAL_PROVIDER_URLS", '{"vllm":"https://inference.internal/v1"}'
+    )
     monkeypatch.setenv(
         "PROVIDER_PRIVATE_HOSTS", '["192.168.23.0/24","inference.lan:8080"]'
     )
@@ -1507,7 +1561,7 @@ async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client",
-        allowed_endpoints=["groq", "ollama"],
+        allowed_endpoints=["vllm", "ollama"],
     )
     idp = IdP()
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
@@ -1554,34 +1608,34 @@ async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
             ).status_code
             == 422
         )
-        cloud = {
-            "provider_id": "groq",
+        keyed = {
+            "provider_id": "vllm",
             "method": "api_key",
             "base_url": "https://192.168.23.10/v1",
         }
         assert (
             c.post(
-                path + "cloud", headers=headers, json={**cloud, "api_key": "first-key"}
+                path + "keyed", headers=headers, json={**keyed, "api_key": "first-key"}
             ).status_code
             == 200
         )
-        cloud["base_url"] = "https://192.168.23.11/v1"
-        assert c.put(path + "cloud", headers=headers, json=cloud).status_code == 409
+        keyed["base_url"] = "https://192.168.23.11/v1"
+        assert c.put(path + "keyed", headers=headers, json=keyed).status_code == 409
         async with AsyncSession(storage) as session:
             row = await session.get(db.Workspace, info["owner"])
-            assert db.read_key(row, "cloud") == "first-key"
+            assert db.read_key(row, "keyed") == "first-key"
             assert (
-                row.config["providers"]["cloud"]["base_url"]
+                row.config["providers"]["keyed"]["base_url"]
                 == "https://192.168.23.10/v1"
             )
         assert (
             c.put(
-                path + "cloud", headers=headers, json={**cloud, "api_key": "second-key"}
+                path + "keyed", headers=headers, json={**keyed, "api_key": "second-key"}
             ).status_code
             == 200
         )
-        saved = c.get("/api/workspace").json()["providers"]["cloud"]
-        assert saved["provider_id"] == "groq" and saved["base_url"] == cloud["base_url"]
+        saved = c.get("/api/workspace").json()["providers"]["keyed"]
+        assert saved["provider_id"] == "vllm" and saved["base_url"] == keyed["base_url"]
         assert "second-key" not in str(saved)
 
 

@@ -21,6 +21,7 @@ from endpoints import validate_destination
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from model_registry import api as registry_api
 from providers import ProviderChoice, catalog, definition
 from pydantic import Field, SecretStr, TypeAdapter
 from settings import (
@@ -39,7 +40,15 @@ from web import mount_pages
 
 
 class ProviderInput(Strict):
-    base_url: str | None = Field(default=None, min_length=1, max_length=2048)
+    base_url: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=2048,
+        description=(
+            "Local providers accept a custom URL or their configured default. "
+            "Omit this field for other providers. A different URL is rejected."
+        ),
+    )
     provider_id: Name
     concurrency: int = Field(default=8, ge=1, le=256)
     method: Literal["api_key", "keyless"]
@@ -299,6 +308,7 @@ def workspace_app(
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     accounts.install(api, account_session, engine, subscriptions)
+    registry_api.install(api, engine, account_session, session, choices)
     mount_pages(api, account, require)
     monitoring.install(api, session, account_session, engine, pools)
     workspace_jobs.install(api, session, engine, router, require)
@@ -495,6 +505,12 @@ def workspace_app(
         if not selected or body.method not in selected.methods:
             raise HTTPException(403, "Provider or authentication method unavailable")
         item = entries[body.provider_id]
+        url = body.base_url if body.base_url is not None else selected.base_url
+        if not url:
+            raise HTTPException(422, "Enter the API base URL.")
+        url = url.rstrip("/")
+        if not selected.local and url != item.url.rstrip("/"):
+            raise HTTPException(422, "The API base URL is fixed for this provider.")
         key = body.api_key.get_secret_value() if body.api_key is not None else None
         if body.method == "keyless":
             if key:
@@ -502,14 +518,10 @@ def workspace_app(
             key = ""
         elif key == "" or (request.method == "POST" and key is None):
             raise HTTPException(400, "An API key is required")
-        url = body.base_url if body.base_url is not None else selected.base_url
-        if not url:
-            raise HTTPException(422, "Enter the API base URL.")
-        url = url.rstrip("/")
         if body.method == "api_key" and not url.startswith("https://"):
             raise HTTPException(422, "API keys require HTTPS.")
         try:
-            if url != item.url.rstrip("/"):
+            if selected.local and url != selected.base_url:
                 await validate_destination(url)
             provider = Provider(
                 provider_id=item.id,

@@ -1,0 +1,28 @@
+schema: 1
+provider: xai
+reviewed: "2026-12-20"
+source: https://docs.grok.com/developers/models
+defaults:
+  family: Grok
+  operation: chat
+  inputs: [text, image]
+  outputs: [text]
+  protocols: [chat-completions, responses]
+  reasoning: true
+  context: 500000
+  prices:
+    - {direction: input, usd: 2, variable: true}
+    - {direction: output, usd: 6, variable: true}
+models:
+  - model: xai/grok-4.7
+    name: Grok 4.7
+    description: Analyze images and text and work through coding or reasoning tasks.
+    source: https://docs.grok.com/developers/models/grok-4.7
+  - model: xai/grok-4.6
+    name: Grok 4.6
+    description: Use a long text and image context for writing and analysis.
+    source: https://docs.grok.com/developers/models/grok-4.6
+  - model: xai/grok-4.5
+    name: Grok 4.5
+    description: Generate answers from a conversation and supporting visual evidence.
+    source: https://docs.grok.com/developers/models/grok-4.5

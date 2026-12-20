@@ -26,7 +26,9 @@ class LocalEndpoints(Environment):
 
 
 class ProviderChoice(Strict):
-    base_url: str | None
+    base_url: str | None = Field(
+        description="Fixed API base URL for non-local providers, optional default for local providers."
+    )
     id: str
     name: str
     methods: list[Method]
@@ -58,6 +60,8 @@ def reasoning_levels(row):
     raw = row.get("supportedReasoningEfforts", row.get("supported_reasoning_efforts"))
     if raw is None and isinstance(caps, dict):
         raw = caps.get("reasoning_efforts")
+        if raw is None and isinstance(reasoning := caps.get("reasoning"), dict):
+            raw = reasoning.get("supported_efforts", reasoning.get("effort"))
     if not isinstance(raw, list):
         return None
     levels = []
@@ -398,6 +402,16 @@ class Definition:
 
     def supports_chat(self, row):
         # Filter explicit non-chat capabilities. Model IDs remain provider-owned.
+        if row.get("type") in (
+            "embedding",
+            "transcription",
+            "speech",
+            "reranking",
+            "realtime",
+            "moderation",
+            "extraction",
+        ):
+            return False
         if self.id == "mistral":
             return (row.get("capabilities") or {}).get("completion_chat") is not False
         if self.id == "openrouter":

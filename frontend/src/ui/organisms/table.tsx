@@ -35,6 +35,7 @@ export function Table<T>({
   href,
   add,
   tools,
+  summary,
   compact = false,
   pager,
   empty,
@@ -46,6 +47,7 @@ export function Table<T>({
   href?: string;
   add?: string;
   tools?: ReactNode;
+  summary?: (total: number, clearSearch?: () => void) => ReactNode;
   /** Omit search and pagination when the whole collection fits on one page. */
   compact?: boolean;
   /** Cursor-paginated results are searched and ordered on the server. */
@@ -88,6 +90,15 @@ export function Table<T>({
   }, [pager, pageIndex, pageSize, total, table]);
   return (
     <section aria-label={label} className="data-table">
+      {summary?.(
+        total,
+        search
+          ? () => {
+              setSearch("");
+              table.setPageIndex(0);
+            }
+          : undefined,
+      )}
       {pager !== undefined ? (
         tools
       ) : compact && rows.length <= 10 && !search ? (

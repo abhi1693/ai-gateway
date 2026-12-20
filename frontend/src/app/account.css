@@ -589,7 +589,6 @@ body:has(.log-drawer[open]) {
 }
 @container results (min-width: 1000px) {
   .shell .log-screen .grid-frame :is(th, td) {
-    padding-inline: 8px;
     font-size: 0.83rem;
   }
   .shell .log-screen .grid-frame td {

@@ -1,0 +1,26 @@
+schema: 1
+provider: typesafe
+reviewed: "2026-12-20"
+source: https://docs.typesafe.ai/models
+defaults:
+  operation: decision
+  family: Jev
+  inputs: [text, image]
+  outputs: [decision]
+  protocols: [systemone]
+  context: 64000
+  prices: [{direction: input, usd: 0.042}]
+  notes: Up to 32,000 tokens per question.
+models:
+  - model: typesafe/jev-1.16.0
+    name: Jev 1.16
+    description: Score, choose or locate an answer using typed questions. This release has a long-term support window.
+    released: "2026-12-16"
+    prices: [{direction: input, usd: 0.042, variable: true}]
+    notes: Standard rate shown. The introductory rate is $0.021 per million input tokens through December 31, 2026 UTC.
+  - model: typesafe/jev-1.14.0
+    name: Jev 1.14
+    description: Evaluate choices, scores, Noul and bounding boxes from structured evidence.
+  - model: typesafe/jev-1.13.0
+    name: Jev 1.13
+    description: Produce typed choices, scores and Noul predictions.

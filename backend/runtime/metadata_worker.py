@@ -17,13 +17,13 @@ from model_facts import (
     GROK_FEED,
     GROK_STABLE,
     SyncSettings,
-    developer_catalog,
     endpoints,
     grok_version,
     identity,
     public_catalog,
     public_id,
 )
+from model_registry.store import synchronize
 from sqlalchemy import delete, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
@@ -48,8 +48,6 @@ async def download(client, url):
 
 
 async def save(engine, key, data, now):
-    if not data:
-        raise ValueError("empty catalog")
     payload = await compute(json.dumps, data, allow_nan=False, separators=(",", ":"))
     async with engine.begin() as conn:
         await conn.execute(
@@ -123,8 +121,13 @@ async def prune(engine, now):
         )
 
 
-async def sync(engine, settings, transport=None):
+async def sync(engine, settings, transport=None, *, retry_after=None):
     now = int(time.time())
+    if retry_after is None:
+        retry_after = {}
+    for name, due in list(retry_after.items()):
+        if due <= now:
+            del retry_after[name]
     # The metadata process owns its own pool. This session only coordinates
     # singleton refreshes and never holds an open transaction during HTTP.
     async with engine.connect() as conn:
@@ -148,6 +151,7 @@ async def sync(engine, settings, transport=None):
                 await rollups.refresh(engine, now, interrupted)
             except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
                 LOG.warning("Monitoring refresh failed (%s)", type(exc).__name__)
+            await synchronize(engine, now)
             if not settings.metadata_public_sync:
                 await prune(engine, now)
                 return
@@ -164,12 +168,26 @@ async def sync(engine, settings, transport=None):
                     async with slots:
                         try:
                             raw = await download(client, url)
-                            if (
-                                key.startswith("endpoint/")
-                                and raw["data"]["id"] != key[9:]
-                            ):
-                                raise ValueError("wrong endpoint")
+                            endpoint = key.startswith("endpoint/")
+                            if endpoint and raw["data"]["id"] != key[9:]:
+                                # An alias can resolve to another public release.
+                                # Leave the last matching data and its timestamp alone.
+                                retry_after[key[9:]] = (
+                                    now + settings.metadata_endpoint_seconds
+                                )
+                                LOG.warning(
+                                    "Ignored endpoint statistics for a different model ID. Retrying in %d seconds.",
+                                    settings.metadata_endpoint_seconds,
+                                )
+                                return
                             data = await compute(parse, raw)
+                            # A virtual model can have no individual endpoints.
+                            # Cache that explicit answer for the usual interval.
+                            # Invalid entries and empty model feeds stay failures.
+                            if not data and not (
+                                endpoint and raw["data"]["endpoints"] == []
+                            ):
+                                raise ValueError("empty catalog")
                             await save(engine, key, data, int(time.time()))
                         except (
                             httpx.HTTPError,
@@ -203,24 +221,17 @@ async def sync(engine, settings, transport=None):
                     )
                 ):
                     jobs.append(refresh(GROK_FEED, GROK_STABLE, grok_version))
-                for key, url, parse, ttl in (
-                    (
-                        "openrouter",
-                        BASE,
-                        public_catalog,
-                        settings.metadata_catalog_seconds,
-                    ),
-                    (
-                        "models.dev",
-                        "https://models.dev/api.json?type=all",
-                        developer_catalog,
-                        settings.metadata_models_dev_seconds,
-                    ),
+                if (
+                    times.get("openrouter", 0)
+                    <= now - settings.metadata_catalog_seconds
                 ):
-                    if times.get(key, 0) <= now - ttl:
-                        jobs.append(refresh(key, url, parse))
+                    jobs.append(refresh("openrouter", BASE, public_catalog))
                 await asyncio.gather(*jobs)
-                keys = await pending(engine, now, settings)
+                keys = [
+                    key
+                    for key in await pending(engine, now, settings)
+                    if key not in retry_after
+                ]
                 # Rotate failures too, avoiding starvation during partial outages.
                 if keys:
                     start = (now // 60 * 100) % len(keys)
@@ -251,10 +262,11 @@ async def serve(engine):
     settings = SyncSettings()
     await db.wait_current(engine)
     LOG.info("Metadata worker ready")
+    retry_after = {}
     while True:
         start = time.monotonic()
         try:
-            await sync(engine, settings)
+            await sync(engine, settings, retry_after=retry_after)
         except (
             httpx.HTTPError,
             ValueError,

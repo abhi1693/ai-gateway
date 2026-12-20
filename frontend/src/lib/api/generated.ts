@@ -61,6 +61,64 @@ export interface AccountLogin {
   create_account?: boolean;
 }
 
+export type AccountModelOperationsItem = typeof AccountModelOperationsItem[keyof typeof AccountModelOperationsItem];
+
+
+export const AccountModelOperationsItem = {
+  chat: 'chat',
+  image: 'image',
+  video: 'video',
+  speech: 'speech',
+  audio: 'audio',
+  transcription: 'transcription',
+  realtime: 'realtime',
+  embedding: 'embedding',
+  reranking: 'reranking',
+  decision: 'decision',
+  extraction: 'extraction',
+  moderation: 'moderation',
+} as const;
+
+export type ImageProfileImageBackend = typeof ImageProfileImageBackend[keyof typeof ImageProfileImageBackend] | null;
+
+
+export const ImageProfileImageBackend = {
+  openai_images: 'openai_images',
+  openai_responses_image: 'openai_responses_image',
+  openrouter_images: 'openrouter_images',
+} as const;
+
+/**
+ * Capabilities of one delivery path, before workspace permission checks.
+ */
+export interface ImageProfile {
+  image_aspect_ratios?: string[];
+  image_backend: ImageProfileImageBackend;
+  image_editing: boolean;
+  image_mask: boolean;
+  image_max_inputs?: number;
+  image_max_pixels?: number;
+  image_min_edge?: number;
+  image_min_inputs?: number;
+  image_preserve_unmasked?: boolean;
+  image_qualities: string[];
+  image_references: boolean;
+  image_sizes: string[];
+}
+
+export interface AccountModel {
+  checked: number;
+  enabled: boolean;
+  image?: ImageProfile | null;
+  inputs?: string[] | null;
+  model: string;
+  name: string;
+  operations: AccountModelOperationsItem[];
+  outputs?: string[] | null;
+  reasoning?: boolean | null;
+  structured?: boolean | null;
+}
+
 export interface AccountSelection {
   /** @pattern ^[a-f0-9]{32}$ */
   account_id: string;
@@ -86,6 +144,17 @@ export interface AccountToken {
   name: string;
   status: AccountTokenStatus;
   workspace_id: string;
+}
+
+export interface Activity {
+  average_ms: number;
+  calls: number;
+  offering_id: string;
+  operation: string;
+  p95_upper_ms: number | null;
+  role: string;
+  successes: number;
+  through: number;
 }
 
 export interface ActivityGroup {
@@ -239,6 +308,7 @@ export interface BrowserAccounts {
 
 export interface Call {
   cached_tokens: number | null;
+  catalog_revision?: string | null;
   connection: string | null;
   dispatched: boolean;
   duration_ms: number | null;
@@ -248,7 +318,11 @@ export interface Call {
   generated_images: number | null;
   input_tokens: number | null;
   model: string;
+  model_id?: string | null;
+  offering_id?: string | null;
+  operation?: string | null;
   output_tokens: number | null;
+  provider_id?: string | null;
   provider_status: number | null;
   reasoning_tokens: number | null;
   reported_model: string | null;
@@ -325,33 +399,6 @@ export interface Capacity {
   quota: Quota | null;
 }
 
-export type ImageProfileImageBackend = typeof ImageProfileImageBackend[keyof typeof ImageProfileImageBackend] | null;
-
-
-export const ImageProfileImageBackend = {
-  openai_images: 'openai_images',
-  openai_responses_image: 'openai_responses_image',
-  openrouter_images: 'openrouter_images',
-} as const;
-
-/**
- * Capabilities of one delivery path, before workspace permission checks.
- */
-export interface ImageProfile {
-  image_aspect_ratios?: string[];
-  image_backend: ImageProfileImageBackend;
-  image_editing: boolean;
-  image_mask: boolean;
-  image_max_inputs?: number;
-  image_max_pixels?: number;
-  image_min_edge?: number;
-  image_min_inputs?: number;
-  image_preserve_unmasked?: boolean;
-  image_qualities: string[];
-  image_references: boolean;
-  image_sizes: string[];
-}
-
 export interface Overrides {
   context?: number | null;
   input_usd?: number | null;
@@ -373,6 +420,7 @@ export interface Insight {
   endpoints: InsightEndpoints;
   expires?: number[];
   image_profile?: ImageProfile | null;
+  model_id?: string | null;
   overrides: Overrides;
   reasoning_efforts?: string[] | null;
   sources: InsightSources;
@@ -658,6 +706,145 @@ export interface Evaluator {
   model: string;
 }
 
+export type FactsOperation = typeof FactsOperation[keyof typeof FactsOperation];
+
+
+export const FactsOperation = {
+  chat: 'chat',
+  image: 'image',
+  video: 'video',
+  speech: 'speech',
+  audio: 'audio',
+  transcription: 'transcription',
+  realtime: 'realtime',
+  embedding: 'embedding',
+  reranking: 'reranking',
+  decision: 'decision',
+  extraction: 'extraction',
+  moderation: 'moderation',
+} as const;
+
+export type PriceDirection = typeof PriceDirection[keyof typeof PriceDirection];
+
+
+export const PriceDirection = {
+  input: 'input',
+  output: 'output',
+  cache_read: 'cache_read',
+  cache_write: 'cache_write',
+  request: 'request',
+} as const;
+
+export type PriceMedium = typeof PriceMedium[keyof typeof PriceMedium];
+
+
+export const PriceMedium = {
+  text: 'text',
+  image: 'image',
+  audio: 'audio',
+  video: 'video',
+  web_search: 'web_search',
+} as const;
+
+export type PriceUnit = typeof PriceUnit[keyof typeof PriceUnit];
+
+
+export const PriceUnit = {
+  token: 'token',
+  character: 'character',
+  second: 'second',
+  minute: 'minute',
+  hour: 'hour',
+  image: 'image',
+  megapixel: 'megapixel',
+  search: 'search',
+  request: 'request',
+  page: 'page',
+} as const;
+
+export interface Price {
+  direction: PriceDirection;
+  medium?: PriceMedium;
+  unit?: PriceUnit;
+  /**
+     * @minimum 0
+     * @maximum 1000000000
+     */
+  usd: number;
+  variable?: boolean;
+}
+
+/**
+ * A provider's notice applies to this listing only.
+ */
+export interface Retirement {
+  /**
+     * @maxItems 10
+     * @items.pattern ^[A-Za-z0-9_~][A-Za-z0-9_.~:/-]{0,255}$
+     */
+  replacements?: string[];
+  /** @pattern ^\d{4}-\d{2}-\d{2}$ */
+  shutdown: string;
+  source: string;
+}
+
+export interface Facts {
+  batch?: boolean | null;
+  context?: number | null;
+  /**
+     * @minLength 1
+     * @maxLength 1500
+     */
+  description: string;
+  dimensions?: number | null;
+  durations?: number[] | null;
+  edits?: boolean | null;
+  efforts?: string[] | null;
+  family?: string | null;
+  input_limit?: number | null;
+  /**
+     * @minItems 1
+     * @maxItems 96
+     * @items.pattern ^[a-z0-9][a-z0-9_+./-]{0,63}$
+     */
+  inputs: string[];
+  knowledge?: string | null;
+  mask?: boolean | null;
+  max_images?: number | null;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  name: string;
+  notes?: string | null;
+  open_weights?: boolean | null;
+  operation: FactsOperation;
+  output_limit?: number | null;
+  /**
+     * @minItems 1
+     * @maxItems 96
+     * @items.pattern ^[a-z0-9][a-z0-9_+./-]{0,63}$
+     */
+  outputs: string[];
+  /** @maxItems 32 */
+  prices?: Price[];
+  /**
+     * @minItems 1
+     * @maxItems 96
+     * @items.pattern ^[a-z0-9][a-z0-9_+./-]{0,63}$
+     */
+  protocols: string[];
+  ratios?: string[] | null;
+  reasoning?: boolean | null;
+  references?: boolean | null;
+  region?: string | null;
+  released?: string | null;
+  retirement?: Retirement | null;
+  status?: string | null;
+  structured?: boolean | null;
+  tier?: string | null;
+}
+
 export interface FeatureFlags {
   image_editing?: boolean | null;
   image_generation?: boolean | null;
@@ -798,6 +985,34 @@ export interface Latencies {
   samples: number;
 }
 
+export type MediaWorkflowMethod = typeof MediaWorkflowMethod[keyof typeof MediaWorkflowMethod];
+
+
+export const MediaWorkflowMethod = {
+  codex: 'codex',
+  openai_images: 'openai_images',
+  openai_responses_image: 'openai_responses_image',
+  openai_hosted: 'openai_hosted',
+  openrouter_images: 'openrouter_images',
+  video: 'video',
+} as const;
+
+export type MediaWorkflowOperation = typeof MediaWorkflowOperation[keyof typeof MediaWorkflowOperation];
+
+
+export const MediaWorkflowOperation = {
+  image: 'image',
+  video: 'video',
+} as const;
+
+export interface MediaWorkflow {
+  durations?: number[] | null;
+  image?: ImageProfile | null;
+  method: MediaWorkflowMethod;
+  operation: MediaWorkflowOperation;
+  ratios?: string[] | null;
+}
+
 export interface Metrics {
   accepted: number;
   cached_input_tokens: number;
@@ -826,6 +1041,77 @@ export interface Metrics {
   usage_estimate_usd: number | null;
   usd_per_accepted: number | null;
   web_operations: number;
+}
+
+export type PublishedOfferingChannel = typeof PublishedOfferingChannel[keyof typeof PublishedOfferingChannel];
+
+
+export const PublishedOfferingChannel = {
+  api: 'api',
+  subscription: 'subscription',
+} as const;
+
+export interface PublishedOffering {
+  channel: PublishedOfferingChannel;
+  facts: Facts;
+  id: string;
+  implemented: boolean;
+  media: MediaWorkflow[];
+  provider: string;
+  reviewed: string;
+  source: string;
+  upstream_id: string;
+}
+
+export interface RegisteredModel {
+  canonical_id: string;
+  description: string;
+  family?: string | null;
+  id: string;
+  name: string;
+  offerings: PublishedOffering[];
+  released?: string | null;
+}
+
+export type RegisteredProviderKind = typeof RegisteredProviderKind[keyof typeof RegisteredProviderKind];
+
+
+export const RegisteredProviderKind = {
+  direct: 'direct',
+  host: 'host',
+  gateway: 'gateway',
+  local: 'local',
+} as const;
+
+export type RegisteredProviderMethodsItem = typeof RegisteredProviderMethodsItem[keyof typeof RegisteredProviderMethodsItem];
+
+
+export const RegisteredProviderMethodsItem = {
+  oauth: 'oauth',
+  api_key: 'api_key',
+  keyless: 'keyless',
+} as const;
+
+export interface RegisteredProvider {
+  /**
+     * @minLength 1
+     * @maxLength 1500
+     */
+  description: string;
+  docs: string;
+  homepage: string;
+  id: string;
+  kind: RegisteredProviderKind;
+  methods: RegisteredProviderMethodsItem[];
+  name: string;
+  status?: string | null;
+}
+
+export interface ModelRegistry {
+  models: RegisteredModel[];
+  providers: RegisteredProvider[];
+  published: number;
+  revision: string;
 }
 
 export interface OpenRouterAttempt {
@@ -977,6 +1263,7 @@ export const ProviderChoiceMethodsItem = {
 } as const;
 
 export interface ProviderChoice {
+  /** Fixed API base URL for non-local providers, optional default for local providers. */
   base_url: string | null;
   id: string;
   local?: boolean;
@@ -1005,6 +1292,7 @@ export const ProviderInputMethod = {
 
 export interface ProviderInput {
   api_key?: string | null;
+  /** Local providers accept a custom URL or their configured default. Omit this field for other providers. A different URL is rejected. */
   base_url?: string | null;
   /**
      * @minimum 1
@@ -1409,6 +1697,16 @@ export interface Trial {
 export interface VideoSetting {
   enabled: boolean;
   revision: number;
+}
+
+export type WorkspaceCatalogAccounts = {[key: string]: AccountModel[]};
+
+export type WorkspaceCatalogActivity = {[key: string]: Activity[]};
+
+export interface WorkspaceCatalog {
+  accounts: WorkspaceCatalogAccounts;
+  activity: WorkspaceCatalogActivity;
+  revision: string;
 }
 
 export interface WorkspaceDeletion {
@@ -2108,6 +2406,108 @@ export function useGetAccountActivity<TData = Awaited<ReturnType<typeof getAccou
   const queryOptions = getGetAccountActivityQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountActivity>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetModelRegistryUrl = () => {
+
+
+
+
+  return `/api/account/catalog`
+}
+
+/**
+ * @summary Catalog
+ */
+export const getModelRegistry = async ( options?: Parameters<typeof request>[1]): Promise<ModelRegistry> => {
+
+  return request<ModelRegistry>(getGetModelRegistryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetModelRegistryQueryKey = () => {
+    const queryKey = [
+    `/api/account/catalog`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getModelRegistry>>, unknown>;
+    }
+
+
+export const getGetModelRegistryQueryOptions = <TData = Awaited<ReturnType<typeof getModelRegistry>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getModelRegistry>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetModelRegistryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getModelRegistry>>> = ({ signal }) => getModelRegistry({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getModelRegistry>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getModelRegistry>>, TError> }
+}
+
+export type GetModelRegistryQueryResult = NonNullable<Awaited<ReturnType<typeof getModelRegistry>>>
+export type GetModelRegistryQueryError = unknown
+
+
+/** @summary Catalog */
+export function useGetModelRegistry<TData = Awaited<ReturnType<typeof getModelRegistry>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getModelRegistry>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getModelRegistry>>,
+          TError,
+          Awaited<ReturnType<typeof getModelRegistry>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getModelRegistry>>, TError> }
+/** @summary Catalog */
+export function useGetModelRegistry<TData = Awaited<ReturnType<typeof getModelRegistry>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getModelRegistry>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getModelRegistry>>,
+          TError,
+          Awaited<ReturnType<typeof getModelRegistry>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getModelRegistry>>, TError> }
+/** @summary Catalog */
+export function useGetModelRegistry<TData = Awaited<ReturnType<typeof getModelRegistry>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getModelRegistry>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getModelRegistry>>, TError> }
+/** @summary Catalog */
+export function useGetModelRegistry<TData = Awaited<ReturnType<typeof getModelRegistry>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getModelRegistry>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getModelRegistry>>, TError> } {
+
+  const queryOptions = getGetModelRegistryQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getModelRegistry>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2938,6 +3338,108 @@ export function useGetWorkspaceActivity<TData = Awaited<ReturnType<typeof getWor
   const queryOptions = getGetWorkspaceActivityQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceActivity>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetWorkspaceCatalogUrl = () => {
+
+
+
+
+  return `/api/workspace/catalog`
+}
+
+/**
+ * @summary Workspace
+ */
+export const getWorkspaceCatalog = async ( options?: Parameters<typeof request>[1]): Promise<WorkspaceCatalog> => {
+
+  return request<WorkspaceCatalog>(getGetWorkspaceCatalogUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceCatalogQueryKey = () => {
+    const queryKey = [
+    `/api/workspace/catalog`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceCatalog>>, unknown>;
+    }
+
+
+export const getGetWorkspaceCatalogQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceCatalogQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceCatalog>>> = ({ signal }) => getWorkspaceCatalog({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError> }
+}
+
+export type GetWorkspaceCatalogQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceCatalog>>>
+export type GetWorkspaceCatalogQueryError = unknown
+
+
+/** @summary Workspace */
+export function useGetWorkspaceCatalog<TData = Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCatalog>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCatalog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError> }
+/** @summary Workspace */
+export function useGetWorkspaceCatalog<TData = Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCatalog>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCatalog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError> }
+/** @summary Workspace */
+export function useGetWorkspaceCatalog<TData = Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError> }
+/** @summary Workspace */
+export function useGetWorkspaceCatalog<TData = Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError> } {
+
+  const queryOptions = getGetWorkspaceCatalogQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCatalog>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }

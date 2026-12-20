@@ -1,0 +1,73 @@
+schema: 1
+provider: mistral
+reviewed: "2026-12-20"
+source: https://docs.mistral.ai/models
+defaults:
+  operation: chat
+  protocols: [chat-completions]
+  inputs: [text]
+  outputs: [text]
+models:
+  - model: mistral/mistral-large-2512
+    name: Mistral Large 3
+    inputs: [text, image]
+    description: Multilingual text generation and visual analysis.
+  - model: mistral/mistral-medium-3-5
+    name: Mistral Medium 3.5
+    inputs: [text, image]
+    description: Reason through mixed text and image prompts.
+  - model: mistral/mistral-small-creative
+    name: Mistral Small Creative
+    description: Write in a requested voice and style.
+  - model: mistral/codestral-2508
+    name: Codestral
+    description: Complete code from a prompt or fill gaps in source files.
+    protocols: [chat-completions, fim]
+  - model: mistral/codestral-embed
+    prices:
+      - {medium: text, direction: input, usd: 0.15}
+    name: Codestral Embed
+    description: Map code snippets to a vector for retrieval.
+    operation: embedding
+    protocols: [embeddings]
+    outputs: [embedding]
+    source: https://docs.mistral.ai/inference/embeddings/code-embeddings
+  - model: mistral/mistral-embed
+    prices:
+      - {medium: text, direction: input, usd: 0.1}
+    name: Mistral Embed
+    description: Represent documents and queries as vectors for semantic search.
+    operation: embedding
+    protocols: [embeddings]
+    outputs: [embedding]
+    source: https://docs.mistral.ai/capabilities/embeddings
+  - model: mistral/mistral-ocr-4-1
+    source: https://docs.mistral.ai/inference/pricing
+    prices:
+      - {medium: image, direction: input, usd: 0.004, unit: page}
+    name: Mistral OCR 4.1
+    operation: extraction
+    protocols: [ocr]
+    inputs: [image, application/pdf]
+    description: Extract readable text and document structure from scans and PDFs.
+  - model: mistral/mistral-ocr-2512
+    source: https://docs.mistral.ai/inference/pricing
+    prices:
+      - {medium: image, direction: input, usd: 0.002, unit: page}
+    name: Mistral OCR 3
+    operation: extraction
+    protocols: [ocr]
+    inputs: [image, application/pdf]
+    description: Convert page images and PDF documents to text.
+  - model: mistral/voxtral-mini-2602
+    name: Voxtral Mini Transcribe
+    operation: transcription
+    inputs: [audio]
+    protocols: [transcriptions]
+    description: Convert recorded speech into a transcript.
+  - model: mistral/voxtral-mini-tts-2603
+    name: Voxtral Mini TTS
+    operation: speech
+    outputs: [audio]
+    protocols: [speech]
+    description: Turn written text into spoken audio.

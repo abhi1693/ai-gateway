@@ -568,7 +568,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 303,
                 headers=PRIVATE,
             )
-        return RedirectResponse(prefix + "/models", 303, headers=PRIVATE)
+        return RedirectResponse(
+            prefix + "/models?provider=" + flow.name, 303, headers=PRIVATE
+        )
 
     @api.post(
         "/api/workspace/gemini/{name}/login",
@@ -623,7 +625,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
             return RedirectResponse(
                 prefix + "/providers/connections?oauth=failed", 303, headers=PRIVATE
             )
-        return RedirectResponse(prefix + "/models", 303, headers=PRIVATE)
+        return RedirectResponse(
+            prefix + "/models?provider=" + flow.name, 303, headers=PRIVATE
+        )
 
     @api.post(
         "/api/workspace/xai/{name}/login",

@@ -87,6 +87,117 @@
         "title": "AccountLogin",
         "type": "object"
       },
+      "AccountModel": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "enum": [
+                "chat",
+                "image",
+                "video",
+                "speech",
+                "audio",
+                "transcription",
+                "realtime",
+                "embedding",
+                "reranking",
+                "decision",
+                "extraction",
+                "moderation"
+              ],
+              "type": "string"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputs"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "structured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Structured"
+          }
+        },
+        "required": [
+          "name",
+          "model",
+          "checked",
+          "enabled",
+          "operations"
+        ],
+        "title": "AccountModel",
+        "type": "object"
+      },
       "AccountSelection": {
         "additionalProperties": false,
         "properties": {
@@ -166,6 +277,62 @@
           "expires"
         ],
         "title": "AccountToken",
+        "type": "object"
+      },
+      "Activity": {
+        "additionalProperties": false,
+        "properties": {
+          "average_ms": {
+            "title": "Average Ms",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "offering_id": {
+            "title": "Offering Id",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "p95_upper_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Upper Ms"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "successes": {
+            "title": "Successes",
+            "type": "integer"
+          },
+          "through": {
+            "title": "Through",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offering_id",
+          "operation",
+          "role",
+          "calls",
+          "successes",
+          "average_ms",
+          "p95_upper_ms",
+          "through"
+        ],
+        "title": "Activity",
         "type": "object"
       },
       "ActivityGroup": {
@@ -471,6 +638,17 @@
             ],
             "title": "Cached Tokens"
           },
+          "catalog_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Revision"
+          },
           "connection": {
             "anyOf": [
               {
@@ -556,6 +734,39 @@
             "title": "Model",
             "type": "string"
           },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "offering_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offering Id"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
           "output_tokens": {
             "anyOf": [
               {
@@ -566,6 +777,17 @@
               }
             ],
             "title": "Output Tokens"
+          },
+          "provider_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Id"
           },
           "provider_status": {
             "anyOf": [
@@ -1277,6 +1499,378 @@
         "title": "Evaluator",
         "type": "object"
       },
+      "Facts": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "maximum": 10000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "description": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "maximum": 10000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "durations": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 10000000000.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durations"
+          },
+          "edits": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edits"
+          },
+          "efforts": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+                  "type": "string"
+                },
+                "maxItems": 96,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Efforts"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "maxLength": 180,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "input_limit": {
+            "anyOf": [
+              {
+                "maximum": 10000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Limit"
+          },
+          "inputs": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 96,
+            "minItems": 1,
+            "title": "Inputs",
+            "type": "array"
+          },
+          "knowledge": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask"
+          },
+          "max_images": {
+            "anyOf": [
+              {
+                "maximum": 10000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Images"
+          },
+          "name": {
+            "maxLength": 180,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 1500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "open_weights": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Weights"
+          },
+          "operation": {
+            "enum": [
+              "chat",
+              "image",
+              "video",
+              "speech",
+              "audio",
+              "transcription",
+              "realtime",
+              "embedding",
+              "reranking",
+              "decision",
+              "extraction",
+              "moderation"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "output_limit": {
+            "anyOf": [
+              {
+                "maximum": 10000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Limit"
+          },
+          "outputs": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 96,
+            "minItems": 1,
+            "title": "Outputs",
+            "type": "array"
+          },
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/Price"
+            },
+            "maxItems": 32,
+            "title": "Prices",
+            "type": "array"
+          },
+          "protocols": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 96,
+            "minItems": 1,
+            "title": "Protocols",
+            "type": "array"
+          },
+          "ratios": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$",
+                  "type": "string"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratios"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "references": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "References"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released"
+          },
+          "retirement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Retirement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "structured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Structured"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_+./-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "operation",
+          "protocols",
+          "inputs",
+          "outputs"
+        ],
+        "title": "Facts",
+        "type": "object"
+      },
       "FeatureChange": {
         "additionalProperties": false,
         "properties": {
@@ -1573,6 +2167,17 @@
                 "type": "null"
               }
             ]
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
           },
           "overrides": {
             "$ref": "#/components/schemas/Overrides"
@@ -2615,6 +3220,75 @@
         "title": "LogEntry",
         "type": "object"
       },
+      "MediaWorkflow": {
+        "additionalProperties": false,
+        "properties": {
+          "durations": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durations"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "method": {
+            "enum": [
+              "codex",
+              "openai_images",
+              "openai_responses_image",
+              "openai_hosted",
+              "openrouter_images",
+              "video"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "ratios": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratios"
+          }
+        },
+        "required": [
+          "operation",
+          "method"
+        ],
+        "title": "MediaWorkflow",
+        "type": "object"
+      },
       "Metrics": {
         "additionalProperties": false,
         "properties": {
@@ -2965,6 +3639,41 @@
           "estimated_usd"
         ],
         "title": "ModelPoint",
+        "type": "object"
+      },
+      "ModelRegistry": {
+        "additionalProperties": false,
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/RegisteredModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/RegisteredProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "published": {
+            "title": "Published",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "published",
+          "providers",
+          "models"
+        ],
+        "title": "ModelRegistry",
         "type": "object"
       },
       "MonitoringTotals": {
@@ -3766,6 +4475,68 @@
         "title": "PoolChange",
         "type": "object"
       },
+      "Price": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "enum": [
+              "input",
+              "output",
+              "cache_read",
+              "cache_write",
+              "request"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "medium": {
+            "default": "text",
+            "enum": [
+              "text",
+              "image",
+              "audio",
+              "video",
+              "web_search"
+            ],
+            "title": "Medium",
+            "type": "string"
+          },
+          "unit": {
+            "default": "token",
+            "enum": [
+              "token",
+              "character",
+              "second",
+              "minute",
+              "hour",
+              "image",
+              "megapixel",
+              "search",
+              "request",
+              "page"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "usd": {
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Usd",
+            "type": "number"
+          },
+          "variable": {
+            "default": false,
+            "title": "Variable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "direction",
+          "usd"
+        ],
+        "title": "Price",
+        "type": "object"
+      },
       "Progress": {
         "additionalProperties": false,
         "properties": {
@@ -3796,6 +4567,7 @@
                 "type": "null"
               }
             ],
+            "description": "Fixed API base URL for non-local providers, optional default for local providers.",
             "title": "Base Url"
           },
           "id": {
@@ -4022,6 +4794,7 @@
                 "type": "null"
               }
             ],
+            "description": "Local providers accept a custom URL or their configured default. Omit this field for other providers. A different URL is rejected.",
             "title": "Base Url"
           },
           "concurrency": {
@@ -4110,6 +4883,66 @@
           "quota"
         ],
         "title": "ProviderUsage",
+        "type": "object"
+      },
+      "PublishedOffering": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "enum": [
+              "api",
+              "subscription"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/Facts"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "implemented": {
+            "title": "Implemented",
+            "type": "boolean"
+          },
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/MediaWorkflow"
+            },
+            "title": "Media",
+            "type": "array"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "reviewed": {
+            "title": "Reviewed",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "upstream_id": {
+            "title": "Upstream Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "channel",
+          "upstream_id",
+          "source",
+          "reviewed",
+          "implemented",
+          "facts",
+          "media"
+        ],
+        "title": "PublishedOffering",
         "type": "object"
       },
       "QueueStatus": {
@@ -4219,6 +5052,136 @@
           "windows"
         ],
         "title": "Quota",
+        "type": "object"
+      },
+      "RegisteredModel": {
+        "additionalProperties": false,
+        "properties": {
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "offerings": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedOffering"
+            },
+            "title": "Offerings",
+            "type": "array"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released"
+          }
+        },
+        "required": [
+          "id",
+          "canonical_id",
+          "name",
+          "description",
+          "offerings"
+        ],
+        "title": "RegisteredModel",
+        "type": "object"
+      },
+      "RegisteredProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "docs": {
+            "title": "Docs",
+            "type": "string"
+          },
+          "homepage": {
+            "title": "Homepage",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "direct",
+              "host",
+              "gateway",
+              "local"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "methods": {
+            "items": {
+              "enum": [
+                "oauth",
+                "api_key",
+                "keyless"
+              ],
+              "type": "string"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "kind",
+          "description",
+          "docs",
+          "homepage",
+          "id",
+          "name",
+          "methods"
+        ],
+        "title": "RegisteredProvider",
         "type": "object"
       },
       "Registration": {
@@ -4502,6 +5465,36 @@
           "elapsed_ms"
         ],
         "title": "Result",
+        "type": "object"
+      },
+      "Retirement": {
+        "additionalProperties": false,
+        "description": "A provider's notice applies to this listing only.",
+        "properties": {
+          "replacements": {
+            "items": {
+              "pattern": "^[A-Za-z0-9_~][A-Za-z0-9_.~:/-]{0,255}$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Replacements",
+            "type": "array"
+          },
+          "shutdown": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "Shutdown",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shutdown",
+          "source"
+        ],
+        "title": "Retirement",
         "type": "object"
       },
       "Revision": {
@@ -6150,6 +7143,42 @@
         "title": "Weights",
         "type": "object"
       },
+      "WorkspaceCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/AccountModel"
+              },
+              "type": "array"
+            },
+            "title": "Accounts",
+            "type": "object"
+          },
+          "activity": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/Activity"
+              },
+              "type": "array"
+            },
+            "title": "Activity",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "accounts",
+          "activity"
+        ],
+        "title": "WorkspaceCatalog",
+        "type": "object"
+      },
       "WorkspaceDeletion": {
         "additionalProperties": false,
         "properties": {
@@ -6776,6 +7805,24 @@
           }
         },
         "summary": "Account Activity"
+      }
+    },
+    "/api/account/catalog": {
+      "get": {
+        "operationId": "getModelRegistry",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelRegistry"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Catalog"
       }
     },
     "/api/account/logs": {
@@ -7527,6 +8574,24 @@
           }
         },
         "summary": "Workspace Activity"
+      }
+    },
+    "/api/workspace/catalog": {
+      "get": {
+        "operationId": "getWorkspaceCatalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Workspace"
       }
     },
     "/api/workspace/connections/{name}": {

@@ -1,0 +1,27 @@
+schema: 1
+provider: gemini
+reviewed: "2026-12-20"
+source: https://ai.google.dev/gemini-api/docs/image-generation
+defaults:
+  family: Nano Banana
+  operation: image
+  inputs: [text, image]
+  outputs: [image]
+  protocols: [generate-content]
+  edits: true
+models:
+  - model: google/gemini-nano-banana-3
+    name: Nano Banana 3
+    description: Create a new visual or refine a source image through a prompt.
+  - model: google/gemini-nano-banana-2.1
+    name: Nano Banana 2.1
+    description: Generate or edit images using the 2.1 release.
+  - model: google/gemini-3.1-flash-lite-image
+    name: Nano Banana 2 Lite
+    description: Create images with the lightweight Flash model.
+  - model: google/gemini-3.1-flash-image
+    name: Nano Banana 2
+    description: Visual composition and prompt-based edits with Gemini Flash.
+  - model: google/gemini-3-pro-image
+    name: Nano Banana Pro
+    description: Use Gemini Pro to render images or edit existing artwork.

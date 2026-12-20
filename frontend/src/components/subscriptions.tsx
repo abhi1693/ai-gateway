@@ -51,7 +51,7 @@ function OpenRouterCodeForm({
         onClose();
       } else {
         await complete.mutateAsync({ data: { attempt, code } });
-        visit("/models");
+        visit("/models?provider=" + encodeURIComponent(name));
       }
     } catch (e) {
       if (e instanceof ApiError) {
@@ -216,7 +216,7 @@ export function SubscriptionForm({
         const result = await poll({ attempt });
         if (stopped) return;
         if (result.status === "connected") {
-          visit("/models");
+          visit("/models?provider=" + encodeURIComponent(pending!.name));
           return;
         }
         timer = setTimeout(() => check(attempt), 3000);

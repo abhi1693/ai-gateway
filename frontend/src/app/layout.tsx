@@ -7,6 +7,7 @@ import "@/ui/workspace.css";
 import "./monitoring.css";
 import "./jobs.css";
 import "./account.css";
+import "./registry.css";
 export const metadata = {
   title: "AI Router",
   description: "Manage your AI providers, model access and API tokens.",

@@ -37,6 +37,7 @@ services:
     <<: *application
     pull_policy: never
     command: [migrate]
+    volumes: ["./catalog:/opt/codex/catalog:ro"]
     restart: "no"
     read_only: true
     cap_drop: [ALL]
@@ -57,6 +58,7 @@ services:
     <<: *application
     pull_policy: never
     command: [worker]
+    volumes: ["./catalog:/opt/codex/catalog:ro"]
     restart: unless-stopped
     init: true
     read_only: true
@@ -74,7 +76,7 @@ services:
       METADATA_PUBLIC_SYNC: ${METADATA_PUBLIC_SYNC:-true}
       METADATA_CATALOG_SECONDS: ${METADATA_CATALOG_SECONDS:-900}
       METADATA_ENDPOINT_SECONDS: ${METADATA_ENDPOINT_SECONDS:-300}
-      METADATA_MODELS_DEV_SECONDS: ${METADATA_MODELS_DEV_SECONDS:-21600}
+      CATALOG_REFRESH_SECONDS: ${CATALOG_REFRESH_SECONDS:-300}
   router:
     networks: [default, database]
     depends_on:

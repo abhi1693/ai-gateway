@@ -150,6 +150,36 @@ function CallDetail({
               (c.connection ?? "Unknown provider account")
             )}
             {c.effort && " · " + c.effort}
+            {c.model_id && (
+              <>
+                {" "}
+                ·{" "}
+                <Link
+                  href={
+                    ("owner" in ctx.data
+                      ? "/models/catalog/"
+                      : "/account/models/") + c.model_id
+                  }
+                >
+                  Model specifications
+                </Link>
+              </>
+            )}
+            {c.provider_id && (
+              <>
+                {" "}
+                ·{" "}
+                <Link
+                  href={
+                    ("owner" in ctx.data
+                      ? "/providers/"
+                      : "/account/providers/") + c.provider_id
+                  }
+                >
+                  Provider
+                </Link>
+              </>
+            )}
           </small>
         </div>
         <div>

@@ -96,7 +96,8 @@ svg.lucide {
 .panel > h2 {
   margin-bottom: var(--space-3);
 }
-.panel > p:last-child {
+.panel:last-child,
+.panel > :last-child {
   margin-bottom: 0;
 }
 form {
@@ -262,7 +263,7 @@ input:user-invalid {
 }
 .grid-frame th,
 .grid-frame td {
-  padding: 4px 10px;
+  padding: var(--space-1) var(--space-2);
   height: var(--row-height);
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;

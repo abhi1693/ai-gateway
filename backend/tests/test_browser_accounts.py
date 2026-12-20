@@ -235,6 +235,7 @@ def test_browser_label_only_applies_to_one_session(storage):
 async def test_upgrade_keeps_existing_browser_and_its_expiry(empty_database):
     from alembic import command
     from auth import Login, session_policy
+    from sqlalchemy import text
 
     def before(connection):
         migration = db.migration_config()
@@ -247,8 +248,16 @@ async def test_upgrade_keeps_existing_browser_and_its_expiry(empty_database):
     policy = session_policy(Login(issuer=ISSUER, origin=ORIGIN, client_id="client"))
     until = int(time.time()) + 300
     async with AsyncSession(empty_database) as s, s.begin():
-        existing = await db.workspace_for_login(s, who, register=True)
-        workspace = existing.id
+        # Insert against the historical shape, independent of current ORM fields.
+        workspace = "c" * 32
+        await s.exec(
+            text("""
+            INSERT INTO workspace (id, identity, name, description, is_default, version, registered_at, revision, config, rules, credentials)
+            VALUES (:id,:identity,'Default workspace','',true,1,:now,1,
+                    '{"providers": {}, "accounts": {}, "projects": {}}','{}','{}')
+        """),
+            params={"id": workspace, "identity": who, "now": int(time.time())},
+        )
         s.add(
             db.Browser(
                 digest=db.digest("old-cookie"),

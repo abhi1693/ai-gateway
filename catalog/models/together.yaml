@@ -1,0 +1,54 @@
+schema: 1
+provider: together
+reviewed: "2026-12-20"
+source: https://docs.together.ai/docs/serverless/models
+defaults:
+  operation: chat
+  protocols: [chat-completions]
+  inputs: [text]
+  outputs: [text]
+models:
+  - model: deepseek/v4.1-flash-1214
+    name: DeepSeek V4.1 Flash 1214
+    upstream_id: deepseek-ai/DeepSeek-V4.1-Flash-1214
+    description: A specific Flash checkpoint for predictable release selection.
+    context: 1000000
+    prices:
+      - {direction: input, usd: 0.24}
+      - {direction: output, usd: 0.96}
+  - extends: deepseek/v4.1-flash-1214
+    upstream_id: deepseek-ai/DeepSeek-V4.1-Flash-1214-fast
+    tier: fast
+    context: 1000000
+    prices:
+      - {direction: input, usd: 0.48}
+      - {direction: output, usd: 1.92}
+  - extends: deepseek/v4.1-flash-1214
+    upstream_id: deepseek-ai/DeepSeek-V4.1-Flash-1214-spot
+    tier: spot
+    context: 1048576
+    prices:
+      - {direction: input, usd: 0.06}
+      - {direction: output, usd: 0.24}
+  - model: minimax/minimax-m3.1-flash
+    name: MiniMax M3.1 Flash
+    upstream_id: MiniMaxAI/MiniMax-M3.1-Flash
+    description: Generate text with MiniMax's Flash release served by Together.
+    source: https://docs.together.ai/docs/quickstart
+  - model: intfloat/multilingual-e5-large-instruct
+    upstream_id: intfloat/multilingual-e5-large-instruct
+    name: Multilingual E5 Large Instruct
+    description: Embed multilingual queries and documents for retrieval.
+    operation: embedding
+    outputs: [embedding]
+    protocols: [embeddings]
+    source: https://docs.together.ai/docs/inference/embeddings/embeddings
+  - model: mixedbread/mxbai-rerank-large-v2
+    name: Mixedbread Rerank Large V2
+    upstream_id: mixedbread-ai/mxbai-rerank-large-v2
+    description: Score a collection of passages against a search query. Requires a dedicated deployment.
+    operation: reranking
+    outputs: [scores]
+    protocols: [rerank]
+    status: dedicated
+    source: https://docs.together.ai/docs/inference/embeddings/rerank

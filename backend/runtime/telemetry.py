@@ -226,6 +226,12 @@ class Signals:
         self.worker = Gauge(
             "worker_timestamp_seconds", "Latest worker progress", ["task"], **kw
         )
+        self.catalog_offerings = Gauge(
+            "catalog_offerings", "Published model offerings", **kw
+        )
+        self.catalog_failed = Gauge(
+            "catalog_refresh_failed", "Latest catalog refresh failed validation", **kw
+        )
         self.feeds = Gauge(
             "feed_age_ratio",
             "Feed age over its configured refresh interval",
@@ -615,23 +621,25 @@ class Observer:
             signals.worker.labels("heartbeat").set(worker[0] if worker else 0)
             signals.worker.labels("cleanup").set(worker[1] if worker else 0)
             signals.recovered.set(worker[2] if worker else 0)
-            if config.metadata_public_sync:
-                times = dict(
-                    (
-                        await conn.execute(
-                            text(
-                                "SELECT key, checked FROM publicfeed WHERE key IN ('openrouter','models.dev')"
-                            )
-                        )
-                    ).all()
+            registry = (
+                await conn.execute(
+                    text("""
+                SELECT s.checked, s.failed IS NOT NULL, r.offering_count
+                FROM catalogstate s JOIN catalogrevision r ON r.id=s.revision
+            """)
                 )
-                for key, period in (
-                    ("openrouter", config.metadata_catalog_seconds),
-                    ("models.dev", config.metadata_models_dev_seconds),
-                ):
-                    signals.feeds.labels(key).set(
-                        max(0, now - times.get(key, self.started)) / period
-                    )
+            ).one()
+            signals.worker.labels("catalog").set(registry[0])
+            signals.catalog_failed.set(int(registry[1]))
+            signals.catalog_offerings.set(registry[2])
+            if config.metadata_public_sync:
+                checked = await conn.scalar(
+                    text("SELECT checked FROM publicfeed WHERE key='openrouter'")
+                )
+                signals.feeds.labels("openrouter").set(
+                    max(0, now - (checked if checked is not None else self.started))
+                    / config.metadata_catalog_seconds
+                )
             else:
                 signals.feeds.clear()
         signals.database.set(1)

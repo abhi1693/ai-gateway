@@ -1,0 +1,209 @@
+schema: 1
+provider: openai
+reviewed: "2026-12-20"
+source: https://developers.openai.com/api/docs/models
+models:
+  - model: openai/text-embedding-3-small
+    name: Text Embedding 3 Small
+    family: Text Embedding
+    description: Index text for semantic search, clustering and similarity comparisons.
+    operation: embedding
+    protocols: [embeddings]
+    inputs: [text]
+    outputs: [embedding]
+    dimensions: 1536
+    prices: [{direction: input, usd: 0.02}]
+    source: https://developers.openai.com/api/docs/models/text-embedding-3-small
+  - model: openai/text-embedding-3-large
+    name: Text Embedding 3 Large
+    family: Text Embedding
+    description: Produce larger multilingual vectors for retrieval and comparison.
+    operation: embedding
+    protocols: [embeddings]
+    inputs: [text]
+    outputs: [embedding]
+    dimensions: 3072
+    prices: [{direction: input, usd: 0.13}]
+    source: https://developers.openai.com/api/docs/models/text-embedding-3-large
+  - model: openai/gpt-4o-mini-tts
+    retirement:
+      shutdown: "2027-01-06"
+      replacements: [gpt-realtime-2.1-mini]
+      source: https://developers.openai.com/api/docs/deprecations
+    prices:
+      - {medium: text, direction: input, usd: 0.6}
+      - {medium: audio, direction: output, usd: 12}
+    name: GPT-4o mini TTS
+    description: Read a script aloud with instructions for tone and pace.
+    operation: speech
+    protocols: [speech]
+    inputs: [text]
+    outputs: [audio]
+    source: https://developers.openai.com/api/docs/models/gpt-4o-mini-tts
+  - model: openai/whisper-1
+    retirement:
+      shutdown: "2027-02-26"
+      replacements: [gpt-live-transcribe, gpt-transcribe]
+      source: https://developers.openai.com/api/docs/deprecations
+    name: Whisper
+    description: Transcribe recordings or translate spoken content into English.
+    operation: transcription
+    protocols: [transcriptions, translations]
+    inputs: [audio]
+    outputs: [text]
+    prices: [{medium: audio, direction: input, usd: 0.006, unit: minute}]
+    source: https://developers.openai.com/api/docs/models/whisper-1
+  - model: openai/gpt-4o-transcribe
+    retirement:
+      shutdown: "2027-02-26"
+      replacements: [gpt-live-transcribe, gpt-transcribe]
+      source: https://developers.openai.com/api/docs/deprecations
+    context: 16000
+    output_limit: 2000
+    prices:
+      - {medium: audio, direction: input, usd: 6}
+      - {medium: text, direction: input, usd: 2.5}
+      - {medium: text, direction: output, usd: 10.0}
+    name: GPT-4o Transcribe
+    description: Turn recorded speech into a text transcript.
+    operation: transcription
+    protocols: [transcriptions]
+    inputs: [audio]
+    outputs: [text]
+    source: https://developers.openai.com/api/docs/models/gpt-4o-transcribe
+  - model: openai/gpt-4o-mini-transcribe
+    retirement:
+      shutdown: "2027-02-26"
+      replacements: [gpt-live-transcribe, gpt-transcribe]
+      source: https://developers.openai.com/api/docs/deprecations
+    source: https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe
+    context: 16000
+    output_limit: 2000
+    prices:
+      - {medium: audio, direction: input, usd: 3}
+      - {medium: text, direction: input, usd: 1.25}
+      - {medium: text, direction: output, usd: 5.0}
+    name: GPT-4o mini Transcribe
+    description: Lower-compute transcription for recorded speech.
+    operation: transcription
+    protocols: [transcriptions]
+    inputs: [audio]
+    outputs: [text]
+  - model: openai/gpt-4o-transcribe-diarize
+    retirement:
+      shutdown: "2027-02-26"
+      replacements: [gpt-live-transcribe, gpt-transcribe]
+      source: https://developers.openai.com/api/docs/deprecations
+    source: https://developers.openai.com/api/docs/models/gpt-4o-transcribe-diarize
+    context: 16000
+    output_limit: 2000
+    prices:
+      - {medium: audio, direction: input, usd: 6}
+      - {medium: text, direction: input, usd: 2.5}
+      - {medium: text, direction: output, usd: 10.0}
+    name: GPT-4o Transcribe Diarize
+    description: Transcribe conversations with speaker attribution.
+    operation: transcription
+    protocols: [transcriptions]
+    inputs: [audio]
+    outputs: [text]
+  - model: openai/gpt-transcribe
+    name: GPT Transcribe
+    description: Turn a recording into text, optionally providing vocabulary or language hints.
+    operation: transcription
+    protocols: [transcriptions, realtime]
+    inputs: [audio, text]
+    outputs: [text]
+    prices: [{medium: audio, direction: input, usd: 0.0045, unit: minute}]
+    source: https://developers.openai.com/api/docs/models/gpt-transcribe
+  - model: openai/gpt-live-transcribe
+    name: GPT Live Transcribe
+    description: Stream partial transcripts of incoming speech as a conversation unfolds.
+    operation: transcription
+    protocols: [realtime]
+    inputs: [audio, text]
+    outputs: [text]
+    prices: [{medium: audio, direction: input, usd: 0.017, unit: minute}]
+    source: https://developers.openai.com/api/docs/models/gpt-live-transcribe
+  - model: openai/gpt-realtime-2.1-mini
+    name: GPT Realtime 2.1 mini
+    description: Conduct interactive voice conversations with text and image context.
+    operation: realtime
+    protocols: [realtime]
+    inputs: [audio, text, image]
+    outputs: [audio, text]
+    context: 128000
+    output_limit: 32000
+    knowledge: "2024-09-30"
+    reasoning: true
+    structured: false
+    prices:
+      - {direction: input, usd: 0.6}
+      - {direction: cache_read, usd: 0.06}
+      - {direction: output, usd: 2.4}
+      - {medium: audio, direction: input, usd: 10}
+      - {medium: audio, direction: cache_read, usd: 0.3}
+      - {medium: audio, direction: output, usd: 20}
+      - {medium: image, direction: input, usd: 0.8}
+      - {medium: image, direction: cache_read, usd: 0.08}
+    source: https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini
+  - model: openai/gpt-live-1
+    retirement:
+      shutdown: "2027-06-01"
+      replacements: [gpt-live-1.1]
+      source: https://developers.openai.com/api/docs/deprecations
+    notes: Active audio rate. Standby is billed at $0.02 per minute.
+    prices:
+      - {medium: audio, direction: request, usd: 0.05, unit: minute, variable: true}
+    name: GPT Live 1
+    description: Respond interactively to a live conversation.
+    operation: realtime
+    protocols: [live]
+    inputs: [audio, text]
+    outputs: [audio, text]
+    source: https://developers.openai.com/api/docs/models/gpt-live-1
+  - model: openai/gpt-live-1.1
+    name: GPT Live 1.1
+    description: Keep a voice conversation going across languages and overlapping speech.
+    operation: realtime
+    protocols: [live]
+    inputs: [audio, text]
+    outputs: [audio, text]
+    prices:
+      - {medium: audio, direction: request, usd: 0.05, unit: minute, variable: true}
+    notes: The standby rate for paused WebRTC inference is $0.02 per minute.
+    source: https://developers.openai.com/api/docs/models/gpt-live-1.1
+  - model: openai/gpt-live-1.2
+    name: GPT Live 1.2
+    source: https://developers.openai.com/api/docs/models/gpt-live-1.2
+    description: Talk to a live assistant while sharing video.
+    operation: realtime
+    protocols: [live]
+    inputs: [text, audio, video]
+    outputs: [text, audio]
+    prices:
+      - {medium: audio, direction: request, usd: 0.05, unit: minute, variable: true}
+      - {medium: video, direction: request, usd: 0.07, unit: minute, variable: true}
+    notes: The active video rate includes audio. Standby costs $0.02 per minute.
+  - model: openai/gpt-audio-1.5
+    context: 128000
+    output_limit: 16384
+    source: https://developers.openai.com/api/docs/models/gpt-audio-1.5
+    prices:
+      - {medium: text, direction: input, usd: 2.5}
+      - {medium: text, direction: output, usd: 10}
+      - {medium: audio, direction: input, usd: 32}
+      - {medium: audio, direction: output, usd: 64}
+    name: GPT Audio 1.5
+    description: Exchange recorded audio and text using chat messages.
+    operation: audio
+    protocols: [chat-completions]
+    inputs: [text, audio]
+    outputs: [text, audio]
+  - model: openai/omni-moderation-latest
+    name: Omni Moderation
+    description: Classify potentially unsafe content in text and images.
+    operation: moderation
+    protocols: [moderations]
+    inputs: [text, image]
+    outputs: [scores]

@@ -1,0 +1,152 @@
+schema: 1
+provider: openai
+reviewed: "2026-12-20"
+source: https://developers.openai.com/api/docs/models
+defaults:
+  operation: chat
+  protocols: [chat-completions, responses]
+  inputs: [text, image]
+  outputs: [text]
+  reasoning: true
+  context: 1050000
+  output_limit: 128000
+  structured: true
+models:
+  - model: openai/gpt-6.3-astra
+    name: GPT-6.3 Astra
+    family: Astra
+    description: Reason over long documents, code and visual designs.
+    source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+    knowledge: "2026-05-18"
+    inputs: [text, image, audio]
+    input_limit: 922000
+    efforts: [low, medium, high, xhigh, max]
+    batch: true
+    prices:
+      - {direction: input, usd: 8, variable: true}
+      - {direction: cache_read, usd: 0.4, variable: true}
+      - {direction: output, usd: 40, variable: true}
+    notes: Audio input uses the Responses API. Standard rates shown. Above 272,000 input tokens the full request costs $16 per million input and $60 per million output tokens.
+  - model: openai/gpt-6.2-sol
+    name: GPT-6.2 Sol
+    family: Sol
+    description: General reasoning and coding with configurable effort and visual input.
+    source: https://developers.openai.com/api/docs/models/gpt-6.2-sol
+    knowledge: "2026-06-01"
+    input_limit: 922000
+    batch: true
+    prices:
+      - {direction: input, usd: 2, variable: true}
+      - {direction: cache_read, usd: 0.1, variable: true}
+      - {direction: output, usd: 10, variable: true}
+    notes: Audio input uses the Responses API. Standard rates shown. Longer contexts and processing tiers can change the rate.
+  - model: openai/gpt-6.1-terra
+    name: GPT-6.1 Terra
+    family: Terra
+    description: Interpret visual information and produce natural language for writing and interactive tasks.
+    source: https://developers.openai.com/api/docs/models/gpt-6.1-terra
+    knowledge: "2026-06-01"
+    efforts: [none, low, medium, high, xhigh, max]
+    prices:
+      - {direction: input, usd: 1, variable: true}
+      - {direction: output, usd: 5, variable: true}
+  - model: openai/gpt-6-luna
+    name: GPT-6 Luna
+    family: Luna
+    description: Process large numbers of short tasks such as classifying records and extracting fields.
+    source: https://developers.openai.com/api/docs/models/gpt-6-luna
+    knowledge: "2026-05-18"
+    efforts: [none, low, medium, high, xhigh, max]
+    prices:
+      - {direction: input, usd: 0.1, variable: true}
+      - {direction: output, usd: 0.5, variable: true}
+  - model: openai/gpt-6.2-astra
+    name: GPT-6.2 Astra
+    family: Astra
+    description: Long-context reasoning over source code, reports and diagrams.
+    source: https://developers.openai.com/api/docs/models/gpt-6.2-astra
+    prices:
+      - {direction: input, usd: 8, variable: true}
+      - {direction: output, usd: 40, variable: true}
+  - model: openai/gpt-6.1-sol
+    name: GPT-6.1 Sol
+    family: Sol
+    description: Work through multi-step questions about text or images.
+    source: https://developers.openai.com/api/docs/models/gpt-6.1-sol
+    efforts: [low, medium, high, xhigh, max]
+    prices:
+      - {direction: input, usd: 2, variable: true}
+      - {direction: output, usd: 10, variable: true}
+  - model: openai/gpt-6-sol
+    name: GPT-6 Sol
+    family: Sol
+    description: General-purpose generation with a choice of reasoning levels.
+    source: https://developers.openai.com/api/docs/models/gpt-6-sol
+    efforts: [none, low, medium, high, xhigh, max]
+    prices:
+      - {direction: input, usd: 2, variable: true}
+      - {direction: output, usd: 10, variable: true}
+  - model: openai/gpt-6-astra
+    name: GPT-6 Astra
+    family: Astra
+    description: Plan complex tasks and analyze documents or code across a large context.
+    source: https://developers.openai.com/api/docs/models/gpt-6-astra
+    prices:
+      - {direction: input, usd: 10, variable: true}
+      - {direction: output, usd: 50, variable: true}
+  - model: openai/gpt-5.6-luna
+    name: GPT-5.6 Luna
+    family: Luna
+    description: Compact GPT model for repeated text and image understanding tasks.
+    source: https://developers.openai.com/api/docs/models/gpt-5.6-luna
+    prices:
+      - {direction: input, usd: 0.2, variable: true}
+      - {direction: output, usd: 1.2, variable: true}
+  - model: openai/gpt-5.5
+    name: GPT-5.5
+    family: GPT-5
+    description: Reason across technical material and generate text and code.
+    source: https://developers.openai.com/api/docs/models/gpt-5.5
+    prices:
+      - {direction: input, usd: 5, variable: true}
+      - {direction: output, usd: 30, variable: true}
+  - model: openai/gpt-5.5-pro
+    name: GPT-5.5 Pro
+    family: GPT-5
+    description: Higher-compute GPT-5.5 variant served via Responses.
+    protocols: [responses]
+    structured: null
+    source: https://developers.openai.com/api/docs/models/gpt-5.5-pro
+    prices:
+      - {direction: input, usd: 30, variable: true}
+      - {direction: output, usd: 180, variable: true}
+  - model: openai/gpt-5.4
+    name: GPT-5.4
+    family: GPT-5
+    description: Process long technical reports and software projects.
+    source: https://developers.openai.com/api/docs/models/gpt-5.4
+    prices:
+      - {direction: input, usd: 2.5, variable: true}
+      - {direction: output, usd: 15, variable: true}
+  - model: openai/gpt-5.4-mini
+    name: GPT-5.4 mini
+    family: GPT-5
+    description: Smaller GPT-5.4 variant for interactive applications.
+    context: 400000
+    source: https://developers.openai.com/api/docs/models/gpt-5.4-mini
+    prices:
+      - {direction: input, usd: 0.75}
+      - {direction: output, usd: 4.5}
+  - model: openai/gpt-5.4-nano
+    name: GPT-5.4 nano
+    retirement:
+      shutdown: "2027-04-01"
+      replacements: [gpt-6-luna]
+      source: https://developers.openai.com/api/docs/deprecations
+    family: GPT-5
+    description: Lightweight classification, ranking and extraction.
+    context: 400000
+    source: https://developers.openai.com/api/docs/models/gpt-5.4-nano
+    prices:
+      - {direction: input, usd: 0.2}
+      - {direction: output, usd: 1.25}

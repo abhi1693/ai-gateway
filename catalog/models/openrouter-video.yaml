@@ -1,0 +1,47 @@
+schema: 1
+provider: openrouter
+reviewed: "2026-12-20"
+source: https://openrouter.ai/api/v1/videos/models
+defaults:
+  operation: video
+  inputs: [text]
+  outputs: [video]
+  protocols: [videos]
+  notes: AI Router sends a single text prompt through the video API. Enable video on this provider account before creating a job.
+models:
+  - model: minimax/hailuo-3
+    upstream_id: minimax/hailuo-3
+    name: Hailuo 3
+    description: Generate short clips with MiniMax through OpenRouter.
+    durations: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    ratios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
+  - model: black-forest-labs/flux-3-1-video
+    upstream_id: black-forest-labs/flux-3-1-video
+    name: FLUX 3.1 Video
+    family: FLUX
+    description: Produce short clips for landscape, portrait or square layouts.
+    durations: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    ratios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16", "2:1", "9:21"]
+  - model: google/veo-3.1
+    upstream_id: google/veo-3.1
+    name: Veo 3.1
+    family: Veo
+    description: Generate short widescreen or vertical videos with Google Veo.
+    durations: [4, 6, 8]
+    ratios: ["16:9", "9:16"]
+  - extends: google/gemini-omni-1.2-flash
+    upstream_id: google/gemini-omni-1.2-flash
+    durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    ratios: ["16:9", "9:16"]
+  - extends: xai/grok-imagine-video-1.5
+    upstream_id: x-ai/grok-imagine-video-1.5
+    durations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"]
+  - extends: xai/grok-imagine-video-1.5-lite
+    upstream_id: x-ai/grok-imagine-video-1.5-lite
+    durations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"]
+  - extends: xai/grok-imagine-video
+    upstream_id: x-ai/grok-imagine-video
+    durations: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2"]

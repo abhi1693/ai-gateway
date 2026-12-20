@@ -23,7 +23,6 @@ import policies
 import routing
 import timeline
 from async_work import compute, json_response, unpack
-from catalog import Cache, connection, http_models, resolve_headers
 from chat_output import Stream
 from chat_protocol import (
     chat_target,
@@ -42,6 +41,8 @@ from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
 from upstream import ProviderCall
+
+from catalog import Cache, connection, http_models, resolve_headers
 
 
 class Admission:
@@ -103,7 +104,9 @@ def install(
     *,
     disabled=None,
     keys=None,
+    registered=None,
 ):
+    registered = registered or {}
     disabled = disabled or {}
 
     @api.exception_handler(404)
@@ -201,6 +204,8 @@ def install(
                 else:
                     candidates = sorted(ids)
                 for name in candidates:
+                    if source in registered and not registered[source].compatible(name):
+                        continue
                     if name in disabled.get(source, ()):
                         continue
                     if (
@@ -1129,6 +1134,15 @@ def install(
                     meter.connection = source_name
                     meter.capacity = cfg.providers[source_name].concurrency
                 if job:
+                    meter.registry = registered
+                    meter.operation = next(
+                        (
+                            m
+                            for m in ("image", "video", "audio")
+                            if m in (original.get("modalities") or ())
+                        ),
+                        None,
+                    )
                     job.begin_call(meter, role, model)
                     if role == "answer" and routed:
                         meter.prices = job.answer_prices

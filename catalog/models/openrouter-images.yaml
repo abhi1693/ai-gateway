@@ -1,0 +1,31 @@
+schema: 1
+provider: openrouter
+reviewed: "2026-12-20"
+source: https://openrouter.ai/api/v1/images/models
+defaults:
+  protocols: [images]
+  operation: image
+  inputs: [text, image]
+  outputs: [image]
+  edits: true
+  references: true
+  max_images: 14
+models:
+  - model: black-forest-labs/flux-3-1-image
+    upstream_id: black-forest-labs/flux-3-1-image
+    name: FLUX 3.1 Image
+    family: FLUX
+    description: Generate or edit still images using a prompt and visual references.
+    max_images: 10
+    notes: The provider requires each reference to be at least 256 pixels on both axes and no more than 16,777,216 pixels.
+  - {extends: openai/gpt-image-2, upstream_id: openai/gpt-image-2, max_images: 16}
+  - {extends: openai/gpt-image-2.5-flare, upstream_id: openai/gpt-image-2.5-flare, max_images: 16}
+  - {extends: openai/gpt-image-2.5-sunburst, upstream_id: openai/gpt-image-2.5-sunburst, max_images: 16}
+  - {extends: openai/gpt-image-2.6-flare, upstream_id: openai/gpt-image-2.6-flare, max_images: 16}
+  - {extends: openai/gpt-image-2.6-sunburst, upstream_id: openai/gpt-image-2.6-sunburst, max_images: 16}
+  - {extends: google/gemini-nano-banana-3, upstream_id: google/gemini-nano-banana-3}
+  - {extends: google/gemini-nano-banana-2.1, upstream_id: google/gemini-nano-banana-2.1}
+  - {extends: google/gemini-3.1-flash-lite-image, upstream_id: google/gemini-3.1-flash-lite-image}
+  - {extends: google/gemini-3.1-flash-image, upstream_id: google/gemini-3.1-flash-image}
+  - {extends: google/gemini-3-pro-image, upstream_id: google/gemini-3-pro-image}
+  - {extends: xai/grok-imagine-image-2.0, upstream_id: x-ai/grok-imagine-image-2.0, max_images: 5}

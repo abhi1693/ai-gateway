@@ -4,6 +4,7 @@ from collections import defaultdict
 
 import database as db
 from aggregates import Aggregate, Breakdown, last_connection
+from model_registry.measurements import Calls, consolidate
 from sqlalchemy import and_, delete, or_, select, text
 
 HOUR = 3600
@@ -97,6 +98,7 @@ async def refresh(engine, now, interrupted=0, *, limit=120):
             ).first()
             if marker is None:
                 continue
+            registered = Calls()
             groups = {mode: (Groups(), Breakdown()) for mode in ("live", "evaluation")}
             async for (
                 _,
@@ -111,12 +113,16 @@ async def refresh(engine, now, interrupted=0, *, limit=120):
                 group, usage = groups["evaluation" if data.get("benchmark") else "live"]
                 usage.add(token_id, data, delivery)
                 group.add(requested, data, monitor, delivery)
+                if not data.get("benchmark"):
+                    registered.add(data, monitor)
             else:
                 marker.data = {
                     mode: {**group.dump(), "activity": usage.dump()}
                     for mode, (group, usage) in groups.items()
                 }
+                marker.data["live"]["offerings"] = registered.dump()
                 marker.refreshed = now
+    await consolidate(engine, now, cutoff, limit)
 
 
 async def window(session, owner, start, end, mode, step):

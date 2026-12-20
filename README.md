@@ -76,7 +76,7 @@ The browser derives `X-Workspace-ID` from the page URL for every `/api/workspace
 Workspace **Overview** shows usage, models, API tokens and request outcomes. **Provider accounts** groups saved accounts and available sign-in methods by provider. Open a provider account for its usage and any reported quota or reset time.
 
 1. Under **Provider accounts**, choose a provider by name and icon. OpenAI offers OAuth for ChatGPT subscriptions and API keys for API billing. xAI offers Grok device authorization and API keys. Gemini offers Google OAuth when configured and API keys. Give each connection a unique name. Choose **Rename** to change a connection name without signing in again. Project grants, pins and model rules follow the rename. Update any application that sends the old HTTP connection name in `X-AI-Provider`.
-2. Open **Models** to filter discovered IDs and create or update access rules. Deleting a rule restores default access. Catalog entries remain controlled by the provider.
+2. Open **Models → Workspace models** to filter discovered IDs and create or update access rules. Deleting a rule restores default access. Catalog entries remain controlled by the provider.
 3. Under **API tokens → Add token**, create a token and copy it once to your client’s secret store. Edit permissions, pause, resume, rotate or revoke it from the token details page. Rotation immediately invalidates the previous secret and keeps permissions and usage. PostgreSQL stores its digest. Use a separate token per client.
 
 ### Connection usage
@@ -92,7 +92,7 @@ Open **Pools → Add pool**, name the pool and select at least two connections o
 * Each Chat Completions request uses a named route or an exact model paired with a connection or pool. Discovery groups pooled connections under their pool. To discover a specific connection directly, use `GET /v1/models` with `X-AI-Provider: personal`. Use the actual connection name even when you have only one ChatGPT subscription.
 * Token grants and project pins always limit eligible members. For chat, the router skips members without the requested model or feature. HTTP connections prefer the least busy healthy members and rotate ties. Three consecutive upstream server failures cool a connection down for 30 seconds. ChatGPT uses account limits and active request counts. The router never retries a submitted prompt on another account. Native Codex WebSockets also require one unambiguous route before connecting.
 * **Pools → Edit → Pool features** applies to every current and future model routed through that pool. **Inherit** uses each member’s settings. **Allow** enables the feature where supported, subject to explicit member and model restrictions. **Block** denies it for every pooled request. Direct connection requests keep their own settings. Save the features and membership together with **Save pool**.
-* **Provider accounts → provider → Edit → Default features** sets permissions for a connection. **Models → Edit → Model features** overrides individual permissions for that connection and exact model ID. Choose **Inherit** to follow future changes. Feature overrides and model access rules are saved independently.
+* **Provider accounts → provider → Edit → Default features** sets permissions for a connection. **Models → Workspace models → Edit → Model features** overrides individual permissions for that connection and exact model ID. Choose **Inherit** to follow future changes. Feature overrides and model access rules are saved independently.
 * Chat Completions allows structured output (`response_format`), streaming and reasoning effort by default where supported. Hosted web search defaults off. To request it after enabling it, include `"web_search_options": {}`. The router forwards this option to compatible HTTP endpoints, maps it to a hosted search tool for Grok Responses and enables live search for that Codex turn. Search can incur charges and share queries with external services.
 * Disallowed feature requests return HTTP 403 before inference. Permissions cannot add capabilities missing from an upstream model or adapter. They control explicit request options. Providers may perform their own retrieval, including on search-specific models. Disable such models to exclude them. Trusted native RPC is separate from Chat Completions feature permissions.
 
@@ -147,7 +147,7 @@ Fastest and Highest throughput start without local measurements. By default, the
 
 Limits are admission filters. Unknown or expired metadata cannot satisfy a configured limit. The cost estimate uses serialized request bytes plus framing as a conservative input proxy and the requested output limit or project maximum for output. Unpriced requests, including native media, paid Codex and hosted web search without a bounded price, cannot satisfy a cost limit. Estimates cannot enforce an actual invoice ceiling or guarantee a response deadline. Leave explicit output limits unset to allow Codex, which does not accept Chat Completions token-limit parameters.
 
-The simulator uses the saved inventory, supplied token counts, feature requirements and optional token grants. Except for Intent, simulation is local and consumes no credits. Open **Models** to refresh missing inventory. Current capacity, provider catalog changes, actual request shape and final admission checks can change the live result. The simulator displays candidates, exclusion counts and relative scores. Use **Simulate without** to exclude the winning model ID across all connections and pools, then repeat to see further alternatives. Scores are recalculated for the remaining candidates. **Restore all models** clears these temporary exclusions. Neither action changes the saved route. Edit or delete routes from the list. Connection renames follow routes automatically. Remove references before deleting a connection or pool.
+The simulator uses the saved inventory, supplied token counts, feature requirements and optional token grants. Except for Intent, simulation is local and consumes no credits. Open **Models → Workspace models** to refresh missing inventory. Current capacity, provider catalog changes, actual request shape and final admission checks can change the live result. The simulator displays candidates, exclusion counts and relative scores. Use **Simulate without** to exclude the winning model ID across all connections and pools, then repeat to see further alternatives. Scores are recalculated for the remaining candidates. **Restore all models** clears these temporary exclusions. Neither action changes the saved route. Edit or delete routes from the list. Connection renames follow routes automatically. Remove references before deleting a connection or pool.
 
 ### One route per workload
 
@@ -155,7 +155,7 @@ Use a named route as the application's contract for a recurring job. Save its de
 
 For a predictable job, start with **Strict order** and one model. Add a second step only when a measured failure justifies escalation. **Ordered policy** can skip an unavailable step before dispatch. **Strict order** stops when the next step is unavailable. Neither mode retries an ambiguous upstream failure. A step can repeat a model with a different effort. An explicit client effort must agree with the selected step. Use a separate route when one job must always use a specific effort or validation policy.
 
-For example, a route named `extract` could use a pool called `team` with two model IDs taken from **Models**. Replace the example IDs with models available to that pool.
+For example, a route named `extract` could use a pool called `team` with two model IDs taken from **Models → Workspace models**. Replace the example IDs with models available to that pool.
 
 ```json
 {
@@ -381,7 +381,7 @@ The dry run validates the suite without sending requests. Set `--base-url` to an
 
 ### Reasoning compatibility and errors
 
-Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models** shows provider-advertised levels and **Simulate** accepts a specific level. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. Pool entries combine known levels from authorized members. A missing list means unknown support.
+Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models → Workspace models** shows provider-advertised levels and **Simulate** accepts a specific level. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. Pool entries combine known levels from authorized members. A missing list means unknown support.
 
 Chat routing filters incompatible connections before inference. An effort rejection returns HTTP 400 with `unsupported_reasoning_effort`. The router never substitutes a different effort. If no level list is published, the adapter may still reject the request. Codex schema and context errors use `unsupported_output_schema` and `context_length_exceeded` (400). Quota and rate limits use `codex_rate_limited` (429). Unclassified failures use `codex_turn_failed` (502). After streaming starts, check the SSE error object. Raw provider diagnostics stay private.
 
@@ -424,33 +424,41 @@ curl -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
 
 Clients sending the raw model ID can instead include `"provider":"personal"` or `"pool":"openai"` in the request body, or set the `X-AI-Provider` header to `personal` or `pool/openai`. A missing or conflicting selection returns HTTP 400 before discovery. Token grants, model permissions and upstream requests continue to use the raw model ID.
 
-## Model metadata and local measurements
+## Model registry and workspace measurements
 
-Open **Models** for the context window (or input limit when context is unknown), input/output prices in USD per million tokens, and 24-hour local performance. Open a model for capabilities, source timestamps, external benchmarks when published, endpoint comparisons, account quota and local traffic. An em dash means unknown. **Edit → Metadata overrides** sets connection-specific limits and base prices. Clear the fields to restore automatic values. Overrides cannot make a model available or grant features.
+Open **Providers** or **Models** in the account view to browse the installation's [reviewed YAML catalog](catalog/README.md). No upstream sign-in or API key is needed to browse. Every model has at least one provider listing. Listings keep their exact upstream IDs, API or subscription channel, supported inputs and outputs, limits, prices, documentation and review dates. A listing marked **Reference only** describes a provider operation the router cannot currently serve.
 
-The router uses the authenticated account catalog for availability. For Google it also requests native token limits from the standard Gemini host. Subscription connections use quota instead of API prices. Exact provider and model keys join to public reference data. Google resource prefixes are stripped for lookups only. Private destinations do not inherit hosted pricing. OpenRouter comparisons describe traffic through OpenRouter. Direct API prices come from exact Models.dev provider records or workspace overrides. If a provider such as TypeSafe has no matching price, enter the contracted rates manually.
+In a workspace, **Models → Catalog** uses the same records. **Enabled here** checks the last saved inventory and current direct connection rules. For combined filters, one listing and one enabled account must meet the conditions. A listing alone never makes a model appear in `/v1/models`. Token permissions, route and pool rules, available quota and live discovery still apply at request time. A model's media tools are shown separately from its native outputs.
 
-The Compose `worker` and Kubernetes `metadata-worker` use the router image after migration 014. A PostgreSQL advisory lock prevents overlapping public syncs. Configure both processes through the same environment.
+Open **Models → Workspace models** to manage discovered IDs, including custom endpoints and unreviewed models. Select a model for capabilities, source timestamps, external benchmarks when published, endpoint comparisons, account quota and local traffic. An em dash means unknown. **Edit → Metadata overrides** sets connection-specific limits and base prices. Clear these fields to restore automatic values. Overrides cannot grant access.
+
+The signed-in account reads `GET /api/account/catalog`. This endpoint returns public specifications only. The workspace reads `GET /api/workspace/catalog` with its own `X-Workspace-ID` for direct account availability and seven days of measurements from completed hours. Historical traffic without a verified listing stays in local observability. See the [operator guide](catalog/README.md) for installation-wide aggregate counters and rollback commands.
+
+Exact provider, channel and model keys join public facts to trusted endpoints. Google resource prefixes are stripped for lookups only. Private destinations never inherit hosted pricing. Subscription connections use quota. Workspace overrides and fresh provider facts take precedence over reviewed rates. Variable prices and non-token units appear for comparison and do not populate token estimates.
+
+The Compose `worker` and Kubernetes `metadata-worker` use the router image. Migration 023 creates the tables. The migration process seeds a fresh installation and the worker checks for reviewed YAML changes. A PostgreSQL advisory lock prevents overlapping worker passes.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `METADATA_PUBLIC_SYNC` | `true` | Fetch and display shared public reference data. Set to `false` to disable those lookups and hide previously cached public data. |
+| `CATALOG_REFRESH_SECONDS` | `300` | Check the local YAML for a new revision. Range 60–86,400 seconds. |
+| `METADATA_PUBLIC_SYNC` | `true` | Enable optional external lookups. Turning this off hides previously cached external data. Local YAML and workspace measurements continue to work. |
 | `GROK_CLIENT_VERSION` | Empty | Optional `MAJOR.MINOR.PATCH` pin for the Grok OAuth protocol. Leave empty for automatic refresh. |
-| `METADATA_CATALOG_SECONDS` | `900` | Refresh OpenRouter model data, including reported benchmarks, and private account inventories. |
+| `METADATA_CATALOG_SECONDS` | `900` | Refresh OpenRouter data, including reported benchmarks, and private account inventories. |
 | `METADATA_ENDPOINT_SECONDS` | `300` | Target refresh age for OpenRouter endpoint pricing, uptime, latency and throughput. |
-| `METADATA_MODELS_DEV_SECONDS` | `21600` | Refresh the Models.dev catalog. |
 
-The worker downloads [OpenRouter models](https://openrouter.ai/docs/api/api-reference/models/get-models) and [Models.dev](https://github.com/anomalyco/models.dev) once per deployment. It looks up [endpoint statistics](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints) only for connected models matching public OpenRouter IDs. This reveals interest in those public model IDs to OpenRouter. The worker never sends prompts, account names, keys or custom URLs to those feeds. It processes up to 100 model IDs per pass, checks for due work approximately every minute, and retries failed refreshes on later passes. Large catalogs and upstream outages can delay refreshes. Expired data stays marked stale. Stale prices are excluded from cost estimates.
+The optional worker feed downloads [OpenRouter model data](https://openrouter.ai/docs/api/api-reference/models/get-models) and checks [endpoint statistics](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints) only for connected models matching public OpenRouter IDs. These lookups can reveal interest in those public IDs to OpenRouter. They send no prompts, account names, keys or custom URLs. The worker processes up to 100 model IDs per pass, checks for due work approximately every minute and retries failed refreshes on later passes. Expired data stays marked stale. Stale prices are excluded from cost estimates.
+
+An exact response with an empty endpoint list is cached for the configured interval. If a provider returns a different model ID, the worker ignores those measurements, preserves the previous timestamp and waits one endpoint interval before retrying. Restarting the worker clears this retry delay.
 
 When a workspace has an xAI OAuth connection, the worker also checks the [stable Grok CLI release](https://x.ai/cli/stable) every six hours. This public request contains no connection details. A failed refresh keeps the last valid version. Without a saved version or with `METADATA_PUBLIC_SYNC=false`, the router uses the bundled version. An explicit `GROK_CLIENT_VERSION` overrides both and disables the release check. The router sends `X-Grok-Client-Version` only to the Grok OAuth proxy.
 
-The router refreshes private inventories and subscription limits in the process that already holds the account credentials. Subscription limits are checked approximately every five minutes. The Models page also refreshes when opened, when you press **Refresh** and every five minutes while visible. Live inference continues to check access separately from saved snapshots.
+The router refreshes private inventories and subscription limits in the process that already holds the account credentials. Subscription limits are checked approximately every five minutes. The **Workspace models** tab also refreshes when opened, when you press **Refresh** and every five minutes while visible. Live inference continues to check access separately from saved snapshots.
 
 Local HTTP inference metrics are stored per workspace, connection, model and minute for 30 days. They include failures, rate limits, timeouts and end-to-end duration. First-token time requires observed deltas. Output throughput includes request overhead. Estimated spend reprices complete usage at current base rates and excludes cache discounts, tiering and extra fees. It is not an invoice. Structured output validity covers JSON objects and the bounded schema subset described above, including collected streaming responses. The app reports checked, invalid and unchecked counts separately. The counters store no prompts or replies. Raw Codex WebSocket traffic is excluded.
 
 ## TypeSafe decisions
 
-Include `"typesafe"` in `PROVIDER_ENDPOINT_ALLOWLIST` and recreate the router after changing the environment. In **Provider accounts → TypeSafe → Add API key**, save your TypeSafe API key. **Models** shows the Jev aliases and pinned versions from [your account catalog](https://docs.typesafe.ai/api/list-models). Use a router API token for the following requests.
+Include `"typesafe"` in `PROVIDER_ENDPOINT_ALLOWLIST` and recreate the router after changing the environment. In **Provider accounts → TypeSafe → Add API key**, save your TypeSafe API key. **Models → Workspace models** shows the Jev aliases and pinned versions from [your account catalog](https://docs.typesafe.ai/api/list-models). Use a router API token for the following requests.
 
 ```sh
 curl -H "Authorization: Bearer $API_TOKEN" 'http://localhost:4501/v1/models?purpose=decision'
@@ -479,9 +487,9 @@ The picker lists the entries enabled in `PROVIDER_ENDPOINT_ALLOWLIST`. A choice 
 | `fireworks` | Fireworks AI | API key | `https://api.fireworks.ai/inference/v1` |
 | `together` | Together AI | API key | `https://api.together.ai/v1` |
 | `typesafe` | TypeSafe (Jev decisions) | API key | `https://api.typesafe.ai/v1` |
-| `ollama` | Ollama | Keyless by default | `http://ollama:11434/v1` |
-| `vllm` | vLLM | Keyless by default | `http://vllm:8000/v1` |
-| `lmstudio` | LM Studio | Keyless by default | `http://host.docker.internal:1234/v1` |
+| `ollama` | Ollama | Keyless or API key | Editable, e.g. `http://ollama:11434/v1` |
+| `vllm` | vLLM | Keyless or API key | Editable, e.g. `http://vllm:8000/v1` |
+| `lmstudio` | LM Studio | Keyless or API key | Editable, e.g. `http://host.docker.internal:1234/v1` |
 
 OpenAI device login is independently available. For [OpenRouter PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth), choose **Provider accounts → OpenRouter → Add with OAuth**. Enter an account name and select **Continue with OpenRouter**. Choose a credit limit and expiry when approving the key.
 
@@ -490,7 +498,9 @@ OpenAI device login is independently available. For [OpenRouter PKCE](https://op
 
 Starting again replaces the pending authorization. The backend keeps the PKCE verifier, exchanges the code once and encrypts the resulting API key. Reconnect to replace an expired grant. Revoke unused keys on OpenRouter after reconnecting or disconnecting. OAuth and API key connections use [the account-filtered catalog](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails).
 
-In **Provider accounts** or **Edit**, enter the API base URL reachable from the router container. Include the API version path when needed. The router appends the catalog and inference paths. Hosted entries start with the catalog URL. Self-hosted entries start empty unless the operator supplies optional defaults in `LOCAL_PROVIDER_URLS`. API keys require HTTPS. Changing the URL requires entering a new key. OAuth and subscription endpoints stay fixed.
+In **Provider accounts**, hosted providers and custom endpoints listed by URL in `PROVIDER_ENDPOINT_ALLOWLIST` have a read-only API base URL. Omit `base_url` when creating or updating these accounts through the API. A different URL returns HTTP 422. OAuth and subscription endpoints stay fixed.
+
+For Ollama, vLLM and LM Studio, you can enter or change the URL on each account, including when the operator prefills it through `LOCAL_PROVIDER_URLS`. Use an address reachable from the router container and include the API version path when needed. The router appends the catalog and inference paths. API keys require HTTPS. Changing the URL on a keyed account requires entering a new key.
 
 Public endpoints require HTTPS. For private servers, approve only the inference hosts, host and port pairs, or subnets that every workspace may use. For example, set the following in `.env` and recreate the router.
 
@@ -521,13 +531,13 @@ The router uses PostgreSQL through SQLAlchemy’s async engine, SQLModel AsyncSe
 
 Fresh installations start at PostgreSQL revision 008. Existing databases at 008 upgrade directly. For an earlier database, first use [the migration build at f65c6b7](https://github.com/abhi1693/ai-router/tree/f65c6b7) with the original account volume to reach 008 and import reset history. Never stamp an older schema as current.
 
-Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple connections can use the same provider with different base URLs.
+Provider configuration is stored in PostgreSQL. Accounts, projects, routing policies and credentials belong to registered workspaces. The API never seeds them from the deployment environment. Multiple accounts can use the same provider. Local provider accounts can each use a different base URL.
 
 ### Connect ChatGPT on a local installation
 
 In **Provider accounts → OpenAI → Add with OAuth**, enter a unique account name and select **Continue with ChatGPT**. Leave the page open, choose **Open OpenAI** and enter the one-time code there. Use a trusted browser on localhost or HTTPS. Never share the device code. If your organization restricts device sign-in, check with the ChatGPT workspace administrator.
 
-The router waits up to 15 minutes for approval. After confirmation it checks the account type, adds the worker to your workspace and opens **Models**. No API key or restart is required. Repeat with a different name for each subscription. Select a connection by name or create a pool in **Pools**. Personal API tokens include these connections.
+The router waits up to 15 minutes for approval. After confirmation it checks the account type, adds the worker to your workspace and opens **Models → Workspace models**. No API key or restart is required. Repeat with a different name for each subscription. Select a connection by name or create a pool in **Pools**. Personal API tokens include these connections.
 
 **Reconnect** keeps the current login until a new one succeeds. **Disconnect** stops that worker and removes its saved login from the account volume. Remove dependent project pins first. Device codes are bound to the current browser session. Keep the account volume private and use one router replica.
 

@@ -1,0 +1,45 @@
+schema: 1
+provider: openai
+reviewed: "2026-12-20"
+source: https://developers.openai.com/api/docs/guides/image-generation
+defaults:
+  family: GPT Image
+  operation: image
+  protocols: [images]
+  inputs: [text, image]
+  outputs: [image]
+  edits: true
+  mask: true
+  references: true
+  prices:
+    - {direction: input, usd: 5}
+    - {direction: cache_read, usd: 1.25}
+    - {medium: image, direction: input, usd: 8}
+    - {medium: image, direction: cache_read, usd: 2}
+    - {medium: image, direction: output, usd: 30}
+models:
+  - model: openai/gpt-image-2
+    name: GPT Image 2
+    prices: []
+    retirement:
+      shutdown: "2027-02-10"
+      replacements: [gpt-image-2.6-sunburst, gpt-image-2.6-flare]
+      source: https://developers.openai.com/api/docs/deprecations
+    description: Generate a still image or revise a source using a prompt and optional visual references.
+    source: https://developers.openai.com/api/docs/models/gpt-image-2
+  - model: openai/gpt-image-2.5-flare
+    name: GPT Image 2.5 Flare
+    description: Generate and edit still images with the Flare variant of GPT Image 2.5.
+    source: https://developers.openai.com/api/docs/models/gpt-image-2.5-flare
+  - model: openai/gpt-image-2.5-sunburst
+    name: GPT Image 2.5 Sunburst
+    description: Create and revise visual assets with the Sunburst variant of GPT Image 2.5.
+    source: https://developers.openai.com/api/docs/models/gpt-image-2.5-sunburst
+  - model: openai/gpt-image-2.6-flare
+    source: https://developers.openai.com/api/docs/pricing
+    name: GPT Image 2.6 Flare
+    description: Render image prompts and edits with GPT Image 2.6 Flare.
+  - model: openai/gpt-image-2.6-sunburst
+    source: https://developers.openai.com/api/docs/pricing
+    name: GPT Image 2.6 Sunburst
+    description: Render compositions from text and image inputs with GPT Image 2.6 Sunburst.

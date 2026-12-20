@@ -98,11 +98,7 @@ export function WorkspaceLayout({
     );
   }
   return (
-    <div
-      className="shell"
-      data-scope={workspace ? "workspace" : "account"}
-      data-section={current}
-    >
+    <div className="shell" data-scope={workspace ? "workspace" : "account"}>
       <Link className="skip" href="#content">
         Skip to content
       </Link>

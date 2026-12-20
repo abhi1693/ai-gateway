@@ -5,13 +5,14 @@ import json
 import logging
 import time
 
-import catalog
 import database as db
 import measurements
 from async_work import compute
 from connection_usage import read_quota
 from fastapi import HTTPException
-from model_facts import DEV_IDS, PRICES, SyncSettings, identity, public_id, reference_id
+from model_facts import PRICES, SyncSettings, identity, public_id
+from model_registry.resolve import adapter
+from model_registry.schema import offering_id
 from providers import ImageProfile
 from pydantic import Field
 from settings import Strict
@@ -19,6 +20,8 @@ from sqlalchemy import JSON, String, any_, cast, func, text, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+import catalog
 
 
 class Overrides(Strict):
@@ -35,6 +38,7 @@ class OverrideInput(Strict):
 
 
 class Insight(Strict):
+    model_id: str | None = None
     image_profile: ImageProfile | None = None
     reasoning_efforts: list[str] | None = None
     values: dict[str, float | bool]
@@ -124,17 +128,13 @@ async def persist(engine, row, items, facts, now):
 
 async def reference_feeds(session, config, snapshots, ranking):
     """Project only trusted public keys. Never download feeds for private URLs."""
-    providers = set()
     models = set()
     for name, snap in snapshots.items():
         provider, _ = identity(config, name)
-        if not provider or not snap.data["models"]:
-            continue
-        providers.add(DEV_IDS.get(provider, provider))
         for model in snap.data["models"]:
             if key := public_id(provider, model):
                 models.add(key)
-    if not providers:
+    if not models:
         return {}
     # These feeds are large JSON objects. Filter them in PostgreSQL before
     # transferring or deserializing them. Array binds keep query size bounded.
@@ -149,14 +149,8 @@ async def reference_feeds(session, config, snapshots, ranking):
         .select_from(feed)
         .join(entry, true())
         .where(
-            (
-                (feed.key == "models.dev")
-                & (entry.c.key == any_(cast(sorted(providers), ARRAY(String))))
-            )
-            | (
-                (feed.key == "openrouter")
-                & (entry.c.key == any_(cast(sorted(models), ARRAY(String))))
-            )
+            feed.key == "openrouter",
+            entry.c.key == any_(cast(sorted(models), ARRAY(String))),
         )
         .group_by(feed.key, feed.checked)
     )
@@ -168,6 +162,32 @@ async def reference_feeds(session, config, snapshots, ranking):
         )
         feeds.update((f.key, f) for f in rows)
     return feeds
+
+
+async def registry_hints(session, config, snapshots):
+    def keys():
+        ids = set()
+        for name, snap in snapshots.items():
+            provider, sub = identity(config, name)
+            if provider:
+                ids.update(
+                    offering_id(provider, sub, model) for model in snap.data["models"]
+                )
+        return sorted(ids)
+
+    ids = await compute(keys)
+    if not ids:
+        return {}
+    rows = await session.exec(
+        text("""
+        SELECT id,model_id,provider,channel,upstream_id,hints,
+            extract(epoch FROM reviewed::date::timestamp AT TIME ZONE 'UTC')::bigint AS checked,
+            facts->>'operation' AS operation, facts->'protocols' AS protocols
+        FROM catalogoffering WHERE revision=(SELECT revision FROM catalogstate) AND id=ANY(:ids)
+    """),
+        params={"ids": ids},
+    )
+    return {r.id: r for r in rows}
 
 
 async def enrich(engine, row, items, quotas, settings, *, ranking=False):
@@ -219,6 +239,8 @@ async def enrich(engine, row, items, quotas, settings, *, ranking=False):
             else {}
         )
 
+        feeds["registry"] = await registry_hints(s, row.config, snapshots)
+
     def assemble():
         for item in items:
             name = item["source"].split("/", 1)[1]
@@ -236,6 +258,20 @@ async def enrich(engine, row, items, quotas, settings, *, ranking=False):
                 item["defaults"] = snap.data["defaults"]
             item["insights"] = {}
             for model, native in snap.data["facts"].items():
+                reg = (
+                    feeds["registry"].get(offering_id(provider, sub, model))
+                    if provider
+                    else None
+                )
+                if reg and not adapter(
+                    reg.provider,
+                    reg.channel,
+                    reg.upstream_id,
+                    reg.operation,
+                    reg.protocols,
+                ):
+                    item.get("models", {}).pop(model, None)
+                    continue
                 item["insights"][model] = combine(
                     provider,
                     sub,
@@ -289,16 +325,13 @@ def combine(
                 facts[k] = v
                 sources[k] = label
 
-    if provider and (dev := feeds.get("models.dev")):
-        data = dev.data.get(DEV_IDS.get(provider, provider), {}).get(
-            reference_id(provider, model), {}
-        )
-        add(
-            "Models.dev",
-            data,
-            dev.checked,
-            settings.metadata_models_dev_seconds,
-        )
+    entry = (
+        feeds.get("registry", {}).get(offering_id(provider, sub, model))
+        if provider
+        else None
+    )
+    if entry:
+        add("Registry", entry.hints, entry.checked, 30 * 86400)
     if key and (feed := feeds.get("openrouter")):
         data = feed.data.get(key, {})
         if provider != "openrouter":
@@ -330,6 +363,7 @@ def combine(
                     + metrics["output_tokens"] * facts["output_usd"]
                 ) / 1e6
     return {
+        "model_id": entry.model_id if entry else None,
         "reasoning_efforts": efforts,
         "image_profile": image_profile,
         "values": facts,

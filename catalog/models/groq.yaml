@@ -1,0 +1,70 @@
+schema: 1
+provider: groq
+reviewed: "2026-12-20"
+source: https://console.groq.com/docs/models
+defaults:
+  operation: chat
+  protocols: [chat-completions]
+  inputs: [text]
+  outputs: [text]
+  open_weights: true
+  context: 131072
+models:
+  - model: openai/gpt-oss-120b
+    output_limit: 65536
+    upstream_id: openai/gpt-oss-120b
+    name: GPT-OSS 120B
+    family: GPT-OSS
+    reasoning: true
+    description: Larger open-weight reasoning model from OpenAI, served on Groq.
+    source: https://console.groq.com/docs/model/openai/gpt-oss-120b
+    prices:
+      - {direction: input, usd: 0.33}
+      - {direction: output, usd: 0.71}
+  - model: openai/gpt-oss-20b
+    output_limit: 65536
+    upstream_id: openai/gpt-oss-20b
+    name: GPT-OSS 20B
+    family: GPT-OSS
+    reasoning: true
+    description: Smaller open-weight GPT-OSS variant for text reasoning.
+    source: https://console.groq.com/docs/model/openai/gpt-oss-20b
+    prices:
+      - {direction: input, usd: 0.17}
+      - {direction: output, usd: 0.36}
+  - model: meta/llama-3.3-70b
+    upstream_id: llama-3.3-70b-versatile
+    name: Llama 3.3 70B
+    family: Llama
+    description: Meta's large instruction-following model for text conversations.
+    output_limit: 32768
+    status: enterprise
+  - model: meta/llama-3.1-8b
+    upstream_id: llama-3.1-8b-instant
+    name: Llama 3.1 8B
+    family: Llama
+    description: Compact language model for interactive text requests.
+    status: enterprise
+    output_limit: 131072
+  - model: openai/whisper-large-v3
+    prices:
+      - {medium: audio, direction: input, usd: 0.111, unit: hour}
+    name: Whisper Large V3
+    source: https://console.groq.com/docs/speech-to-text
+    description: Recognize multilingual speech or translate a recording into English.
+    operation: transcription
+    inputs: [audio]
+    outputs: [text]
+    protocols: [transcriptions, translations]
+    context: null
+  - model: openai/whisper-large-v3-turbo
+    prices:
+      - {medium: audio, direction: input, usd: 0.04, unit: hour}
+    name: Whisper Large V3 Turbo
+    source: https://console.groq.com/docs/speech-to-text
+    description: Transcribe speech using the faster Whisper variant.
+    operation: transcription
+    inputs: [audio]
+    outputs: [text]
+    protocols: [transcriptions]
+    context: null

@@ -10,6 +10,7 @@ import {
   ListChecks,
   ListFilter,
   Plug,
+  Server,
   Route,
   PanelsTopLeft,
 } from "lucide-react";
@@ -34,6 +35,8 @@ const sections = [
   ["Profile", "/account/profile", CircleUserRound],
   ["Activity", "/account/activity", Activity],
   ["Logs", "/account/logs", ListFilter],
+  ["Providers", "/account/providers", Server],
+  ["Models", "/account/models", Box],
 ] as const;
 const links = [
   ["Overview", "/overview", LayoutDashboard],
@@ -210,7 +213,9 @@ function Shell(
           w.id,
           title === "Activity"
             ? "/overview"
-            : links.find(([section]) => section === title)?.[1],
+            : title === "Providers"
+              ? "/providers"
+              : links.find(([section]) => section === title)?.[1],
         ),
       }))}
     >

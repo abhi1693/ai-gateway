@@ -1,0 +1,12 @@
+schema: 1
+provider: openrouter
+reviewed: "2026-12-20"
+source: https://openrouter.ai/api/v1/embeddings/models
+defaults:
+  protocols: [embeddings]
+  input_limit: 8192
+models:
+  - {extends: openai/text-embedding-3-small, upstream_id: openai/text-embedding-3-small}
+  - {extends: openai/text-embedding-3-large, upstream_id: openai/text-embedding-3-large}
+  - {extends: google/gemini-embedding-2, upstream_id: google/gemini-embedding-2, inputs: [text, image, file, audio, video]}
+  - {extends: google/gemini-embedding-001, upstream_id: google/gemini-embedding-001, input_limit: 20000}

@@ -352,9 +352,6 @@
   }
 }
 @container results (min-width: 1000px) {
-  .grid-frame :is(th, td) {
-    padding-inline: 6px;
-  }
   .grid-frame th button {
     white-space: normal;
     overflow-wrap: normal;
@@ -579,10 +576,6 @@
 .rail nav a[href$="/providers/connections"] {
   margin-top: 14px;
 }
-.shell[data-scope="account"]:not([data-section="Logs"]) .content {
-  max-width: 1320px;
-  margin-inline: auto;
-}
 .shell[data-scope="account"] .page-header + p {
   font-size: 0.92rem;
 }
@@ -596,9 +589,6 @@
 }
 .shell[data-scope="account"] .grid-frame:has(.pager) .grid-scroll {
   border-bottom: 1px solid var(--line);
-}
-.shell[data-scope="account"] .grid-frame :is(th, td) {
-  padding-inline: 14px;
 }
 .workspace-name,
 .workspace-count {

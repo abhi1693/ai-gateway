@@ -361,6 +361,10 @@ class Execution:
         item = meter.call
         obs = meter.observation
         meter.link["connection"] = meter.connection
+        if binding := getattr(meter, "registry", {}).get(meter.connection):
+            binding.attach(
+                meter.link, item["model"], "image" if obs.images else meter.operation
+            )
         item.update(
             dispatched=obs.dispatched is not None,
             usage=dict(meter.stats),

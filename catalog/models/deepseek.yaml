@@ -1,0 +1,28 @@
+schema: 1
+provider: deepseek
+reviewed: "2026-12-20"
+source: https://api-docs.deepseek.com/quick_start/pricing
+defaults:
+  family: DeepSeek V4
+  context: 1000000
+  output_limit: 384000
+  operation: chat
+  inputs: [text]
+  outputs: [text]
+  protocols: [chat-completions]
+  reasoning: true
+  notes: Off-peak reference rates shown. Peak-hour pricing is higher.
+models:
+  - model: deepseek/deepseek-flash
+    name: DeepSeek Flash
+    inputs: [text, image]
+    description: A rolling alias for fast multimodal answers. The release behind the alias can change.
+    prices:
+      - {direction: input, usd: 0.15, variable: true}
+      - {direction: output, usd: 0.6, variable: true}
+  - model: deepseek/deepseek-v4-pro
+    name: DeepSeek V4 Pro
+    description: Work through complex reasoning and coding tasks with long input documents.
+    prices:
+      - {direction: input, usd: 0.66, variable: true}
+      - {direction: output, usd: 1.98, variable: true}

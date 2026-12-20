@@ -4,7 +4,7 @@ import math
 import re
 from decimal import Decimal, InvalidOperation
 
-from providers import definition
+from providers import BUILTINS, GROK_PROXY, definition
 from providers import modalities as advertised_modes
 from pydantic import Field
 from settings import Environment
@@ -28,11 +28,9 @@ class SyncSettings(Environment):
     metadata_public_sync: bool = True
     metadata_catalog_seconds: int = Field(default=900, ge=300, le=86400)
     metadata_endpoint_seconds: int = Field(default=300, ge=60, le=86400)
-    metadata_models_dev_seconds: int = Field(default=21600, ge=3600, le=604800)
 
 
 # Exact provider keys and exact model names only. Never approximate aliases.
-DEV_IDS = {"gemini": "google", "fireworks": "fireworks-ai", "together": "togetherai"}
 AUTHORS = {
     "openai": "openai",
     "xai": "x-ai",
@@ -137,32 +135,6 @@ def public_catalog(body):
     return result
 
 
-def developer_catalog(body):
-    result = {}
-    for provider, item in body.items():
-        if not isinstance(item, dict):
-            continue
-        for key, row in item.get("models", {}).items():
-            limits = row.get("limit") or {}
-            cost = row.get("cost") or {}
-            data = clean(
-                {
-                    **modalities(row.get("modalities")),
-                    "context": number(limits.get("context")),
-                    "output": number(limits.get("output")),
-                    "input_usd": number(cost.get("input")),
-                    "output_usd": number(cost.get("output")),
-                    "cache_read_usd": number(cost.get("cache_read")),
-                    "cache_write_usd": number(cost.get("cache_write")),
-                    "structured_outputs": row.get("structured_output"),
-                    "reasoning": row.get("reasoning"),
-                }
-            )
-            if data:
-                result.setdefault(provider, {})[key] = data
-    return result
-
-
 def endpoints(body):
     rows = {}
     for item in body["data"]["endpoints"]:
@@ -176,6 +148,20 @@ def endpoints(body):
             values = item.get(field + "_last_30m") or {}
             for percentile in ("p50", "p75", "p90", "p99"):
                 stats[field + "_" + percentile] = number(values.get(percentile))
+        # Several service tiers can share a display name.
+        tag = item.get("tag")
+        if name in rows:
+            suffix = (
+                tag
+                if isinstance(tag, str) and tag.isprintable() and len(tag) <= 128
+                else "variant"
+            )
+            key = f"{name} · {suffix}"
+            i = 2
+            while key in rows:
+                key = f"{name} · {suffix} ({i})"
+                i += 1
+            name = key
         rows[name] = clean(stats)
     return rows
 
@@ -186,11 +172,16 @@ def identity(raw, name):
     p = raw["providers"][name]
     item = definition(p["base_url"], p.get("provider_id"))
     if p.get("oauth") == "xai":
-        return "xai", True
+        return (
+            ("xai", True)
+            if p.get("provider_id") in (None, "xai")
+            and p["base_url"].rstrip("/") == GROK_PROXY
+            else (None, False)
+        )
     if (
         item.local
         or item.url.rstrip("/") != p["base_url"].rstrip("/")
-        or item.id.startswith("custom-")
+        or item not in BUILTINS
     ):
         return None, False
     return item.id, False

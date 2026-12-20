@@ -98,9 +98,9 @@ spec:
             - name: METADATA_ENDPOINT_SECONDS
               valueFrom:
                 secretKeyRef: {name: ai-router-env, key: METADATA_ENDPOINT_SECONDS, optional: true}
-            - name: METADATA_MODELS_DEV_SECONDS
+            - name: CATALOG_REFRESH_SECONDS
               valueFrom:
-                secretKeyRef: {name: ai-router-env, key: METADATA_MODELS_DEV_SECONDS, optional: true}
+                secretKeyRef: {name: ai-router-env, key: CATALOG_REFRESH_SECONDS, optional: true}
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false

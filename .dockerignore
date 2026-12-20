@@ -1,5 +1,9 @@
 **
 !Dockerfile
+!catalog/
+!catalog/providers.yaml
+!catalog/models/
+!catalog/models/*.yaml
 !backend/
 !backend/package*.json
 !backend/pyproject.toml

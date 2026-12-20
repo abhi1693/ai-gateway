@@ -18,8 +18,9 @@ from endpoints import Connections
 from fastapi import HTTPException, WebSocket
 from gateway import gateway
 from job_runner import JobRunner
+from model_registry.resolve import bindings
 from provider_oauth import credential
-from sqlalchemy import bindparam
+from sqlalchemy import bindparam, literal_column, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -28,6 +29,8 @@ from token_policy import Meter, Policy
 
 # Keep credentials, the workspace document and rolling token histories out of
 # authorization queries, including on cache hits and WebSocket messages.
+CATALOG_REVISION = literal_column("(SELECT revision FROM catalogstate)")
+
 AUTHORIZATION = (
     select(
         db.ApiToken.digest,
@@ -37,6 +40,7 @@ AUTHORIZATION = (
         db.ApiToken.issued_to,
         db.ApiToken.project,
         db.Workspace.revision,
+        CATALOG_REVISION.label("catalog_revision"),
     )
     .join(db.Workspace, db.ApiToken.owner == db.Workspace.id)
     .where(
@@ -62,6 +66,7 @@ class WorkspaceVersion:
 @dataclass(frozen=True)
 class CachedGateway:
     revision: int
+    catalog_revision: str
     app: object
     pool: object
     projects: frozenset[str]
@@ -99,8 +104,12 @@ async def resolve_credential(engine, query, params):
     return (token, WorkspaceVersion(token.owner, token.revision)) if token else None
 
 
-async def load_configuration(engine, token, row):
+async def load_configuration(engine, token, row, catalog_revision):
     async with AsyncSession(engine) as session:
+        # A catalog publication must never evict contracts between the two reads.
+        await session.exec(
+            text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        )
         saved = (
             await session.exec(
                 select(db.Workspace).where(
@@ -108,16 +117,18 @@ async def load_configuration(engine, token, row):
                     db.Workspace.identity == token.issued_to,
                     db.Workspace.registered_at.is_not(None),
                     db.Workspace.revision == row.revision,
+                    CATALOG_REVISION == catalog_revision,
                 )
             )
         ).first()
         if not saved:
             return None
+        registered = await bindings(session, saved, catalog_revision)
 
     def prepare():
         cfg = db.configuration(saved)
         keys = {name: credential(engine, saved, name) for name in cfg.providers}
-        return cfg, saved.disabled, keys
+        return cfg, saved.disabled, keys, registered
 
     return await compute(prepare)
 
@@ -220,6 +231,11 @@ class Router:
         return await decode(response.content)
 
     async def application(self, token, row):
+        # Simulations use a workspace token loaded via the ORM.
+        catalog_revision = getattr(token, "catalog_revision", None)
+        if not catalog_revision:
+            async with self.engine.connect() as conn:
+                catalog_revision = await conn.scalar(select(CATALOG_REVISION))
         # A cache rebuild must not split simultaneous requests between
         # different decision caches or duplicate catalogue refreshes.
         async with self.build_locks.setdefault(row.id, asyncio.Lock()):
@@ -227,19 +243,28 @@ class Router:
             if (
                 current
                 and current.revision == row.revision
+                and current.catalog_revision == catalog_revision
                 and current.pool is self.pools.get(row.id)
             ):
                 self.apps.move_to_end(row.id)
                 return current
-            loaded = await load_configuration(self.engine, token, row)
+            loaded = await load_configuration(self.engine, token, row, catalog_revision)
             if not loaded:
                 return None
-            cfg, disabled, keys = loaded
+            cfg, disabled, keys, registered = loaded
             pool = self.pools.get(row.id)
             app = await compute(
-                gateway, cfg, pool, self.transport, disabled=disabled, keys=keys
+                gateway,
+                cfg,
+                pool,
+                self.transport,
+                disabled=disabled,
+                keys=keys,
+                registered=registered,
             )
-            current = CachedGateway(row.revision, app, pool, frozenset(cfg.projects))
+            current = CachedGateway(
+                row.revision, catalog_revision, app, pool, frozenset(cfg.projects)
+            )
             self.apps[row.id] = current
             self.apps.move_to_end(row.id)
             if len(self.apps) > 128:

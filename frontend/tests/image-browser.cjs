@@ -1,5 +1,6 @@
 // Run via scripts/test-postgres.sh --browser after building the static export.
 const { chromium } = require("playwright");
+const checkPageSpacing = require("./page-spacing.cjs");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 
@@ -57,6 +58,7 @@ async function run({
   const capture = async (name, width) => {
     await p.setViewportSize({ width, height: 900 });
     await p.evaluate(() => document.fonts.ready);
+    await checkPageSpacing(p, name);
     await p.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     assert(
       await p.evaluate(
@@ -225,6 +227,36 @@ async function run({
       await button("Add reference images").waitFor();
       assert.equal(await get("textbox", "Target").inputValue(), id);
     }
+    // Only accounts in this workspace may satisfy the mask and image filters.
+    await p.goto(site + "/models");
+    await select("Availability", "workspace");
+    await select("Model task", "image");
+    await button("Filters").click();
+    await select("Capability", "mask");
+    await p.getByText("2 enabled", { exact: true }).waitFor();
+    await get("heading", "1 model").waitFor();
+    await capture("catalog-enabled", 1366);
+    await get("link", "GPT Image 2.5 Flare").click();
+    const listing = p.locator(".catalog-listed");
+    await listing.getByRole("link", { name: "one", exact: true }).waitFor();
+    await listing.getByRole("link", { name: "two", exact: true }).waitFor();
+    await capture("catalog-accounts", 1366);
+    const one = listing.locator("div").filter({ has: get("link", "one") });
+    await one.getByRole("link", { name: "New job" }).click();
+    await button("Add reference images").waitFor();
+    assert.equal(
+      await get("textbox", "Target").inputValue(),
+      "provider/one/" + model,
+    );
+    assert.equal(await get("combobox", "Output format").inputValue(), "image");
+    assert(await button("Queue job").isDisabled());
+    await p.goto(site + "/models?provider=one");
+    await get("link", model).click();
+    await get("link", "Model specifications").click();
+    await get("heading", "GPT Image 2.5 Flare").waitFor();
+    await listing.getByRole("link", { name: "two", exact: true }).click();
+    await get("heading", model).waitFor();
+    assert.equal(await get("link", "Model specifications").count(), 1);
     for (const [path, scope] of [
       ["/providers/connections/provider-one", "provider/one"],
       ["/pools/studio", "pool/studio"],

@@ -143,6 +143,9 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
         )
         assert 'ai_router_rejections_total{family="duplicate"} 1.0' in scrape.text
         assert "ai_router_feed_age_ratio{" not in scrape.text
+        assert "ai_router_catalog_refresh_failed 0.0" in scrape.text
+        assert "ai_router_catalog_offerings " in scrape.text
+        assert 'ai_router_worker_timestamp_seconds{task="catalog"}' in scrape.text
         assert trace not in scrape.text and "route/test" not in scrape.text
     logs = " ".join(
         record.message for record in caplog.records if record.name == "router"

@@ -17,7 +17,6 @@ import database
 import httpx
 import uvicorn
 from async_work import TLS, complete, decode, encode, file_io
-from catalog import WORKERS, worker_url
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
 from pool import CONSUME, Account, Pool
@@ -25,6 +24,8 @@ from settings import EncryptionSettings, RuntimeSettings
 from sqlalchemy.exc import SQLAlchemyError
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
+
+from catalog import WORKERS, worker_url
 
 CLI = "/usr/local/bin/codex"
 CONFIG = Path(__file__).with_name("config.toml")
@@ -244,9 +245,13 @@ async def relay(client, upstream, pool, account, pin, blocked=()):
                 raise result
 
 
-def gateway(cfg, pool=None, transport=None, *, disabled=None, keys=None):
+def gateway(
+    cfg, pool=None, transport=None, *, disabled=None, keys=None, registered=None
+):
     api = app()
-    completions.install(api, cfg, pool, transport, disabled=disabled, keys=keys)
+    completions.install(
+        api, cfg, pool, transport, disabled=disabled, keys=keys, registered=registered
+    )
     if not pool:
         return api
     slots = asyncio.Semaphore(64)

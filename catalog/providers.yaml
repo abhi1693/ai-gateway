@@ -1,0 +1,73 @@
+schema: 1
+providers:
+  openai:
+    kind: direct
+    description: GPT, reasoning, image and speech models. API access and ChatGPT subscriptions have separate catalogs and limits.
+    docs: https://platform.openai.com/docs/models
+    homepage: https://openai.com
+    status: https://status.openai.com
+  gemini:
+    kind: direct
+    description: Google's Gemini models for multimodal tasks, plus specialized audio, video and embedding models.
+    docs: https://ai.google.dev/gemini-api/docs/models
+    homepage: https://ai.google.dev
+  xai:
+    kind: direct
+    description: Grok language and media models. A Grok subscription can have a different inventory from the API.
+    docs: https://docs.x.ai/docs/models
+    homepage: https://x.ai
+    status: https://status.x.ai
+  deepseek:
+    kind: direct
+    description: DeepSeek language models for conversation, coding and reasoning.
+    docs: https://api-docs.deepseek.com/quick_start/pricing
+    homepage: https://www.deepseek.com
+    status: https://status.deepseek.com
+  groq:
+    kind: host
+    description: Hosted inference for open language and speech models on Groq hardware.
+    docs: https://console.groq.com/docs/models
+    homepage: https://groq.com
+    status: https://status.groq.com
+  mistral:
+    kind: direct
+    description: Mistral's language, vision, document processing and audio models.
+    docs: https://docs.mistral.ai/getting-started/models/
+    homepage: https://mistral.ai
+    status: https://status.mistral.ai
+  openrouter:
+    kind: gateway
+    description: A gateway to models from multiple labs and hosts. Endpoint availability varies by account and policy.
+    docs: https://openrouter.ai/docs
+    homepage: https://openrouter.ai
+    status: https://status.openrouter.ai
+  fireworks:
+    kind: host
+    description: Serverless and dedicated inference for language, embedding and reranking models.
+    docs: https://fireworks.ai/docs/
+    homepage: https://fireworks.ai
+  together:
+    kind: host
+    description: Hosted open models through Together AI's inference service.
+    docs: https://docs.together.ai/docs/serverless-models
+    homepage: https://www.together.ai
+  typesafe:
+    kind: direct
+    description: Jev models return typed decisions and probabilities for classification and routing.
+    docs: https://docs.typesafe.ai/models
+    homepage: https://typesafe.ai
+  ollama:
+    kind: local
+    description: Run models on your own hardware. Each Ollama server advertises its installed models.
+    docs: https://docs.ollama.com/openai
+    homepage: https://ollama.com
+  vllm:
+    kind: local
+    description: Serve your own deployments through vLLM's OpenAI-compatible HTTP server.
+    docs: https://docs.vllm.ai/en/latest/serving/openai_compatible_server/
+    homepage: https://vllm.ai
+  lmstudio:
+    kind: local
+    description: Connect a local LM Studio server to use models installed on that machine.
+    docs: https://lmstudio.ai/docs/developer/openai-compat
+    homepage: https://lmstudio.ai

@@ -1,4 +1,5 @@
 "use client";
+import { CatalogContent, ModelTabs, workspaceModelList } from "./registry";
 import { visit, replacePage } from "@/lib/navigation";
 import { modelKey as key } from "./model-link";
 import { requestLink } from "./monitoring/links";
@@ -146,7 +147,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                   name: m.provider,
                   params: { model: m.name },
                 });
-                if (!compact) replacePage("/models");
+                if (!compact) replacePage("/models?view=workspace");
               }, "Rule removed. Default access restored.")
             }
           >
@@ -251,7 +252,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
         />
       );
     if (query.isLoading) return <p role="status">Loading models…</p>;
-    if (view !== "add" && !row) return <Missing href="/models" />;
+    if (view !== "add" && !row)
+      return <Missing href="/models?view=workspace" />;
     if (view === "detail" && row)
       return (
         <Panel title={row.name}>
@@ -260,6 +262,15 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           >
             View requests
           </Link>
+          {row.info?.model_id && (
+            <>
+              {" "}
+              ·{" "}
+              <Link href={"/models/catalog/" + row.info.model_id}>
+                Model specifications
+              </Link>
+            </>
+          )}
           <div className="record-head">
             <span className={row.enabled ? "pill" : "pill off"}>
               {row.enabled ? "Enabled" : "Disabled"}
@@ -386,7 +397,10 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               </Select>
             </Label>
             <div className="actions wide">
-              <Link variant="secondary" href={row ? href(row) : "/models"}>
+              <Link
+                variant="secondary"
+                href={row ? href(row) : "/models?view=workspace"}
+              >
                 Cancel
               </Link>
               <Button
@@ -438,10 +452,17 @@ export function Models({ view }: { view: View }) {
   return (
     <Workspace
       title="Models"
+      action={view === "list" ? <ModelTabs /> : undefined}
       page={pages[view]}
       description={descriptions[view]}
     >
-      {(ctx) => <Body ctx={ctx} view={view} />}
+      {(ctx) =>
+        view === "list" && !workspaceModelList() ? (
+          <CatalogContent view="models" workspace={ctx.data} />
+        ) : (
+          <Body ctx={ctx} view={view} />
+        )
+      }
     </Workspace>
   );
 }

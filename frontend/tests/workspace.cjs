@@ -1,6 +1,7 @@
 // Run against the static Next export. All browser requests are answered in memory.
 const monitoring = require("./monitoring.cjs");
 const { chromium } = require("playwright");
+const checkPageSpacing = require("./page-spacing.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
@@ -24,7 +25,13 @@ const catalog = [
   ["typesafe", "TypeSafe", ["api_key"], "https://api.typesafe.ai/v1"],
   ["groq", "Groq", ["api_key"], "https://api.groq.com/openai/v1"],
   ["ollama", "Ollama", ["keyless", "api_key"], null, true],
-  ["vllm", "vLLM", ["keyless", "api_key"], null, true],
+  [
+    "vllm",
+    "vLLM",
+    ["keyless", "api_key"],
+    "https://inference.internal/v1",
+    true,
+  ],
 ].map(([id, name, methods, base_url, local = false]) => ({
   id,
   name,
@@ -117,8 +124,8 @@ function models(data) {
         [id]: {
           subscription: true,
           values: { context: 128000, reasoning: true },
-          sources: { context: "Provider", reasoning: "Models.dev" },
-          times: { Provider: now, "Models.dev": now },
+          sources: { context: "Provider", reasoning: "Registry" },
+          times: { Provider: now, Registry: now },
           stale: [],
           overrides: {},
           endpoints: {
@@ -262,12 +269,23 @@ async function capture(browser, width, height) {
       data
     ) {
       if (req.postDataJSON().api_key !== "synthetic-only") return reject();
+      assert(!Object.hasOwn(req.postDataJSON(), "base_url"));
       data = {
         ...data,
         providers: { openai: connection("openai") },
         revision: 2,
       };
       return r.fulfill({ json: { revision: 2 } });
+    }
+    if (req.method() === "PUT" && s === "/api/workspace/providers/east") {
+      assert(!Object.hasOwn(req.postDataJSON(), "base_url"));
+      return r.fulfill({ json: { revision: ++data.revision } });
+    }
+    if (req.method() === "PUT" && s === "/api/workspace/providers/lab") {
+      const url = req.postDataJSON().base_url;
+      assert.equal(url, "http://inference.lan:11434/v1");
+      data.providers.lab.base_url = url;
+      return r.fulfill({ json: { revision: ++data.revision } });
     }
     if (req.method() === "DELETE" && s === "/api/workspace/providers/east") {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
@@ -496,6 +514,14 @@ async function capture(browser, width, height) {
       return data
         ? r.fulfill({ json: data })
         : r.fulfill({ status: 401, json: { detail: "Sign in" } });
+    if (s === "/api/account/catalog" && data)
+      return r.fulfill({
+        json: { revision: "sample", published: now, providers: [], models: [] },
+      });
+    if (s === "/api/workspace/catalog" && data)
+      return r.fulfill({
+        json: { revision: "sample", accounts: {}, activity: {} },
+      });
     if (s === "/api/workspace/models" && data)
       return r.fulfill({ json: models(data) });
     if (/^\/api\/workspace\/providers\/\w+\/usage$/.test(s) && data)
@@ -533,6 +559,7 @@ async function capture(browser, width, height) {
       await Promise.all([...document.images].map((img) => img.decode()));
     });
     const route = new URL(p.url()).pathname.replace(prefix, "");
+    if (route !== "/") await checkPageSpacing(p, name);
     if (route === "/overview") {
       assert.equal(
         await p.getByText(/^(Add connection|View connection)$/).count(),
@@ -597,6 +624,9 @@ async function capture(browser, width, height) {
   await snap("03-method", link("Add with OAuth"));
   await link("Add API key").click();
   await snap("04-credentials", p.locator("input[name=key]"));
+  const endpoint = p.locator('input[name="base_url"]');
+  assert.equal(await endpoint.inputValue(), "https://api.openai.com/v1");
+  assert.equal(await endpoint.isEditable(), false);
   await p.locator("input[name=key]").fill("synthetic-only");
   await button(/^Connect OpenAI/).click();
   await snap("05-connected", text("No recorded requests"));
@@ -657,6 +687,7 @@ async function capture(browser, width, height) {
     await open.click();
   }
   await link("Models").click();
+  await link("Workspace models").click();
   await snap("12-models", link(id));
   if (width >= 1440) {
     const table = await p.locator(".grid-scroll").boundingBox();
@@ -745,13 +776,31 @@ async function capture(browser, width, height) {
       );
     }
   }
+  await go("/providers/connections/provider-east/edit");
+  assert.equal(await endpoint.inputValue(), "https://api.groq.com/openai/v1");
+  assert.equal(await endpoint.isEditable(), false);
+  await button("Save changes").click();
+  await link("Edit east").waitFor();
+  await go("/providers/connections/provider-lab/edit");
+  assert.equal(
+    await endpoint.inputValue(),
+    "http://inference.internal:11434/v1",
+  );
+  assert(await endpoint.isEditable());
+  await endpoint.fill("http://inference.lan:11434/v1");
+  await button("Save changes").click();
+  await text("http://inference.lan:11434/v1").waitFor();
+  await go("/providers/connections/add?provider=ollama&method=keyless");
+  assert.equal(await endpoint.inputValue(), "");
+  assert(await endpoint.isEditable());
+  await go("/providers/connections/add?provider=vllm&method=api_key");
+  assert.equal(await endpoint.inputValue(), "https://inference.internal/v1");
+  assert(await endpoint.isEditable());
+  await endpoint.fill("https://other.internal/v1");
   await go("/providers/connections/add");
   await p.getByRole("button", { name: /TypeSafe/ }).click();
-  await p.locator('input[name="base_url"]').waitFor();
-  assert.equal(
-    await p.locator('input[name="base_url"]').inputValue(),
-    "https://api.typesafe.ai/v1",
-  );
+  assert.equal(await endpoint.inputValue(), "https://api.typesafe.ai/v1");
+  assert.equal(await endpoint.isEditable(), false);
   data = fixture();
   data.providers.decisions = connection("typesafe");
   await go("/models?provider=decisions");

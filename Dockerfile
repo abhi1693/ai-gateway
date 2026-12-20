@@ -33,6 +33,8 @@ COPY backend/pyproject.toml backend/uv.lock /opt/codex/
 RUN --mount=from=uv,source=/uv,target=/uv cd /opt/codex && /uv sync --locked --no-dev --no-install-project --python /usr/bin/python3 --no-cache
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY backend/runtime/ /opt/codex/
+COPY catalog/ /opt/codex/catalog/
+ENV CATALOG_DIRECTORY=/opt/codex/catalog
 COPY --from=web /frontend/out/ /opt/codex/web/
 RUN chmod 755 /opt/codex/manage.py /opt/codex/catalog.py && ln -s /opt/codex/manage.py /usr/local/bin/router-admin && ln -s /opt/codex/catalog.py /usr/local/bin/router-models && codex --version
 WORKDIR /workspace

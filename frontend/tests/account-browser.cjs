@@ -1,13 +1,13 @@
 const { chromium } = require("playwright");
+const checkPageSpacing = require("./page-spacing.cjs");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 
 async function run({ origin, cookies, first }) {
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   try {
-    const ctx = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-    });
+    const desktop = { width: 1915, height: 938 };
+    const ctx = await browser.newContext({ viewport: desktop });
     const errors = [];
     await ctx.route("**/*", (r) => {
       const url = new URL(r.request().url());
@@ -37,11 +37,24 @@ async function run({ origin, cookies, first }) {
     const link = (name) => p.getByRole("link", { name, exact: true });
     const button = (name) => p.getByRole("button", { name, exact: true });
     const shot = async (name) => {
+      await checkPageSpacing(p, name);
       assert(
         await p.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
         ),
         name,
+      );
+      assert(
+        await p.locator(".catalog-view .provider-icon").evaluateAll((icons) =>
+          icons.every((icon) => {
+            const rect = icon.getBoundingClientRect();
+            const logo = icon.firstElementChild.getBoundingClientRect();
+            return (
+              logo.right <= rect.right + 1 && logo.bottom <= rect.bottom + 1
+            );
+          }),
+        ),
+        name + " provider logos fit their containers",
       );
       if (process.env.BROWSER_ARTIFACTS)
         await p.screenshot({
@@ -51,6 +64,40 @@ async function run({ origin, cookies, first }) {
     };
     await p.goto(origin);
     await p.waitForURL(origin + "/account/workspaces");
+    await link("Providers").click();
+    await link("OpenAI").waitFor();
+    await shot("catalog-providers");
+    await link("OpenAI").click();
+    await link("Documentation").waitFor();
+    await shot("catalog-openai");
+    await link("Models").click();
+    const task = p.getByRole("combobox", { name: "Model task" });
+    await task.selectOption("embedding");
+    await p.getByText("Reference only", { exact: true }).first().waitFor();
+    await shot("catalog-embeddings");
+    await button("Clear filters").click();
+    await shot("catalog-models");
+    await button("Filters").click();
+    await p.getByRole("combobox", { name: "Capability" }).selectOption("mask");
+    await p
+      .getByRole("searchbox", { name: "Search models" })
+      .fill("gpt-image-2");
+    await p.getByRole("heading", { name: /^[0-9]+ models?$/ }).waitFor();
+    await link("GPT Image 2").click();
+    await link("OpenRouter").waitFor();
+    await link("Scheduled shutdown · Feb 10, 2027").waitFor();
+    assert.equal(await p.locator(".catalog-retirement").count(), 1);
+    await shot("catalog-image");
+    await p.setViewportSize({ width: 360, height: 800 });
+    await shot("catalog-image-mobile");
+    await link("GPT Image 2.6 Flare").click();
+    await p.getByRole("heading", { name: "GPT Image 2.6 Flare" }).waitFor();
+    assert.equal(await p.locator(".catalog-retirement").count(), 0);
+    await link("All models").click();
+    await task.selectOption("speech");
+    await shot("catalog-speech-mobile");
+    await p.setViewportSize(desktop);
+    await link("Workspaces").click();
     await button("New workspace").click();
     const modal = p.getByRole("dialog");
     await modal.getByLabel("Name", { exact: true }).fill("Staging");
@@ -82,7 +129,22 @@ async function run({ origin, cookies, first }) {
     await button("Switch workspace").click();
     await shot("workspace-switcher");
     await p.keyboard.press("Escape");
-    await link("Provider accounts").click();
+    await link("Models").click();
+    await link("Workspace models").waitFor();
+    await p
+      .getByRole("searchbox", { name: "Search models" })
+      .fill("gpt-6.3-astra");
+    await link("GPT-6.3 Astra").click();
+    await p.getByRole("heading", { name: /Workspace performance/ }).waitFor();
+    await shot("catalog-workspace-detail");
+    await link("OpenAI · Subscription").click();
+    await p.getByText("Image generation via Codex", { exact: true }).waitFor();
+    await link("Workspace performance").click();
+    await p.getByRole("table", { name: "workspace measurements" }).waitFor();
+    assert.equal(await link("New job").count(), 0);
+    await link("OpenAI").first().click();
+    await link("Add with OAuth").waitFor();
+    await link("Provider accounts").first().click();
     const openai = link("Manage OpenAI accounts");
     await openai.click();
     await link("Add with OAuth").click();
@@ -133,7 +195,7 @@ async function run({ origin, cookies, first }) {
       createdCell.y >= nameCell.y + nameCell.height,
       "Stack the creation date below the token name",
     );
-    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.setViewportSize(desktop);
     await button("Estimated cost").click();
     await p.waitForURL(/measure=estimated_usd/);
     await p.getByText(/Estimates exclude unpriced calls/).waitFor();
@@ -184,7 +246,7 @@ async function run({ origin, cookies, first }) {
         name + " needs room for the selected value and arrow",
       );
     }
-    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.setViewportSize(desktop);
     await button("Overview").click();
     const scope = p.getByRole("combobox", { name: "Workspace", exact: true });
     await scope.selectOption({ label: "Design studio" });
@@ -196,6 +258,9 @@ async function run({ origin, cookies, first }) {
     await p.getByRole("figure", { name: "Finished requests" }).waitFor();
     await automatic();
     await shot("account-logs");
+    await p.setViewportSize({ width: 390, height: 844 });
+    await shot("account-logs-mobile");
+    await p.setViewportSize(desktop);
     await button("Provider calls").click();
     await p.getByRole("table", { name: "provider calls" }).waitFor();
     await link("Older requests").click();

@@ -81,9 +81,11 @@ function Connect({
   const current =
     editing && method !== "oauth" ? data.providers[editing] : undefined;
 
-  const initialUrl = current?.base_url ?? provider?.base_url ?? "";
+  const fixedUrl = !provider?.local;
   const [urlInput, setUrlInput] = useState<string>();
-  const endpoint = urlInput ?? initialUrl;
+  const endpoint = fixedUrl
+    ? (provider?.base_url ?? "")
+    : (urlInput ?? current?.base_url ?? provider.base_url ?? "");
   const changed =
     !!current &&
     endpoint.trim().replace(/\/+$/, "") !==
@@ -181,7 +183,7 @@ function Connect({
                 const key = String(fields.get("key") ?? "").trim();
                 const body = {
                   provider_id: provider.id,
-                  base_url: endpoint.trim(),
+                  base_url: fixedUrl ? undefined : endpoint.trim(),
                   method,
                   api_key: key || undefined,
                   concurrency: Number(fields.get("limit")),
@@ -218,10 +220,13 @@ function Connect({
                 API base URL
                 <Input
                   type="url"
-                  required
+                  required={!fixedUrl}
+                  readOnly={fixedUrl}
                   name="base_url"
                   value={endpoint}
-                  onChange={(e) => setUrlInput(e.target.value)}
+                  onChange={
+                    fixedUrl ? undefined : (e) => setUrlInput(e.target.value)
+                  }
                   autoComplete="off"
                   spellCheck={false}
                   maxLength={2048}
@@ -232,13 +237,16 @@ function Connect({
                   }
                 />
                 <small>
-                  Enter the base path reachable from the router, without /models
-                  or{" "}
-                  {provider.id === "typesafe"
-                    ? "/systemone"
-                    : "/chat/completions"}
-                  . Private hosts must be approved by the operator.{" "}
-                  {method === "api_key" && "API keys require HTTPS."}
+                  {fixedUrl ? (
+                    "The provider catalog sets this URL."
+                  ) : (
+                    <>
+                      Enter a base URL the router can reach, without /models or
+                      /chat/completions. Private hosts require operator
+                      approval.{" "}
+                      {method === "api_key" && "API keys require HTTPS."}
+                    </>
+                  )}
                 </small>
               </Label>
               {method === "api_key" && (
@@ -554,7 +562,14 @@ export function Providers({ view }: { view: View }) {
         ? {
             title: group.name,
             icon: <ProviderIcon id={group.id} />,
-            action: <ProviderActions group={group} />,
+            action: (
+              <div className="catalog-account-actions">
+                {group.choice && !group.id.startsWith("custom-") && (
+                  <Link href={"/providers/" + group.id}>Provider catalog</Link>
+                )}
+                <ProviderActions group={group} />
+              </div>
+            ),
           }
         : "Provider accounts";
     },
@@ -570,7 +585,17 @@ export function Providers({ view }: { view: View }) {
       "Account details",
   };
   return (
-    <Workspace title="Provider accounts" page={pages[view]}>
+    <Workspace
+      title="Provider accounts"
+      page={pages[view]}
+      action={
+        view === "list" ? (
+          <Link variant="secondary" href="/providers">
+            Provider catalog
+          </Link>
+        ) : undefined
+      }
+    >
       {(ctx) => <Body ctx={ctx} view={view} />}
     </Workspace>
   );

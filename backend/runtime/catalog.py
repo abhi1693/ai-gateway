@@ -480,6 +480,10 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
         return facts.setdefault(name, {}) if facts is not None else None
 
     def describe(name, models):
+        if binding := registered.get(name.split("/", 1)[1]):
+            models = {
+                m: status for m, status in models.items() if binding.compatible(m)
+            }
         defaults = [model for model, status in models.items() if status == "default"]
         if row:
             blocked = row.disabled.get(name.split("/", 1)[1], [])
@@ -503,6 +507,12 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None):
         }
 
     keys = await compute(connections) if row else {}
+    registered = {}
+    if row and engine is not None:
+        from model_registry.resolve import bindings
+
+        async with database.AsyncSession(engine) as session:
+            registered = await bindings(session, row)
     jobs = [
         check(
             "provider/" + name,

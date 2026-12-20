@@ -67,7 +67,7 @@ def mount_pages(api, account, require):
         return RedirectResponse("/", 303)
 
     api.add_api_route("/", page("index"), methods=["GET"], include_in_schema=False)
-    for section in ("workspaces", "profile", "activity", "logs"):
+    for section in ("workspaces", "profile", "activity", "logs", "providers", "models"):
         api.add_api_route(
             "/account/" + section,
             page("account/" + section),
@@ -107,3 +107,14 @@ def mount_pages(api, account, require):
                 methods=["GET"],
                 include_in_schema=False,
             )
+
+    for route, template in (
+        ("/account/providers/{identifier}", "account/providers/record"),
+        ("/account/models/{identifier}", "account/models/record"),
+        (prefix + "/providers", "providers"),
+        (prefix + "/providers/{identifier}", "providers/record"),
+        (prefix + "/models/catalog/{identifier}", "models/catalog/record"),
+    ):
+        api.add_api_route(
+            route, page(template), methods=["GET"], include_in_schema=False
+        )

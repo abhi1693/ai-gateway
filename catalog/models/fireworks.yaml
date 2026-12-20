@@ -1,0 +1,27 @@
+schema: 1
+provider: fireworks
+reviewed: "2026-12-20"
+source: https://docs.fireworks.ai/getting-started/quickstart
+defaults:
+  operation: chat
+  protocols: [chat-completions]
+  inputs: [text]
+  outputs: [text]
+models:
+  - model: zai/glm-5.3-flash
+    name: GLM 5.3 Flash
+    upstream_id: accounts/fireworks/models/glm-5p3-flash
+    description: Generate conversational text with GLM Flash on Fireworks.
+  - model: zai/glm-5.3
+    name: GLM 5.3
+    upstream_id: accounts/fireworks/models/glm-5p3
+    description: General text and coding tasks with the full GLM 5.3 model.
+  - model: moonshot/kimi-k3
+    name: Kimi K3
+    upstream_id: accounts/fireworks/models/kimi-k3
+    description: Process text and code with Kimi K3 on Fireworks.
+    source: https://docs.fireworks.ai/models/uploading-custom-models
+  - extends: meta/llama-3.1-8b
+    upstream_id: accounts/fireworks/models/llama-v3p1-8b-instruct
+    status: dedicated
+    source: https://docs.fireworks.ai/models/uploading-custom-models

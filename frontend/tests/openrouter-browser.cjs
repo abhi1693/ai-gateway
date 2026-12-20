@@ -99,7 +99,7 @@ async function run({ origin, workspace, cookies }) {
     assert(!(await p.locator("body").innerText()).includes("private-detail"));
     await begin();
     await submit("signed-grant");
-    await p.waitForURL(site + "/models");
+    await p.waitForURL(site + "/models?provider=studio");
     await p.setViewportSize({ width: 1366, height: 900 });
     await p.goto(site + "/providers/connections/provider-studio/edit");
     assert.equal(await p.getByLabel("Account name").isEditable(), false);
@@ -110,7 +110,7 @@ async function run({ origin, workspace, cookies }) {
         fullPage: true,
       });
     await submit("replacement-grant");
-    await p.waitForURL(site + "/models");
+    await p.waitForURL(site + "/models?provider=studio");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -54,6 +54,7 @@ class Workspace(SQLModel, table=True):
     registered_at: int | None = None
     revision: int = 1
     config: dict = Field(sa_column=Column(JSON))
+    connection_ids: dict = Field(default_factory=dict, sa_column=Column(JSONB))
     rules: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
     @property
@@ -252,6 +253,8 @@ async def wait_current(engine, *, load=None):
 
 
 async def bootstrap(db):
+    from model_registry.store import install
+
     def upgrade(connection):
         migration = migration_config()
         migration.attributes["connection"] = connection
@@ -260,6 +263,7 @@ async def bootstrap(db):
     async with db.begin() as conn:
         await conn.execute(text("SELECT pg_advisory_xact_lock(168435887)"))
         await conn.run_sync(upgrade)
+        await install(conn)
 
 
 async def worker_configs(engine):
@@ -779,6 +783,11 @@ async def rename_connection(engine, user, name, replacement, revision, subscript
                 group[group.index(name)] = replacement
         prefix = "codex/" if subscription else "provider/"
         await adjust_grants(session, row.id, prefix + name, prefix + replacement)
+        if name in row.connection_ids:
+            row.connection_ids = {
+                **row.connection_ids,
+                replacement: row.connection_ids[name],
+            }
         row.config = raw
         configuration(row)
         row.revision += 1

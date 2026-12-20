@@ -1,0 +1,76 @@
+schema: 1
+provider: xai
+reviewed: "2026-12-20"
+source: https://docs.grok.com/developers/model-capabilities/imagine
+defaults:
+  family: Grok Imagine
+  inputs: [text, image]
+  outputs: [video]
+  operation: video
+  protocols: [videos]
+models:
+  - model: xai/grok-imagine-video-1.5
+    source: https://docs.x.ai/developers/models/grok-imagine-video-1.5
+    inputs: [text, image, audio]
+    prices:
+      - {medium: image, direction: input, usd: 0.01, unit: image}
+      - {medium: video, direction: output, usd: 0.08, unit: second, variable: true}
+    notes: The output rate is for 480p. Higher resolutions cost more.
+    name: Grok Imagine Video 1.5
+    description: Render video clips from a text or image prompt.
+  - model: xai/grok-imagine-video-1.5-lite
+    source: https://docs.x.ai/developers/models/grok-imagine-video-1.5-lite
+    prices:
+      - {medium: image, direction: input, usd: 0.01, unit: image}
+      - {medium: video, direction: output, usd: 0.02, unit: second, variable: true}
+    notes: The output rate is for 480p. Higher resolutions cost more.
+    name: Grok Imagine Video 1.5 Lite
+    description: Generate clips with the lighter Imagine Video model.
+  - model: xai/grok-imagine-video
+    source: https://docs.x.ai/developers/models/grok-imagine-video
+    prices:
+      - {medium: image, direction: input, usd: 0.002, unit: image}
+      - {medium: video, direction: output, usd: 0.05, unit: second, variable: true}
+    notes: The output rate is for 480p. Higher resolutions cost more.
+    name: Grok Imagine Video
+    inputs: [text, image, video]
+    description: Generate video or make a prompt-guided change to a clip.
+  - model: xai/grok-imagine-image-2.0
+    source: https://docs.x.ai/developers/models/grok-imagine-image-2.0
+    prices:
+      - {medium: image, direction: input, usd: 0.01, unit: image}
+      - {medium: image, direction: output, usd: 0.04, unit: image, variable: true}
+    notes: The output rate is for low quality at 1K resolution.
+    name: Grok Imagine Image 2.0
+    outputs: [image]
+    operation: image
+    protocols: [images]
+    edits: true
+    description: Create and edit still images from text and visual input.
+  - model: xai/grok-tts
+    family: Grok Voice
+    name: Grok TTS
+    inputs: [text]
+    outputs: [audio]
+    operation: speech
+    protocols: [speech]
+    source: https://docs.grok.com/developers/models
+    description: Synthesize speech from a text script.
+  - model: xai/grok-voice-transcribe-2.0
+    family: Grok Voice
+    name: Grok Voice Transcribe 2.0
+    inputs: [audio]
+    outputs: [text]
+    operation: transcription
+    protocols: [transcriptions]
+    source: https://docs.grok.com/developers/models
+    description: Recognize speech and produce a transcript.
+  - model: xai/grok-voice-3.0
+    family: Grok Voice
+    name: Grok Voice 3.0
+    inputs: [audio]
+    outputs: [audio]
+    operation: realtime
+    protocols: [realtime]
+    source: https://docs.grok.com/developers/models
+    description: Conduct a live voice conversation.

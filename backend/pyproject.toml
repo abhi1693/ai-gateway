@@ -24,6 +24,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "pillow>=13.0.0",
     "xlsxwriter>=3.3.7",
+    "ruamel-yaml>=0.18.10,<0.20",
 ]
 
 [dependency-groups]
