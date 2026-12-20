@@ -1,11 +1,12 @@
 import time
 from unittest.mock import AsyncMock
 
-import catalog
 import httpx
 import pytest
 from pool import Account, Limits, ModelMissing, Pool
 from settings import Provider, Settings
+
+import catalog
 
 
 async def test_http_pages_use_only_configured_origin_and_key(tmp_path):

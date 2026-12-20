@@ -4,9 +4,10 @@ import json
 
 import httpx
 from async_work import decode, encode
-from catalog import model_id
 from chat_output import capture_usage, event_data, metadata, stream_error
 from contracts import unique_object
+
+from catalog import model_id
 
 UNSUPPORTED = {"stop", "seed", "frequency_penalty", "presence_penalty"}
 

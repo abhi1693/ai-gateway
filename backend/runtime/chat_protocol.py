@@ -10,11 +10,12 @@ import content_files
 import policies
 import routing
 from async_work import LARGE, compute
-from catalog import model_id
 from contracts import unique_object
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from provider_errors import explanation
+
+from catalog import model_id
 
 MAX_MESSAGES = 1024
 TASK_LIMIT = 2048

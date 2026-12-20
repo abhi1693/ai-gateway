@@ -4,10 +4,11 @@ import asyncio
 import time
 
 import httpx
-from catalog import codex_models
 from gateway import gateway
 from pool import Account, Limits, Pool
 from settings import Settings
+
+from catalog import codex_models
 
 
 async def main():

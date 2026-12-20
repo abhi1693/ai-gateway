@@ -4,12 +4,13 @@ import json
 import subprocess
 from pathlib import Path
 
-import catalog
 import httpx
 from browser_support import run_browser
 from test_image_inputs import LOGO, STYLE, fixture_image, generated
 from test_openai_images import FLARE, png
 from test_openrouter_images import ROW
+
+import catalog
 
 SOURCE = fixture_image("navy", size=(1536, 864))
 MASK = fixture_image((0, 0, 0, 0), size=(1536, 864))

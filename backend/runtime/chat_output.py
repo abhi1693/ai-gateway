@@ -9,13 +9,14 @@ import console
 import execution
 import httpx
 from async_work import decode, encode
-from catalog import bounded, model_id
 from contracts import unique_object
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from provider_errors import diagnostic
 from sqlalchemy.exc import SQLAlchemyError
 from usage import Usage
+
+from catalog import bounded, model_id
 
 
 def metadata(model):

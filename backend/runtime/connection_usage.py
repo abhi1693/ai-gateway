@@ -4,12 +4,13 @@ import re
 import time
 from typing import Literal
 
-import catalog
 import database as db
 from fastapi import HTTPException
 from pool import READ
 from settings import Strict
 from token_policy import usage, window
+
+import catalog
 
 
 class UsageWindow(Strict):

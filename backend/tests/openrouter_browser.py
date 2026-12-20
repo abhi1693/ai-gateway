@@ -4,9 +4,10 @@ import json
 import subprocess
 from pathlib import Path
 
-import catalog
 import httpx
 from browser_support import run_browser
+
+import catalog
 
 
 def connect(origin, idp):

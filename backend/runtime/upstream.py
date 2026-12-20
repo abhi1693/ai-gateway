@@ -17,7 +17,6 @@ import openrouter_audio
 import openrouter_images
 import openrouter_video
 from async_work import compute, decode, json_response
-from catalog import bounded
 from chat_output import (
     Stream,
     capture_usage,
@@ -33,6 +32,8 @@ from execution import Execution
 from pool import ModelMissing
 from token_policy import Meter
 from video_delivery import VideoError
+
+from catalog import bounded
 
 
 @dataclass(slots=True)

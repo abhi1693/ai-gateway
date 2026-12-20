@@ -5,7 +5,6 @@ import io
 import json
 import time
 
-import catalog
 import codex_chat
 import content_files
 import database as db
@@ -26,6 +25,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from test_completions import AUTH, CHAT, gateway
 from test_openai_images import ASTRA, FLARE, TARGET, client, png, request
 from token_policy import Policy
+
+import catalog
 
 
 def fixture_image(color, fmt="PNG", size=(20, 12), *, animated=False):
