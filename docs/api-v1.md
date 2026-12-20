@@ -2,22 +2,34 @@
 
 A client owns a logical job, its idempotency key and application acceptance. The router authenticates the caller, selects an allowed target, enforces configured checks and records provider usage. Versioning is in the URL. Within v1, clients should accept additional response fields and unfamiliar error codes. Changes to existing field types, required request fields or retry semantics require a compatibility review and migration guidance. The generated workspace client covers browser management endpoints separately.
 
-## Calling a route
+## Calling an alias
 
 Every endpoint below requires one `Authorization: Bearer …` header with a workspace API token. Use HTTPS outside loopback. Keep the token in the calling service. Use `Content-Type: application/json` for POST. Successful JSON responses and controlled errors have `Cache-Control: no-store`.
 
 | Operation | Result |
 | --- | --- |
-| `GET /v1/models` | OpenAI model list for this token. Each entry has `id`, `object`, `created` and `owned_by`. By default pool members appear under the pool. `X-AI-Provider: name` narrows discovery to one permitted connection. |
-| `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=route/name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
+| `GET /v1/models` | Token-scoped OpenAI model list. Each entry includes `id`, `object`, `created`, `owned_by` and `is_alias`. `X-AI-Provider: name` narrows discovery to a permitted account. |
+| `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
 | `POST /v1/chat/completions` | One chat response or an SSE stream. A named policy may call more than one upstream. |
 | `GET /v1/traces` | The latest 50 admitted requests for this credential under the current grants and workspace revision. `data` contains summaries, `quality` aggregates caller feedback. |
 | `POST /v1/feedback` | Replace a rating on a completed trace belonging to this credential. Send `trace_id` and boolean `accepted`. Optional `score` is between zero and one. See [feedback reasons](../README.md#traces-and-application-feedback). |
 | `GET /v1/models?purpose=image` or `GET /v1/models?purpose=video` | Only permitted targets with the requested output capability. The response can be empty. Check model-specific options before dispatch. |
-| `GET /v1/models?purpose=decision` and `POST /v1/systemone` | Standalone decisions on permitted decision connections. Use `OPTIONS /v1/systemone` for fields and question types. Route-only tokens cannot call these directly. |
+| `GET /v1/models?purpose=decision` and `POST /v1/systemone` | Standalone decisions on permitted decision connections. Use `OPTIONS /v1/systemone` for fields and question types. Alias-only tokens cannot call these directly. |
 
-Use `provider/<connection>/<model>`, `pool/<pool>/<model>` or `route/<name>`. A provider model ID may contain slashes. An unqualified provider ID requires exactly one target selector such as `X-AI-Provider`. A route already includes its target. Tokens restricted to named routes must use a granted route. Use the ID as returned by discovery, without parsing the model suffix into segments.
+Pass the discovered `id` unchanged. A direct ID is `<account>/<model>` with `is_alias: false`. Everything after the first slash is the provider's model ID. A published alias is a bare name with `is_alias: true`. An alias-restricted token can invoke only a granted entry alias. A nested alias does not confer direct access to itself or its provider accounts. Do not send a provider selector with an alias.
+
+```json
+{
+  "object": "list",
+  "data": [
+    {"id": "mummy/gpt-6.3-astra", "object": "model", "created": 0, "owned_by": "mummy", "is_alias": false},
+    {"id": "research", "object": "model", "created": 0, "owned_by": "router", "is_alias": true}
+  ]
+}
+```
+
+Clients can group choices by `is_alias`. Internal aliases are omitted from the listing.
 
 Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Tool calls and multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
@@ -34,7 +46,7 @@ Jobs and non-streaming Chat Completions share a request format. A prompt such as
 | Provider-generated speech | `"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}` | `audio.data` (base64), `audio.format`, optional `audio.transcript` |
 | Provider-generated footage | `"modalities":["video"]` | `videos[].video_url.url` (MP4 data URLs) |
 
-Use one output at a time. A media modality can appear alone or with `text`. Omit `stream` for explicit file or media delivery. Image and video generation require a confirmed output capability. Input support alone is insufficient. If no compatible target remains, choose a different connection, pool or route. A provider returning plain text for an explicit media request fails with an error such as `image_output_missing`. A failed attempt can still consume quota.
+Use one output at a time. A media modality can appear alone or with `text`. Omit `stream` for explicit file or media delivery. Image and video generation require a confirmed output capability. Input support alone is insufficient. If no compatible target remains, choose a different connection, alias. A provider returning plain text for an explicit media request fails with an error such as `image_output_missing`. A failed attempt can still consume quota.
 
 ### Document exports
 
@@ -46,7 +58,7 @@ Request images, audio or video through `modalities`. The `output_file` field onl
 
 ### Image generation
 
-Use `GET /v1/models?purpose=image` with the calling token. To list a particular connection or pool, set `X-AI-Provider` to the connection name or `pool/<name>` if permitted. A route-only token must use a granted `route/<name>`. Inspect `OPTIONS /v1/chat/completions?model=...`. Match every requested feature on **one variant** with `image` in `output_modalities`.
+Use `GET /v1/models?purpose=image` with the calling token. To list a particular account, set `X-AI-Provider` to its name. Inspect `OPTIONS /v1/chat/completions?model=...`. Match every requested feature on **one variant** with `image` in `output_modalities`.
 
 | Check | Variant fields |
 | --- | --- |
@@ -56,13 +68,13 @@ Use `GET /v1/models?purpose=image` with the calling token. To list a particular 
 | Number of inputs, including the source and excluding the mask | `image_min_inputs`, `image_max_inputs` |
 | Smallest allowed edge and maximum pixel area per image | `image_min_edge`, `image_max_pixels` |
 
-Connection and model permissions, the selected pool and any named route all apply. The permissions are `image_generation` for all image output, `image_editing`, `image_references` and `image_mask`. Masks require source editing. Omit optional settings to use provider defaults. If no model can serve the combination, the router rejects it without dropping references, the mask or the requested size.
+Connection and model permissions, all aliases on the selected path all apply. The permissions are `image_generation` for all image output, `image_editing`, `image_references` and `image_mask`. Masks require source editing. Omit optional settings to use provider defaults. If no model can serve the combination, the router rejects it without dropping references, the mask or the requested size.
 
 Send this body to `POST /v1/jobs` or `POST /v1/chat/completions`, replacing the target with one listed for your token. To check the request without generating an image, first send it to `POST /v1/chat/completions/validate`.
 
 ```json
 {
-  "model": "provider/studio/gpt-image-2.5-flare",
+  "model": "studio/gpt-image-2.5-flare",
   "messages": [{"role": "user", "content": "Draw a landscape of a lakeside meadow at dawn."}],
   "modalities": ["image"],
   "image": {"size": "1536x864", "quality": "low"}
@@ -75,7 +87,7 @@ Send one user message with the instruction as text. Use inline data URLs in `ima
 
 ```json
 {
-  "model": "provider/studio/gpt-image-2.5-flare",
+  "model": "studio/gpt-image-2.5-flare",
   "messages": [{
     "role": "user",
     "content": [
@@ -111,13 +123,13 @@ Send one user message with the instruction as text. Use inline data URLs in `ima
 | `openrouter_images` | The official [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) advertises raster models, ratios and reference limits in `/images/models`. Inputs become ordered `input_references`. The router requires an inline result. This adapter has no edit mask and cannot guarantee token usage reporting. |
 | Compatible chat or [Codex](#generated-images) | A target must support both image input and output for edits or references. Ordered images travel with the instruction. Masks, size and quality controls require a variant that explicitly supports them. |
 
-For the three dedicated image adapters, use one user prompt, including any image parts. The total instruction limit is 32,000 characters including role guidance. Omit prior turns, sampling, reasoning, search and structured-output settings. Use a route without a required text schema, field checks or an evaluator. Only the Responses adapter supports an optional `max_completion_tokens` here. A request with `["text","image"]` is also accepted.
+For the three dedicated image adapters, use one user prompt, including any image parts. The total instruction limit is 32,000 characters including role guidance. Omit prior turns, sampling, reasoning, search and structured-output settings. Use an alias without a required text schema, field checks or an evaluator. Only the Responses adapter supports an optional `max_completion_tokens` here. A request with `["text","image"]` is also accepted.
 
 Read the inline result at `choices[0].message.images[0].image_url.url`. Assistant `content` can be null. The router verifies image bytes and requested dimensions before delivery. It never downloads provider-supplied image URLs. Visible input history includes filenames, sizes and `purpose` (`source`, `reference` or `mask`) without file bytes. A mask also records `preserve_unmasked`. Set `include_input: false` to omit that history. Jobs store inputs encrypted for restart under the usual retention rules.
 
 To edit the result, start a new job with its inline image as the first input, or choose **Edit image** beside the download. Add any references and mask again. A text-only `/continue` request after a reference or source edit returns `image_edit_requires_new_job` to avoid resending the previous source.
 
-Route simulation checks requested capabilities and counts without uploading files. To simulate pixel protection set `source`, `mask` and `preserve_unmasked` to true and select the source size. Use preflight to check real files. Live evaluation checks image delivery, and visual correctness needs separate review. A failed call or a restart can incur charges. Reported tokens alone do not establish the total price. Inspect the trace before retrying.
+Alias simulation checks requested capabilities and counts without uploading files. To simulate pixel protection set `source`, `mask` and `preserve_unmasked` to true and select the source size. Use preflight to check real files. Live evaluation checks image delivery, and visual correctness needs separate review. A failed call or a restart can incur charges. Reported tokens alone do not establish the total price. Inspect the trace before retrying.
 
 ### Video generation
 
@@ -127,7 +139,7 @@ New direct OpenAI API key and OpenRouter accounts enable video by default. Exist
 
 ```json
 {
-  "model": "provider/studio/gpt-6.3-astra",
+  "model": "studio/gpt-6.3-astra",
   "messages": [{"role": "user", "content": "Animate a comet arcing over a moonlit lake with a fading trail and reflections."}],
   "modalities": ["video"],
   "video": {"aspect_ratio": "16:9", "duration": 3},
@@ -137,7 +149,7 @@ New direct OpenAI API key and OpenRouter accounts enable video by default. Exist
 
 The router submits one [Responses API hosted shell](https://developers.openai.com/api/docs/guides/tools-shell) request with `store: false` in a new 1 GB container with outbound networking disabled. The animation runs at OpenAI. The router retrieves the generated file from that container, checks the H.264 track, dimensions and requested duration, and requests container deletion on completion, cancellation or failure. Idle containers expire after 20 minutes. Text alone cannot satisfy a video request. A missing, oversized or mismatched file fails the job.
 
-OpenAI reports token counts in `usage`. The token budget covers reported tokens. [Container usage is billed separately](https://developers.openai.com/api/docs/pricing#built-in-tools). Reasoning and code generation share the output token limit. Jobs shows the lower of the project and route ceilings. Use a short scene and include all necessary details in the prompt. The container cannot inspect a website. Use a dedicated video provider for photographic footage.
+OpenAI reports token counts in `usage`. The token budget covers reported tokens. [Container usage is billed separately](https://developers.openai.com/api/docs/pricing#built-in-tools). Reasoning and code generation share the output token limit. Jobs shows the lower of the project and alias ceilings. Use a short scene and include all necessary details in the prompt. The container cannot inspect a website. Use a dedicated video provider for photographic footage.
 
 If OpenAI hits the token limit while writing its final message, the router checks for a finished MP4 only after a successful shell command. The same file validation applies. Refusals and content filtering stop delivery. A missing result at the token limit returns `hosted_video_token_limit`. The adapter never submits another render automatically. Check the trace before restarting a paid job.
 
@@ -145,7 +157,7 @@ For the [OpenRouter video API](https://openrouter.ai/docs/guides/overview/multim
 
 ```json
 {
-  "model": "provider/studio/google/veo-3.1-fast",
+  "model": "studio/google/veo-3.1-fast",
   "messages": [{"role": "user", "content": "A raindrop lands on a lake at dawn. Follow the expanding ripples."}],
   "modalities": ["video"],
   "video": {"aspect_ratio": "9:16", "duration": 4}
@@ -162,7 +174,7 @@ Send a JSON array of content parts on a `user` message. Supply the whole file in
 
 ```json
 {
-  "model": "route/reports",
+  "model": "reports",
   "messages": [{
     "role": "user",
     "content": [
@@ -248,7 +260,7 @@ Restart is available for `succeeded`, `failed`, `cancelled`, `interrupted` and `
 
 For clients using `/v1/jobs`, the submitting token, its grants and workspace revision define visibility. A different token, a rotated credential or a revised workspace cannot use a job ID to fetch an earlier result or restart that job. The worker reauthorizes before dispatch and publication. Job metadata, status events and logs exclude messages, answers and bearer tokens.
 
-An idle worker claims a job from PostgreSQL. A token with a usage budget can have only one outstanding charge. Its jobs wait while a live request holds that reservation, and workers can serve other tokens. An internal retry after a capacity rejection **before admission** keeps the original queue deadline and releases its temporary project rate reservation. Once admitted, the queue never retries a paid operation. The selected route retains its own configured escalation policy.
+An idle worker claims a job from PostgreSQL. A token with a usage budget can have only one outstanding charge. Its jobs wait while a live request holds that reservation, and workers can serve other tokens. An internal retry after a capacity rejection **before admission** keeps the original queue deadline and releases its temporary project rate reservation. Once admitted, the queue never retries a paid operation. The selected alias retains its own configured escalation policy.
 
 `cancelled` stops local delivery and requests upstream cancellation when possible. `interrupted` means the worker could not establish a final result. Reconcile the trace and possible usage before deciding whether to submit new work. A full workspace queue returns 429 `job_queue_full`.
 
@@ -256,7 +268,7 @@ Submitting a job opts into temporary storage of encrypted content. A job’s enc
 
 ## An example client
 
-Use a job ID created and saved **before** calling the router. Reuse it across worker restarts. The example targets a named route chosen by the operator and asks for a small structured result. The caller supplies the acceptance function and handles its own job state.
+Use a job ID created and saved **before** calling the router. Reuse it across worker restarts. The example targets an alias chosen by the operator and asks for a small structured result. The caller supplies the acceptance function and handles its own job state.
 
 ```python
 import os
@@ -271,7 +283,7 @@ class Answer(BaseModel):
 async def classify(job_id, text, accept):
     base = os.environ["AI_BASE_URL"].rstrip("/")  # Include /v1
     token = os.environ["API_TOKEN"]
-    model = os.environ["AI_ROUTE"]  # e.g. route/classify
+    model = os.environ["AI_ALIAS"]  # e.g. classify
     headers = {"Authorization": f"Bearer {token}"}
     schema = Answer.model_json_schema()
     payload = {
@@ -297,7 +309,7 @@ async def classify(job_id, text, accept):
             )
         trace = reply.routing
         if trace["requested"] != model or trace["outcome"] != "completed":
-            raise RuntimeError("Unexpected route or outcome")
+            raise RuntimeError("Unexpected alias or outcome")
         choice, = reply.choices
         if choice.finish_reason != "stop" or choice.message.refusal:
             raise RuntimeError("Incomplete response")
@@ -309,10 +321,10 @@ Persist the outcome before acknowledging the job. Submit feedback independently 
 
 ## Delivery and accounting
 
-* JSON uses `object: chat.completion`, `id`, `created`, `model` and indexed `choices` containing `message` and `finish_reason`. The top-level model identifies the returned model. For a named route, compare `routing.requested` with the requested route and enforce any application allowlist on the selected model. Treat refusal, truncation and content filtering as separate outcomes.
-* `response_format` guides generation. A named route can enforce local `validation_schema` separately. [Local checks](../README.md#validate-answers-before-delivery) use a bounded schema subset. A provider accepting a schema does not guarantee local enforcement. The application must verify facts, exact quotes, supported claims and domain rules. A completed search event establishes that a search ran.
+* JSON uses `object: chat.completion`, `id`, `created`, `model` and indexed `choices` containing `message` and `finish_reason`. JSON and SSE return the requested alias as `model` for aliases and the upstream model ID for direct requests. To check which model served an alias, request `X-AI-Trace: true` with non-streaming JSON. Check `routing.requested` and apply your upstream allowlist to the final successful entry in `routing.attempts`. Treat refusal, truncation and content filtering as separate outcomes.
+* `response_format` guides generation. An alias can enforce local `validation_schema` separately. [Local checks](../README.md#validate-answers-before-delivery) use a bounded schema subset. A provider accepting a schema does not guarantee local enforcement. The application must verify facts, exact quotes, supported claims and domain rules. A completed search event establishes that a search ran.
 * `X-AI-Trace: true` adds `routing` on JSON execution results. Save `X-AI-Trace-ID` on admission. Early rejections may have no persisted trace. `usage` covers the returned answer. `routing.total_tokens` covers all dispatched attempts, classifiers and evaluators. Missing totals and unpriced costs are unknown. A subscription's estimated marginal cost for admission is separate from a measured dollar charge.
-* Request `stream: true` for SSE. Use `stream_options: {"include_usage": true}` for usage when supported. Parse `data:` frames, join deltas by choice index, check the finish reason and require the final `[DONE]`. An in-band `error` or early EOF means delivery failed even after HTTP 200. Discard partial results. Validated routes buffer until checks pass. For streaming, use the trace header and history for full accounting.
+* Request `stream: true` for SSE. Use `stream_options: {"include_usage": true}` for usage when supported. Parse `data:` frames, join deltas by choice index, check the finish reason and require the final `[DONE]`. An in-band `error` or early EOF means delivery failed even after HTTP 200. Discard partial results. Validated aliases buffer until checks pass. For streaming, use the trace header and history for full accounting.
 * A saved policy can escalate a failed local check within its attempt and call limits. Refusals, validation work exhaustion, ambiguous transport errors and provider failures do not trigger implicit answer retries. Each dispatched call can consume quota. Cancellation stops local work and requests upstream interruption where possible. A provider may already have billed the request.
 
 ### Generated images
@@ -340,18 +352,18 @@ For direct OpenAI calls, `error.provider_error` can include a provider `request_
 | 400 | `cost_unbounded` | The gateway could not reserve a maximum charge. Check `error.cost_reason` and the message for the specific missing price or option. Repeating the same request will usually fail. |
 | 429 | `cost_budget_exhausted` | Review [spending limits](costs.md). Check `error.cost_reason`, `error.reset_at` (Unix seconds) and `Retry-After` when supplied. A request larger than the entire budget needs a lower maximum charge or a higher limit. |
 | 400, 413, 415, 422 | `unsupported_reasoning_effort`, `unsupported_validation_schema`, `request_too_large`, `expected_json`, `provider_rejected_request` | Check options, payload and preflight before changing the request. |
-| 401, 403 | `invalid_api_key`, `route_required`, `streaming_disabled` | Check token validity, identity and grants. |
-| 404, 405 | `route_not_found`, `model_not_found`, `endpoint_not_found`, `method_not_allowed` | Refresh discovery under the same credential and check the path or method. |
+| 401, 403 | `invalid_api_key`, `alias_required`, `streaming_disabled` | Check token validity, identity and grants. |
+| 404, 405 | `alias_not_found`, `model_not_found`, `endpoint_not_found`, `method_not_allowed` | Refresh discovery under the same credential and check the path or method. |
 | 409 | `duplicate_request`, `workspace_changed`, `execution_expired`, `trace_not_completed` | Reconcile the original job or refresh authorization. A previous step may have consumed usage. |
-| 429 | `provider_busy`, `project_limit`, `token_budget_pending`, `quota_unavailable`, `route_call_limit` | Respect `Retry-After` when present. Check whether the limit is temporary, a budget gate or an incompatible request. |
+| 429 | `provider_busy`, `project_limit`, `token_budget_pending`, `quota_unavailable`, `alias_call_limit` | Respect `Retry-After` when present. Check whether the limit is temporary, a budget gate or an incompatible request. |
 | 400 | `video_model_required`, `unsupported_video_output`, `unsupported_video_options`, `unsupported_audio_input`, `unsupported_audio_format`, `audio_model_required`, `invalid_file` | Check the formats on a single variant and verify the attachment. |
 | 400 | `image_instruction_required`, `image_source_required`, `image_inputs_required`, `invalid_image_input`, `image_pixels_exceeded`, `image_input_limit`, `image_model_input_limit`, `image_model_dimensions` | Check the instruction, image count, dimensions, type and decoded byte limits. |
 | 400 | `invalid_image_mask`, `image_mask_size_mismatch`, `image_preservation_requires_mask`, `image_preservation_size_mismatch`, `image_preservation_unsupported` | Check PNG transparency, source dimensions and pixel protection requirements. |
 | 400 | `unsupported_image_editing`, `unsupported_image_references`, `unsupported_image_mask` | Choose a compatible target or revise the requested inputs. |
-| 403 | `image_generation_disabled`, `image_editing_disabled`, `image_references_disabled`, `image_mask_disabled` | Check connection, model, pool and route permissions. |
+| 403 | `image_generation_disabled`, `image_editing_disabled`, `image_references_disabled`, `image_mask_disabled` | Check connection, model, alias permissions. |
 | 400 | `image_request_required`, `unsupported_image_output`, `unsupported_image_request`, `unsupported_image_options`, `image_prompt_too_long` | Select image output, check the target and supported settings, and use a single prompt for direct OpenAI generation. |
 | 502 | `audio_output_missing`, `image_output_missing`, `image_size_mismatch`, `image_ratio_mismatch`, `image_preservation_failed`, `image_generation_incomplete`, `image_generation_refused`, `invalid_provider_file`, `video_output_missing` | The file could not be delivered. Check the trace before retrying. |
 | 502 | `codex_image_unavailable`, `output_validation_failed`, `invalid_provider_response`, `provider_unavailable` | Withhold the result. Inspect the failed attempt and usage before deciding whether to start another job. |
-| 503, 504 | `model_catalog_unavailable`, `no_eligible_model`, `configuration_unavailable`, `route_deadline_exceeded`, `provider_timeout` | Inspect readiness, eligibility, traces and upstream health. Treat missing acknowledgement as an unknown outcome. |
+| 503, 504 | `model_catalog_unavailable`, `no_eligible_model`, `configuration_unavailable`, `alias_deadline_exceeded`, `provider_timeout` | Inspect readiness, eligibility, traces and upstream health. Treat missing acknowledgement as an unknown outcome. |
 
 Use one nonblank printable ASCII `Idempotency-Key` of at most 128 characters per logical generation. Admission records a keyed digest in PostgreSQL for 24-hour duplicate protection on the **same credential**, even across restarts. A repeated live Chat Completions key returns `409 duplicate_request` once it reaches duplicate checking. Earlier auth, capacity or policy checks can reject it first. Live Chat Completions never saves the answer for replay. The [jobs API](#background-inference) returns the original job and retains a successful result for a bounded time. Rotation, a different credential, expiry or restoring an earlier database snapshot can remove this protection. Do not rotate tokens or create new keys to resolve an ambiguous timeout. This mechanism cannot guarantee exactly-once provider delivery.

@@ -24,17 +24,26 @@ function playgroundLink(target: string, image?: SimulationImage) {
 
 export function OpenPlayground({
   target,
+  account,
   image,
   children = "Open Playground",
   variant = "secondary",
 }: {
-  target: string;
+  target?: string;
+  account?: string;
   image?: SimulationImage;
   children?: string;
   variant?: "primary" | "secondary";
 }) {
   return (
-    <Link variant={variant} href={playgroundLink(target, image)}>
+    <Link
+      variant={variant}
+      href={
+        account
+          ? "/playground?sourceAccount=" + encodeURIComponent(account)
+          : playgroundLink(target!, image)
+      }
+    >
       <Icon icon={MessagesSquare} />
       {children}
     </Link>
@@ -58,15 +67,15 @@ export function playgroundDefaults(
   params: URLSearchParams,
 ): PlaygroundDefaults {
   const image = params.has("imageTarget");
+  const account = params.get("sourceAccount");
+  if (account && /^[a-zA-Z0-9_-]{1,48}$/.test(account))
+    return { scope: account };
   const name = params.get(image ? "imageTarget" : "target") ?? "";
   if (
     name.length > 320 ||
-    !/^(?:route\/[a-zA-Z0-9_-]{1,48}|(?:provider|pool)\/[a-zA-Z0-9_-]{1,48}(?:\/[^\s\x00-\x1f]+)?)$/.test(
-      name,
-    )
+    !/^[a-zA-Z0-9_-]{1,48}(?:\/[^/\s\x00-\x1f][^\x00-\x1f]{0,255})?$/.test(name)
   )
     return {};
-  const scoped = !name.startsWith("route/") && name.split("/").length === 2;
   const size = params.get("size");
   const ratio = params.get("ratio");
   const quality = params.get("quality");
@@ -95,9 +104,9 @@ export function playgroundDefaults(
   return {
     image,
     settings,
-    ...(scoped ? { scope: name } : { target: name }),
+    target: name,
     ...(image &&
-      name.startsWith("route/") &&
+      !name.includes("/") &&
       count > 0 &&
       count <= 6 && {
         inputs: {

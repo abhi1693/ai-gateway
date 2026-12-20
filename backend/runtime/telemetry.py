@@ -75,7 +75,7 @@ def error_family(status, error):
         return "database"
     if error == "duplicate_request":
         return "duplicate"
-    if error in ("provider_busy", "route_busy", "project_limit"):
+    if error in ("provider_busy", "alias_busy", "project_limit"):
         return "capacity"
     if status in (401, 403):
         return "authorization"

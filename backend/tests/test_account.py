@@ -251,7 +251,7 @@ async def test_account_active_requests_prevent_deletion(storage):
                     trace_id="a" * 32,
                     owner=item["id"],
                     project="_personal",
-                    route="example",
+                    alias_path=["example"],
                     created=time.time(),
                     expires=time.time() + 300,
                 )
@@ -367,7 +367,7 @@ async def test_account_upgrade_preserves_registered_owner_and_secret(empty_datab
         assert (
             first["is_default"] and first["id"] == owner and first["token_count"] == 1
         )
-        assert c.get("/api/workspace", headers={SCOPE: owner}).json()["revision"] == 7
+        assert c.get("/api/workspace", headers={SCOPE: owner}).json()["revision"] == 8
         assert c.get("/api/account/tokens").json()[0]["name"] == "before"
         create(c)
 
@@ -421,7 +421,7 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
                         token_id=tid,
                         trace_id=tid,
                         scope="chat",
-                        requested="route/test",
+                        requested="test",
                         created=now - hours * 3600,
                         monitor={
                             "calls": [
@@ -459,7 +459,7 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
             result.json()["models"]
         )
         assert "sensitive-prompt" not in result.text
-        assert "route/test" in result.json()["targets"]
+        assert "test" in result.json()["targets"]
         assert "main" in result.json()["connections"]
         assert c.get(choices, params={"workspace_id": foreign}).status_code == 404
         assert "beta" not in c.get(choices, params={"workspace_id": a}).json()["models"]

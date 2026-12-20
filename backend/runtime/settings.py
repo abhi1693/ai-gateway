@@ -137,18 +137,11 @@ class FeaturePolicy(Strict):
     defaults: FeatureFlags = Field(default_factory=FeatureFlags)
     models: dict[str, FeatureFlags] = Field(default_factory=dict, max_length=4096)
 
-    def effective(self, model, pool: FeatureFlags | None = None):
+    def effective(self, model):
         flags = FEATURE_DEFAULTS.model_dump()
-        if pool:
-            flags.update(pool.model_dump(exclude_none=True))
         flags.update(self.defaults.model_dump(exclude_none=True))
         if model in self.models:
             flags.update(self.models[model].model_dump(exclude_none=True))
-        # Pool denials apply to every member, including explicit model allows.
-        if pool:
-            for key, allowed in pool.model_dump(exclude_none=True).items():
-                if not allowed:
-                    flags[key] = False
         return flags
 
 
@@ -177,9 +170,39 @@ Pointer = Annotated[
 ]
 
 
-class Step(Strict):
-    model: str = Field(min_length=1, max_length=256)
+class AliasTarget(Strict):
+    connection: Name | None = None
+    alias: Name | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=256)
+    catalog: bool = False
+    weight: int = Field(default=1, ge=1, le=10000)
+    enabled: bool = True
     reasoning_effort: Effort | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        if bool(self.connection) == bool(self.alias):
+            raise ValueError("Choose a provider account or an alias")
+        if self.catalog:
+            if self.model or self.alias:
+                raise ValueError(
+                    "Catalog selection requires an account without a model pin"
+                )
+        elif self.connection and not self.model:
+            raise ValueError("Select a model from the account catalog")
+        if self.model and (
+            not self.model.isprintable()
+            or self.model.startswith("/")
+            or self.model.strip() != self.model
+        ):
+            raise ValueError("Invalid model ID")
+        return self
+
+
+ROTATING = {"round_robin", "weighted_round_robin"}
+SEQUENTIAL = {"direct", "failover", "canary"}
+MAX_DEPTH = 4
+MAX_LEAVES = 512
 
 
 class Check(Strict):
@@ -231,7 +254,7 @@ Failure = Literal[
 
 
 class RequestLimits(Strict):
-    """Optional call-specific limits can only tighten a saved route."""
+    """Optional call-specific limits can only tighten a saved alias."""
 
     max_calls: int | None = Field(default=None, ge=1, le=7)
     max_tokens_per_call: int | None = Field(default=None, ge=1, le=10**9)
@@ -241,7 +264,7 @@ class RequestLimits(Strict):
     deadline_ms: int | None = Field(default=None, ge=100, le=3600000)
 
 
-class Route(RequestLimits):
+class Alias(RequestLimits):
     image_generation: bool = True
     image_editing: bool = True
     image_references: bool = True
@@ -249,7 +272,12 @@ class Route(RequestLimits):
     description: str = Field(default="", max_length=512)
     trial_percent: int = Field(default=0, ge=0, le=50)
     reasoning_effort: Effort | None = None
-    steps: list[Step] = Field(default_factory=list, max_length=32)
+    enabled: bool = True
+    published: bool = True
+    allow_reasoning: bool = True
+    require_primary: bool = False
+    weighted_fallbacks: bool = False
+    retry_rate_limits: bool = True
     task_only: bool = False
     streaming: bool = True
     structured_output: Literal["allow", "require", "deny"] = "allow"
@@ -270,13 +298,13 @@ class Route(RequestLimits):
     max_attempts: int = Field(default=1, ge=1, le=3)
     min_quality: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     decision: DecisionModel | None = None
-    connections: list[Name] = Field(default_factory=list, max_length=128)
-    pools: list[Name] = Field(default_factory=list, max_length=64)
-    models: list[str] = Field(default_factory=list, max_length=512)
+    targets: list[AliasTarget] = Field(min_length=1, max_length=512)
     strategy: Literal[
-        "strict",
+        "direct",
+        "failover",
+        "round_robin",
+        "weighted_round_robin",
         "canary",
-        "ordered",
         "intent",
         "balanced",
         "lowest_cost",
@@ -284,7 +312,7 @@ class Route(RequestLimits):
         "highest_quality",
         "highest_throughput",
         "custom",
-    ] = "balanced"
+    ] = "direct"
     weights: Weights | None = None
     max_cost_usd: float | None = Field(
         default=None, ge=0, le=100000, allow_inf_nan=False
@@ -307,29 +335,47 @@ class Route(RequestLimits):
 
     @model_validator(mode="after")
     def valid(self):
-        if self.steps:
-            models = list(dict.fromkeys(s.model for s in self.steps))
-            if self.strategy not in ("ordered", "strict", "canary") or (
-                self.models and self.models != models
-            ):
-                raise ValueError("Steps must follow the route's model order")
-            if len(
-                {
-                    (s.model, s.reasoning_effort or self.reasoning_effort)
-                    for s in self.steps
-                }
-            ) != len(self.steps):
-                raise ValueError("Duplicate model and effort")
-            self.models = models
+        if self.strategy == "direct" and len(self.targets) != 1:
+            raise ValueError("Direct aliases have exactly one target")
+        if self.strategy in ROTATING | {"failover", "canary"} and len(self.targets) < 2:
+            raise ValueError("Choose at least two targets")
+        if self.enabled and not any(t.enabled for t in self.targets):
+            raise ValueError("Enable at least one target")
+        if self.require_primary and self.strategy != "failover":
+            raise ValueError("Requiring the primary needs failover")
+        if self.weighted_fallbacks and self.strategy != "failover":
+            raise ValueError("Weighted fallbacks require failover")
+        if self.strategy == "failover" and self.targets[0].weight != 1:
+            raise ValueError("Only fallback targets may be weighted in failover")
+        if any(t.weight != 1 for t in self.targets):
+            if self.strategy == "failover":
+                self.weighted_fallbacks = True
+            elif self.strategy != "weighted_round_robin":
+                raise ValueError("Use weights with round-robin or failover fallbacks")
+        if self.weighted_fallbacks and self.require_primary:
+            raise ValueError("Choose weighted fallbacks or require the primary")
+        if self.strategy in SEQUENTIAL and any(t.catalog for t in self.targets):
+            raise ValueError("Select a specific model for each account")
         if self.strategy == "canary":
-            if len(self.ordered_steps()) < 2 or self.task_rules:
+            if self.task_rules or not all(t.enabled for t in self.targets[:2]):
                 raise ValueError(
-                    "Controlled rollout needs control and candidate steps without task overrides"
+                    "A controlled rollout needs active control and candidate targets"
                 )
         elif self.trial_percent:
             raise ValueError("Traffic splitting requires a controlled rollout")
-        if self.strategy in ("ordered", "strict") and not self.models:
-            raise ValueError("Ordered routes require models")
+        if any(t.reasoning_effort for t in self.targets) and self.reasoning_effort:
+            raise ValueError(
+                "Set reasoning effort on the alias or on individual targets"
+            )
+        if not self.allow_reasoning and (
+            self.reasoning_effort or any(t.reasoning_effort for t in self.targets)
+        ):
+            raise ValueError("Reasoning effort is disabled")
+        keys = [
+            (t.connection, t.alias, t.model, t.reasoning_effort) for t in self.targets
+        ]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Duplicate target and effort")
         if (self.task_only or self.decision_cache_seconds) and not self.decision:
             raise ValueError("Task classification requires intent")
         if self.output_schema is not None:
@@ -366,6 +412,7 @@ class Route(RequestLimits):
                 )
             ):
                 raise ValueError("Invalid task rule or model order")
+            self.for_task(task)
         if self.max_attempts > 1 and not (
             self.validate_output
             or self.structured_output == "require"
@@ -376,7 +423,7 @@ class Route(RequestLimits):
         ):
             raise ValueError("Escalation requires validation")
         if (self.strategy == "intent") != (self.decision is not None):
-            raise ValueError("Intent routes require an explicit decision model")
+            raise ValueError("Intent aliases require an explicit decision model")
         if self.decision and not self.decision.model.isprintable():
             raise ValueError("Invalid decision model")
         if self.routine_tiebreak is not None and (
@@ -391,28 +438,36 @@ class Route(RequestLimits):
             or (self.models and self.fallback_model not in self.models)
         ):
             raise ValueError(
-                "Choose a permitted fallback model for a performance route"
+                "Choose a permitted fallback model for a performance alias"
             )
-        if not self.connections and not self.pools:
-            raise ValueError("Choose connections or pools")
         if (self.strategy == "custom") != (self.weights is not None):
-            raise ValueError("Only custom routes require weights")
-        if any(
-            len(set(v)) != len(v) for v in (self.connections, self.pools, self.models)
-        ):
-            raise ValueError("Duplicate route entry")
-        if any(not m.isprintable() or not 1 <= len(m) <= 256 for m in self.models):
-            raise ValueError("Invalid model")
+            raise ValueError("Only custom scoring requires metric weights")
         return self
+
+    @property
+    def models(self):
+        """An empty filter means the catalog is determined by downstream targets."""
+        if any(t.model is None for t in self.targets):
+            return []
+        return list(dict.fromkeys(t.model for t in self.targets))
 
     def for_task(self, task):
         if task not in self.task_rules:
             return self
+        # Exact rules restrict existing entries. They never introduce a new
+        # account or bypass a pin imposed by another alias.
+        targets = [
+            t.model_copy(update={"model": model, "catalog": False, "weight": 1})
+            for model in self.task_rules[task]
+            for t in self.targets
+            if t.model is None or t.model == model
+        ]
+        if len(targets) > MAX_LEAVES:
+            raise ValueError("Too many task targets")
         return self.model_copy(
             update={
-                "strategy": "ordered",
-                "models": self.task_rules[task],
-                "steps": [],
+                "strategy": "failover",
+                "targets": targets,
                 "weights": None,
                 "fallback_model": None,
                 "task_only": False,
@@ -423,94 +478,62 @@ class Route(RequestLimits):
             }
         )
 
-    def ordered_steps(self):
-        return self.steps or [Step(model=m) for m in self.models]
-
     def rollout(self, candidate):
         if self.strategy != "canary":
             return self
-        stable, alternate, *fallback = self.ordered_steps()
-        # The candidate is never an implicit fallback in the control arm.
-        steps = ([alternate, stable] if candidate else [stable]) + fallback
+        stable, alternate, *fallback = self.targets
         return self.model_copy(
             update={
-                "strategy": "ordered",
+                "strategy": "failover",
                 "trial_percent": 0,
-                "steps": steps,
-                "models": list(dict.fromkeys(s.model for s in steps)),
+                "targets": ([alternate, stable] if candidate else [stable]) + fallback,
             }
         )
 
-    def targets(self, groups):
-        return [(n, n) for n in self.connections] + [
-            (n, "pool/" + group) for group in self.pools for n in groups[group]
-        ]
-
 
 class Settings(Strict):
-    routes: dict[Name, Route] = Field(default_factory=dict, max_length=128)
-    pool_features: dict[Name, FeatureFlags] = Field(default_factory=dict)
-    pools: dict[Name, list[Name]] = Field(default_factory=dict, max_length=64)
+    aliases: dict[Name, Alias] = Field(default_factory=dict, max_length=256)
     features: dict[Name, FeaturePolicy] = Field(default_factory=dict)
     accounts: dict[Name, Profile] = Field(default_factory=dict, max_length=64)
     providers: dict[Name, Provider] = Field(default_factory=dict, max_length=64)
     projects: dict[Name, Project] = Field(min_length=1)
     auto_reset: bool = False
 
-    def routing_targets(self, sources, headers):
-        # Callers pass only connections authorized for the project and token.
-        membership = {
-            member: "pool/" + name
-            for name, group in self.pools.items()
-            for member in group
-        }
+    @staticmethod
+    def routing_targets(sources, headers):
         if not headers:
-            return {n: membership.get(n, n) for n in sources}
-        if len(headers) != 1:
-            raise ValueError("Choose one route")
-        selected = headers[0]
-        if selected in sources:
-            return {selected: selected}
-        group = {n: selected for n in sources if membership.get(n) == selected}
-        if not group:
-            raise ValueError("Unknown route")
-        return group
+            return {n: n for n in sources}
+        if len(headers) != 1 or headers[0] not in sources:
+            raise ValueError("Unknown provider account")
+        return {headers[0]: headers[0]}
+
+    def published(self, name):
+        item = self.aliases.get(name)
+        return item if item and item.enabled and item.published else None
 
     @model_validator(mode="after")
-    def validate_routes(self):
+    def validate_aliases(self):
+        from alias_graph import GraphError, leaves, validate
         from providers import definition
 
         if set(self.accounts).intersection(self.providers) or "codex" in self.accounts:
             raise ValueError("Connection names must be unique and cannot use codex")
         if "codex" in self.providers:
-            raise ValueError("codex is reserved for the account pool")
-        if self.pool_features.keys() - self.pools.keys():
-            raise ValueError("Unknown pool")
-        members = set()
-        for pool_name, group in self.pools.items():
-            if pool_name == "add":
-                raise ValueError("Reserved pool name")
-            if len(group) < 2:
-                raise ValueError("Choose at least two connections")
-            kinds = set()
-            for name in group:
-                if name in members:
-                    raise ValueError("Connection already pooled")
-                members.add(name)
-                if name in self.accounts:
-                    kinds.add(("codex", self.accounts[name].auth))
-                elif name in self.providers:
-                    p = self.providers[name]
-                    kinds.add(
-                        ("http", p.provider_id or definition(p.base_url).id, p.oauth)
+            raise ValueError("codex is reserved for subscription accounts")
+        validate(self.aliases)
+        for alias_name, alias in self.aliases.items():
+            if any(t.alias for t in alias.targets):
+                if not leaves(self, alias, alias_name, include_disabled=True):
+                    raise GraphError(
+                        "No child target matches the model and reasoning settings"
                     )
-                else:
-                    raise ValueError("Unknown pool member")
-            if len(kinds) != 1:
-                raise ValueError("Pool members must use the same provider")
-        for route_name, route in self.routes.items():
-            if route.evaluator:
-                name = route.evaluator.connection
+                for task in alias.task_rules:
+                    if not leaves(
+                        self, alias.for_task(task), alias_name, include_disabled=True
+                    ):
+                        raise GraphError("No target matches the task's model order")
+            if alias.evaluator:
+                name = alias.evaluator.connection
                 provider = self.providers.get(name)
                 if name not in self.accounts and (
                     not provider
@@ -518,19 +541,20 @@ class Settings(Strict):
                     == "typesafe"
                 ):
                     raise ValueError("Choose a chat model for evaluation")
-            if route.decision and route.decision.connection not in {
+            if alias.decision and alias.decision.connection not in {
                 *self.providers,
                 *self.accounts,
             }:
                 raise ValueError("Unknown decision connection")
-            if route_name == "add" or set(route.pools) - self.pools.keys():
-                raise ValueError("Reserved route name or unknown pool")
-            for name, _ in route.targets(self.pools):
-                if name in self.accounts:
+            if alias_name == "add":
+                raise ValueError("Reserved alias name")
+            for target in alias.targets:
+                name = target.connection
+                if not name or name in self.accounts:
                     continue
                 p = self.providers.get(name)
                 if not p or definition(p.base_url, p.provider_id).id == "typesafe":
-                    raise ValueError("Routes require chat connections")
+                    raise ValueError("Aliases require chat connections")
         for project in self.projects.values():
             uses_codex = project.codex or "codex" in project.providers
             if project.pin and (not uses_codex or project.pin not in self.accounts):

@@ -53,7 +53,6 @@ class Point(Strict):
 
 class Capacity(Strict):
     name: str
-    pool: str | None
     active: int
     limit: int | None
     quota: Quota | None
@@ -88,7 +87,6 @@ class Overview(Strict):
     targets: list[Change]
     connections: list[Change]
     capacity: list[Capacity]
-    exhausted_pools: list[str]
     resets: list[Reset]
     projects: dict[str, int]
     project_limits: dict[str, int]
@@ -98,7 +96,6 @@ class Overview(Strict):
 class LogChoices(Strict):
     targets: list[str]
     connections: list[str]
-    pools: list[str]
     models: list[str]
 
 
@@ -120,14 +117,12 @@ async def log_choices(engine, who, owner, period, mode):
             raise HTTPException(404, "Workspace not found")
         catalog = await model_choices(s, who, owner, configs=configs)
         models = {m for entries in catalog.values() for m in entries}
-        pools = set()
         connections = set()
         targets = set()
         for _, cfg in configs:
-            pools.update(cfg.get("pools", {}))
             connections.update(cfg.get("providers", {}))
             connections.update(cfg.get("accounts", {}))
-            targets.update("route/" + key for key in cfg.get("routes", {}))
+            targets.update(cfg.get("aliases", {}))
 
         row = db.RequestLog
         window = (
@@ -168,30 +163,19 @@ async def log_choices(engine, who, owner, period, mode):
             .subquery()
             .c
         )
-        for requested, connection, path in await s.exec(
+        for requested, connection in await s.exec(
             select(
                 links.requested,
                 links.item["connection"].as_string(),
-                links.item["target"].as_string(),
             ).distinct()
         ):
             if connection:
                 connections.add(connection)
-            for target in (requested, path):
-                if not target:
-                    continue
-                kind, _, key = target.partition("/")
-                key = key.split("/", 1)[0]
-                if key and kind in ("provider", "pool", "route"):
-                    targets.add(kind + "/" + key)
-                    if kind == "pool":
-                        pools.add(key)
-    targets.update("pool/" + k for k in pools)
-    targets.update("provider/" + k for k in connections)
+            targets.add(rollups.group_name(requested))
+    targets.update(k + "/" for k in connections)
     return LogChoices(
         targets=sorted(targets),
         connections=sorted(connections),
-        pools=sorted(pools),
         models=sorted(models),
     )
 
@@ -200,10 +184,7 @@ class QueryFields(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     period: Window = "24h"
     mode: Traffic = "live"
-    target: str | None = Field(
-        None, pattern=r"^(route|pool|provider)/[A-Za-z0-9_-]{1,48}$"
-    )
-    pool: Name | None = None
+    target: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,48}/?$")
     connection: Name | None = None
     model: str | None = Field(None, min_length=1, max_length=256)
     token_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,80}$")
@@ -279,6 +260,7 @@ class Call(Strict):
     reported_model: str | None
     connection: str | None
     target: str | None
+    alias_path: list[str]
     start_ms: int | None
     duration_ms: int | None
     first_token_ms: int | None
@@ -412,7 +394,6 @@ async def capacity(s, owner, pool, now):
         )
     }
     accounts = {a.name: a for a in pool.accounts} if pool else {}
-    memberships = {name: k for k, names in config.pools.items() for name in names}
     rows = []
     for name in sorted(set(config.providers) | set(config.accounts)):
         account = accounts.get(name)
@@ -421,7 +402,6 @@ async def capacity(s, owner, pool, now):
         rows.append(
             Capacity(
                 name=name,
-                pool=memberships.get(name),
                 active=max(active.get(name, 0), account.active if account else 0),
                 limit=config.providers[name].concurrency
                 if name in config.providers
@@ -430,15 +410,8 @@ async def capacity(s, owner, pool, now):
                 exhausted=is_exhausted(quota, now),
             )
         )
-    # A header for one model cannot establish that its entire pool is spent.
-    exhausted = {r.name for r in rows if r.exhausted and r.quota and not r.quota.model}
     return (
         rows,
-        [
-            name
-            for name, members in config.pools.items()
-            if members and set(members) <= exhausted
-        ],
         await count(table.project),
         {name: project.concurrency for name, project in config.projects.items()},
     )
@@ -462,7 +435,7 @@ async def overview(engine, owner, period="24h", mode="live", pool=None, *, now=N
             previous = (
                 await rollups.window(s, owner, start - duration, start, mode, step)
             )[0]
-        rows, exhausted, projects, project_limits = await capacity(s, owner, pool, now)
+        rows, projects, project_limits = await capacity(s, owner, pool, now)
         queue = await job_store.stats(await s.connection(), now, owner=owner)
         resets = [
             Reset(at=at, outcome=outcome)
@@ -505,7 +478,6 @@ async def overview(engine, owner, period="24h", mode="live", pool=None, *, now=N
         ),
         capacity=rows,
         queue=QueueStatus(**queue),
-        exhausted_pools=exhausted,
         resets=resets,
         projects=projects,
         project_limits=project_limits,
@@ -599,6 +571,7 @@ def call_details(row):
                     operation=link.get("operation"),
                     catalog_revision=link.get("catalog_revision"),
                     target=link.get("target"),
+                    alias_path=link.get("alias_path", []),
                     start_ms=start + offset if start is not None else None,
                     duration_ms=max(0, duration - offset)
                     if duration is not None
@@ -650,9 +623,9 @@ def recommend(job):
     if job.error == "codex_image_unavailable":
         return "Check image generation access and the output size. Confirm usage before retrying."
     if job.outcome == "deadline" or job.status == 504:
-        return "Compare the slowest phase with the route deadline and the client's timeout."
+        return "Compare the slowest phase with the alias deadline and the client's timeout."
     if job.accepted is False:
-        return "Review the caller's rejection reason and its application checks before changing the route."
+        return "Review the caller's rejection reason and its application checks before changing the alias."
     if job.status == 429:
         return "Check token limits, active requests, provider quota and reset times."
     if job.error == "output_validation_failed" or job.validation not in (
@@ -730,9 +703,12 @@ def page_query(owner, f, now, position=None):
     )
     if f.target:
         statement = statement.where(
-            row.requested == f.target
-            if f.target.startswith("route/")
-            else row.requested.startswith(f.target + "/", autoescape=True)
+            or_(
+                row.requested == f.target,
+                row.monitor["calls"].contains([{"alias_path": [f.target]}]),
+            )
+            if "/" not in f.target
+            else row.requested.startswith(f.target, autoescape=True)
         )
     if f.connection and f.model:
         # Match both dimensions on the same call. A classifier can use a
@@ -760,14 +736,6 @@ def page_query(owner, f, now, position=None):
     elif f.connection:
         statement = statement.where(
             row.monitor["calls"].contains([{"connection": f.connection}])
-        )
-    if f.pool:
-        target = "pool/" + f.pool
-        statement = statement.where(
-            or_(
-                row.requested.startswith(target + "/", autoescape=True),
-                row.monitor["calls"].contains([{"target": target}]),
-            )
         )
     if f.model and not f.connection:
         statement = statement.where(

@@ -177,7 +177,7 @@ def stream_error(meter=None, *, code="upstream_error", status=502, message=None)
     return "data: " + json.dumps({"error": error}) + "\n\n"
 
 
-async def events(response, model, meter=None, hide_usage=False):
+async def events(response, model, meter=None, hide_usage=False, *, alias=None):
     meta = metadata(model)
     seen = set()
     finished = set()
@@ -197,6 +197,8 @@ async def events(response, model, meter=None, hide_usage=False):
                 meta = {key: obj[key] for key in ("id", "created", "model")}
             if meter:
                 meter.observation.reported_model = obj["model"]
+            if alias:
+                obj["model"] = alias
             for choice in obj["choices"]:
                 index = choice["index"]
                 if index in finished:
@@ -257,9 +259,9 @@ class Stream(StreamingResponse):
                 {
                     "type": "http.response.body",
                     "body": stream_error(
-                        code="route_deadline_exceeded",
+                        code="alias_deadline_exceeded",
                         status=504,
-                        message="Route deadline exceeded",
+                        message="Alias deadline exceeded",
                     ).encode(),
                     "more_body": False,
                 }

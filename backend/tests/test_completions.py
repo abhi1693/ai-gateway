@@ -1,6 +1,6 @@
 import asyncio
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -20,7 +20,7 @@ DATA = {
 }
 
 
-SERVER = {**DATA, "model": "provider/server/private-model"}
+SERVER = {**DATA, "model": "server/private-model"}
 
 
 def gateway(cfg, projects, *args, **kwargs):
@@ -78,11 +78,11 @@ def test_access_is_per_project(tmp_path):
         assert client.get("/v1/models").status_code == 401
         assert (
             client.get("/v1/models", headers=AUTH).json()["data"][0]["id"]
-            == "provider/server/private-model"
+            == "server/private-model"
         )
         assert (
             client.get("/v1/models", headers=OTHER).json()["data"][0]["id"]
-            == "provider/hosted/cloud-model"
+            == "hosted/cloud-model"
         )
         assert client.post(CHAT, headers=OTHER, json=SERVER).status_code == 404
         assert (
@@ -155,7 +155,7 @@ def test_two_destinations_and_structured_output(tmp_path):
             CHAT,
             json={
                 **SERVER,
-                "model": "provider/hosted/cloud-model",
+                "model": "hosted/cloud-model",
             },
             headers=OTHER,
         )
@@ -325,7 +325,7 @@ async def test_openai_sdk_chat_models_and_stream(tmp_path):
         http_client=httpx2.AsyncClient(transport=transport),
     ) as client:
         assert [m.id for m in (await client.models.list()).data] == [
-            "provider/server/private-model"
+            "server/private-model"
         ]
         result = await client.chat.completions.create(**SERVER)
         assert (
@@ -574,7 +574,7 @@ def test_overlapping_models_require_explicit_authorized_provider(tmp_path):
     ) as client:
         rows = client.get("/v1/models", headers=AUTH).json()["data"]
         assert [row["owned_by"] for row in rows] == ["server", "hosted"]
-        assert client.post(CHAT, headers=AUTH, json=DATA).status_code == 400
+        assert client.post(CHAT, headers=AUTH, json=DATA).status_code == 404
         assert (
             client.post(
                 CHAT, headers={**OTHER, "X-AI-Provider": "server"}, json=DATA
@@ -685,7 +685,7 @@ def test_grok_oauth_routes_by_model_backend(stream):
     with TestClient(api) as client:
         assert [
             r["id"] for r in client.get("/v1/models", headers=AUTH).json()["data"]
-        ] == ["provider/grok/chat-model", "provider/grok/grok-4.7"]
+        ] == ["grok/chat-model", "grok/grok-4.7"]
         assert client.post(
             CHAT, headers=AUTH, json={**DATA, "provider": "grok", "model": "chat-model"}
         ).is_success
@@ -797,7 +797,7 @@ def test_provider_catalog_and_chat_contract(name, base):
     )
     with TestClient(api) as c:
         assert [r["id"] for r in c.get("/v1/models", headers=AUTH).json()["data"]] == [
-            f"provider/{name}/private-model"
+            f"{name}/private-model"
         ]
         assert c.post(
             CHAT, headers=AUTH, json={**DATA, "provider": name, "max_tokens": 15}
@@ -813,7 +813,56 @@ def test_provider_catalog_and_chat_contract(name, base):
             )
 
 
-def test_explicit_pool_and_feature_routing():
+async def metered(storage, cfg, dispatch=None, pool=None):
+    import database as db
+    from fastapi import FastAPI
+    from service import Router
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Workspace, "local")
+        row.identity = "owner"
+        row.registered_at = 1
+        row.config = cfg.model_dump()
+        row.credentials = {
+            name: db.seal(
+                row.id, name, provider.base_url, "first" if name == "a" else "second"
+            )
+            for name, provider in cfg.providers.items()
+        }
+        for name in cfg.projects:
+            session.add(
+                db.ApiToken(
+                    owner=row.id,
+                    issued_to=row.identity,
+                    project=name,
+                    digest=db.digest("air_" + name),
+                    id=name,
+                    label=name,
+                )
+            )
+    app = FastAPI()
+    app.mount(
+        "/",
+        Router(
+            storage,
+            {"local": pool} if pool else {},
+            transport=httpx.MockTransport(dispatch) if dispatch else None,
+        ),
+    )
+    return TestClient(
+        app, headers={"Authorization": "Bearer air_" + next(iter(cfg.projects))}
+    )
+
+
+def rotating(*models):
+    return {
+        "strategy": "round_robin",
+        "targets": [{"connection": n, "model": m} for n in ("a", "b") for m in models],
+    }
+
+
+async def test_explicit_alias_and_feature_routing(storage):
     sent = []
 
     def dispatch(request):
@@ -836,7 +885,7 @@ def test_explicit_pool_and_feature_routing():
         providers={
             name: {"base_url": "https://provider.example/v1"} for name in ("a", "b")
         },
-        pools={"team": ["a", "b"]},
+        aliases={"team": rotating("private-model")},
         features={
             "a": {
                 "defaults": {
@@ -850,73 +899,56 @@ def test_explicit_pool_and_feature_routing():
         },
         projects={"one": {"providers": ["a", "b"]}, "two": {"providers": ["b"]}},
     )
-    with TestClient(
-        gateway(
-            cfg,
-            {AUTH["Authorization"]: "one", OTHER["Authorization"]: "two"},
-            transport=httpx.MockTransport(dispatch),
-            keys={"a": "first", "b": "second"},
-        )
-    ) as c:
+    with await metered(storage, cfg, dispatch) as c:
 
-        def post(headers=None, **extra):
+        def post(model="team", project="one", **extra):
             return c.post(
                 CHAT,
-                headers=headers or {**AUTH, "X-AI-Provider": "pool/team"},
-                json={**DATA, **extra},
+                headers={"Authorization": "Bearer air_" + project},
+                json={**DATA, "model": model, **extra},
             )
 
-        assert [
-            m["owned_by"] for m in c.get("/v1/models", headers=AUTH).json()["data"]
-        ] == ["pool/team"]
+        entries = c.get("/v1/models").json()["data"]
+        assert [(m["owned_by"], m["is_alias"]) for m in entries] == [
+            ("a", False),
+            ("b", False),
+            ("router", True),
+        ]
         assert post().status_code == post().status_code == 200
         assert [r[0] for r in sent] == ["Bearer first", "Bearer second"]
         assert post(web_search_options={}).status_code == 200
         assert sent[-1][0] == "Bearer first" and sent[-1][1]["web_search_options"] == {}
-        assert (
-            post(
-                {**OTHER, "X-AI-Provider": "pool/team"}, web_search_options={}
-            ).status_code
-            == 403
-        )
-        assert post({**OTHER, "X-AI-Provider": "a"}).status_code == 404
+        assert post(project="two", web_search_options={}).is_error
+        assert post("a/private-model", project="two").status_code == 404
         for extra in (
             {"stream": True},
             {"reasoning_effort": "high"},
             {"response_format": {"type": "json_object"}},
         ):
-            assert post({**AUTH, "X-AI-Provider": "a"}, **extra).status_code == 403
+            assert post("a/private-model", **extra).status_code == 403
         assert len(sent) == 3
         assert post(response_format={"type": "json_object"}).status_code == 200
         assert sent[-1][0] == "Bearer second"
 
 
-def test_chatgpt_grouping_is_explicit():
-    pool = AsyncMock()
-    pool.visible_models.return_value = {"private-model"}
-    pool.acquire.return_value = None
-    for groups in ({}, {"chat": ["one", "two"]}):
-        cfg = Settings(
-            accounts={"one": {}, "two": {}},
-            projects={"p": {"providers": ["codex"]}},
-            pools=groups,
-        )
-        with TestClient(gateway(cfg, {AUTH["Authorization"]: "p"}, pool)) as client:
-            response = client.post(CHAT, headers=AUTH, json={**DATA, "pool": "chat"})
-            if not groups:
-                assert response.status_code == 404
-                pool.acquire.assert_not_awaited()
-            else:
-                assert response.status_code == 503
-                pool.acquire.assert_awaited_once_with(
-                    frozenset({"one", "two"}), "private-model"
-                )
+def test_explicit_alias_can_mix_subscription_and_key_accounts():
+    cfg = Settings(
+        accounts={"a": {}},
+        providers={"b": {"base_url": "https://example.com"}},
+        projects={"p": {"providers": ["codex", "b"]}},
+        aliases={"mixed": rotating("m")},
+    )
     with pytest.raises(ValidationError):
-        Settings(
-            accounts={"one": {}},
-            providers={"two": {"base_url": "https://example.com"}},
-            projects={"p": {"providers": ["codex"]}},
-            pools={"mixed": ["one", "two"]},
+        Settings.model_validate({**cfg.model_dump(), "pools": {"mixed": ["a", "b"]}})
+    with pytest.raises(ValidationError, match="Circular alias"):
+        Settings.model_validate(
+            {
+                **cfg.model_dump(),
+                "aliases": {
+                    "a": {"targets": [{"alias": "b"}]},
+                    "b": {"targets": [{"alias": "a"}]},
+                },
+            }
         )
 
 
@@ -963,7 +995,7 @@ def test_native_multi_account_requires_explicit_route_and_honors_pin():
         pool.acquire.assert_awaited_once_with("two")
 
 
-def test_pool_features_all_models_and_direct_requests():
+async def test_alias_features_all_models_and_direct_requests(storage):
     sent = []
 
     def dispatch(request):
@@ -988,8 +1020,10 @@ def test_pool_features_all_models_and_direct_requests():
         providers={
             name: {"base_url": "https://provider.example/v1"} for name in ("a", "b")
         },
-        pools={"team": ["a", "b"]},
-        pool_features={"team": {"web_search": True, "structured_output": False}},
+        aliases={
+            "team": {**rotating("first", "second"), "structured_output": "deny"},
+            "specific": {"targets": [{"alias": "team", "model": "second"}]},
+        },
         features={
             "a": {
                 "defaults": {"web_search": False},
@@ -999,78 +1033,58 @@ def test_pool_features_all_models_and_direct_requests():
         },
         projects={"one": {"providers": ["a", "b"]}},
     )
-    with TestClient(
-        gateway(
-            cfg,
-            {AUTH["Authorization"]: "one"},
-            transport=httpx.MockTransport(dispatch),
-            keys={"a": "first", "b": "second"},
-        )
-    ) as client:
+    with await metered(storage, cfg, dispatch) as client:
 
-        def post(model, route=None, **options):
-            headers = AUTH if not route else {**AUTH, "X-AI-Provider": route}
-            return client.post(
-                CHAT,
-                headers=headers,
-                json={
-                    **DATA,
-                    "model": model if route else "pool/team/" + model,
-                    **options,
-                },
-            )
+        def post(model, **options):
+            return client.post(CHAT, json={**DATA, "model": model, **options})
 
         fmt = {"type": "json_object"}
-        for model in ("first", "second"):
-            for route in (None, "pool/team"):
-                assert post(model, route, response_format=fmt).status_code == 403
-        assert post("second", "pool/team", web_search_options={}).status_code == 403
-        assert post("second", "b", web_search_options={}).status_code == 403
+        for name in ("team", "specific"):
+            assert post(name, response_format=fmt).is_error
+        assert post("specific", web_search_options={}).is_error
+        assert post("b/second", web_search_options={}).status_code == 403
         assert not sent
-        assert post("first", web_search_options={}).status_code == 200
-        assert post("first", "a", response_format=fmt).status_code == 200
+        assert post("team", web_search_options={}).status_code == 200
+        assert post("a/first", response_format=fmt).status_code == 200
         assert sent == ["Bearer second", "Bearer first"]
-        assert post("first", "b", web_search_options={}).status_code == 200
+        assert post("b/first", web_search_options={}).status_code == 200
         assert sent[-1] == "Bearer second"
 
 
-def test_chatgpt_pool_features():
-    import codex_chat
+async def test_subscription_alias_features(storage):
+    import time
 
-    pool = AsyncMock()
-    pool.visible_models.return_value = {"private-model"}
-    pool.acquire.return_value = None
+    from pool import Account, Limits, Pool
+
+    accounts = [
+        Account(n, "ws://test", limits=Limits(False), checked=time.monotonic())
+        for n in ("a", "b")
+    ]
+    for a in accounts:
+        a.cache.models = {"private-model"}
+        a.cache.until = time.monotonic() + 60
+    pool = Pool(accounts, None, False)
+    pool.acquire = AsyncMock(return_value=None)
     params = {
         "accounts": {"a": {}, "b": {}},
         "projects": {"p": {"providers": ["codex"]}},
-        "pools": {"team": ["a", "b"]},
     }
     with pytest.raises(ValidationError):
-        Settings(**params, pool_features={"team": {"tools": True}})
-    cfg = Settings(
-        **params, pool_features={"team": {"web_search": True, "streaming": False}}
-    )
-    with TestClient(gateway(cfg, {AUTH["Authorization"]: "p"}, pool)) as client:
-        assert (
-            client.post(
-                CHAT, headers=AUTH, json={**DATA, "pool": "team", "stream": True}
-            ).status_code
-            == 403
+        Settings(
+            **params, aliases={"team": {**rotating("private-model"), "tools": True}}
         )
+    cfg = Settings(
+        **params, aliases={"team": {**rotating("private-model"), "streaming": False}}
+    )
+    with await metered(storage, cfg, pool=pool) as client:
+        assert client.post(
+            CHAT, json={**DATA, "model": "team", "stream": True}
+        ).is_error
         pool.acquire.assert_not_awaited()
-        with patch.object(
-            codex_chat, "translate", wraps=codex_chat.translate
-        ) as translate:
-            assert (
-                client.post(
-                    CHAT,
-                    headers=AUTH,
-                    json={**DATA, "pool": "team", "web_search_options": {}},
-                ).status_code
-                == 503
-            )
-            translate.assert_called_once()
-        pool.acquire.assert_awaited_once_with(frozenset({"a", "b"}), "private-model")
+        assert client.post(
+            CHAT, json={**DATA, "model": "team", "web_search_options": {}}
+        ).is_error
+        assert pool.acquire.await_args.args[0] in ("a", "b")
 
 
 def test_routing_is_required_before_discovery_and_never_forwarded(tmp_path):
@@ -1103,15 +1117,15 @@ def test_routing_is_required_before_discovery_and_never_forwarded(tmp_path):
         build(tmp_path, handle, catalog, providers=["server", "hosted"])
     ) as client:
         for fields in [
-            {},
-            {"model": model},
+            {"model": "/m"},
+            {"model": "server//m"},
             {"pool": None},
             {"provider": ""},
             {"pool": "not valid"},
             {"provider": "server", "pool": "work"},
-            {"pool": "work", "model": "provider/server/test"},
-            {"model": "pool/work/"},
-            {"model": "provider/server"},
+            {"pool": "work", "model": "server/test"},
+            {"model": "server/"},
+            {"model": "server/m", "provider": "hosted"},
         ]:
             result = client.post(CHAT, headers=AUTH, json={**DATA, **fields})
             assert result.status_code == 400
@@ -1122,15 +1136,22 @@ def test_routing_is_required_before_discovery_and_never_forwarded(tmp_path):
             == 400
         )
         assert client.post(CHAT, headers=OTHER, json=SERVER).status_code == 404
+        for unknown in (DATA["model"], model, "provider/server/private-model"):
+            assert (
+                client.post(
+                    CHAT, headers=AUTH, json={**DATA, "model": unknown}
+                ).status_code
+                == 404
+            )
         assert requests == []
         result = client.post(
-            CHAT, headers=AUTH, json={**DATA, "provider": "server", "model": model}
+            CHAT, headers=AUTH, json={**DATA, "model": "server/" + model}
         )
         assert result.status_code == 200
         assert requests == ["localhost", "localhost"]
         headers = {**AUTH, "X-AI-Provider": "server"}
         discovered = client.get("/v1/models", headers=headers).json()["data"][0]["id"]
-        assert discovered == "provider/server/" + model
+        assert discovered == "server/" + model
         for h in (AUTH, headers):
             assert client.post(
                 CHAT, headers=h, json={**DATA, "model": discovered}
@@ -1138,28 +1159,26 @@ def test_routing_is_required_before_discovery_and_never_forwarded(tmp_path):
         assert set(requests) == {"localhost"}
 
 
-def test_single_provider_and_single_pool_never_infer_a_route(tmp_path):
+def test_unknown_alias_never_infers_a_provider(tmp_path):
     with TestClient(
         build(tmp_path, lambda _: pytest.fail(), lambda _: pytest.fail())
     ) as client:
         result = client.post(CHAT, headers=AUTH, json=DATA)
-        assert result.status_code == 400
-        assert result.json()["error"]["code"] == "provider_or_pool_required"
+        assert result.status_code == 404
+        assert result.json()["error"]["code"] == "alias_not_found"
 
     pool = AsyncMock()
     cfg = Settings(
         accounts={"one": {}, "two": {}},
-        pools={"work": ["one", "two"]},
         projects={"p": {"providers": ["codex"]}},
     )
     with TestClient(gateway(cfg, {AUTH["Authorization"]: "p"}, pool)) as client:
-        assert client.post(CHAT, headers=AUTH, json=DATA).status_code == 400
+        assert client.post(CHAT, headers=AUTH, json=DATA).status_code == 404
         pool.visible_models.assert_not_awaited()
         pool.visible_models.return_value = {"private-model"}
-        assert (
-            client.get("/v1/models", headers=AUTH).json()["data"][0]["id"]
-            == "pool/work/private-model"
-        )
+        assert {
+            row["id"] for row in client.get("/v1/models", headers=AUTH).json()["data"]
+        } == {"one/private-model", "two/private-model"}
 
 
 @pytest.mark.parametrize(
@@ -1261,10 +1280,15 @@ def test_codex_uri_annotation_is_removed_only_from_schema_nodes():
     assert uri["format"] == "uri"
 
 
-def test_codex_reasoning_levels_per_account(ledger):
-    from pool import Account, Pool
+async def test_codex_reasoning_levels_per_account(ledger, storage):
+    import time
 
-    accounts = [Account(n, "ws://test") for n in ("a", "b")]
+    from pool import Account, Limits, Pool
+
+    accounts = [
+        Account(n, "ws://test", limits=Limits(False), checked=time.monotonic())
+        for n in ("a", "b")
+    ]
     for account, level in zip(accounts, ["low", "high"], strict=True):
         account.rpc = AsyncMock(
             return_value={
@@ -1282,15 +1306,17 @@ def test_codex_reasoning_levels_per_account(ledger):
     pool.acquire = AsyncMock(return_value=None)
     cfg = Settings(
         accounts={"a": {}, "b": {}},
-        pools={"team": ["a", "b"]},
+        aliases={"team": rotating("m")},
         projects={"app": {"providers": ["codex"]}},
     )
-    with TestClient(gateway(cfg, {AUTH["Authorization"]: "app"}, pool)) as client:
-        catalog = client.get("/v1/models", headers=AUTH).json()["data"]
-        assert catalog[0]["reasoning_efforts"] == ["low", "high"]
-        options = client.options(
-            CHAT, headers=AUTH, params={"model": "pool/team/m"}
-        ).json()
+    with await metered(storage, cfg, pool=pool) as client:
+        catalog = client.get("/v1/models").json()["data"]
+        assert {
+            row["id"]: row["reasoning_efforts"]
+            for row in catalog
+            if not row["is_alias"]
+        } == {"a/m": ["low"], "b/m": ["high"]}
+        options = client.options(CHAT, params={"model": "team"}).json()
         assert options["common_reasoning_efforts"] == []
         assert {tuple(v["reasoning_efforts"]) for v in options["variants"]} == {
             ("low",),
@@ -1299,14 +1325,11 @@ def test_codex_reasoning_levels_per_account(ledger):
         assert "max_tokens" not in options["common_parameters"]
         assert "stream" in options["common_parameters"]
         assert "web_search_options" in options["common_parameters"]
-        direct = client.options(
-            CHAT, headers=AUTH, params={"model": "provider/a/m"}
-        ).json()
+        direct = client.options(CHAT, params={"model": "a/m"}).json()
         assert direct["common_reasoning_efforts"] == ["low"]
-        for model in ("pool/team/m", "provider/a/m"):
+        for model in ("team", "a/m"):
             result = client.post(
                 CHAT,
-                headers=AUTH,
                 json={**DATA, "model": model, "reasoning_effort": "none"},
             )
             assert result.status_code == 400
@@ -1314,8 +1337,7 @@ def test_codex_reasoning_levels_per_account(ledger):
         pool.acquire.assert_not_awaited()
         client.post(
             CHAT,
-            headers=AUTH,
-            json={**DATA, "model": "pool/team/m", "reasoning_effort": "high"},
+            json={**DATA, "model": "team", "reasoning_effort": "high"},
         )
         pool.acquire.assert_awaited_once_with("b", "m")
 

@@ -78,9 +78,9 @@ function Receipt({ ctx, entry }: { ctx: Scope; entry: CallCost }) {
           ["Charge", entry.usd == null ? label(entry.state) : usd(entry.usd)],
           ["Reserved", usd(entry.reserved)],
           ["Admission quote", usd(entry.quote)],
-          ["Route", entry.route],
+          ["Alias", entry.alias],
           ["Version", entry.version],
-          ["Pool", entry.pool],
+          ["Alias path", entry.alias_path?.join(" → ")],
           ["API token ID", entry.token_id],
           [
             "Usage",
@@ -285,7 +285,7 @@ export function Calls({ ctx, filters }: { ctx: Scope; filters: Filters }) {
                     ? "Retry " + c.ordinal
                     : label(c.role)}
                   <small>
-                    {c.route ?? c.pool ?? c.operation}
+                    {c.alias ?? c.operation}
                     {c.benchmark ? " · Evaluation" : ""}
                   </small>
                 </>

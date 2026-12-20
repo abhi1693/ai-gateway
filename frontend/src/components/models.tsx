@@ -1,4 +1,5 @@
 "use client";
+import { references, AliasLinks } from "./alias-graph";
 import { Summary as CostSummary } from "./costs/shared";
 import { CatalogContent, ModelTabs, workspaceModelList } from "./registry";
 import { visit, replacePage } from "@/lib/navigation";
@@ -57,11 +58,6 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   const [target, setTarget] = useState(filter || names[0] || "");
   const entries = workspaceModels(data, catalog, names);
   const row = entries.find((m) => key(m.provider, m.name) === recordId());
-  const group =
-    row &&
-    Object.entries(data.pools).find(([, members]) =>
-      members.includes(row.provider),
-    )?.[0];
   const current =
     view === "list" ? filter : view === "add" ? target : row?.provider;
   const errors = catalog.filter(
@@ -192,8 +188,8 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
       return <Missing href="/models?view=workspace" />;
     if (view === "detail" && row) {
       const account = getConnections(data).find((c) => c.name === row.provider);
-      const direct = "provider/" + row.provider + "/" + row.name;
-      const pooled = group && "pool/" + group + "/" + row.name;
+      const direct = row.provider + "/" + row.name;
+      const aliases = references(data.aliases, row.provider, row.name);
       const policy = data.features[row.provider];
       const image =
         !!row.info?.image_profile &&
@@ -257,21 +253,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           )}
           <div className="detail-layout">
             <div className="detail-stack">
-              <DetailSection
-                title="Model IDs"
-                icon={Route}
-                action={
-                  canRun &&
-                  image &&
-                  pooled &&
-                  group &&
-                  data.pool_features[group]?.image_generation !== false && (
-                    <OpenPlayground target={pooled} image={{}}>
-                      Create image with pool
-                    </OpenPlayground>
-                  )
-                }
-              >
+              <DetailSection title="Model IDs" icon={Route}>
                 <DetailList
                   items={[
                     [
@@ -283,16 +265,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                         value={direct}
                       />,
                     ],
-                    ...(pooled
+                    ...(aliases.length
                       ? [
                           [
-                            "Pool model ID",
-                            <CopyField
-                              key="pool"
-                              inline
-                              label="pool model ID"
-                              value={pooled}
-                            />,
+                            "Referenced by",
+                            <AliasLinks key="aliases" names={aliases} />,
                           ] as [string, React.ReactNode],
                         ]
                       : []),

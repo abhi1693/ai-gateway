@@ -106,7 +106,7 @@ def submission(scope, prompt="A private prompt", stream=False, **kw):
         **scope,
         "turn_id": secrets.token_hex(16),
         "request": {
-            "model": "provider/first/m",
+            "model": "first/m",
             "messages": [{"role": "user", "content": prompt}],
             **(
                 {"stream": True, "stream_options": {"include_usage": True}}
@@ -215,7 +215,7 @@ def test_guardrails_and_partial_answers(storage):
             == 400
         )
         assert not c.get(CHATS).json()["items"]
-        body["request"]["model"] = "provider/first/blocked"
+        body["request"]["model"] = "first/blocked"
         assert c.post(SEND, json=body).is_error
         assert not calls
         for prompt, stream in (("bad", False), ("cut", True)):
@@ -305,7 +305,7 @@ async def test_deleting_a_running_turn_prevents_late_writes(storage):
         assert c.get(url).json()["response"] is None
 
 
-def test_catalog_picker_includes_only_authorized_pool_members(storage):
+def test_catalog_picker_includes_only_authorized_alias_targets(storage):
     with signed_in(storage) as (c, token):
         assert c.post(
             "/api/workspace/providers/second",
@@ -316,8 +316,16 @@ def test_catalog_picker_includes_only_authorized_pool_members(storage):
             return c.get("/api/workspace").json()["revision"]
 
         assert c.post(
-            "/api/workspace/pools/group",
-            json={"revision": revision(), "members": ["first", "second"]},
+            "/api/workspace/aliases/group",
+            json={
+                "revision": revision(),
+                "alias": {
+                    "strategy": "round_robin",
+                    "targets": [
+                        {"connection": c, "model": "m"} for c in ("first", "second")
+                    ],
+                },
+            },
         ).is_success
 
         def choices(identifier, **params):
@@ -330,14 +338,16 @@ def test_catalog_picker_includes_only_authorized_pool_members(storage):
                 },
             )
             assert response.is_success, response.text
-            return response.json()
+            for item in response.json():
+                assert item["is_alias"] is (item["id"] in ("strict", "group"))
+            return [item["id"] for item in response.json()]
 
         assert choices(token["token_id"]) == [
-            "pool/group/m",
-            "provider/first/m",
-            "provider/second/m",
+            "group",
+            "first/m",
+            "second/m",
         ]
-        assert choices(token["token_id"], source="pool/group") == ["pool/group/m"]
+        assert choices(token["token_id"], source="first") == ["first/m"]
         limited = c.post(
             "/api/workspace/tokens",
             json={
@@ -346,25 +356,25 @@ def test_catalog_picker_includes_only_authorized_pool_members(storage):
                 "policy": {"models": ["m"], "connections": ["provider/second"]},
             },
         ).json()
-        assert choices(limited["id"]) == ["pool/group/m", "provider/second/m"]
-        # Ordinary client discovery retains its grouped pool listing.
+        assert choices(limited["id"]) == ["group", "second/m"]
+        # API clients and Playground receive the same grants.
         response = c.get(
             "/v1/models", headers={"Authorization": "Bearer " + limited["token"]}
         )
-        assert [m["id"] for m in response.json()["data"]] == ["pool/group/m"]
+        assert [m["id"] for m in response.json()["data"]] == ["second/m", "group"]
         assert c.post(
-            "/api/workspace/routes/strict",
+            "/api/workspace/aliases/strict",
             json={
                 "revision": revision(),
-                "route": {"pools": ["group"], "strategy": "ordered", "models": ["m"]},
+                "alias": {"targets": [{"alias": "group"}]},
             },
         ).is_success
-        route_only = c.post(
+        alias_only = c.post(
             "/api/workspace/tokens",
             json={
-                "name": "route-only",
+                "name": "alias-only",
                 "project": "_personal",
-                "policy": {"routes": ["strict"]},
+                "policy": {"aliases": ["strict"]},
             },
         ).json()
-        assert choices(route_only["id"]) == ["route/strict"]
+        assert choices(alias_only["id"]) == ["strict"]

@@ -118,8 +118,8 @@ async def collect(upstream, model, meter):
     raise ValueError
 
 
-async def stream(upstream, model, meter, include_usage):
-    meta = {**metadata(model), "object": "chat.completion.chunk"}
+async def stream(upstream, model, meter, include_usage, *, public_model=None):
+    meta = {**metadata(public_model or model), "object": "chat.completion.chunk"}
 
     async def chunk(delta, finish=None):
         return (

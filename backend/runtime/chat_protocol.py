@@ -30,7 +30,6 @@ FIELDS = {
     "routing_task",
     "model",
     "provider",
-    "pool",
     "messages",
     "stream",
     "stream_options",
@@ -54,35 +53,38 @@ FIELDS = {
 }
 
 
-def qualified_model(route, model):
-    prefix = route if route.startswith("pool/") else "provider/" + route
-    return f"{prefix}/{model}"
+def qualified_model(connection, model):
+    return f"{connection}/{model}"
+
+
+def is_alias(cfg, model, headers, data=None):
+    # Reserved names cannot be redirected with a provider override. A qualified
+    # provider ID remains unambiguous even if its model matches an alias name.
+    return model in cfg.aliases or (
+        "/" not in model
+        and "x-ai-provider" not in headers
+        and "provider" not in (data or {})
+    )
 
 
 def chat_target(data, headers):
-    """Strip router-only fields before policy checks and upstream translation."""
+    """Strip gateway-only fields before policy checks and upstream translation."""
     model = data["model"]
     targets = headers.getlist("x-ai-provider")
-    for kind in ("provider", "pool"):
-        if kind in data:
-            name = data.pop(kind)
-            if not isinstance(name, str) or not re.fullmatch(
-                r"[A-Za-z0-9_-]{1,48}", name
-            ):
-                raise ValueError
-            targets.append(name if kind == "provider" else "pool/" + name)
+    if "provider" in data:
+        targets.append(data.pop("provider"))
     if len(targets) > 1:
         raise ValueError
-    if model.startswith(("provider/", "pool/")):
-        kind, name, raw = model.split("/", 2)
-        route = name if kind == "provider" else "pool/" + name
-        if targets and targets[0] != route:
+    if "/" in model:
+        name, model = model.split("/", 1)
+        if targets and targets[0] != name:
             raise ValueError
-        targets = [route]
-        model = raw
+        targets = [name]
     if not targets:
         return None
-    if not re.fullmatch(r"(?:pool/)?[A-Za-z0-9_-]{1,48}", targets[0]):
+    if not isinstance(targets[0], str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,48}", targets[0]
+    ):
         raise ValueError
     data["model"] = model_id(model)
     return targets[0]
@@ -133,7 +135,7 @@ def failure(
     reset_at=None,
 ):
     # A validation rejection or interrupted transport may already have incurred
-    # usage. An SDK retry must never silently replay the entire route.
+    # usage. An SDK retry must never silently replay the entire alias.
     headers = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
     if status == 429 or retry_after:
         headers["Retry-After"] = str(min(31536000, max(1, retry_after or 1)))
@@ -179,7 +181,7 @@ def rejection(exc):
     )
 
 
-DECISION_FIELDS = {"model", "provider", "pool", "state", "questions"}
+DECISION_FIELDS = {"model", "provider", "state", "questions"}
 
 
 def decision_result(result, questions):

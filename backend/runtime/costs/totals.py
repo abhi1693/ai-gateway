@@ -24,8 +24,7 @@ Group = Literal[
     "provider",
     "connection",
     "model",
-    "route",
-    "pool",
+    "alias",
     "token",
     "operation",
     "source",
@@ -54,8 +53,7 @@ class CostFilters(BaseModel):
     provider: Label | None = None
     connection: Label | None = None
     model: Label | None = None
-    route: Label | None = None
-    pool: Label | None = None
+    alias: Label | None = None
     token: Label | None = None
     operation: Label | None = None
     source: Label | None = None
@@ -162,6 +160,7 @@ class CostReport(Strict):
 
 DIMS = {
     "workspace": "owner",
+    "alias_path": "CAST(alias_path AS text)",
     "connection": "connection_id",
     "token": "token_id",
     **{
@@ -169,8 +168,7 @@ DIMS = {
         for k in (
             "provider",
             "model",
-            "route",
-            "pool",
+            "alias",
             "operation",
             "source",
             "version",
@@ -240,12 +238,19 @@ BY_DIM = ", ".join(str(i + 1) for i in range(len(DIMS)))
 def where(f, params, *, raw=False):
     clauses = []
     for key, expr in DIMS.items():
+        if key == "alias_path":
+            continue
         value = getattr(f, key if key != "workspace" else "workspace_id")
         if value is None or key == "traffic" and value == "all":
             continue
         field = f"({expr})" if raw else f'"{key}"'
         if value == MISSING:
             clauses.append(field + " IS NULL")
+        elif key == "alias":
+            params["f_alias"] = value
+            clauses.append(
+                "CAST(alias_path AS jsonb) @> jsonb_build_array(CAST(:f_alias AS text))"
+            )
         elif key == "state" and value == "unresolved":
             clauses.append(field + " IN ('partial','unknown')")
         else:
@@ -367,7 +372,6 @@ def build(f, now, start, end, labels, current, previous, history, raw_since):
             "model",
             "provider",
             "state",
-            "pool",
             "channel",
             "role",
             "canonical",
@@ -382,7 +386,7 @@ def build(f, now, start, end, labels, current, previous, history, raw_since):
         name = "Unattributed" if key == MISSING else labels.get(key, key)
         full = whole and f.group in (
             "workspace",
-            "route",
+            "alias",
             "source",
             "token",
             "traffic",

@@ -105,7 +105,7 @@ def mount_pages(api, account, require):
         api.add_api_route(
             prefix + url, page(template), methods=["GET"], include_in_schema=False
         )
-    for section in ("providers/connections", "pools", "routes", "models", "tokens"):
+    for section in ("providers/connections", "aliases", "models", "tokens"):
         for route, template in (
             ("", ""),
             ("/add", "/add"),

@@ -23,7 +23,7 @@ from service import Router
 from settings import MonitoringSettings
 from sqlalchemy import delete, insert, select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from test_route_execution import SCHEMA, VALID, provider
+from test_alias_execution import SCHEMA, VALID, provider
 from test_routing import (
     AUTH,
     CHAT,
@@ -32,7 +32,7 @@ from test_routing import (
     classifier,
     seed,
     seed_intent,
-    update_route,
+    update_alias,
 )
 from test_workspace import ISSUER, ORIGIN, PROVIDER, URL, IdP
 from token_policy import Policy
@@ -57,10 +57,10 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
     monkeypatch.setenv("METADATA_PUBLIC_SYNC", "false")
     await seed(storage, Policy())
     calls = []
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["m", "n"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         output_schema=SCHEMA,
         send_schema=True,
         validate_output=True,
@@ -105,8 +105,8 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
         "delivery",
     } <= {s.name for s in item.phases}
     for filters in [
-        {"target": "route/test"},
-        {"pool": "pair"},
+        {"target": "test"},
+        {"target": "test", "connection": "a"},
         {"connection": item.job.connection},
         {"model": "m"},
         {"model": "n"},
@@ -146,7 +146,7 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
         assert "ai_gateway_catalog_refresh_failed 0.0" in scrape.text
         assert "ai_gateway_catalog_offerings " in scrape.text
         assert 'ai_gateway_worker_timestamp_seconds{task="catalog"}' in scrape.text
-        assert trace not in scrape.text and "route/test" not in scrape.text
+        assert trace not in scrape.text and '"test"' not in scrape.text
     logs = " ".join(
         record.message for record in caplog.records if record.name == "router"
     )
@@ -186,13 +186,11 @@ def test_browser_scope_and_no_api_token_access(storage):
                 json={**PROVIDER, "api_key": "private-credential"},
             ).is_success
             assert c.post(
-                "/api/workspace/routes/shared",
+                "/api/workspace/aliases/shared",
                 headers=h,
                 json={
-                    "route": {
-                        "connections": ["same"],
-                        "strategy": "ordered",
-                        "models": ["m"],
+                    "alias": {
+                        "targets": [{"connection": "same", "model": "m"}],
                     },
                     "revision": c.get("/api/workspace").json()["revision"],
                 },
@@ -203,27 +201,25 @@ def test_browser_scope_and_no_api_token_access(storage):
 
         token = register("alice")
         bearer = {"Authorization": "Bearer " + token["token"]}
-        reply = c.post(CHAT, headers=bearer, json={**DATA, "model": "provider/same/m"})
+        reply = c.post(CHAT, headers=bearer, json={**DATA, "model": "same/m"})
         assert reply.is_success, reply.text
         trace = reply.headers["x-ai-trace-id"]
         listing = c.get(
             JOBS,
             params={
                 "period": "7d",
-                "target": "provider/same",
+                "target": "same/",
                 "stream": "false",
                 "limit": 1,
             },
         )
         assert listing.status_code == 200, listing.text
         assert listing.json()["items"][0]["trace_id"] == trace
-        routed = c.post(CHAT, headers=bearer, json={**DATA, "model": "route/shared"})
+        routed = c.post(CHAT, headers=bearer, json={**DATA, "model": "shared"})
         assert routed.is_success, routed.text
         routed_trace = routed.headers["x-ai-trace-id"]
         assert (
-            c.get(JOBS, params={"target": "route/shared"}).json()["items"][0][
-                "trace_id"
-            ]
+            c.get(JOBS, params={"target": "shared"}).json()["items"][0]["trace_id"]
             == routed_trace
         )
         for url in [BASE, JOBS, JOBS + "/" + trace]:
@@ -242,11 +238,11 @@ def test_browser_scope_and_no_api_token_access(storage):
         own = c.post(
             CHAT,
             headers={"Authorization": "Bearer " + second["token"]},
-            json={**DATA, "model": "route/shared"},
+            json={**DATA, "model": "shared"},
         )
         assert own.is_success, own.text
         assert c.get(BASE).json()["current"]["requests"] == 1
-        rows = c.get(JOBS, params={"target": "route/shared"}).json()["items"]
+        rows = c.get(JOBS, params={"target": "shared"}).json()["items"]
         assert [job["trace_id"] for job in rows] == [own.headers["x-ai-trace-id"]]
         assert c.get(JOBS + "/" + routed_trace).status_code == 404
         assert c.get(JOBS + "/" + trace).status_code == 404
@@ -254,26 +250,46 @@ def test_browser_scope_and_no_api_token_access(storage):
         assert c.get(JOBS, params={"cursor": trace}).status_code == 400
 
 
-async def test_upgrade_backfills_existing_requests_without_inventing_delivery(storage):
+async def test_upgrade_backfills_existing_requests_without_inventing_delivery(
+    empty_database,
+):
     from alembic import command
-    from sqlalchemy import update
+    from sqlalchemy import text
 
-    await seed(storage, Policy())
-    _, client = observed(storage, provider([]))
-    with client as c:
-        result = c.post(CHAT, headers=AUTH, json={**DATA, "model": "provider/a/m"})
-        assert result.is_success, result.text
-    trace = result.headers["x-ai-trace-id"]
+    storage = empty_database
+    trace = "e" * 32
     now = int(time.time())
     async with storage.begin() as conn:
-        migration = db.migration_config()
 
-        def downgrade(connection):
+        def upgrade(connection):
+            migration = db.migration_config()
             migration.attributes["connection"] = connection
-            command.downgrade(migration, "011")
+            command.upgrade(migration, "011")
 
-        await conn.run_sync(downgrade)
-        await conn.execute(update(db.RequestLog).values(created=now - 7200))
+        await conn.run_sync(upgrade)
+        await conn.execute(
+            text("""INSERT INTO workspace (id,identity,registered_at,revision,config,rules,credentials)
+            VALUES ('local','owner',42,2,'{"providers":{},"accounts":{},"projects":{}}','{}','{}')""")
+        )
+        await conn.execute(
+            text("""INSERT INTO apitoken (digest,id,owner,issued_to,label,project,created)
+            VALUES ('digest','existing','local','owner','before','app',42)""")
+        )
+        data = {
+            "requested": "provider/a/m",
+            "trace_id": trace,
+            "created": now - 7200,
+            "outcome": "completed",
+            "total_tokens": 10,
+            "attempts": [
+                {"model": "m", "tokens": 10, "elapsed_ms": 1, "dispatched": True}
+            ],
+        }
+        await conn.execute(
+            text("""INSERT INTO requestlog(trace_id,owner,token_id,scope,requested,created,data)
+            VALUES (:id,'local','existing','before','provider/a/m',:ts,:data)"""),
+            {"id": trace, "ts": now - 7200, "data": json.dumps(data)},
+        )
     await db.bootstrap(storage)
     await db.bootstrap(storage)
     await rollups.refresh(storage, now)
@@ -299,7 +315,7 @@ async def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storag
         data = {
             "trace_id": trace,
             "created": bucket + 60,
-            "requested": "route/test",
+            "requested": "test",
             "policy_id": policy if i != 2000 else "other",
             "outcome": "completed",
             "status": 200,
@@ -326,7 +342,7 @@ async def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storag
             "owner": "local",
             "scope": "scope",
             "token_id": "test",
-            "requested": "route/test",
+            "requested": "test",
             "created": bucket + 60,
             "data": data,
         }
@@ -377,9 +393,9 @@ async def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storag
 
 async def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
     await seed_intent(storage, Policy())
-    await update_route(
+    await update_alias(
         storage,
-        models=["m", "n"],
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         output_schema=SCHEMA,
         send_schema=True,
         validate_output=True,
@@ -462,7 +478,7 @@ async def test_http_success_and_stream_completion_are_independent(
     observer, client = observed(storage, provider([], response))
     with client as c:
         reply = c.post(
-            CHAT, headers=AUTH, json={**DATA, "model": "provider/a/m", "stream": True}
+            CHAT, headers=AUTH, json={**DATA, "model": "a/m", "stream": True}
         )
         assert reply.status_code == 200, reply.text
         assert ("[DONE]" in reply.text) == complete
@@ -584,7 +600,7 @@ async def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog)
                 },
                 json={
                     **DATA,
-                    "model": "provider/a/m",
+                    "model": "a/m",
                     "messages": [{"role": "user", "content": "private-content"}],
                 },
             )
@@ -626,7 +642,7 @@ async def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog)
         e.get("id") == result.headers["x-request-id"] and e.get("trace") == trace
         for e in logs
     )
-    for marker in ("private-", "air_test", "provider/a/m", "a.example"):
+    for marker in ("private-", "air_test", "a/m", "a.example"):
         assert marker not in json.dumps(logs) + json.dumps(received)
     assert "private-" not in monitoring_data.model_dump_json()
 
@@ -674,7 +690,7 @@ async def test_collector_stopping_during_traffic_preserves_accounting(storage):
         ):
             for i in range(9):
                 result = await client.post(
-                    CHAT, headers=AUTH, json={**DATA, "model": "provider/a/m"}
+                    CHAT, headers=AUTH, json={**DATA, "model": "a/m"}
                 )
                 assert result.is_success, result.text
                 if i == 0:
@@ -902,7 +918,7 @@ def test_outcome_warnings_need_evidence_and_coverage():
     assert len(monitoring.warnings(drop, baseline)) == 2
 
 
-async def test_quota_requires_fresh_evidence_across_whole_pool(storage):
+async def test_quota_requires_fresh_evidence_across_alias_targets(storage):
     await seed(storage, Policy())
     now = int(time.time())
     quota = {
@@ -918,16 +934,21 @@ async def test_quota_requires_fresh_evidence_across_whole_pool(storage):
             )
 
     async def inspect():
-        return await monitoring.overview(storage, "local", now=now)
+        state = await monitoring.overview(storage, "local", now=now)
+        return [
+            c.name
+            for c in state.capacity
+            if c.exhausted and c.quota and not c.quota.model
+        ]
 
     await store("a", quota)
-    assert not (await inspect()).exhausted_pools
+    assert await inspect() == ["a"]
     await store("b", {**quota, "checked_at": now - 301})
-    assert not (await inspect()).exhausted_pools
+    assert await inspect() == ["a"]
     await store("b", quota)
-    assert (await inspect()).exhausted_pools == ["pair"]
+    assert await inspect() == ["a", "b"]
     await store("b", {**quota, "model": "one-only"})
-    assert not (await inspect()).exhausted_pools
+    assert await inspect() == ["a"]
     await store(
         "b",
         {
@@ -935,7 +956,7 @@ async def test_quota_requires_fresh_evidence_across_whole_pool(storage):
             "windows": [{"label": "Tokens", "remaining": 0, "resets_at": now - 1}],
         },
     )
-    assert not (await inspect()).exhausted_pools
+    assert await inspect() == ["a"]
 
 
 async def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
@@ -949,7 +970,7 @@ async def test_five_minute_series_does_not_collapse_a_summarized_hour(storage):
                     token_id="test",
                     trace_id=f"{i:032x}",
                     scope="test",
-                    requested="route/test",
+                    requested="test",
                     created=start + i * 300,
                     data={"outcome": "completed", "elapsed_ms": 1},
                 )
@@ -1010,7 +1031,7 @@ def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_pa
         ("provider", "provider_busy"),
         ("concurrency", "project_limit"),
         ("rpm", "project_limit"),
-        ("route", "route_busy"),
+        ("alias", "alias_busy"),
     ],
 )
 async def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected_call(
@@ -1027,14 +1048,14 @@ async def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected
             requests_per_minute=1 if mode == "rpm" else 60,
         )
         cfg["providers"]["a"]["concurrency"] = 1
-        cfg["routes"]["test"]["concurrency"] = 1
+        cfg["aliases"]["test"]["concurrency"] = 1
         row.config = cfg
         s.add(
             db.AdmissionLease(
                 trace_id="f" * 32,
                 owner="local",
                 project="app",
-                route="route/test" if mode == "route" else "route/other",
+                alias_path=["test" if mode == "alias" else "other"],
                 connection="a" if mode == "provider" else None,
                 created=now - 2,
                 expires=0 if mode == "rpm" else now + 40,
@@ -1042,7 +1063,7 @@ async def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected
         )
     calls = []
     _, client = observed(storage, provider(calls))
-    payload = DATA if mode == "route" else {**DATA, "model": "provider/a/m"}
+    payload = DATA if mode == "alias" else {**DATA, "model": "a/m"}
     with client as c:
         reply = c.post(CHAT, json=payload, headers=AUTH)
         assert reply.status_code == 429 and reply.json()["error"]["code"] == expected, (
@@ -1088,7 +1109,7 @@ async def test_interruption_replaces_pending_with_late_delivery_evidence_once(st
                 token_id="test",
                 trace_id=trace,
                 scope="x",
-                requested="route/test",
+                requested="test",
                 created=now - 8000,
                 data=data,
                 delivery={"outcome": "failed", "status": 503, "sent": False},
@@ -1098,7 +1119,7 @@ async def test_interruption_replaces_pending_with_late_delivery_evidence_once(st
             db.AdmissionLease(
                 owner="local",
                 trace_id=trace,
-                route="route/test",
+                alias_path=["test"],
                 project="app",
                 created=now - 8000,
                 expires=now - 300,

@@ -17,8 +17,7 @@ SCOPES = {
     "provider": "provider",
     "connection": "connection_id",
     "model": "model",
-    "route": "route",
-    "pool": "pool",
+    "alias": "alias",
     "token": "token_id",
 }
 INCOMPLETE = ("partial", "unknown")
@@ -71,7 +70,12 @@ def matches(b, call):
     return (
         (b.owner is None or call.owner == b.owner)
         and (not b.provider or call.provider == b.provider)
-        and (field is None or getattr(call, field) == b.subject)
+        and (
+            field is None
+            or getattr(call, field) == b.subject
+            or field == "alias"
+            and b.subject in call.alias_path
+        )
     )
 
 
@@ -92,7 +96,9 @@ async def balance(s, b, at):
         )
         if b.owner:
             q = q.where(CostCall.owner == b.owner)
-        if field := SCOPES[b.scope]:
+        if b.scope == "alias":
+            q = q.where(CostCall.alias_path.contains([b.subject]))
+        elif field := SCOPES[b.scope]:
             q = q.where(getattr(CostCall, field) == b.subject)
         if b.provider:
             q = q.where(CostCall.provider == b.provider)
@@ -216,7 +222,7 @@ def describe(b, p, now):
 
 def managed(who, owner):
     # An account can manage the shared workspace cap, never an individual
-    # workspace's token, provider, pool, route or model policies by ID.
+    # workspace's token, provider, alias or model policies by ID.
     target = CostBudget.owner == owner
     if owner is None:
         target = or_(

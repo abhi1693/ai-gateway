@@ -101,7 +101,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
     await page.locator(".log-filters summary").first().click();
     const record = link("Open trace " + trace);
     await record.waitFor();
-    await select("Requested target", "route/studio");
+    await select("Requested target", "studio");
     await select("Model", "m");
     await page.locator(".log-filters summary").first().click();
     await page.locator(".log-filters summary").first().click();

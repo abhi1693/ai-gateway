@@ -1,12 +1,12 @@
 {
+  "strategy": "direct",
+  "targets": [
+    {
+      "alias": "openai",
+      "model": "gpt-6.3-astra"
+    }
+  ],
   "description": "Draft an article from the supplied interview and research.",
-  "pools": [
-    "openai"
-  ],
-  "strategy": "strict",
-  "models": [
-    "gpt-6.3-astra"
-  ],
   "reasoning_effort": "high",
   "deadline_ms": 240000,
   "max_attempts": 1,

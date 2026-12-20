@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 from browser_support import run_browser
-from test_route_execution import CHAT, DATA, SCHEMA, VALID, provider
+from test_alias_execution import CHAT, DATA, SCHEMA, VALID, provider
 from test_workspace import PROVIDER, URL
 
 
@@ -26,13 +26,12 @@ def check_browser(origin, idp):
 
         create("providers/solo", {**PROVIDER, "api_key": "synthetic"})
         create(
-            "routes/studio",
+            "aliases/studio",
             {
                 "revision": client.get("/api/workspace").json()["revision"],
-                "route": {
-                    "connections": ["solo"],
-                    "strategy": "ordered",
-                    "models": ["m", "n"],
+                "alias": {
+                    "strategy": "failover",
+                    "targets": [{"connection": "solo", "model": m} for m in ("m", "n")],
                     "output_schema": SCHEMA,
                     "send_schema": True,
                     "validate_output": True,
@@ -42,7 +41,7 @@ def check_browser(origin, idp):
         )
         token = create("tokens", {"name": "Notebook"}).json()["token"]
         auth = {"Authorization": "Bearer " + token}
-        reply = client.post(CHAT, headers=auth, json={**DATA, "model": "route/studio"})
+        reply = client.post(CHAT, headers=auth, json={**DATA, "model": "studio"})
         reply.raise_for_status()
         trace = reply.headers["x-ai-trace-id"]
         client.post(

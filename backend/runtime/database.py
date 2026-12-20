@@ -421,9 +421,7 @@ async def describe(s, row):
             if not profile.get("home_id")
         ],
         "disabled": row.disabled,
-        "routes": row.config.get("routes", {}),
-        "pool_features": row.config.get("pool_features", {}),
-        "pools": row.config.get("pools", {}),
+        "aliases": row.config.get("aliases", {}),
         "features": row.config.get("features", {}),
         "rules": row.rules,
         "projects": {k: v["providers"] for k, v in row.config["projects"].items()},
@@ -552,9 +550,7 @@ async def mutate(
     method=None,
     projects=None,
     feature_change=None,
-    route=None,
-    members=None,
-    pool_features=None,
+    alias=None,
     defaults=None,
     video_generation=None,
     revision=None,
@@ -586,79 +582,72 @@ async def mutate(
             await s.delete(t)
             return {"revoked": True}
         TypeAdapter(Name).validate_python(name)
-        if action in ("create_route", "update_route", "delete_route"):
+        if action in ("create_alias", "update_alias", "delete_alias"):
             if revision != row.revision:
                 raise ConnectionConflict("Workspace changed. Reload before saving.")
-            routes = raw.setdefault("routes", {})
-            if (name in routes) == (action == "create_route"):
-                raise ConnectionConflict("Route already exists or no longer available.")
-            if action == "delete_route":
-                del routes[name]
+            aliases = raw.setdefault("aliases", {})
+            if (name in aliases) == (action == "create_alias"):
+                raise ConnectionConflict("Alias already exists or no longer available.")
+            if action == "delete_alias":
+                if any(
+                    t.get("alias") == name
+                    for other in aliases.values()
+                    for t in other["targets"]
+                ):
+                    raise ConnectionConflict(
+                        "Remove this target from the aliases that use it first."
+                    )
+                del aliases[name]
+                await s.exec(
+                    delete(AliasRotation).where(
+                        AliasRotation.owner == owner, AliasRotation.name == name
+                    )
+                )
                 # A new policy with a recycled name must not inherit token grants.
                 for token in await s.exec(
                     select(ApiToken).where(ApiToken.owner == owner).with_for_update()
                 ):
-                    allowed = token.policy.get("routes")
+                    allowed = token.policy.get("aliases")
                     if allowed and name in allowed:
                         token.policy = {
                             **token.policy,
-                            "routes": [key for key in allowed if key != name],
+                            "aliases": [key for key in allowed if key != name],
                         }
                 await s.exec(
-                    delete(RouteVersion).where(
-                        RouteVersion.owner == owner, RouteVersion.name == name
+                    delete(AliasVersion).where(
+                        AliasVersion.owner == owner, AliasVersion.name == name
                     )
                 )
             else:
                 versions = (
                     await s.exec(
-                        select(RouteVersion)
-                        .where(RouteVersion.owner == owner, RouteVersion.name == name)
-                        .order_by(RouteVersion.revision.desc())
+                        select(AliasVersion)
+                        .where(AliasVersion.owner == owner, AliasVersion.name == name)
+                        .order_by(AliasVersion.revision.desc())
                     )
                 ).all()
-                if name in routes and (
-                    not versions or versions[0].data != routes[name]
+                if name in aliases and (
+                    not versions or versions[0].data != aliases[name]
                 ):
                     s.add(
-                        RouteVersion(
+                        AliasVersion(
                             owner=owner,
                             name=name,
                             revision=row.revision,
-                            data=routes[name],
+                            data=aliases[name],
                         )
                     )
-                routes[name] = route.model_dump()
+                aliases[name] = alias.model_dump()
                 s.add(
-                    RouteVersion(
+                    AliasVersion(
                         owner=owner,
                         name=name,
                         revision=row.revision + 1,
-                        data=routes[name],
+                        data=aliases[name],
                     )
                 )
                 for old in versions[18:]:
                     await s.delete(old)
-        elif action in ("create_pool", "update_pool", "delete_pool"):
-            if revision != row.revision:
-                raise ConnectionConflict("Workspace changed. Reload before saving.")
-            pools = raw.setdefault("pools", {})
-            if (name in pools) == (action == "create_pool"):
-                raise ConnectionConflict("Pool already exists or no longer available.")
-            policies = raw.setdefault("pool_features", {})
-            if action == "delete_pool":
-                if any(name in r["pools"] for r in raw.get("routes", {}).values()):
-                    raise ConnectionConflict("Remove this pool from its routes first.")
-                del pools[name]
-                policies.pop(name, None)
-            else:
-                pools[name] = members
-                if pool_features is not None:
-                    flags = pool_features.model_dump(exclude_none=True)
-                    if flags:
-                        policies[name] = flags
-                    else:
-                        policies.pop(name, None)
         elif action == "features":
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")
@@ -690,7 +679,7 @@ async def mutate(
                 raise ValueError("Connection name already in use")
             if action == "remove":
                 creds = dict(row.credentials)
-                check_unpooled(raw, name)
+                check_unused(raw, name)
                 await adjust_grants(s, owner, "provider/" + name)
                 del providers[name]
                 raw.get("features", {}).pop(name, None)
@@ -731,18 +720,16 @@ class ConnectionConflict(ValueError):
     pass
 
 
-def check_unpooled(raw, name):
+def check_unused(raw, name):
     if any(
-        name in r["connections"]
+        any(t.get("connection") == name for t in r["targets"])
         or any(
             (r.get(role) or {}).get("connection") == name
             for role in ("decision", "evaluator")
         )
-        for r in raw.get("routes", {}).values()
+        for r in raw.get("aliases", {}).values()
     ):
-        raise ConnectionConflict("Remove this connection from its routes first.")
-    if any(name in group for group in raw.get("pools", {}).values()):
-        raise ConnectionConflict("Remove this connection from its pool first.")
+        raise ConnectionConflict("Remove this connection from its aliases first.")
 
 
 async def move_connection(session, row, raw, name, replacement, subscription):
@@ -784,16 +771,13 @@ async def move_connection(session, row, raw, name, replacement, subscription):
         rules = dict(row.rules)
         rules[replacement] = rules.pop(name)
         row.rules = rules
-    for route in raw.get("routes", {}).values():
+    for alias in raw.get("aliases", {}).values():
         for role in ("decision", "evaluator"):
-            if (route.get(role) or {}).get("connection") == name:
-                route[role]["connection"] = replacement
-        route["connections"] = [
-            replacement if n == name else n for n in route["connections"]
-        ]
-    for group in raw.get("pools", {}).values():
-        if name in group:
-            group[group.index(name)] = replacement
+            if (alias.get(role) or {}).get("connection") == name:
+                alias[role]["connection"] = replacement
+        for target in alias["targets"]:
+            if target.get("connection") == name:
+                target["connection"] = replacement
     prefix = "codex/" if subscription else "provider/"
     await adjust_grants(session, row.id, prefix + name, prefix + replacement)
     if name in row.connection_ids:
@@ -958,7 +942,14 @@ class ModelMinute(ScopedMetadata, table=True):
     checked_schema: int
 
 
-class RouteVersion(SQLModel, table=True):
+class AliasRotation(SQLModel, table=True):
+    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    name: str = Field(primary_key=True)
+    fingerprint: str
+    scores: dict = Field(sa_column=Column(JSON))
+
+
+class AliasVersion(SQLModel, table=True):
     owner: str = Field(foreign_key="workspace.id", primary_key=True)
     name: str = Field(primary_key=True)
     revision: int = Field(primary_key=True)
@@ -1070,7 +1061,9 @@ class AdmissionLease(SQLModel, table=True):
     trace_id: str = Field(primary_key=True)
     owner: str = Field(foreign_key="workspace.id")
     project: str
-    route: str
+    alias_path: list[str] = Field(
+        default_factory=list, sa_column=Column(JSONB, nullable=False)
+    )
     connection: str | None = None
     created: float
     expires: float

@@ -1,4 +1,4 @@
-"""Apply the same case-level acceptance criteria to a route and a direct baseline."""
+"""Apply the same case-level acceptance criteria to an alias and a direct baseline."""
 
 from content_files import read_url, size_of
 from contracts import Issue, compile_schema, document

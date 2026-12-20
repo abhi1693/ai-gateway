@@ -43,7 +43,7 @@ MIME = {**DOCUMENTS, **MEDIA}
 INPUT_MODES = {"image_url": "image", "video_url": "video", "input_audio": "audio"}
 FILE_ERRORS = {
     "image_request_required": "Choose Image as the output format for this image model.",
-    "image_requires_unstructured_route": "Choose a route without a required text schema, field checks or answer evaluation.",
+    "image_requires_unstructured_alias": "Choose an alias without a required text schema, field checks or answer evaluation.",
     "unsupported_image_options": "Choose a supported size or aspect ratio and a compatible quality for this target.",
     "image_inputs_required": "This model needs an input image. Add an image or choose a text-to-image model.",
     "image_model_input_limit": "The source and references exceed this model's input count. Check the target's image limits.",
@@ -63,12 +63,12 @@ FILE_ERRORS = {
     "image_preservation_unsupported": "Use an upright, 8-bit PNG source and mask for unmasked pixel protection.",
     "image_preservation_failed": "Could not preserve the source pixels within the output limits. Try a smaller PNG.",
     "unsupported_image_editing": "This target cannot edit a source image. Choose a target with image editing.",
-    "unsupported_image_references": "This target cannot use reference images. Choose another image model or route.",
+    "unsupported_image_references": "This target cannot use reference images. Choose another image model or alias.",
     "unsupported_image_mask": "Choose an image model that accepts masks, or remove the edit mask.",
-    "image_generation_disabled": "Image output is blocked by the connection, pool, model or route.",
-    "image_editing_disabled": "Editing a source image is blocked by the connection, pool, model or route.",
-    "image_references_disabled": "Reference images are blocked by the connection, pool, model or route.",
-    "image_mask_disabled": "Edit masks are blocked by the connection, pool, model or route.",
+    "image_generation_disabled": "Image output is blocked by the connection, model or alias.",
+    "image_editing_disabled": "Editing a source image is blocked by the connection, model or alias.",
+    "image_references_disabled": "Reference images are blocked by the connection, model or alias.",
+    "image_mask_disabled": "Edit masks are blocked by the connection, model or alias.",
     "image_prompt_too_long": "Shorten the image prompt to 32,000 characters or fewer.",
     "image_size_mismatch": "The image dimensions did not match the requested size.",
     "image_generation_incomplete": "OpenAI stopped before generating the image. Check the output token limit.",
@@ -107,7 +107,7 @@ FILE_ERRORS = {
 for mode in ("audio", "video", "image"):
     for side in ("input", "output"):
         FILE_ERRORS[f"unsupported_{mode}_{side}"] = (
-            f"This model does not support {mode} {side}. Choose a different model or route."
+            f"This model does not support {mode} {side}. Choose a different model or alias."
         )
     FILE_ERRORS[f"{mode}_output_missing"] = (
         f"The provider returned no usable {mode}. Choose a {mode}-capable model."

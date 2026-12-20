@@ -73,7 +73,7 @@ async function run({
       });
   };
   try {
-    await p.goto(site + "/routes/art");
+    await p.goto(site + "/aliases/art");
     await p.getByLabel("Simulate image output").check();
     await p.getByLabel("Edit a source image").check();
     await p.getByLabel("Use an edit mask").check();
@@ -93,12 +93,12 @@ async function run({
         .waitFor();
       assert.equal(await target.inputValue(), name);
     };
-    const open = get("link", "Create image with this route");
+    const open = get("link", "Create image with this alias");
     await open.waitFor();
     await capture("simulation", 1366);
     await open.click();
     await get("button", "Add source image").waitFor();
-    await waitForTarget("route/art");
+    await waitForTarget("art");
     assert.equal(
       await get("combobox", "Output format").getAttribute("data-value"),
       "image",
@@ -191,10 +191,10 @@ async function run({
     await preview("Source image").waitFor();
     await upload("edit mask", alpha);
     await preview("Edit mask").waitFor();
-    await select("Target", "route/plain");
+    await select("Target", "plain");
     await p.getByText(/cannot use a mask/).waitFor();
     assert(await button("Send message").isDisabled());
-    await select("Target", "route/art");
+    await select("Target", "art");
     await select("Image size", "1536x864");
     await select("Image quality", "low");
     await protect.check();
@@ -228,7 +228,7 @@ async function run({
       "data:image/png;base64," + result,
     );
     assert.equal(await get("textbox", "Prompt").inputValue(), "");
-    await waitForTarget("route/art");
+    await waitForTarget("art");
     assert(await button("Send message").isDisabled());
     await upload("reference images", [logofile, palette]);
     await preview("Reference 2").waitFor();
@@ -236,10 +236,7 @@ async function run({
     assert(await button("Send message").isEnabled());
     assert(!p.url().includes("data:"));
     await p.setViewportSize({ width: 1366, height: 900 });
-    for (const [action, id] of [
-      ["Create image", "provider/one/" + model],
-      ["Create image with pool", "pool/studio/" + model],
-    ]) {
+    for (const [action, id] of [["Create image", "one/" + model]]) {
       await p.goto(site + "/models?provider=one");
       await get("link", model).click();
       await get("link", action).waitFor();
@@ -247,7 +244,7 @@ async function run({
         .getByText(/Pixel protection/)
         .first()
         .waitFor();
-      if (id.startsWith("provider/")) await capture("model", 1366);
+      await capture("model", 1366);
       await get("link", action).click();
       await button("Add reference images").waitFor();
       await waitForTarget(id);
@@ -269,7 +266,7 @@ async function run({
     const one = listing.locator("div").filter({ has: get("link", "one") });
     await one.getByRole("link", { name: "Open Playground" }).click();
     await button("Add reference images").waitFor();
-    await waitForTarget("provider/one/" + model);
+    await waitForTarget("one/" + model);
     assert.equal(
       await get("combobox", "Output format").getAttribute("data-value"),
       "image",
@@ -282,13 +279,14 @@ async function run({
     await listing.getByRole("link", { name: "two", exact: true }).click();
     await get("heading", model).waitFor();
     assert.equal(await get("link", "Model specifications").count(), 1);
-    for (const [path, scope] of [
-      ["/providers/connections/provider-one", "provider/one"],
-      ["/pools/studio", "pool/studio"],
-    ]) {
-      await p.goto(site + path);
+    await p.goto(site + "/aliases/studio");
+    await get("link", "Open Playground").click();
+    await waitForTarget("studio");
+    {
+      const scope = "one";
+      await p.goto(site + "/providers/connections/provider-one");
       await get("link", "Open Playground").waitFor();
-      await capture(scope.split("/")[0], 1366);
+      await capture(scope, 1366);
       await get("link", "Open Playground").click();
       await p.getByText("Models from " + scope, { exact: true }).waitFor();
       await select("Output format", "image");
@@ -304,9 +302,7 @@ async function run({
       await preview("Source image").waitFor();
       assert(await button("Send message").isDisabled());
     }
-    await p.goto(
-      site + "/playground?imageTarget=provider%2Fnetwork%2Fvendor%2Fphoto",
-    );
+    await p.goto(site + "/playground?imageTarget=network%2Fvendor%2Fphoto");
     await select("Image aspect ratio", "16:9");
     await get("textbox", "Prompt").fill("Edit this poster.");
     await upload("source image", poster);

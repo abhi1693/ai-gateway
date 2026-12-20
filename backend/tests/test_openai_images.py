@@ -20,7 +20,7 @@ ASTRA = "gpt-6.3-astra"
 FLARE = "gpt-image-2.5-flare"
 MODELS = ("gpt-image-2", FLARE, "gpt-image-2.6-sunburst", ASTRA, "unknown")
 PROMPT = "Make a landscape of a meadow"
-TARGET = "provider/studio/"
+TARGET = "studio/"
 IMAGE = {"modalities": ["text", "image"]}
 
 
@@ -226,8 +226,8 @@ def test_error_context_is_allowlisted(status, detail, expected):
         assert "provider_error" not in r.json()["error"] and "private" not in r.text
 
 
-async def test_route_only_image_job_and_safe_failure(storage):
-    """A restricted token can discover its image route and diagnose a paid call."""
+async def test_alias_only_image_job_and_safe_failure(storage):
+    """A restricted token can discover its image alias and diagnose a paid call."""
     key = "air_image"
     async with AsyncSession(storage) as session, session.begin():
         row = await session.get(db.Workspace, "local")
@@ -236,11 +236,9 @@ async def test_route_only_image_job_and_safe_failure(storage):
         row.config = Settings(
             providers={"studio": {"base_url": OPENAI_BASE, "provider_id": "openai"}},
             projects={"app": {"providers": ["studio"]}},
-            routes={
+            aliases={
                 name: {
-                    "connections": ["studio"],
-                    "strategy": "strict",
-                    "models": [ASTRA],
+                    "targets": [{"connection": "studio", "model": ASTRA}],
                     **options,
                 }
                 for name, options in (
@@ -259,7 +257,7 @@ async def test_route_only_image_job_and_safe_failure(storage):
                 project="app",
                 digest=db.digest(key),
                 label="test",
-                policy=Policy(routes=["art", "reports"]).model_dump(),
+                policy=Policy(aliases=["art", "reports"]).model_dump(),
             )
         )
 
@@ -286,8 +284,8 @@ async def test_route_only_image_job_and_safe_failure(storage):
         assert "image" in options["query"]["purpose"]
         assert "decision" not in options["query"]["purpose"]
         targets = (await c.get("/v1/models?purpose=image")).json()["data"]
-        assert [m["id"] for m in targets] == ["route/art"]
-        payload = {**request(ASTRA, modalities=["image"]), "model": "route/art"}
+        assert [m["id"] for m in targets] == ["art"]
+        payload = {**request(ASTRA, modalities=["image"]), "model": "art"}
         assert (await c.post(CHAT + "/validate", json=payload)).json()["valid"]
         assert (await c.post(CHAT, json=request(ASTRA))).status_code == 403
         job = await c.post("/v1/jobs", json=payload)

@@ -239,7 +239,7 @@ function Settings({ opts, update, targets, busy }: SettingsProps) {
           }
         </Field>
       )}
-      {(targets.target.startsWith("route/") || opts.task || opts.routing) && (
+      {(targets.isAlias || opts.task || opts.routing) && (
         <>
           <h3>Routing</h3>
           <Field label="Task ID">
@@ -278,7 +278,7 @@ function Settings({ opts, update, targets, busy }: SettingsProps) {
         <summary>Advanced JSON options</summary>
         <Field
           label="Additional fields"
-          hint="Set a response schema, stop sequences, penalties or route limits. Check the request before sending."
+          hint="Set a response schema, stop sequences, penalties or alias limits. Check the request before sending."
         >
           {(props) => (
             <Textarea

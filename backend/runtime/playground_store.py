@@ -23,7 +23,7 @@ Turn = db.PlaygroundTurn
 Message = db.PlaygroundMessage
 Identifier = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 Status = Literal["running", "completed", "failed", "cancelled", "interrupted"]
-# A killed process cannot finish its turn. This exceeds the maximum route deadline.
+# A killed process cannot finish its turn. This exceeds the maximum alias deadline.
 STALE = 3660
 
 

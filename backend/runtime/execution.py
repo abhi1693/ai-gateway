@@ -55,7 +55,7 @@ def quality_history(rows):
         group = groups.setdefault(
             key,
             {
-                "route": key[0],
+                "alias": key[0],
                 "task_id": key[1],
                 "model": key[2],
                 "rated": 0,
@@ -160,7 +160,7 @@ def dedupe_key(meter, headers):
 
 class Execution:
     def __init__(
-        self, request, route, data, task, schema, *, project=None, task_id=None
+        self, request, alias, data, task, schema, *, project=None, task_id=None
     ):
         self.start = request.scope.get("execution_start", time.monotonic())
         self.timeline = request.scope.get("timeline") or Timeline()
@@ -168,7 +168,7 @@ class Execution:
         self.project = project
         self.task = task or task_id
         self.messages = request.scope.get("chat_history", data.get("messages", []))
-        self.route = route.for_task(task_id or task) if route else None
+        self.alias = alias.for_task(task_id or task) if alias else None
         self.trace = request.headers.get("x-ai-trace", "").lower() == "true"
         self.meter = request.scope["token_meter"]
         self.registered = False
@@ -190,37 +190,41 @@ class Execution:
             self.meter, request.headers
         )
         self.cache = (
-            route.decision_cache_seconds
-            if route
+            alias.decision_cache_seconds
+            if alias
             and self.task
             and request.headers.get("x-ai-cache", "").lower() != "bypass"
             else 0
         )
         try:
-            self.schemas = policies.enforcement(self.route, data, schema)
+            self.schemas = policies.enforcement(self.alias, data, schema)
         except (ValueError, TypeError, RecursionError, ArithmeticError):
             raise HTTPException(400, "unsupported_validation_schema") from None
+        self.entry_schemas = self.schemas
         self.verify = bool(
-            route
+            alias
             and (
-                route.validate_output
-                or route.require_search
+                alias.validate_output
+                or alias.require_search
                 or self.schemas
-                or route.checks
-                or route.evaluator
-                or route.structured_output == "require"
+                or alias.checks
+                or alias.evaluator
+                or alias.structured_output == "require"
             )
         )
-        self.buffered = self.verify or policies.observe_limits(route)
+        self.buffered = self.verify or policies.observe_limits(alias)
         self.json_object = (
             isinstance(data.get("response_format"), dict)
             and data["response_format"].get("type") == "json_object"
         )
+        self.schema = schema
+        self.alias_limits = {}
+        self.alias_path = [data["model"]] if alias else []
         self.attempted = set()
         self.next_step = 0
         self.assessment = None
         self.lease_seconds = 60 + (
-            (route.deadline_ms + 999) // 1000 if route and route.deadline_ms else 3600
+            (alias.deadline_ms + 999) // 1000 if alias and alias.deadline_ms else 3600
         )
         self.status = 0
         self.abort = None
@@ -231,8 +235,8 @@ class Execution:
             "requested": data["model"],
             "policy_revision": self.meter.revision,
             "created": int(time.time()),
-            "strategy": self.route.strategy if route else "direct",
-            "task_rule": route is not self.route,
+            "strategy": self.alias.strategy if alias else "direct",
+            "task_rule": alias is not self.alias,
             "attempts": [],
             "auxiliary": [],
             "outcome": "pending",
@@ -243,15 +247,13 @@ class Execution:
             or request.headers.get("x-ai-evaluation", "").lower() == "true"
         ):
             self.report["benchmark"] = True
-        if route:
-            self.report["policy_id"] = policy_id(route)
         if self.task:
             self.report["task_id"] = hmac.digest(
                 self.meter.digest.encode(), (task_id or self.task).encode(), "sha256"
             ).hex()[:32]
 
     async def assign(self, data):
-        if self.route.strategy != "canary":
+        if self.alias.strategy != "canary":
             return
         # Sticky for identical input within this policy and credential. Never
         # persist the input or use a caller-supplied flag to choose a variant.
@@ -266,12 +268,12 @@ class Execution:
             % 100
         )
         variant = "control"
-        if bucket < self.route.trial_percent:
+        if bucket < self.alias.trial_percent:
             held = await hold_candidate(
                 self.meter, data["model"], self.report["policy_id"]
             )
             variant = "held" if held else "candidate"
-        self.route = self.route.rollout(variant == "candidate")
+        self.alias = self.alias.rollout(variant == "candidate")
         self.report["variant"] = variant
         console.annotate(variant=variant)
 
@@ -282,14 +284,14 @@ class Execution:
 
     def plan(self, cache):
         """Count mandatory calls, including cache misses, before spending anything."""
-        self.answer_calls = 1 + int(self.route.evaluator is not None)
-        self.classifier_required = self.route.decision is not None
+        self.answer_calls = 1 + int(self.alias.evaluator is not None)
+        self.classifier_required = self.alias.decision is not None
         self.cache_key = None
         if self.cache and self.classifier_required:
             self.cache_key = self.decision_key()
             self.classifier_required = cache.lookup(self.cache_key) is None
         minimum = self.answer_calls + int(self.classifier_required)
-        if self.route.max_calls and minimum > self.route.max_calls:
+        if self.alias.max_calls and minimum > self.alias.max_calls:
             raise HTTPException(400, "insufficient_call_limit")
 
     def decision_key(self):
@@ -311,7 +313,7 @@ class Execution:
             # A hit observed at admission can expire while discovering catalogs.
             if error := self.budget_error(calls_needed=self.answer_calls + 1):
                 raise HTTPException(429, error)
-            return await fn(cfg, self.route.decision, self.task or prompt)
+            return await fn(cfg, self.alias.decision, self.task or prompt)
 
         try:
             self.assessment, status = await cache.get(
@@ -332,15 +334,44 @@ class Execution:
         )
         return a
 
+    def apply_branch(self, cfg, root, choice, data):
+        import alias_graph
+
+        self.alias_path = choice.alias_path
+        self.alias_limits = {
+            key: cfg.aliases[key].concurrency
+            for key in self.alias_path
+            if cfg.aliases[key].concurrency
+        }
+        self.alias = root
+        for name in self.alias_path[1:]:
+            self.alias = alias_graph.combine(self.alias, cfg.aliases[name])
+        policies.apply(self.alias, data, self.project, task=self.task)
+        if self.alias is not root:
+            try:
+                self.schemas = policies.enforcement(self.alias, data, self.schema)
+            except (ValueError, TypeError, RecursionError, ArithmeticError):
+                raise HTTPException(400, "unsupported_validation_schema") from None
+        else:
+            self.schemas = self.entry_schemas
+        self.verify = bool(
+            self.alias.validate_output
+            or self.alias.require_search
+            or self.schemas
+            or self.alias.checks
+            or self.alias.evaluator
+            or self.alias.structured_output == "require"
+        )
+        self.buffered = self.verify or policies.observe_limits(self.alias)
+
     def attempt(self, choice, meter):
         meter.target = choice.target
         self.answer_start = time.monotonic()
-        self.attempted.add(choice.model)
-        if choice.step is not None:
-            self.next_step = choice.step + 1
+        self.attempted.add((choice.connection, choice.model, choice.reasoning_effort))
         self.report["attempts"].append(
             {
                 "model": choice.model,
+                "alias_path": choice.alias_path,
                 "score": choice.score,
                 "reason": choice.reason,
                 "effort": choice.reasoning_effort,
@@ -366,6 +397,7 @@ class Execution:
             - 1,
             "connection": meter.connection,
             "target": getattr(meter, "target", None),
+            "alias_path": list(self.alias_path),
             "start_ms": self.timeline.offset(meter.call_start),
         }
         self.timeline.calls.append(meter.link)
@@ -413,25 +445,25 @@ class Execution:
         return sum(c["estimated_usd"] for c in self.calls() if c.get("dispatched"))
 
     def budget_error(self, *, calls_needed=0):
-        if not self.route:
+        if not self.alias:
             return None
         charged = [a.get("tokens") for a in self.calls() if a.get("dispatched")]
-        if self.route.max_calls and len(charged) + calls_needed > self.route.max_calls:
-            return "route_call_limit"
-        if self.route.max_tokens_per_call is not None:
+        if self.alias.max_calls and len(charged) + calls_needed > self.alias.max_calls:
+            return "alias_call_limit"
+        if self.alias.max_tokens_per_call is not None:
             if not all(charged):
-                return "route_usage_unknown"
-            if max(charged, default=0) > self.route.max_tokens_per_call:
+                return "alias_usage_unknown"
+            if max(charged, default=0) > self.alias.max_tokens_per_call:
                 return "call_token_limit"
-        if self.route.max_total_tokens is not None:
+        if self.alias.max_total_tokens is not None:
             if not all(charged):
-                return "route_usage_unknown"
+                return "alias_usage_unknown"
             if (
-                sum(charged) > self.route.max_total_tokens
+                sum(charged) > self.alias.max_total_tokens
                 or calls_needed
-                and sum(charged) == self.route.max_total_tokens
+                and sum(charged) == self.alias.max_total_tokens
             ):
-                return "route_token_limit"
+                return "alias_token_limit"
         return None
 
     def summary(self):
@@ -521,10 +553,23 @@ class Execution:
         return response
 
 
-def policy_id(route):
-    return hashlib.sha256(
-        json.dumps(route.model_dump(), sort_keys=True).encode()
-    ).hexdigest()[:16]
+def policy_id(alias, graph):
+    """Include reachable policies so a changed child starts a new quality cohort."""
+    dependencies = {}
+    pending = [alias]
+    while pending:
+        for target in pending.pop().targets:
+            key = target.alias
+            if key and key not in dependencies:
+                # A historical revision can reference a now-deleted alias.
+                child = graph.get(key)
+                dependencies[key] = child.model_dump() if child else None
+                if child:
+                    pending.append(child)
+    policy = alias.model_dump()
+    if dependencies:
+        policy["dependencies"] = dependencies
+    return hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:16]
 
 
 async def buffered(result, include_usage):
@@ -548,6 +593,19 @@ async def buffered(result, include_usage):
     yield "data: [DONE]\n\n"
 
 
+def select_deadline(scope, alias):
+    # Keep the original clock across attempts. An unused fallback must not
+    # shorten the primary's lifetime, including a stream after its first byte.
+    deadline = scope["execution_start"] + (alias.deadline_ms or 3600000) / 1000
+    if deadline == scope["execution_deadline"]:
+        return
+    timer = scope["execution_timer"]
+    if timer.expired() or deadline <= time.monotonic():
+        raise TimeoutError
+    scope["execution_deadline"] = deadline
+    timer.reschedule(deadline)
+
+
 async def watched(scope, receive, operation):
     """Watch only after consuming the request body, including time to first byte."""
 
@@ -560,7 +618,8 @@ async def watched(scope, receive, operation):
     work = asyncio.create_task(operation)
     monitor = asyncio.create_task(disconnected())
     try:
-        async with asyncio.timeout_at(scope["execution_deadline"]):
+        async with asyncio.timeout_at(scope["execution_deadline"]) as timer:
+            scope["execution_timer"] = timer
             done, _ = await asyncio.wait(
                 (work, monitor), return_when=asyncio.FIRST_COMPLETED
             )

@@ -55,7 +55,7 @@ export function AccountName({
       error={error}
       hint={
         editing && name && editing !== name
-          ? "Pools, routes and token grants will update automatically. Update any clients that use the old name directly."
+          ? "Aliases and token grants will update automatically. Update any clients that use the old name directly."
           : undefined
       }
     >

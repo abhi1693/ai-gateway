@@ -32,8 +32,10 @@ class CostCall(SQLModel, table=True):
     canonical: str | None = None
     offering: str | None = None
     operation: str
-    route: str | None = None
-    pool: str | None = None
+    alias: str | None = None
+    alias_path: list[str] = Field(
+        default_factory=list, sa_column=Column(JSONB, nullable=False)
+    )
     version: str | None = None
     source: str
     benchmark: bool = False

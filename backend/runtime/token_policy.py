@@ -13,8 +13,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 
 class Policy(Strict):
-    # None grants normal project access. An empty list after route deletion grants nothing.
-    routes: list[Name] | None = Field(default=None, max_length=128)
+    # None grants normal project access. An empty list after alias deletion grants nothing.
+    aliases: list[Name] | None = Field(default=None, max_length=128)
     connections: list[str] | None = Field(default=None, max_length=128)
     models: list[str] | None = Field(default=None, max_length=512)
     expires: int | None = Field(default=None, gt=0, le=253402300799)
@@ -37,15 +37,15 @@ class Policy(Strict):
 
     def restricted(self):
         return (
-            self.routes is not None
+            self.aliases is not None
             or self.connections is not None
             or self.models is not None
             or self.rpm
             or self.budget
         )
 
-    def allows_route(self, name):
-        return self.routes is None or name in self.routes
+    def allows_alias(self, name):
+        return self.aliases is None or name in self.aliases
 
     def narrow(self, project, accounts):
         if self.connections is None:
@@ -67,21 +67,29 @@ class Policy(Strict):
         p = cfg.projects[project]
         if self.expires is not None and self.expires <= time.time():
             raise ValueError("Expiration must be in the future")
-        if self.routes is not None:
+        if self.aliases is not None:
             if (
-                not self.routes
-                or len(set(self.routes)) != len(self.routes)
-                or set(self.routes) - cfg.routes.keys()
+                not self.aliases
+                or len(set(self.aliases)) != len(self.aliases)
+                or set(self.aliases) - cfg.aliases.keys()
             ):
-                raise ValueError("Choose existing routes")
+                raise ValueError("Choose existing aliases")
             allowed = self.narrow(p, cfg.accounts)
+            from alias_graph import leaves
             from routing import grants
 
             names = grants(cfg, allowed)
-            for key in self.routes:
-                route = cfg.routes[key]
+            for key in self.aliases:
+                alias = cfg.aliases[key]
                 if (
-                    not any(n in names for n, _ in route.targets(cfg.pools))
+                    not alias.published
+                    or not any(
+                        t.connection in names
+                        and (
+                            not t.model or self.models is None or t.model in self.models
+                        )
+                        for t in leaves(cfg, alias, key)
+                    )
                     or any(
                         aux
                         and (
@@ -89,13 +97,10 @@ class Policy(Strict):
                             or self.models is not None
                             and aux.model not in self.models
                         )
-                        for aux in (route.decision, route.evaluator)
+                        for aux in (alias.decision, alias.evaluator)
                     )
-                    or route.models
-                    and self.models is not None
-                    and not set(route.models).intersection(self.models)
                 ):
-                    raise ValueError("Include the route's connections and models")
+                    raise ValueError("Include the alias's connections and models")
         if self.connections is not None:
             possible = {"provider/" + n for n in p.providers if n != "codex"}
             if "codex" in p.providers:
@@ -352,7 +357,7 @@ class Meter:
             if self.observation.valid is None:
                 await compute(self.observation.check_output)
             else:
-                # The route already verified the exact output.
+                # The alias already verified the exact output.
                 self.observation.content = self.observation.schema = None
         if self.run:
             self.run.record_usage(self)

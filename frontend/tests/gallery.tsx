@@ -140,10 +140,7 @@ function Gallery() {
         </section>
         <section className="panel" id="copy">
           <h2>Copy</h2>
-          <CopyField
-            label="Route"
-            value={"provider/" + name + "/example-model"}
-          />
+          <CopyField label="Model ID" value={"" + name + "/example-model"} />
         </section>
       </div>
     </WorkspaceLayout>

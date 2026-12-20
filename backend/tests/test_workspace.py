@@ -157,7 +157,7 @@ def test_public_home_and_private_workspace(storage):
         assert client.get("/register").headers["location"] == "/"
         paths = ["/overview"] + [
             f"/{section}{suffix}"
-            for section in ("providers/connections", "pools", "models", "tokens")
+            for section in ("providers/connections", "aliases", "models", "tokens")
             for suffix in ("", "/add", "/sample", "/sample/edit")
         ]
         for path in paths:
@@ -487,7 +487,7 @@ async def test_per_user_crud_and_revocation(storage):
         def models():
             return client.get("/v1/models", headers=auth).json()["data"]
 
-        assert models()[0]["id"] == "provider/local/m"
+        assert models()[0]["id"] == "local/m"
         for enabled in (False, True):
             assert (
                 client.put(
@@ -504,7 +504,7 @@ async def test_per_user_crud_and_revocation(storage):
                         "/v1/chat/completions",
                         headers=auth,
                         json={
-                            "model": "provider/local/m",
+                            "model": "local/m",
                             "messages": [{"role": "user", "content": "test"}],
                         },
                     ).status_code
@@ -529,7 +529,7 @@ async def test_per_user_crud_and_revocation(storage):
             ).status_code
             == 200
         )
-        assert models()[0]["id"] == "provider/local/m"
+        assert models()[0]["id"] == "local/m"
         assert idp.login(client, "alice").status_code == 303
         alice["X-CSRF-Token"] = client.get("/api/workspace").json()["csrf_token"]
         assert client.delete(path, headers=alice).status_code == 200
@@ -593,12 +593,12 @@ async def test_registered_workspace_tokens_and_restart(storage):
         person = client.post(
             "/api/workspace/tokens", headers=headers, json={"name": "test"}
         ).json()["token"]
-    assert models(project) == models(person) == {"provider/one/m", "provider/one/other"}
+    assert models(project) == models(person) == {"one/m", "one/other"}
     await db.mutate(storage, owner, "disable", name="one", model="m")
     await db.bootstrap(storage)
-    assert models(project) == models(person) == {"provider/one/other"}
+    assert models(project) == models(person) == {"one/other"}
     await db.mutate(storage, owner, "enable", name="one", model="m")
-    assert "provider/one/m" in models(person)
+    assert "one/m" in models(person)
     async with AsyncSession(storage) as s:
         assert await s.get(db.ApiToken, person) is None
         assert (await s.get(db.ApiToken, db.digest(person))).owner == owner
@@ -1089,8 +1089,15 @@ async def test_rename_provider_grants_and_rules(storage):
             row.config = {
                 **row.config,
                 "projects": {"app": {"providers": ["old"], "codex": False}},
-                "pools": {"pair": ["old", "existing"]},
-                "routes": {"direct": {"connections": ["old"]}},
+                "aliases": {
+                    "direct": {"targets": [{"connection": "old", "model": "m"}]},
+                    "pair": {
+                        "strategy": "round_robin",
+                        "targets": [
+                            {"connection": n, "model": "m"} for n in ("old", "existing")
+                        ],
+                    },
+                },
                 "features": {"old": {"models": {"restricted": {"web_search": False}}}},
             }
             row.rules = {"old": {"hidden": False}}
@@ -1111,7 +1118,10 @@ async def test_rename_provider_grants_and_rules(storage):
         unchanged = client.get("/api/workspace").json()
         assert unchanged["revision"] == body["revision"]
         assert unchanged["providers"]["old"]["concurrency"] == 8
-        assert unchanged["pools"]["pair"] == ["old", "existing"]
+        assert [t["connection"] for t in unchanged["aliases"]["pair"]["targets"]] == [
+            "old",
+            "existing",
+        ]
         assert client.patch(path, headers=headers, json=body).is_success
         async with AsyncSession(storage) as session:
             row = await session.get(db.Workspace, data["owner"])
@@ -1120,8 +1130,11 @@ async def test_rename_provider_grants_and_rules(storage):
             assert row.disabled == {"new": ["hidden"]}
             config = db.configuration(row)
             assert config.projects["app"].providers == ["new"]
-            assert config.pools["pair"] == ["new", "existing"]
-            assert config.routes["direct"].connections == ["new"]
+            assert [t.connection for t in config.aliases["pair"].targets] == [
+                "new",
+                "existing",
+            ]
+            assert config.aliases["direct"].targets[0].connection == "new"
             assert config.providers["new"].concurrency == 2
             assert config.features["new"].defaults.streaming is False
             assert config.features["new"].models["restricted"].web_search is False
@@ -1213,7 +1226,7 @@ def test_token_scope_rotation_and_metering(storage, stream):
         def models():
             return c.get("/v1/models", headers=auth)
 
-        assert [r["id"] for r in models().json()["data"]] == ["provider/first/m"]
+        assert [r["id"] for r in models().json()["data"]] == ["first/m"]
         assert (
             c.get("/v1/models", headers={**auth, "X-AI-Provider": "second"}).status_code
             == 404
@@ -1445,7 +1458,7 @@ async def test_openrouter_authorization(storage):
             }
 
 
-def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
+def test_alias_and_feature_changes_are_private_and_revision_checked(storage):
     idp = IdP()
     with app(storage, idp) as client:
         idp.login(client, "person", register=True)
@@ -1463,11 +1476,16 @@ def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
                 ).status_code
                 == 200
             )
-        path = "/api/workspace/pools/work"
+        path = "/api/workspace/aliases/work"
         body = {
             "revision": config()["revision"],
-            "members": ["first", "second"],
-            "features": {"web_search": True},
+            "alias": {
+                "strategy": "round_robin",
+                "web_search": "enable",
+                "targets": [
+                    {"connection": n, "model": "m"} for n in ("first", "second")
+                ],
+            },
         }
         assert client.post(path, json=body).status_code in (401, 403)
         assert client.post(path, headers=headers, json=body).status_code == 200
@@ -1476,7 +1494,7 @@ def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
             client.delete("/api/workspace/providers/first", headers=headers).status_code
             == 409
         )
-        assert config()["pool_features"]["work"]["web_search"] is True
+        assert config()["aliases"]["work"]["web_search"] == "enable"
 
         def update(**params):
             return client.put(
@@ -1484,16 +1502,15 @@ def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
                 headers=headers,
                 json={
                     "revision": config()["revision"],
-                    "members": body["members"],
-                    **params,
+                    "alias": {**body["alias"], **params},
                 },
             )
 
         assert update().status_code == 200
-        assert config()["pool_features"]["work"]["web_search"] is True
-        assert update(features={}).status_code == 200
-        assert not config()["pool_features"]
-        assert update(features={"streaming": False}).status_code == 200
+        assert config()["aliases"]["work"]["web_search"] == "enable"
+        assert update(web_search="allow").status_code == 200
+        assert config()["aliases"]["work"]["web_search"] == "allow"
+        assert update(streaming=False).status_code == 200
         for flags in (
             {"flags": {"streaming": False}},
             {"model": "team/model", "flags": {"web_search": True}},
@@ -1519,8 +1536,11 @@ def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
             == 200
         )
         current = config()
-        assert current["pool_features"]["work"]["streaming"] is False
-        assert current["pools"] == {"work": ["new", "second"]}
+        assert current["aliases"]["work"]["streaming"] is False
+        assert [t["connection"] for t in current["aliases"]["work"]["targets"]] == [
+            "new",
+            "second",
+        ]
         assert current["features"]["new"]["defaults"]["streaming"] is False
         assert current["features"]["new"]["models"]["team/model"]["web_search"] is True
         assert (
@@ -1542,7 +1562,7 @@ def test_pool_and_feature_changes_are_private_and_revision_checked(storage):
             ).status_code
             == 200
         )
-        assert not config()["pools"] and not config()["pool_features"]
+        assert not config()["aliases"]
         idp.login(client, "other", register=True)
         assert not config()["features"]
         assert (
@@ -1642,9 +1662,17 @@ async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
         revision = c.get("/api/workspace").json()["revision"]
         assert (
             c.post(
-                "/api/workspace/pools/lan",
+                "/api/workspace/aliases/lan",
                 headers=headers,
-                json={"revision": revision, "members": ["first", "second"]},
+                json={
+                    "revision": revision,
+                    "alias": {
+                        "strategy": "round_robin",
+                        "targets": [
+                            {"connection": n, "model": "m"} for n in ("first", "second")
+                        ],
+                    },
+                },
             ).status_code
             == 200
         )
@@ -2109,7 +2137,7 @@ async def test_worker_restart_never_reuses_sqlite(tmp_path, monkeypatch, storage
 
 CHAT_PATH = "/v1/chat/completions"
 CHAT_BODY = {
-    "model": "provider/test/m",
+    "model": "test/m",
     "messages": [{"role": "user", "content": "test"}],
 }
 
@@ -2389,24 +2417,24 @@ def test_typesafe_decisions_are_explicit_scoped_and_metered(storage, monkeypatch
             },
         ).json()["token"]
         auth = {"Authorization": "Bearer " + token}
-        route = "provider/decisions/jev-latest"
-        payload = {**body, "model": route}
+        alias = "decisions/jev-latest"
+        payload = {**body, "model": alias}
         assert c.post("/v1/systemone", json=payload).status_code == 401
         assert c.get("/v1/models", headers=auth).json()["data"] == []
         assert (
             c.post(
-                CHAT_PATH, headers=auth, json={**CHAT_BODY, "model": route}
+                CHAT_PATH, headers=auth, json={**CHAT_BODY, "model": alias}
             ).status_code
             == 404
         )
         assert not calls
         models = c.get("/v1/models?purpose=decision", headers=auth).json()["data"]
-        assert [m["id"] for m in models] == [route]
+        assert [m["id"] for m in models] == [alias]
 
         def ask(**changes):
             return c.post("/v1/systemone", headers=auth, json={**payload, **changes})
 
-        assert ask(model="provider/decisions/jev-1.14.0").status_code == 404
+        assert ask(model="decisions/jev-1.14.0").status_code == 404
         assert ask(stream=True).status_code == 400
         assert ask(questions={}).status_code == 400
         assert ask().json() == result
@@ -2448,7 +2476,7 @@ def test_typesafe_decisions_are_explicit_scoped_and_metered(storage, monkeypatch
         assert c.put(path, headers=h, json=data).status_code == 409
 
 
-def test_route_crud_and_workspace_isolation(storage):
+def test_alias_crud_and_workspace_isolation(storage):
     idp = IdP()
     with app(storage, idp) as client:
         idp.login(client, "person", register=True)
@@ -2461,8 +2489,11 @@ def test_route_crud_and_workspace_isolation(storage):
         assert client.post(
             provider, headers=headers, json={**PROVIDER, "api_key": "user-secret"}
         ).is_success
-        url = "/api/workspace/routes/smart"
-        body = {"route": {"connections": ["first"]}, "revision": config()["revision"]}
+        url = "/api/workspace/aliases/smart"
+        body = {
+            "alias": {"targets": [{"connection": "first", "model": "m"}]},
+            "revision": config()["revision"],
+        }
         assert client.post(url, json=body).status_code == 403
         assert client.post(url, headers=headers, json=body).is_success
         assert client.put(url, headers=headers, json=body).status_code == 409
@@ -2474,14 +2505,22 @@ def test_route_crud_and_workspace_isolation(storage):
             ).json()[0]["reason"]
             == "Catalog unavailable"
         )
+        cyclic = client.put(
+            url,
+            headers=headers,
+            json={"revision": rev, "alias": {"targets": [{"alias": "smart"}]}},
+        )
+        assert cyclic.status_code == 400
+        assert cyclic.json() == {"detail": "Circular alias reference"}
+        assert config()["revision"] == rev
         body["revision"] = rev
-        body["route"]["strategy"] = "fastest"
+        body["alias"]["strategy"] = "fastest"
         assert client.put(url, headers=headers, json=body).is_success
-        assert config()["routes"]["smart"]["strategy"] == "fastest"
+        assert config()["aliases"]["smart"]["strategy"] == "fastest"
         with app(storage, idp) as other:
             idp.login(other, "other", register=True)
-            assert not other.get("/api/workspace").json()["routes"]
+            assert not other.get("/api/workspace").json()["aliases"]
         assert client.delete(
             url, headers=headers, params={"revision": config()["revision"]}
         ).is_success
-        assert not config()["routes"]
+        assert not config()["aliases"]

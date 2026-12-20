@@ -1,4 +1,4 @@
-"""A saved route is the complete execution policy for a recurring workload."""
+"""A saved alias is the complete execution policy for a recurring workload."""
 
 import json
 import re
@@ -11,96 +11,101 @@ from settings import RequestLimits
 LIMIT_FIELDS = set(RequestLimits.model_fields)
 
 
-def requires_text(route):
+def requires_text(alias):
     return bool(
-        route
+        alias
         and (
-            route.output_schema is not None
-            or route.structured_output == "require"
-            or route.checks
-            or route.evaluator
+            alias.output_schema is not None
+            or alias.structured_output == "require"
+            or alias.checks
+            or alias.evaluator
         )
     )
 
 
-def tighten(route, data):
+def tighten(alias, data):
     keys = data.keys() & LIMIT_FIELDS
     if not keys:
-        return route
-    if not route:
-        raise HTTPException(400, "limits_require_route")
+        return alias
+    if not alias:
+        raise HTTPException(400, "limits_require_alias")
     try:
         overrides = RequestLimits.model_validate(
             {key: data.pop(key) for key in keys}
         ).model_dump(exclude_none=True)
     except ValueError:
-        raise HTTPException(400, "invalid_route_limit") from None
+        raise HTTPException(400, "invalid_alias_limit") from None
     if len(overrides) != len(keys):
-        raise HTTPException(400, "invalid_route_limit")
+        raise HTTPException(400, "invalid_alias_limit")
     updated = {
-        k: min(v, current) if (current := getattr(route, k)) is not None else v
+        k: min(v, current) if (current := getattr(alias, k)) is not None else v
         for k, v in overrides.items()
     }
-    return route.model_copy(update=updated)
+    return alias.model_copy(update=updated)
 
 
-def apply(route, data, project, *, task=None):
+def apply(alias, data, project, *, task=None, supply_limit=True):
     for feature, used in image_inputs.requested(data).items():
-        if used and not getattr(route, feature):
+        if used and not getattr(alias, feature):
             raise HTTPException(403, feature + "_disabled")
-    if route.task_only and not task:
+    if not alias.allow_reasoning and "reasoning_effort" in data:
+        raise HTTPException(403, "reasoning_effort_disabled")
+    if alias.task_only and not task:
         raise HTTPException(400, "routing_task_required")
     if (
-        route.reasoning_effort
-        and not route.steps
-        and data.setdefault("reasoning_effort", route.reasoning_effort)
-        != route.reasoning_effort
+        alias.reasoning_effort
+        and data.setdefault("reasoning_effort", alias.reasoning_effort)
+        != alias.reasoning_effort
     ):
-        raise HTTPException(400, "route_effort_conflict")
-    if route.max_output_tokens:
+        raise HTTPException(400, "alias_effort_conflict")
+    if alias.max_output_tokens:
         field = (
             "max_completion_tokens" if "max_completion_tokens" in data else "max_tokens"
         )
-        limit = min(route.max_output_tokens, project.max_tokens)
-        if data.setdefault(field, limit) > limit:
-            raise HTTPException(400, "route_output_limit")
-    if not route.streaming and data.get("stream"):
+        limit = min(alias.max_output_tokens, project.max_tokens)
+        if data.get(field, limit) > limit:
+            raise HTTPException(400, "alias_output_limit")
+        # A caller-supplied limit is binding. A default can be tightened by
+        # the selected child, so only materialize it on a complete path.
+        if supply_limit:
+            data.setdefault(field, limit)
+    if not alias.streaming and data.get("stream"):
         raise HTTPException(403, "streaming_disabled")
-    if route.web_search == "enable":
+    if alias.web_search == "enable":
         data.setdefault("web_search_options", {})
     if "web_search_options" in data and (
-        route.web_search == "deny"
-        or route.max_web_operations == 0
-        or route.max_searches == 0
+        alias.web_search == "deny"
+        or alias.max_web_operations == 0
+        or alias.max_searches == 0
     ):
         raise HTTPException(403, "web_search_disabled")
-    if route.require_search and "web_search_options" not in data:
+    if alias.require_search and "web_search_options" not in data:
         raise HTTPException(400, "web_search_required")
     # Upstream billing and hosted search cannot be preempted reliably.
-    if route.strict_limits and (
-        route.max_total_tokens is not None
-        or route.max_tokens_per_call is not None
-        or route.max_cost_usd is not None
+    if alias.strict_limits and (
+        alias.max_total_tokens is not None
+        or alias.max_tokens_per_call is not None
+        or alias.max_cost_usd is not None
         or (
-            (route.max_web_operations or route.max_searches)
+            (alias.max_web_operations or alias.max_searches)
             and "web_search_options" in data
         )
     ):
         raise HTTPException(400, "hard_limit_unavailable")
-    if route.send_schema:
+    if alias.send_schema:
         fmt = data.setdefault(
             "response_format",
             {
                 "type": "json_schema",
                 "json_schema": {
-                    "name": "route_output",
+                    "name": "alias_output",
                     "strict": True,
-                    "schema": route.output_schema,
+                    "schema": alias.output_schema,
                 },
             },
         )
-        if canonical(generation_schema(fmt)) != canonical(route.output_schema):
-            raise HTTPException(400, "route_schema_conflict")
+        if canonical(generation_schema(fmt)) != canonical(alias.output_schema):
+            raise HTTPException(400, "alias_schema_conflict")
     fmt = data.get("response_format", {"type": "text"})
     if not isinstance(fmt, dict) or fmt.get("type") not in (
         "text",
@@ -110,12 +115,12 @@ def apply(route, data, project, *, task=None):
         raise HTTPException(400, "invalid_response_format")
     if fmt.get("type") == "json_schema" and generation_schema(fmt) is None:
         raise HTTPException(400, "invalid_response_format")
-    if route.structured_output == "deny" and fmt["type"] != "text":
+    if alias.structured_output == "deny" and fmt["type"] != "text":
         raise HTTPException(403, "structured_output_disabled")
     if (
-        route.structured_output == "require"
+        alias.structured_output == "require"
         and fmt["type"] == "text"
-        and route.output_schema is None
+        and alias.output_schema is None
     ):
         raise HTTPException(400, "structured_output_required")
 
@@ -128,72 +133,72 @@ def generation_schema(fmt):
     return None
 
 
-def validator(route, schema):
+def validator(alias, schema):
     if (
-        route
-        and route.output_schema is not None
-        and canonical(schema) == canonical(route.output_schema)
+        alias
+        and alias.output_schema is not None
+        and canonical(schema) == canonical(alias.output_schema)
     ):
-        return route.output_validator
+        return alias.output_validator
     return compile_schema(schema)
 
 
-def enforcement(route, data, schema):
+def enforcement(alias, data, schema):
     # Python container equality conflates JSON true with 1 and false with 0.
     # Deduplicate by JSON representation so distinct constraints still apply.
     schemas = {}
     fmt = data.get("response_format") or {}
     if (
-        route
-        and (route.validate_output or route.structured_output == "require")
+        alias
+        and (alias.validate_output or alias.structured_output == "require")
         and fmt.get("type") == "json_schema"
     ):
         spec = generation_schema(fmt)
         schemas[canonical(spec)] = spec
-    if route and route.output_schema is not None:
-        schemas[canonical(route.output_schema)] = route.output_schema
+    if alias and alias.output_schema is not None:
+        schemas[canonical(alias.output_schema)] = alias.output_schema
     if schema is not None:
         schemas[canonical(schema)] = schema
-    return [validator(route, s) for s in schemas.values()]
+    return [validator(alias, s) for s in schemas.values()]
 
 
-def observe_limits(route):
+def observe_limits(alias):
     return bool(
-        route
+        alias
         and (
-            route.max_total_tokens
-            or route.max_tokens_per_call
-            or route.max_web_operations
-            or route.max_searches
+            alias.max_total_tokens
+            or alias.max_tokens_per_call
+            or alias.max_web_operations
+            or alias.max_searches
         )
     )
 
 
-def compatibility(route, data, schema):
+def compatibility(alias, data, schema):
     fmt = data.get("response_format", {})
     kind = fmt.get("type", "text") if isinstance(fmt, dict) else "invalid"
     issue = None
     try:
         if kind == "json_schema":
-            validator(route, generation_schema(fmt))
+            validator(alias, generation_schema(fmt))
     except Issue as e:
         issue = e.detail
     requires = bool(
         schema is not None
-        or route
+        or alias
         and (
-            route.validate_output
-            or route.output_schema is not None
-            or route.checks
-            or route.structured_output == "require"
-            or route.require_search
-            or route.evaluator
+            alias.validate_output
+            or alias.output_schema is not None
+            or alias.checks
+            or alias.structured_output == "require"
+            or alias.require_search
+            or alias.evaluator
         )
     )
-    buffered = requires or observe_limits(route)
+    buffered = requires or observe_limits(alias)
     problem = None
     try:
-        enforcement(route, data, schema)
+        enforcement(alias, data, schema)
     except Issue as e:
         problem = e.detail
     return {
@@ -216,21 +221,21 @@ def compatibility(route, data, schema):
     }
 
 
-def limits(route):
-    if not route:
+def limits(alias):
+    if not alias:
         return {}
     return {
-        "deadline_ms": route.deadline_ms,
-        "output_tokens": route.max_output_tokens,
-        "max_calls": route.max_calls,
-        "observed_tokens_per_call": route.max_tokens_per_call,
-        "observed_searches": route.max_searches,
-        "observed_total_tokens": route.max_total_tokens,
-        "observed_web_operations": route.max_web_operations,
-        "estimated_cost_usd": route.max_cost_usd,
-        "strict": route.strict_limits,
-        "quota_reserve_pct": route.quota_reserve_pct,
-        "max_attempts": route.max_attempts,
+        "deadline_ms": alias.deadline_ms,
+        "output_tokens": alias.max_output_tokens,
+        "max_calls": alias.max_calls,
+        "observed_tokens_per_call": alias.max_tokens_per_call,
+        "observed_searches": alias.max_searches,
+        "observed_total_tokens": alias.max_total_tokens,
+        "observed_web_operations": alias.max_web_operations,
+        "estimated_cost_usd": alias.max_cost_usd,
+        "strict": alias.strict_limits,
+        "quota_reserve_pct": alias.quota_reserve_pct,
+        "max_attempts": alias.max_attempts,
     }
 
 

@@ -47,8 +47,7 @@ export function filters(
       ? { workspace_id: match("workspace_id", tracePattern) }
       : {}),
     mode: input.get("mode") === "evaluation" ? "evaluation" : "live",
-    target: match("target", /^(route|pool|provider)\/[a-zA-Z0-9_-]{1,48}$/),
-    pool: match("pool", name),
+    target: match("target", /^[a-zA-Z0-9_-]{1,48}\/?$/),
     connection: match("connection", name),
     model: match("model", /^[^\x00-\x1f\x7f]{1,256}$/),
     token_id: match("token_id", /^[a-zA-Z0-9_-]{1,80}$/),

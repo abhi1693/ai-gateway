@@ -38,7 +38,7 @@ async function run({ origin, workspace, cookies, job }) {
     assert.equal(await button("Enter target manually").count(), 0);
     await get("combobox", "Target").click();
     await get("searchbox", "Search options").fill("first/m");
-    await get("option", "provider/first/m").click();
+    await get("option", "first/m").click();
   };
   const prompt = get("textbox", "Prompt");
   const waitReady = () =>
@@ -60,7 +60,7 @@ async function run({ origin, workspace, cookies, job }) {
       });
   };
   try {
-    await p.goto(base + "/playground?target=provider%2Ffirst%2Fmissing");
+    await p.goto(base + "/playground?target=first%2Fmissing");
     await p.getByText(/This target is unavailable/).waitFor();
     await prompt.fill("Do not send this");
     assert(await button("Send message").isDisabled());

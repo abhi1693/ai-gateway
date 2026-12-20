@@ -1,4 +1,4 @@
-"""Deterministic chat routes. Ranking never executes inference or expands grants."""
+"""Deterministic chat aliases. Ranking never executes inference or expands grants."""
 
 import asyncio
 import json
@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Literal
 from weakref import WeakValueDictionary
 
+import alias_graph
 import codex_chat
 import content_files
 import database as db
@@ -23,7 +24,7 @@ from model_registry.resolve import bindings
 from pool import matches
 from providers import Capabilities
 from pydantic import Field, model_validator
-from settings import FeaturePolicy, Strict
+from settings import ROTATING, SEQUENTIAL, FeaturePolicy, Strict
 from sqlalchemy import bindparam
 from sqlalchemy.orm import load_only
 from token_policy import Policy
@@ -46,6 +47,8 @@ METRIC = {
 class Candidate(Strict):
     assessment: intent.Assessment | None = None
     step: int | None = None
+    positions: list[int] = Field(default_factory=list)
+    alias_path: list[str] = Field(default_factory=list)
     reasoning_effort: str | None = None
     connection: str
     target: str
@@ -310,7 +313,7 @@ def current_values(info):
 
 def evaluate(
     c,
-    route,
+    alias,
     cfg,
     item,
     info,
@@ -326,16 +329,15 @@ def evaluate(
     model = c.model
     if not available_quota(item.get("quota"), model):
         return "Quota exhausted"
-    if not reserve_available(item.get("quota"), model, route.quota_reserve_pct):
+    if not reserve_available(item.get("quota"), model, alias.quota_reserve_pct):
         return "Quota below reserve or unknown"
     if (
-        (route.max_web_operations or route.max_searches)
+        (alias.max_web_operations or alias.max_searches)
         and "web_search_options" in data
         and c.connection not in cfg.accounts
     ):
         return "Web operations unobservable"
-    pool = cfg.pool_features.get(c.target[5:]) if c.target.startswith("pool/") else None
-    flags = cfg.features.get(c.connection, FeaturePolicy()).effective(model, pool)
+    flags = cfg.features.get(c.connection, FeaturePolicy()).effective(model)
     stale = info.get("stale", [])
     values = current_values(info)
     for feature, used in requested(data).items():
@@ -361,15 +363,15 @@ def evaluate(
     ):
         return "Unsupported reasoning effort"
     codex = c.connection in cfg.accounts
-    if route.require_search and (not codex or "web_search_options" not in data):
+    if alias.require_search and (not codex or "web_search_options" not in data):
         return "Requires a verifiable web search"
     if (
-        route.min_quality is not None
-        and values.get("intelligence_index", -1) < route.min_quality
+        alias.min_quality is not None
+        and values.get("intelligence_index", -1) < alias.min_quality
     ):
         return "Quality unknown or below minimum"
     context = values.get("context")
-    if route.min_context and (context is None or context < route.min_context):
+    if alias.min_context and (context is None or context < alias.min_context):
         return "Context limit unknown or too small"
     if (
         (context and context < inputs + outputs)
@@ -379,7 +381,7 @@ def evaluate(
         return "Request exceeds model limits"
     stats = info.get("windows", {}).get("24h", {})
     metrics = c.metrics
-    if stats.get("success_pct") == 0 and route.strategy in (
+    if stats.get("success_pct") == 0 and alias.strategy in (
         "fastest",
         "highest_throughput",
     ):
@@ -417,25 +419,25 @@ def evaluate(
         return rejection
     if cost is not None:
         metrics["cost"] = float(cost)
-    if route.max_cost_usd is not None:
+    if alias.max_cost_usd is not None:
         if "cost" not in metrics:
             return "Cost unknown or stale"
-        if cost > Decimal(str(route.max_cost_usd)):
+        if cost > Decimal(str(alias.max_cost_usd)):
             return "Estimated cost above limit"
-    if route.max_latency_ms is not None and (
-        "latency" not in metrics or metrics["latency"] > route.max_latency_ms
+    if alias.max_latency_ms is not None and (
+        "latency" not in metrics or metrics["latency"] > alias.max_latency_ms
     ):
         return "Mean latency unavailable or above limit"
     if (
-        route.min_success_pct is not None
-        and metrics.get("reliability", -1) < route.min_success_pct
+        alias.min_success_pct is not None
+        and metrics.get("reliability", -1) < alias.min_success_pct
     ):
         return "Success rate unavailable or below limit"
     return ""
 
 
 def rank(
-    route,
+    alias,
     cfg,
     catalogs,
     details,
@@ -454,74 +456,123 @@ def rank(
     registered=None,
     financial=None,
     protocol_for=None,
+    alias_name="",
+    attempted=(),
+    project=None,
 ):
     rows = []
-    ordered = route.strategy in ("ordered", "strict")
-    steps = route.ordered_steps() if ordered else []
+    leaves = alias_graph.leaves(cfg, alias, alias_name)
     codex_error = False
-    if any(n in cfg.accounts and n in catalogs for n, _ in route.targets(cfg.pools)):
-        # Codex option validation is independent of model ID. Avoid repeatedly
-        # encoding the same conversation when many models share a connection.
+    checked_request_schema = None
+    if any(t.connection in cfg.accounts and t.connection in catalogs for t in leaves):
         try:
             codex_chat.translate(data, "validation")
         except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
             codex_error = True
-    for name, target in route.targets(cfg.pools):
+    for leaf in leaves:
+        name = leaf.connection
+        effective = leaf.policy
         item = details.get(name, {})
         models = catalogs.get(name)
         eligible = set(models or ())
-        options = (
-            [
-                (i, s.model, s.reasoning_effort or route.reasoning_effort)
-                for i, s in enumerate(steps)
-            ]
-            if ordered
-            else [
-                (None, m, route.reasoning_effort)
-                for m in sorted(route.models or eligible or {""})
-            ]
+        options = [leaf.model] if leaf.model else sorted(eligible or {""})
+        index = leaf.positions[0]
+        options_data = dict(data)
+        effort = effective.reasoning_effort
+        issue = None
+        if project:
+            try:
+                policies.apply(effective, options_data, project, task=True)
+            except HTTPException as e:
+                issue = e.detail
+        # A child can opt into validating the caller's generation schema.
+        # Compile it at most once per ranking, even across hundreds of paths.
+        if (
+            not issue
+            and (effective.validate_output or effective.structured_output == "require")
+            and not (alias.validate_output or alias.structured_output == "require")
+            and (schema := policies.generation_schema(data.get("response_format")))
+            is not None
+        ):
+            if checked_request_schema is None:
+                try:
+                    policies.validator(effective, schema)
+                    checked_request_schema = True
+                except (ValueError, TypeError, RecursionError, ArithmeticError):
+                    checked_request_schema = False
+            if not checked_request_schema:
+                issue = "unsupported_validation_schema"
+        if effort and options_data.setdefault("reasoning_effort", effort) != effort:
+            issue = "Unsupported reasoning effort"
+        out = options_data.get(
+            "max_tokens", options_data.get("max_completion_tokens", outputs)
         )
-        for index, model, effort in options:
-            options_data = {**data, "reasoning_effort": effort} if effort else data
+        for model in options:
             c = Candidate(
-                step=index,
+                step=index if alias.strategy in SEQUENTIAL else None,
+                positions=list(leaf.positions),
+                alias_path=list(leaf.path),
                 reasoning_effort=options_data.get("reasoning_effort"),
                 connection=name,
-                target=target,
+                target=name,
                 model=model,
                 subscription=item.get("subscription", False),
             )
             rows.append(c)
+            if len(rows) > 16384:
+                raise HTTPException(400, "alias_catalog_too_large")
             if name not in catalogs:
                 reason = "Connection not granted"
             elif models is None:
                 reason = "Catalog unavailable"
-            elif model not in eligible:
+            elif model not in eligible or (
+                registered
+                and name in registered
+                and not registered[name].compatible(model)
+            ):
                 reason = "Model unavailable"
             elif model in (disabled or {}).get(name, ()):
                 reason = "Model disabled"
             elif policy and policy.models is not None and model not in policy.models:
                 reason = "Model not granted"
-            elif index is not None and index < next_step:
+            elif (name, model, c.reasoning_effort) in attempted or (
+                alias.strategy in SEQUENTIAL and index < next_step
+            ):
                 reason = "Already attempted"
-            elif route.strategy == "strict" and index != next_step:
-                reason = "Strict priority"
-            elif effort and data.get("reasoning_effort", effort) != effort:
-                reason = "Unsupported reasoning effort"
-            elif capabilities and (issue := capabilities(name, model, options_data)):
-                reason = issue
-            elif codex_error and name in cfg.accounts:
+            elif any(
+                node.require_primary and position != (next_step if depth == 0 else 0)
+                for depth, (node, position) in enumerate(
+                    zip(
+                        (alias, *(cfg.aliases[k] for k in leaf.path[1:])),
+                        leaf.positions,
+                    )
+                )
+            ):
+                reason = "Primary required"
+            elif issue:
+                reason = (
+                    "Unsupported reasoning effort"
+                    if issue == "alias_effort_conflict"
+                    else issue
+                )
+            elif capabilities and (
+                problem := capabilities(name, model, options_data, effective)
+            ):
+                reason = problem
+            elif name in cfg.accounts and (
+                codex_error or options_data.keys() - codex_chat.FIELDS
+            ):
                 reason = "Unsupported Codex request options"
             else:
                 reason = (blocked(name, model) if blocked else None) or evaluate(
                     c,
-                    route,
+                    effective,
                     cfg,
                     item,
                     item.get("insights", {}).get(model, {}),
                     options_data,
                     inputs,
-                    outputs,
+                    out,
                     assessment,
                     live,
                     (registered or {}).get(name),
@@ -531,21 +582,80 @@ def rank(
             if reason:
                 c.reason = reason
                 c.status = "excluded"
-    required = METRIC.get(route.strategy)
-    use_fallback = bool(route.fallback_model) and not any(
+    ordered = order(alias, cfg, rows, assessment, capacity)
+    if ordered and ordered[0].status == "eligible":
+        ordered[0].status = "selected"
+    if ordered and assessment:
+        ordered[0].assessment = assessment
+    return ordered
+
+
+def order(alias, cfg, rows, assessment, capacity, depth=0):
+    """A parent orders targets, never individual grandchildren."""
+    branches = {}
+    for c in rows:
+        branches.setdefault(c.positions[depth], []).append(c)
+    for index, group in branches.items():
+        target = alias.targets[index]
+        if target.alias:
+            branches[index] = order(
+                cfg.aliases[target.alias], cfg, group, None, capacity, depth + 1
+            )
+        elif target.catalog and alias.strategy in ROTATING | SEQUENTIAL:
+            score(alias, group, assessment, capacity)
+    if alias.strategy in ROTATING | SEQUENTIAL:
+        result = []
+        for index, group in branches.items():
+            for row in group:
+                if row.status == "eligible" and not row.reason:
+                    row.reason = {
+                        "direct": "Direct target",
+                        "failover": "Primary" if not index else f"Fallback {index}",
+                        "round_robin": "Round-robin",
+                        "weighted_round_robin": f"Weight {alias.targets[index].weight}",
+                    }.get(alias.strategy, "Controlled rollout")
+                result.append(row)
+    else:
+        # Rank all directly offered models together. A nested alias competes
+        # as one branch so its own ordering and weights remain intact.
+        heads = [
+            row
+            for i, group in branches.items()
+            for row in (group[:1] if alias.targets[i].alias else group)
+        ]
+        score(alias, heads, assessment, capacity)
+        result = []
+        for head in heads:
+            index = head.positions[depth]
+            if not alias.targets[index].alias:
+                result.append(head)
+                continue
+            group = branches[index]
+            if head.status == "excluded" and len(group) > 1:
+                for item in group[1:]:
+                    if item.status == "eligible":
+                        item.status = "excluded"
+                        item.reason = head.reason
+            result.extend(group)
+    return sorted(result, key=lambda row: row.status == "excluded")
+
+
+def score(alias, rows, assessment, capacity):
+    required = METRIC.get(alias.strategy)
+    use_fallback = bool(alias.fallback_model) and not any(
         c.status == "eligible" and required in c.metrics for c in rows
     )
     for c in rows:
         if c.status == "eligible" and required and required not in c.metrics:
-            if use_fallback and c.model == route.fallback_model:
+            if use_fallback and c.model == alias.fallback_model:
                 c.reason = f"Fallback · no eligible model has 24h {required} data"
             else:
                 c.status = "excluded"
                 c.reason = required.capitalize() + " unknown or stale"
     weights = (
-        route.weights.model_dump()
-        if route.weights
-        else ({METRIC[route.strategy]: 100} if route.strategy in METRIC else BALANCED)
+        alias.weights.model_dump()
+        if alias.weights
+        else ({METRIC[alias.strategy]: 100} if alias.strategy in METRIC else BALANCED)
     )
     if assessment:
         weights = assessment.weights.model_dump()
@@ -556,9 +666,6 @@ def rank(
         if values:
             bounds[k] = (min(values), max(values))
     for c in valid:
-        if ordered:
-            c.reason = f"Policy priority {c.step + 1}"
-            continue
         if use_fallback:
             continue
         score = 0
@@ -574,13 +681,12 @@ def rank(
         missing = [k for k, w in weights.items() if w and k not in c.metrics]
         c.reason = "Missing " + ", ".join(missing) if missing else "Meets limits"
     routine = assessment and assessment.task == "routine"
-    preferred = route.routine_tiebreak if routine else None
+    preferred = alias.routine_tiebreak if routine else None
 
     def priority(c):
         return (
             c.status == "excluded",
-            c.step or 0,
-            route.prefer_subscriptions and not c.subscription,
+            alias.prefer_subscriptions and not c.subscription,
             -(c.score or 0),
             -c.metrics.get("capability_match", 0),
             -sum(w for k, w in weights.items() if k in c.metrics),
@@ -598,7 +704,6 @@ def rank(
     )
     if valid:
         winner = rows[0]
-        winner.status = "selected"
         if routine:
             tied = {c.model for c in valid if priority(c) == priority(winner)}
             if len(tied) > 1:
@@ -610,9 +715,6 @@ def rank(
                 winner.reason = (
                     f"{len(tied)} models tied. {rule} broke the tie. {winner.reason}"
                 )
-    if rows and assessment:
-        rows[0].assessment = assessment
-    return rows
 
 
 def reports(pool):
@@ -628,8 +730,8 @@ async def simulate(engine, owner, name, body, pool, router=None):
         async with db.AsyncSession(engine) as s:
             row = await db.require_workspace(s, owner)
             cfg = db.configuration(row)
-            if name not in cfg.routes:
-                raise HTTPException(404, "Unknown route")
+            if name not in cfg.aliases:
+                raise HTTPException(404, "Unknown alias")
             project = cfg.projects["_personal"]
             policy = None
             token = None
@@ -650,8 +752,8 @@ async def simulate(engine, owner, name, body, pool, router=None):
                 policy = Policy.model_validate(token.policy)
                 if not policy.active():
                     raise HTTPException(400, "Token is inactive")
-                if not policy.allows_route(name):
-                    raise HTTPException(403, "Route not granted")
+                if not policy.allows_alias(name):
+                    raise HTTPException(403, "Alias not granted")
                 project = policy.narrow(cfg.projects[token.project], cfg.accounts)
             registered = await bindings(s, row)
             rules = await budgets.current(s, row.identity, owner, time.time())
@@ -659,15 +761,15 @@ async def simulate(engine, owner, name, body, pool, router=None):
 
     cfg, row, token, policy, project, registered, rules = await load()
     disabled = row.disabled
-    original = cfg.routes[name]
+    original = cfg.aliases[name]
     if body.routing_task is not None and (
         not original.decision or not body.routing_task.strip()
     ):
         raise HTTPException(400, "Invalid routing task")
-    route = original.for_task(body.task_id or body.routing_task).rollout(
+    alias = original.for_task(body.task_id or body.routing_task).rollout(
         body.simulate_candidate
     )
-    if route.decision and (
+    if alias.decision and (
         not token
         or not router
         or not (body.routing_task or body.task_id or body.prompt or "").strip()
@@ -677,7 +779,9 @@ async def simulate(engine, owner, name, body, pool, router=None):
         )
     if not intent.permitted(original, grants(cfg, project), policy, disabled):
         raise HTTPException(403, "Decision model not granted")
-    names = {n for n, _ in route.targets(cfg.pools)} & grants(cfg, project)
+    names = {t.connection for t in alias_graph.leaves(cfg, alias, name)} & grants(
+        cfg, project
+    )
     details = await snapshot(engine, owner, body.revision, names, reports(pool))
     catalogs = {
         n: set(item["insights"]) if "insights" in item else None
@@ -693,7 +797,7 @@ async def simulate(engine, owner, name, body, pool, router=None):
         body.image.apply(data)
     if body.web_search:
         data["web_search_options"] = {}
-    if body.structured and not route.send_schema:
+    if body.structured and not alias.send_schema:
         data["response_format"] = {
             "type": "json_schema",
             "json_schema": {"schema": {"type": "object"}},
@@ -705,11 +809,16 @@ async def simulate(engine, owner, name, body, pool, router=None):
     if body.output_tokens and body.output_tokens > project.max_tokens:
         raise HTTPException(400, "Output limit exceeds project maximum")
     await compute(
-        policies.apply, route, data, project, task=body.routing_task or body.task_id
+        policies.apply,
+        alias,
+        data,
+        project,
+        task=body.routing_task or body.task_id,
+        supply_limit=False,
     )
     unavailable = set(body.unavailable_models)
 
-    def supported(connection, model, options):
+    def supported(connection, model, options, effective):
         info = details[connection]["insights"][model]
         profile = info.get("image_profile") or {}
         backend = profile.get("image_backend")
@@ -727,8 +836,8 @@ async def simulate(engine, owner, name, body, pool, router=None):
             return (
                 "Pixel protection unavailable. Check the model and refresh its catalog."
             )
-        if policies.requires_text(route) or body.structured:
-            return content_files.FILE_ERRORS["image_requires_unstructured_route"]
+        if policies.requires_text(effective) or body.structured:
+            return content_files.FILE_ERRORS["image_requires_unstructured_alias"]
         caps = Capabilities(
             protocol=backend or "chat",
             inputs=("text", "image") if profile["image_editing"] else ("text",),
@@ -744,8 +853,8 @@ async def simulate(engine, owner, name, body, pool, router=None):
             options,
             bool(
                 (policy and policy.budget)
-                or route.max_tokens_per_call
-                or route.max_total_tokens
+                or effective.max_tokens_per_call
+                or effective.max_total_tokens
             ),
             max_tokens=project.max_tokens,
         ):
@@ -760,8 +869,8 @@ async def simulate(engine, owner, name, body, pool, router=None):
             SimpleNamespace(owner=owner, identifier=token.id if token else None),
             registered.get(c.connection),
             c.model,
-            "route/" + name,
-            c.target,
+            name,
+            c.alias_path,
             quote,
             issue,
         )
@@ -773,7 +882,7 @@ async def simulate(engine, owner, name, body, pool, router=None):
 
     def ranked(assessment=None):
         return rank(
-            route,
+            alias,
             cfg,
             catalogs,
             details,
@@ -781,6 +890,8 @@ async def simulate(engine, owner, name, body, pool, router=None):
             body.input_tokens,
             data.get("max_tokens", project.max_tokens),
             assessment=assessment,
+            project=project,
+            alias_name=name,
             capabilities=supported,
             registered=registered,
             financial=financial,
@@ -791,15 +902,18 @@ async def simulate(engine, owner, name, body, pool, router=None):
             policy=policy,
         )
 
-    if route.decision:
+    if alias.decision:
         prompt = body.routing_task or body.task_id or body.prompt
         rows = await compute(ranked)
         if not rows or rows[0].status != "selected":
             return rows
-        return await compute(
-            ranked, await router.assess(token, row, cfg, route.decision, prompt)
+        rows = await compute(
+            ranked, await router.assess(token, row, cfg, alias.decision, prompt)
         )
-    return await compute(ranked)
+    else:
+        rows = await compute(ranked)
+    await alias_graph.rotate(engine, owner, name, alias, cfg, rows, advance=False)
+    return rows
 
 
 def input_estimate(data):

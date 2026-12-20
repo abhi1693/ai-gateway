@@ -129,7 +129,7 @@ function WorkspaceDialog({
           <>
             <p>
               This permanently deletes <strong>{item.name}</strong>, revokes its
-              API tokens and removes its provider credentials, routes, jobs,
+              API tokens and removes its provider credentials, aliases, jobs,
               Playground chats, attached files and logs. This cannot be undone.
             </p>
             <Field
@@ -182,7 +182,7 @@ function WorkspaceDialog({
             ) : (
               <small>
                 New workspaces start empty. Provider accounts, API tokens,
-                routes and history stay separate.
+                aliases and history stay separate.
               </small>
             )}
           </>
@@ -384,7 +384,7 @@ export function Workspaces() {
   return (
     <Account
       title="Workspaces"
-      description="Open a workspace to manage its provider accounts, routes and API tokens."
+      description="Open a workspace to manage its provider accounts, aliases and API tokens."
       action={
         <Button variant="primary" onClick={() => edit({ action: "create" })}>
           <Icon icon={Plus} />

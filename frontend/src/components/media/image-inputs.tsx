@@ -44,9 +44,9 @@ export function orderedImages({ source, references }: ImageInputs) {
 
 export function imageConflict(variants: TargetVariant[], inputs: ImageInputs) {
   if (inputs.source && !variants.some((v) => v.image_editing))
-    return "This target cannot edit a source image. Choose another model or route, or remove the source.";
+    return "This target cannot edit a source image. Choose another model or alias, or remove the source.";
   if (inputs.references.length && !variants.some((v) => v.image_references))
-    return "This target cannot use reference images. Choose another model or route, or remove the references.";
+    return "This target cannot use reference images. Choose another model or alias, or remove the references.";
   if (inputs.mask && !variants.some((v) => v.image_mask))
     return "This target cannot use a mask. Choose a model with masked editing or remove the mask.";
   const photos = orderedImages(inputs);

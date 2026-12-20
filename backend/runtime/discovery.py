@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import replace
 
+import alias_graph
 import codex_chat
 import content_files
 import grok_responses
@@ -21,6 +22,7 @@ from chat_protocol import (
     TASK_LIMIT,
     chat_target,
     failure,
+    is_alias,
     qualified_model,
 )
 from costs import messages as cost_messages
@@ -40,11 +42,10 @@ def describe(method, **fields):
     )
 
 
-def profile(fields, flags, caps, facts, *, codex, route, model):
+def profile(fields, flags, caps, facts, *, codex, alias, model):
     image = caps.image_profile(flags)
     params = set(codex_chat.FIELDS if codex else fields) - {
         "provider",
-        "pool",
         "routing_task",
         "task_id",
     }
@@ -72,7 +73,7 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         params.discard("video")
     if caps.protocol == "responses":
         params -= grok_responses.UNSUPPORTED
-    if not route:
+    if not alias:
         params.difference_update(LIMIT_FIELDS)
         params.discard("validation_schema")
     else:
@@ -80,7 +81,7 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
         if not (caps.video_only or caps.image_only):
             params.add("validation_schema")
         params.add("task_id")
-    if route and route.decision:
+    if alias and alias.decision:
         params.add("routing_task")
     # A permitted field may still lack a provider declaration.
     unknown = []
@@ -107,51 +108,37 @@ def profile(fields, flags, caps, facts, *, codex, route, model):
     if "stream" not in params:
         params.discard("stream_options")
     efforts = caps.efforts if "reasoning_effort" in params else ()
-    if route:
+    if alias:
         if (caps.video_only or caps.image_only) and (
-            route.evaluator
-            or route.validate_output
-            and route.output_schema
-            or route.checks
-            or route.reasoning_effort
+            alias.evaluator
+            or alias.validate_output
+            and alias.output_schema
+            or alias.checks
+            or alias.reasoning_effort
             or (
-                route.max_output_tokens
+                alias.max_output_tokens
                 and caps.protocol in ("video", "openai_images", "openrouter_images")
             )
             or (
-                route.max_output_tokens is not None
-                and route.max_output_tokens < HOSTED_MIN_TOKENS
+                alias.max_output_tokens is not None
+                and alias.max_output_tokens < HOSTED_MIN_TOKENS
             )
-            or route.max_cost_usd is not None
+            or alias.max_cost_usd is not None
         ):
             return None
         # A provider may advertise more choices than a saved policy permits.
-        if route.require_search and not codex or route.max_output_tokens and codex:
+        if alias.require_search and not codex or alias.max_output_tokens and codex:
             return None
         if (
-            route.require_search or route.web_search == "enable"
+            alias.require_search or alias.web_search == "enable"
         ) and "web_search_options" not in params:
             return None
         if (
-            route.send_schema
-            or (route.structured_output == "require" and route.output_schema is None)
+            alias.send_schema
+            or (alias.structured_output == "require" and alias.output_schema is None)
         ) and "response_format" not in params:
             return None
-        if route.strategy in {"ordered", "strict", "canary"}:
-            steps = route.ordered_steps()
-            if route.strategy == "strict":
-                steps = steps[:1]
-            elif route.strategy == "canary" and not route.trial_percent:
-                steps = route.rollout(False).ordered_steps()
-            permitted = {
-                s.reasoning_effort or route.reasoning_effort
-                for s in steps
-                if s.model == model
-            }
-        else:
-            permitted = {route.reasoning_effort}
-        if not permitted:
-            return None
+        permitted = {alias.reasoning_effort}
         if None not in permitted and efforts is not None:
             efforts = tuple(e for e in efforts if e in permitted)
             if not efforts:
@@ -226,14 +213,18 @@ def validation(
     schema,
     eligible,
     *,
-    route=None,
+    alias=None,
     issue=None,
     cost_reason=None,
     reset_at=None,
     classifier=False,
     variant=None,
 ):
-    checks = policies.compatibility(route, data, schema)
+    checks = policies.compatibility(alias, data, schema)
+    if issue == "unsupported_validation_schema":
+        checks["validation"].update(
+            required=True, supported=False, issue=checks["measurement"]["issue"]
+        )
     if not checks["validation"]["supported"]:
         issue = "unsupported_validation_schema"
     elif not eligible and not issue:
@@ -241,6 +232,7 @@ def validation(
     return JSONResponse(
         {
             "object": "chat.completion.validation",
+            "is_alias": alias is not None,
             "valid": not issue,
             "variant": variant,
             "error": issue,
@@ -248,7 +240,7 @@ def validation(
             "eligible_candidates": eligible,
             "classification_required": classifier,
             "inference_performed": False,
-            "limits": policies.limits(route),
+            "limits": policies.limits(alias),
             **checks,
         },
         headers={"Cache-Control": "no-store"},
@@ -259,30 +251,42 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
     """Use the same catalogs, metadata cache and allowed members as inference."""
     default_policy = FeaturePolicy()
 
-    def advertised_efforts(source, model, members):
+    def visible(alias, name):
+        for t in alias_graph.leaves(cfg, alias, name):
+            if (
+                alias.strategy == "canary"
+                and not alias.trial_percent
+                and t.positions[0] == 1
+            ):
+                continue
+            if any(
+                n.require_primary and i
+                for n, i in zip(
+                    (alias, *(cfg.aliases[key] for key in t.path[1:])), t.positions
+                )
+            ):
+                continue
+            yield t
+
+    def advertised_efforts(model, members):
         # Only advertise the union of known levels for this authorized path.
         levels = {}
         known = False
-        flags = (
-            cfg.pool_features.get(source[5:]) if source.startswith("pool/") else None
-        )
         for member in members:
             efforts = support_for(member, model).efforts
             if efforts is None:
                 continue
             known = True
-            if cfg.features.get(member, default_policy).effective(model, flags)[
+            if cfg.features.get(member, default_policy).effective(model)[
                 "reasoning_effort"
             ]:
                 levels.update(dict.fromkeys(efforts))
         return {"reasoning_efforts": list(levels)} if known else {}
 
-    def candidate_profile(
-        n, mid, path, policy, route, facts, *, media=None, limit=None
-    ):
+    def candidate_profile(n, mid, policy, alias, facts, *, media=None, limit=None):
         """Keep filtered discovery and individual OPTIONS checks in sync."""
         caps = support_for(n, mid)
-        if policies.requires_text(route):
+        if policies.requires_text(alias):
             # Drop only the image variant when chat and images share a model.
             if media == "image" or caps.image_only:
                 return None
@@ -303,28 +307,26 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 return None
         if caps.usage is False and (
             (policy and policy.budget)
-            or (route and (route.max_tokens_per_call or route.max_total_tokens))
+            or (alias and (alias.max_tokens_per_call or alias.max_total_tokens))
         ):
             return None
-        pool_flags = (
-            cfg.pool_features.get(path[5:]) if path.startswith("pool/") else None
-        )
-        flags = cfg.features.get(n, default_policy).effective(mid, pool_flags)
-        if route:
+        flags = cfg.features.get(n, default_policy).effective(mid)
+        if alias:
             for feature in image_inputs.FEATURES:
-                flags[feature] = flags[feature] and getattr(route, feature)
+                flags[feature] = flags[feature] and getattr(alias, feature)
             for feature, denied in (
                 (
                     "web_search",
-                    route.web_search == "deny"
-                    or route.max_web_operations == 0
-                    or route.max_searches == 0,
+                    alias.web_search == "deny"
+                    or alias.max_web_operations == 0
+                    or alias.max_searches == 0,
                 ),
                 (
                     "structured_output",
-                    route.structured_output == "deny",
+                    alias.structured_output == "deny",
                 ),
-                ("streaming", not route.streaming),
+                ("streaming", not alias.streaming),
+                ("reasoning_effort", not alias.allow_reasoning),
             ):
                 if denied:
                     flags[feature] = False
@@ -344,7 +346,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             caps,
             facts,
             codex=n in cfg.accounts,
-            route=route,
+            alias=alias,
             model=mid,
         )
 
@@ -353,7 +355,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         if request.scope.get("router_project") is None:
             return failure(401, "invalid_api_key")
         policy = request.scope.get("token_policy")
-        restricted = policy and policy.routes is not None
+        restricted = policy and policy.aliases is not None
         return describe(
             "GET",
             query={
@@ -368,8 +370,8 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
     async def decision_options(request: Request):
         if request.scope.get("router_project") is None:
             return failure(401, "invalid_api_key")
-        if (policy := request.scope.get("token_policy")) and policy.routes is not None:
-            return failure(403, "route_required")
+        if (policy := request.scope.get("token_policy")) and policy.aliases is not None:
+            return failure(403, "alias_required")
         return describe(
             "POST",
             required=["model", "state", "questions"],
@@ -408,7 +410,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             "include_input_stream": False,
             "mutually_exclusive": [["max_tokens", "max_completion_tokens"]],
         }
-        restricted = policy and policy.routes is not None
+        restricted = policy and policy.aliases is not None
         query = request.query_params
         if len(query.getlist("model")) > 1 or set(query) - {"model"}:
             return failure(400, "invalid_options_query")
@@ -416,15 +418,12 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             return describe(
                 "POST",
                 **contract,
-                parameters=sorted(
-                    FIELDS - {"provider", "pool"} if restricted else FIELDS
-                ),
-                model_patterns=["route/<name>"]
+                parameters=sorted(FIELDS - {"provider"} if restricted else FIELDS),
+                model_patterns=["<alias>"]
                 if restricted
                 else [
-                    "provider/<connection>/<model>",
-                    "pool/<pool>/<model>",
-                    "route/<name>",
+                    "<connection>/<model>",
+                    "<alias>",
                 ],
                 query=["model"],
                 optional_headers=[
@@ -438,23 +437,27 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             )
         model = query["model"]
         if restricted and (
-            not model.startswith("route/") or not policy.allows_route(model[6:])
+            not is_alias(cfg, model, request.headers) or not policy.allows_alias(model)
         ):
-            return failure(403, "route_required")
-        route = None
+            return failure(403, "alias_required")
+        alias = None
         details = {}
-        if model.startswith("route/"):
+        if is_alias(cfg, model, request.headers):
             if "x-ai-provider" in request.headers:
                 return failure(400, "invalid_or_conflicting_routing_target")
-            route = cfg.routes.get(model[6:])
+            alias = cfg.published(model)
             grants = routing.grants(cfg, project)
-            if not route or not intent.permitted(route, grants, policy, disabled):
-                return failure(404, "route_not_found")
-            targets = [(n, t) for n, t in route.targets(cfg.pools) if n in grants]
+            if not alias or not intent.permitted(alias, grants, policy, disabled):
+                return failure(404, "alias_not_found")
+            targets = [
+                (leaf.connection, leaf)
+                for leaf in visible(alias, model)
+                if leaf.connection in grants
+            ]
             if not targets:
-                return failure(404, "route_not_found")
+                return failure(404, "alias_not_found")
             target = model
-            allowed = set(route.models)
+            allowed = set(alias.models)
             selected = {n: target for n, _ in targets}
             if meter := request.scope.get("token_meter"):
                 try:
@@ -466,13 +469,13 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             try:
                 target = chat_target(data, request.headers)
                 if not target:
-                    return failure(400, "provider_or_pool_required")
+                    return failure(400, "provider_or_alias_required")
                 selected = selection(project, [target], False)
             except ValueError:
                 return failure(404, "model_not_found")
-            targets = list(selected.items())
+            targets = [(n, None) for n in selected]
             allowed = {data["model"]}
-        catalog = await discover(selected, policy)
+        catalog = await discover(selected, policy, partial=bool(alias))
         if catalog is None:
             return failure(503, "model_catalog_unavailable")
 
@@ -488,8 +491,11 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                     facts = routing.current_values(
                         details.get(n, {}).get("insights", {}).get(mid, {})
                     )
-                    for path in paths[n]:
-                        shape = candidate_profile(n, mid, path, policy, route, facts)
+                    for leaf in paths[n]:
+                        if leaf and not leaf.allows(mid):
+                            continue
+                        effective = leaf.policy if leaf else None
+                        shape = candidate_profile(n, mid, policy, effective, facts)
                         if shape is not None:
                             profiles[shape] += 1
                         caps = support_for(n, mid)
@@ -501,9 +507,8 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                                 shape = candidate_profile(
                                     n,
                                     mid,
-                                    path,
                                     policy,
-                                    route,
+                                    effective,
                                     facts,
                                     media=media,
                                     limit=project.max_tokens,
@@ -512,44 +517,52 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                                     profiles[shape] += 1
             if not profiles:
                 return failure(404, "model_not_found")
-            if route:
-                contract["strategy"] = route.strategy
+            if alias:
+                contract["strategy"] = alias.strategy
                 contract["policy"] = {
                     **{
-                        feature: getattr(route, feature)
+                        feature: getattr(alias, feature)
                         for feature in image_inputs.FEATURES
                     },
-                    "max_attempts": route.max_attempts,
-                    "require_search": route.require_search,
-                    "validate_output": route.validate_output,
-                    "classification_cache_seconds": route.decision_cache_seconds,
-                    "hybrid": bool(route.task_rules),
-                    "task_only": route.task_only,
-                    "reasoning_effort": route.reasoning_effort,
-                    "structured_output": route.structured_output,
-                    "web_search": route.web_search,
-                    "streaming": route.streaming,
-                    "evaluation": bool(route.evaluator),
-                    "trial_percent": route.trial_percent,
-                    "schema_on_route": route.output_schema is not None,
-                    "send_schema": route.send_schema,
-                    "field_checks": bool(route.checks),
+                    "max_attempts": alias.max_attempts,
+                    "weighted_fallbacks": alias.weighted_fallbacks,
+                    "retry_rate_limits": alias.retry_rate_limits,
+                    "require_search": alias.require_search,
+                    "validate_output": alias.validate_output,
+                    "classification_cache_seconds": alias.decision_cache_seconds,
+                    "hybrid": bool(alias.task_rules),
+                    "task_only": alias.task_only,
+                    "reasoning_effort": alias.reasoning_effort,
+                    "structured_output": alias.structured_output,
+                    "web_search": alias.web_search,
+                    "streaming": alias.streaming,
+                    "evaluation": bool(alias.evaluator),
+                    "trial_percent": alias.trial_percent,
+                    "schema_on_alias": alias.output_schema is not None,
+                    "send_schema": alias.send_schema,
+                    "field_checks": bool(alias.checks),
                     "step_efforts": list(
                         dict.fromkeys(
-                            s.reasoning_effort or route.reasoning_effort
-                            for s in route.steps
+                            s.reasoning_effort or alias.reasoning_effort
+                            for s in alias.targets
                         )
                     ),
-                    "limits": policies.limits(route),
+                    "limits": policies.limits(alias),
                 }
 
-                if route.decision:
+                if alias.decision:
                     contract["routing_task"] = {
                         "max_length": TASK_LIMIT,
-                        "default": None if route.task_only else "latest_user_message",
+                        "default": None if alias.task_only else "latest_user_message",
                         "classifier_only": True,
                     }
-            return describe("POST", **contract, model=model, **summarize(profiles))
+            return describe(
+                "POST",
+                **contract,
+                model=model,
+                is_alias=alias is not None,
+                **summarize(profiles),
+            )
 
         return await compute(options)
 
@@ -567,57 +580,44 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         purpose = request.query_params.get("purpose", "chat")
         if purpose not in MODEL_PURPOSES:
             return failure(400, "invalid_model_purpose")
-        restricted = policy and policy.routes is not None
+        restricted = policy and policy.aliases is not None
         if restricted and (purpose == "decision" or "x-ai-provider" in request.headers):
-            return failure(403, "route_required")
+            return failure(403, "alias_required")
         try:
             selected = selection(
                 project, request.headers.getlist("x-ai-provider"), purpose == "decision"
             )
             if restricted:
                 targets = {
-                    n
-                    for key, r in cfg.routes.items()
-                    if policy.allows_route(key)
+                    t.connection
+                    for key, r in cfg.aliases.items()
+                    if cfg.published(key)
+                    and policy.allows_alias(key)
                     and intent.permitted(
                         r, routing.grants(cfg, project), policy, disabled
                     )
-                    for n, _ in r.targets(cfg.pools)
+                    for t in visible(r, key)
                 }
                 selected = {n: t for n, t in selected.items() if n in targets}
             if purpose == "video":
                 # Subscription workers expose text and image output only.
                 selected = {n: t for n, t in selected.items() if n not in cfg.accounts}
-            expand = bool(request.scope.get("workspace_catalog")) and not restricted
-            routes = await discover(selected, policy, partial=expand)
+            catalogs = await discover(selected, policy, partial=True)
         except ValueError:
             return failure(404, "provider_not_found")
-        if routes is None:
+        if catalogs is None:
             return failure(503, "model_catalog_unavailable")
 
         def listing():
-            if expand:
-                # The project, token and model rules have already narrowed every
-                # source. Include direct members without querying catalogs twice.
-                for sources in routes.values():
-                    direct = {
-                        n: [n]
-                        for key, names in sources.items()
-                        if key.startswith("pool/")
-                        for n in names
-                    }
-                    sources.update(direct)
-
-            def eligible(name, model, path, route=None):
+            def eligible(name, model, alias=None):
                 if purpose not in ("image", "video"):
                     return True
                 return (
                     candidate_profile(
                         name,
                         model,
-                        path,
                         policy,
-                        route,
+                        alias,
                         {},
                         media=purpose,
                         limit=project.max_tokens,
@@ -634,38 +634,39 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                             "created": 0,
                             "object": "model",
                             "owned_by": source,
-                            **advertised_efforts(source, model, sources[source]),
+                            "is_alias": False,
+                            **advertised_efforts(model, sources[source]),
                         }
-                        for model, sources in routes.items()
+                        for model, sources in catalogs.items()
                         for source in sources
                         if not restricted
                         and (
                             purpose not in ("image", "video")
-                            or any(eligible(n, model, source) for n in sources[source])
+                            or any(eligible(n, model) for n in sources[source])
                         )
                     ]
                     + [
                         {
-                            "id": "route/" + key,
+                            "id": key,
                             "created": 0,
                             "object": "model",
                             "owned_by": "router",
+                            "is_alias": True,
                         }
-                        for key, r in sorted(cfg.routes.items())
+                        for key, r in sorted(cfg.aliases.items())
                         if purpose != "decision"
-                        and (not policy or policy.allows_route(key))
+                        and (not policy or policy.allows_alias(key))
                         and intent.permitted(
                             r, routing.grants(cfg, project), policy, disabled
                         )
                         and "x-ai-provider" not in request.headers
+                        and cfg.published(key)
                         and any(
-                            (not r.models or model in r.models)
-                            and any(
-                                n in members and eligible(n, model, path, r)
-                                for n, path in r.targets(cfg.pools)
-                                for members in sources.values()
-                            )
-                            for model, sources in routes.items()
+                            t.allows(model)
+                            and t.connection in sources
+                            and eligible(t.connection, model, t.policy)
+                            for t in visible(r, key)
+                            for model, sources in catalogs.items()
                         )
                     ],
                 },

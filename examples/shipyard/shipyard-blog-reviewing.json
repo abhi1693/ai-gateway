@@ -1,12 +1,12 @@
 {
+  "strategy": "direct",
+  "targets": [
+    {
+      "alias": "openai",
+      "model": "gpt-6.3-astra"
+    }
+  ],
   "description": "Review a draft against the supplied evidence and return a publication verdict.",
-  "pools": [
-    "openai"
-  ],
-  "strategy": "strict",
-  "models": [
-    "gpt-6.3-astra"
-  ],
   "reasoning_effort": "xhigh",
   "deadline_ms": 240000,
   "max_attempts": 1,

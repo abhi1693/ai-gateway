@@ -43,8 +43,8 @@ class CallCost(Strict):
     canonical: str | None
     offering: str | None
     operation: str
-    route: str | None
-    pool: str | None
+    alias: str | None
+    alias_path: list[str]
     version: str | None
     source: str
     benchmark: bool

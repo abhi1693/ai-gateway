@@ -34,7 +34,7 @@ class Assessment(Strict):
     weights: Weights
 
 
-def permitted(route, names, policy, disabled):
+def permitted(alias, names, policy, disabled):
     return all(
         d is None
         or (
@@ -42,7 +42,7 @@ def permitted(route, names, policy, disabled):
             and d.model not in disabled.get(d.connection, ())
             and (not policy or policy.models is None or d.model in policy.models)
         )
-        for d in (route.decision, route.evaluator)
+        for d in (alias.decision, alias.evaluator)
     )
 
 
@@ -51,7 +51,7 @@ def prepare(cfg, d, prompt):
         raise HTTPException(400, "decision_prompt_required")
     p = cfg.providers.get(d.connection)
     jev = p and definition(p.base_url, p.provider_id).id == "typesafe"
-    model = f"provider/{d.connection}/{d.model}"
+    model = f"{d.connection}/{d.model}"
     if jev:
         return "/v1/systemone", {
             "model": model,
@@ -159,7 +159,7 @@ def review(evaluator, messages, answer):
         (m["content"] for m in reversed(messages) if m["role"] == "user"), ""
     )
     return {
-        "model": f"provider/{evaluator.connection}/{evaluator.model}",
+        "model": f"{evaluator.connection}/{evaluator.model}",
         "messages": [
             {
                 "role": "system",

@@ -129,7 +129,7 @@ async def save(engine, user, name, home_id, preferences=None):
             if not previous:
                 raise HTTPException(404, "Account not found")
             try:
-                db.check_unpooled(row.config, name)
+                db.check_unused(row.config, name)
             except db.ConnectionConflict as exc:
                 raise HTTPException(409, str(exc)) from None
             await db.adjust_grants(session, row.id, "codex/" + name)

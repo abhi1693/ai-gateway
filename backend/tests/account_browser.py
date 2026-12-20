@@ -179,7 +179,7 @@ async def test_account_browser(storage, monkeypatch):
                     token_id=f"{i % 2 + 1:032x}",
                     trace_id=f"{i + 100:032x}",
                     scope="chat",
-                    requested="route/" + ("draft", "research", "review")[i % 3],
+                    requested="" + ("draft", "research", "review")[i % 3],
                     created=now - (i if i < 30 else (i - 30) * 3) * 3600 - 30,
                     monitor={
                         "calls": [

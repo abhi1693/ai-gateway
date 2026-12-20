@@ -11,20 +11,20 @@ import database as db
 from async_work import file_io
 from providers import definition
 from pydantic import TypeAdapter
-from settings import Name, Project, Provider, Route
+from settings import Alias, Name, Project, Provider
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
-async def route_command(engine, row, args):
+async def alias_command(engine, row, args):
     """Run the normal workspace validators for both preview and apply."""
     from contracts import unique_object
     from execution import policy_id
 
     TypeAdapter(Name).validate_python(args.name)
-    current = db.configuration(row).routes.get(args.name)
-    if args.action == "export-route":
+    current = db.configuration(row).aliases.get(args.name)
+    if args.action == "export-alias":
         if current is None:
-            raise ValueError("Unknown route")
+            raise ValueError("Unknown alias")
         return current.model_dump()
     if row.revision != args.revision:
         raise db.ConnectionConflict(
@@ -32,17 +32,17 @@ async def route_command(engine, row, args):
         )
     raw = await file_io(sys.stdin.read, 262145)
     if len(raw) > 262144:
-        raise ValueError("Route too large")
-    route = Route.model_validate(json.loads(raw, object_pairs_hook=unique_object))
+        raise ValueError("Alias too large")
+    alias = Alias.model_validate(json.loads(raw, object_pairs_hook=unique_object))
     # Validate all references against this workspace without persisting the preview.
-    routes = {**row.config.get("routes", {}), args.name: route.model_dump()}
-    preview = row.model_copy(update={"config": {**row.config, "routes": routes}})
-    db.configuration(preview)
-    change = "unchanged" if route == current else "update" if current else "create"
+    aliases = {**row.config.get("aliases", {}), args.name: alias.model_dump()}
+    preview = row.model_copy(update={"config": {**row.config, "aliases": aliases}})
+    config = db.configuration(preview)
+    change = "unchanged" if alias == current else "update" if current else "create"
     result = {
         "name": args.name,
         "revision": row.revision,
-        "policy_id": policy_id(route),
+        "policy_id": policy_id(alias, config.aliases),
         "change": change,
         "applied": False,
     }
@@ -50,10 +50,10 @@ async def route_command(engine, row, args):
         saved = await db.mutate(
             engine,
             row.id,
-            change + "_route",
+            change + "_alias",
             name=args.name,
             revision=row.revision,
-            route=route,
+            alias=alias,
         )
         result.update(saved, applied=True)
     return result
@@ -65,11 +65,11 @@ async def main():
     parser.add_argument("--workspace", required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("show")
-    commands.add_parser("export-route", help="Print one route as JSON").add_argument(
+    commands.add_parser("export-alias", help="Print one alias as JSON").add_argument(
         "name"
     )
     sync = commands.add_parser(
-        "apply-route", help="Check route JSON on stdin. Add --apply to save."
+        "apply-alias", help="Check alias JSON on stdin. Add --apply to save."
     )
     sync.add_argument("name")
     sync.add_argument("--revision", required=True, type=int)
@@ -111,13 +111,13 @@ async def execute(engine, args, parser):
         target = await session.get(db.Workspace, args.workspace)
         if not target or not target.identity or target.registered_at is None:
             parser.error("Unknown workspace")
-    if args.action in ("export-route", "apply-route"):
+    if args.action in ("export-alias", "apply-alias"):
         try:
-            result = await route_command(engine, target, args)
+            result = await alias_command(engine, target, args)
         except db.ConnectionConflict as exc:
             parser.error(str(exc))
         except (ValueError, TypeError, RecursionError, ArithmeticError):
-            parser.error("Invalid route or unavailable workspace reference")
+            parser.error("Invalid alias or unavailable workspace reference")
         print(json.dumps(result, indent=2))
         return
     secret = (
@@ -143,7 +143,7 @@ async def execute(engine, args, parser):
                     accounts = dict(row.config["accounts"])
                     if args.name not in accounts:
                         parser.error("Unknown account")
-                    db.check_unpooled(row.config, args.name)
+                    db.check_unused(row.config, args.name)
                     await db.adjust_grants(s, row.id, "codex/" + args.name)
                     row.rules = {k: v for k, v in row.rules.items() if k != args.name}
                     del accounts[args.name]

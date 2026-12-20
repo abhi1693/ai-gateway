@@ -21,7 +21,7 @@ from .pricing import decimal
 
 USD = Annotated[str, Field(pattern=r"^(0|[1-9]\d{0,11})(\.\d{1,12})?$")]
 Scope = Literal[
-    "account", "workspace", "provider", "connection", "token", "route", "pool", "model"
+    "account", "workspace", "provider", "connection", "token", "alias", "model"
 ]
 
 
@@ -98,8 +98,7 @@ async def subjects(s, who, owner):
                     )
                 ).all()
             ),
-            route={k: k for k in row.config.get("routes", {})},
-            pool={k: k for k in row.config.get("pools", {})},
+            alias={k: k for k in row.config.get("aliases", {})},
         )
     else:
         choices["account"] = {"": "All workspaces"}

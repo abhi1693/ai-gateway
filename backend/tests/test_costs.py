@@ -12,7 +12,7 @@ from costs.totals import CostFilters, report
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import select
-from test_route_execution import CHAT, DIRECT, PREVIEW, TRACE, make, provider
+from test_alias_execution import CHAT, DIRECT, PREVIEW, TRACE, make, provider
 from test_routing import seed
 from token_policy import Policy
 
@@ -64,7 +64,8 @@ async def test_cost_dashboard(storage):
                     trace_id=trace,
                     role=role,
                     ordinal=int(n == 2),
-                    route="test",
+                    alias="test",
+                    alias_path=["test"],
                     state="estimated" if n < 3 else "reported",
                     usd=D(amount),
                     success=n != 1,
@@ -80,7 +81,7 @@ async def test_cost_dashboard(storage):
             storage, "owner", None, CostFilters(period="7d", **filters), now=now
         )
 
-    report1 = await get(group="role", route="test")
+    report1 = await get(group="role", alias="test")
     assert len(report1.groups) == 4
     cost = report1.current
     assert (cost.calls, cost.recovered, cost.completed, cost.accepted) == (4, 1, 1, 1)
@@ -89,7 +90,7 @@ async def test_cost_dashboard(storage):
     assert D(cost.retries) == D("0.030") and D(cost.failed) == D("0.009")
     assert (await get()).current.local == 1
     await totals.refresh(storage, now)
-    assert await get(group="role", route="test") == report1
+    assert await get(group="role", alias="test") == report1
     async with db.AsyncSession(storage) as s, s.begin():
         assert (
             await s.scalar(
@@ -128,16 +129,18 @@ async def test_cost_dashboard(storage):
 
 
 async def test_gateway_charge(storage):
+    from test_routing import DATA
+
     await seed(storage, Policy())
     sent = []
     with TestClient(make(storage, provider(sent)), headers=TRACE) as c:
-        assert c.post(PREVIEW, json=DIRECT).status_code == 200
-        r = c.post(CHAT, json=DIRECT)
+        assert c.post(PREVIEW, json=DATA).status_code == 200
+        r = c.post(CHAT, json=DATA)
         assert r.status_code == 200, r.text
         value = r.json()["routing"]["cost"]
         assert value["calls"] == 1 and value["unresolved"] == 0
-    res = await report(storage, "owner", "local", CostFilters(group="pool"))
-    assert res.current.calls == 1 and res.groups[0].id == "pair"
+    res = await report(storage, "owner", "local", CostFilters(group="alias"))
+    assert res.current.calls == 1 and res.groups[0].id == "test"
     assert res.current.completed == 1 and D(res.current.known) == D(value["usd"]) > 0
 
 
@@ -345,7 +348,7 @@ def test_strict_playground_no_dispatch(storage):
         assert not calls and not c.get(root + "/calls").json()["items"]
 
 
-async def test_locked_pool_and_route(storage):
+async def test_locked_connection_and_alias(storage):
     await seed(storage, Policy())
     async with db.AsyncSession(storage) as s, s.begin():
         w = await s.get(db.Workspace, "local")
@@ -366,14 +369,14 @@ async def test_locked_pool_and_route(storage):
         return provider([])(req)
 
     with TestClient(make(storage, handler), headers=TRACE) as c:
-        pinned = {**DATA, "model": "provider/a/m"}
+        pinned = {**DATA, "model": "a/m"}
         dry = c.post(PREVIEW, json=pinned)
         assert (
             dry.status_code == 200
             and not dry.json()["valid"]
             and "cost_budget_exhausted" in dry.text
         ), dry.text
-        for body in (DIRECT, DATA):
+        for body in ({**DATA, "model": "b/m"}, DATA):
             dry = c.post(PREVIEW, json=body)
             assert dry.json()["eligible_candidates"] == 1, dry.text
         assert not calls
@@ -386,7 +389,7 @@ async def test_locked_pool_and_route(storage):
             and denied.json()["error"]["code"] == "cost_budget_exhausted"
         ), denied.text
         assert int(denied.headers["retry-after"]) > 0
-        for body in (DIRECT, DATA):
+        for body in ({**DATA, "model": "b/m"}, DATA):
             result = c.post(CHAT, json=body)
             assert result.is_success, result.text
     assert calls == ["b.example", "b.example"]
@@ -530,7 +533,7 @@ async def test_period_rollover_lost_worker_and_correction(storage):
                 trace_id=delayed.trace_id,
                 owner="local",
                 project="app",
-                route="route/test",
+                alias_path=["test"],
                 created=today - 1,
                 expires=today + 3600,
             )
@@ -605,7 +608,7 @@ async def test_hold_survives_revoke_and_policy_created_mid_call(storage):
         return provider(sent)(request)
 
     with TestClient(make(storage, send), headers=TRACE) as c:
-        resp = c.post(CHAT, json={**DIRECT, "model": "provider/a/m"})
+        resp = c.post(CHAT, json={**DIRECT, "model": "a/m"})
         assert resp.is_success, resp.text
     assert len(sent) == 1
     async with db.AsyncSession(storage) as s:
@@ -624,11 +627,11 @@ async def test_hold_survives_revoke_and_policy_created_mid_call(storage):
 
 
 async def test_mandatory_reviewer_obeys_its_own_limit(storage):
-    from test_route_execution import update_route
+    from test_alias_execution import update_alias
     from test_routing import DATA
 
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage, evaluator={"model": "m", "connection": "b", "criteria": "Be brief"}
     )
     async with db.AsyncSession(storage) as s, s.begin():
@@ -683,7 +686,7 @@ async def test_queued_job_rejected_before_dispatch_retains_reason(storage):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=router), base_url="http://test", headers=TRACE
     ) as client:
-        body = {**DIRECT, "model": "provider/a/n"}
+        body = {**DIRECT, "model": "a/n"}
         response = await client.post("/v1/jobs", json=body)
         assert response.status_code == 202, response.text
         path = "/v1/jobs/" + response.json()["id"]
@@ -695,7 +698,7 @@ async def test_queued_job_rejected_before_dispatch_retains_reason(storage):
             and "Add input and output rates" in failure["message"]
         )
         assert not sent
-        response = await client.post("/v1/jobs", json={**body, "model": "provider/a/m"})
+        response = await client.post("/v1/jobs", json={**body, "model": "a/m"})
         assert response.status_code == 202
         job_id = response.json()["id"]
         assert await router.jobs.execute(await job_store.claim(storage)) == "succeeded"
@@ -752,7 +755,7 @@ async def test_over_limit_is_reported_before_missing_rates(storage):
         p.spent = D("0.001046")
     sent = []
     with TestClient(make(storage, provider(sent)), headers=TRACE) as c:
-        for target in ("provider/a/n", "pool/pair/n", "route/test"):
+        for target in ("a/n", "b/n", "test"):
             body = {**DIRECT, "model": target}
             plan = c.post(PREVIEW, json=body).json()
             failed = c.post(CHAT, json=body)

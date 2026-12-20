@@ -10,8 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI, InternalServerError
 from sqlmodel.ext.asyncio.session import AsyncSession
-from test_reliability import SINGLE, TRACES, activity
-from test_route_execution import (
+from test_alias_execution import (
     AUTH,
     CHAT,
     DATA,
@@ -22,14 +21,15 @@ from test_route_execution import (
     make,
     provider,
     seed,
-    update_route,
+    update_alias,
 )
+from test_reliability import SINGLE, TRACES, activity
 from token_policy import Policy
 
 
 async def test_default_sdk_does_not_repeat_a_rejected_generation(storage):
     await seed(storage, Policy())
-    await update_route(storage, output_schema=SCHEMA, max_attempts=1)
+    await update_alias(storage, output_schema=SCHEMA, max_attempts=1)
     calls = []
     api = make(storage, provider(calls, "private rejected answer"))
     async with AsyncOpenAI(
@@ -119,30 +119,36 @@ async def test_incomplete_stream_is_an_in_band_failure(storage, contents):
 
 def test_distinct_json_constraints_and_saved_validator_lifetime():
     import policies
-    from settings import Route
+    from settings import Alias
 
-    raw = {"connections": ["a"], "output_schema": {"const": True}}
-    route = Route(**raw)
-    validators = policies.enforcement(route, DATA, {"const": 1})
+    raw = {
+        "targets": [{"connection": "a", "model": "m"}],
+        "output_schema": {"const": True},
+    }
+    alias = Alias(**raw)
+    validators = policies.enforcement(alias, DATA, {"const": 1})
     assert len(validators) == 2
     assert not all(v.is_valid(True) for v in validators)
     assert not all(v.is_valid(1) for v in validators)
-    assert validators[0] is route.output_validator
-    assert route.model_copy().output_validator is validators[0]
-    assert Route(**raw).output_validator is not validators[0]
-    assert route == Route(**raw)
+    assert validators[0] is alias.output_validator
+    assert alias.model_copy().output_validator is validators[0]
+    assert Alias(**raw).output_validator is not validators[0]
+    assert alias == Alias(**raw)
 
 
-async def test_route_options_permit_only_efforts_accepted_by_preflight(storage):
-    await seed(storage, Policy(routes=["test"]))
+async def test_alias_options_permit_only_efforts_accepted_by_preflight(storage):
+    await seed(storage, Policy(aliases=["test"]))
     calls = []
-    await update_route(
-        storage, strategy="ordered", models=["m"], reasoning_effort="low"
+    await update_alias(
+        storage,
+        strategy="direct",
+        targets=[{"connection": "a", "model": "m"}],
+        reasoning_effort="low",
     )
     with TestClient(make(storage, provider(calls)), headers=AUTH) as client:
 
         def options():
-            reply = client.options(CHAT, params={"model": "route/test"})
+            reply = client.options(CHAT, params={"model": "test"})
             assert reply.status_code == 200, reply.text
             return reply.json()
 
@@ -152,19 +158,19 @@ async def test_route_options_permit_only_efforts_accepted_by_preflight(storage):
         rejected = {**DATA, "reasoning_effort": "high"}
         assert (
             client.post(PREVIEW, json=rejected).json()["error"]
-            == "route_effort_conflict"
+            == "alias_effort_conflict"
         )
         assert (
             client.post(CHAT, json=rejected).json()["error"]["code"]
-            == "route_effort_conflict"
+            == "alias_effort_conflict"
         )
         assert not calls
         assert client.post(CHAT, json=DATA).is_success
         assert calls[0]["reasoning_effort"] == "low"
-        await update_route(
+        await update_alias(
             storage,
             reasoning_effort=None,
-            steps=[{"model": "m", "reasoning_effort": "high"}],
+            targets=[{"connection": "a", "model": "m", "reasoning_effort": "high"}],
         )
         assert options()["common_reasoning_efforts"] == ["high"]
         assert (
@@ -185,7 +191,9 @@ async def test_named_failure_reason_matches_preflight(storage, issue, expected):
     import time
 
     await seed(storage, Policy())
-    await update_route(storage, strategy="ordered", models=["m"])
+    await update_alias(
+        storage, strategy="direct", targets=[{"connection": "a", "model": "m"}]
+    )
     if issue == "quota":
         now = int(time.time())
         async with AsyncSession(storage) as s, s.begin():
@@ -288,12 +296,12 @@ async def test_sdk_models_typed_answer_and_usage_stream(storage):
         http_client=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=api)),
     ) as client:
         models = {item.id async for item in client.models.list()}
-        assert {"route/test", "pool/pair/m"} <= models
+        assert {"test", "a/m"} <= models
         pinned = {
             item.id
             async for item in client.models.list(extra_headers={"X-AI-Provider": "a"})
         }
-        assert "provider/a/m" in pinned and "route/test" not in pinned
+        assert "a/m" in pinned and "test" not in pinned
         assert not calls
         answer = await client.chat.completions.parse(
             **DATA, response_format=Answer, extra_headers={"X-AI-Trace": "true"}
@@ -319,10 +327,10 @@ async def test_replay_preflight_then_direct_vs_validated_escalation(storage):
     from test_benchmark import benchmark
 
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["m", "n"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         max_attempts=2,
         output_schema=SCHEMA,
     )
@@ -420,7 +428,7 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setenv("API_TOKEN", "air_test")
-    monkeypatch.setenv("AI_ROUTE", DATA["model"])
+    monkeypatch.setenv("AI_ALIAS", DATA["model"])
 
     def submit():
         return example["classify"](
@@ -445,7 +453,7 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
                 trace_id, model, result, accepted = await submit()
                 assert (
                     len(trace_id) == 32
-                    and model == "m"
+                    and model == "test"
                     and result.label == "ok"
                     and accepted
                 )

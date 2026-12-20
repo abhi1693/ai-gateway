@@ -1,4 +1,4 @@
-"""Owner-only summaries for the route detail page. No conversation data."""
+"""Owner-only summaries for the alias detail page. No conversation data."""
 
 import math
 import time
@@ -8,7 +8,8 @@ import database as db
 from aggregates import Aggregate, Metrics, terminal
 from execution import policy_id
 from fastapi import HTTPException
-from settings import Route, Strict
+from settings import Alias, Strict
+from sqlalchemy import or_
 
 LIMIT = 2000
 
@@ -17,10 +18,11 @@ class Version(Strict):
     revision: int
     policy_id: str
     created: int | None
-    route: Route
+    alias: Alias
 
 
 class Sample(Strict):
+    requested: str
     trace_id: str
     created: int
     policy_id: str
@@ -80,14 +82,14 @@ def regression(rows):
     )
 
 
-def recommendations(rows, route):
+def recommendations(rows, alias):
     notes = []
-    if route.strategy == "canary":
+    if alias.strategy == "canary":
         if any(r.get("variant") == "held" for r in rows):
             notes.append(
                 "The router held back candidate traffic after a drop in acceptance. Inspect both groups before increasing traffic."
             )
-        if not route.trial_percent:
+        if not alias.trial_percent:
             notes.append(
                 "Candidate traffic is paused. Simulate both paths before raising the percentage."
             )
@@ -106,7 +108,7 @@ def recommendations(rows, route):
             notes.append(
                 "Acceptance fell across two groups of 20 ratings. Compare the latest failures against a previous version."
             )
-    if route.decision:
+    if alias.decision:
         tasks = defaultdict(list)
         for r in rows:
             if (
@@ -143,9 +145,10 @@ def recommendations(rows, route):
 def sample(row):
     last = row["attempts"][-1] if row["attempts"] else {}
     return Sample(
+        requested=row["requested"],
         trace_id=row["trace_id"],
         created=row["created"],
-        policy_id=row["policy_id"],
+        policy_id=row.get("policy_id", "unversioned"),
         outcome=row["outcome"],
         model=last.get("model"),
         effort=last.get("effort"),
@@ -161,24 +164,25 @@ def sample(row):
 async def report(engine, owner, name, days):
     async with db.AsyncSession(engine) as s:
         workspace = await db.require_workspace(s, owner)
-        route = db.configuration(workspace).routes.get(name)
-        if not route:
-            raise HTTPException(404, "Unknown route")
-        fingerprint = policy_id(route)
+        graph = db.configuration(workspace).aliases
+        alias = graph.get(name)
+        if not alias:
+            raise HTTPException(404, "Unknown alias")
+        fingerprint = policy_id(alias, graph)
         versions = []
         for row in await s.exec(
-            db.select(db.RouteVersion)
-            .where(db.RouteVersion.owner == owner, db.RouteVersion.name == name)
-            .order_by(db.RouteVersion.revision.desc())
+            db.select(db.AliasVersion)
+            .where(db.AliasVersion.owner == owner, db.AliasVersion.name == name)
+            .order_by(db.AliasVersion.revision.desc())
             .limit(20)
         ):
-            previous = Route.model_validate(row.data)
+            previous = Alias.model_validate(row.data)
             versions.append(
                 Version(
                     revision=row.revision,
-                    policy_id=policy_id(previous),
+                    policy_id=policy_id(previous, graph),
                     created=row.created,
-                    route=previous,
+                    alias=previous,
                 )
             )
         if not versions or versions[0].policy_id != fingerprint:
@@ -188,7 +192,7 @@ async def report(engine, owner, name, days):
                     revision=workspace.revision,
                     policy_id=fingerprint,
                     created=None,
-                    route=route,
+                    alias=alias,
                 ),
             )
         # Stream the complete window. Keep only a bounded sample for qualitative
@@ -199,23 +203,38 @@ async def report(engine, owner, name, days):
         suggestions = []
         recent = []
         record = db.RequestLog
-        query = (
-            db.select(record.data, record.monitor, record.delivery)
+        # Show parent executions in the recent activity of internal aliases.
+        # Keep the historical policy and quality cohort tied to the entry
+        # alias. Never charge a delegated request to two quality cohorts.
+        delegated = (
+            db.select(record.trace_id)
             .where(
                 record.owner == owner,
-                record.requested == "route/" + name,
+                record.created >= time.time() - days * 86400,
+                record.requested != name,
+                record.monitor["calls"].contains([{"alias_path": [name]}]),
+            )
+            .order_by(record.created.desc(), record.trace_id.desc())
+            .limit(30)
+        )
+        query = (
+            db.select(record.requested, record.data, record.monitor, record.delivery)
+            .where(
+                record.owner == owner,
+                or_(record.requested == name, record.trace_id.in_(delegated)),
                 record.created >= time.time() - days * 86400,
             )
             .order_by(record.created.desc(), record.trace_id.desc())
             .execution_options(yield_per=250)
         )
-        async for row, monitor, delivery in await s.stream(query):
+        async for requested, row, monitor, delivery in await s.stream(query):
             outcome = terminal(row, delivery)
             if len(recent) < 30:
                 recent.append(
                     sample(
                         {
                             **row,
+                            "requested": requested,
                             "outcome": outcome,
                             "elapsed_ms": (delivery or {}).get(
                                 "elapsed_ms", row["elapsed_ms"]
@@ -224,7 +243,8 @@ async def report(engine, owner, name, days):
                     )
                 )
             if (
-                row.get("policy_id") != fingerprint
+                requested != name
+                or row.get("policy_id") != fingerprint
                 or outcome == "pending"
                 or row.get("benchmark")
             ):
@@ -245,5 +265,5 @@ async def report(engine, owner, name, days):
         versions=versions,
         variants={name: value.metrics() for name, value in variants.items()},
         recent=recent,
-        recommendations=recommendations(suggestions, route),
+        recommendations=recommendations(suggestions, alias),
     )

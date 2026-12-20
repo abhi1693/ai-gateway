@@ -33,11 +33,9 @@ async def seed():
                         }
                     },
                     projects={"test": {"providers": ["local"]}},
-                    routes={
+                    aliases={
                         "extract": {
-                            "connections": ["local"],
-                            "models": ["fixture"],
-                            "strategy": "strict",
+                            "targets": [{"connection": "local", "model": "fixture"}],
                             "output_schema": {
                                 "type": "object",
                                 "properties": {"id": {"$ref": "#/$defs/id"}},

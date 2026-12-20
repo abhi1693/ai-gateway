@@ -93,7 +93,7 @@ def generated(encoded):
 
 
 def test_image_evaluation_requires_delivery_and_respects_text_assertions():
-    case = Trial(revision=1, target="route/art", token_id="test", request=edit())
+    case = Trial(revision=1, target="art", token_id="test", request=edit())
     message = {"images": [picture(SOURCE)], "content": None}
     response = {"choices": [{"finish_reason": "stop", "message": message}]}
     assert replay_checks.accepted(response, case, [])
@@ -552,7 +552,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
             projects={"one": {"pin": "a", "providers": ["codex"]}},
             features={"a": {"defaults": {"image_references": True}}},
         )
-        body = {**edit(settings={}, mask=None), "model": "provider/a/artist"}
+        body = {**edit(settings={}, mask=None), "model": "a/artist"}
         api = gateway(cfg, {AUTH["Authorization"]: "one"}, pool)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=api),
@@ -598,24 +598,30 @@ def test_simulation_input_limits(options):
 
 
 async def test_reference_jobs_and_simulation_match_permissions(storage):
-    """Permissions must hold on direct, pooled, named and queued paths."""
+    """Permissions must hold on direct, nested, named and queued paths."""
     names = ["studio", "second"]
-    pair = {"pools": ["pair"], "models": [FLARE]}
-    all_members = {"connections": names, "models": [FLARE]}
+    pair = {"targets": [{"alias": "pair"}]}
+    all_members = {
+        "strategy": "failover",
+        "targets": [{"connection": n, "model": FLARE} for n in names],
+    }
     config = Settings(
         providers={
             n: {"base_url": OPENAI_BASE, "provider_id": "openai"} for n in names
         },
         projects={"app": {"providers": names}},
-        pools={"pair": names},
-        pool_features={"pair": {"image_references": False}},
         features={
             "studio": {
                 "defaults": {"image_editing": False},
                 "models": {FLARE: {"image_editing": True, "image_mask": False}},
             }
         },
-        routes={
+        aliases={
+            "pair": {
+                **all_members,
+                "image_references": False,
+                "strategy": "round_robin",
+            },
             "art": all_members,
             "team": pair,
             "noimages": {**all_members, "image_generation": False},
@@ -707,15 +713,15 @@ async def test_reference_jobs_and_simulation_match_permissions(storage):
     ) as c:
         targets = (await c.get("/v1/models?purpose=image")).json()["data"]
         available = {item["id"] for item in targets}
-        assert "route/noimages" not in available and "route/art" in available
+        assert "noimages" not in available and "art" in available
         for target, expected in [
             (TARGET + FLARE, "image_mask_disabled"),
             (TARGET + ASTRA, "image_editing_disabled"),
-            ("pool/pair/" + FLARE, "image_references_disabled"),
-            ("route/team", "image_references_disabled"),
-            ("route/noimages", "image_generation_disabled"),
-            ("route/new", "image_editing_disabled"),
-            ("route/nomask", "image_mask_disabled"),
+            ("pair", "image_references_disabled"),
+            ("team", "image_references_disabled"),
+            ("noimages", "image_generation_disabled"),
+            ("new", "image_editing_disabled"),
+            ("nomask", "image_mask_disabled"),
         ]:
             data = {**edit(), "model": target}
             preflight = (await c.post(CHAT + "/validate", json=data)).json()
@@ -728,22 +734,22 @@ async def test_reference_jobs_and_simulation_match_permissions(storage):
                 denied.status_code == 403 and denied.json()["error"]["code"] == expected
             )
         assert not calls
-        gallery = (await c.options(CHAT, params={"model": "route/team"})).json()
+        gallery = (await c.options(CHAT, params={"model": "team"})).json()
         assert all(not v["image_references"] for v in gallery["variants"])
         assert {v["image_mask"] for v in gallery["variants"]} == {True, False}
         assert all(
             v["image_preserve_unmasked"] == v["image_mask"] for v in gallery["variants"]
         )
-        fresh = (await c.options(CHAT, params={"model": "route/new"})).json()
+        fresh = (await c.options(CHAT, params={"model": "new"})).json()
         assert all(
             not v["image_editing"] and not v["image_mask"] and v["image_references"]
             for v in fresh["variants"]
         )
-        refs = {**edit(action="generate", mask=None), "model": "route/new"}
+        refs = {**edit(action="generate", mask=None), "model": "new"}
         assert (await c.post(CHAT + "/validate", json=refs)).json()["valid"]
-        single = {**edit(parts=[picture(SOURCE)]), "model": "pool/pair/" + FLARE}
+        single = {**edit(parts=[picture(SOURCE)]), "model": "pair"}
         assert (await c.post(CHAT, json=single)).status_code == 200
-        payload = {**edit(), "model": "route/art"}
+        payload = {**edit(), "model": "art"}
         assert (await c.post(CHAT + "/validate", json=payload)).json()[
             "eligible_candidates"
         ] == 1

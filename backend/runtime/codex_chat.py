@@ -33,10 +33,10 @@ ERROR_MESSAGES = {
     "codex_rate_limited": "Codex usage or rate limit reached. Retry later.",
     "codex_turn_failed": "Codex could not complete the turn.",
     "codex_image_unavailable": "Codex could not return a usable image. Check the request and account limits before retrying.",
-    "web_operation_limit": "The route web operation limit was exceeded.",
-    "search_limit": "The route search limit was exceeded.",
+    "web_operation_limit": "The alias web operation limit was exceeded.",
+    "search_limit": "The alias search limit was exceeded.",
     "call_token_limit": "The per-call token limit was exceeded.",
-    "route_token_limit": "The route token limit was exceeded.",
+    "alias_token_limit": "The alias token limit was exceeded.",
     "unverified_web_operation": "A web operation could not be counted.",
 }
 
@@ -441,12 +441,12 @@ async def generate(
                                 else {}
                             ),
                         )
-                        if meter and meter.run and meter.run.route:
-                            route = meter.run.route
+                        if meter and meter.run and meter.run.alias:
+                            alias = meter.run.alias
                             current = usage.get("total_tokens", 0)
                             if (
-                                route.max_tokens_per_call
-                                and current > route.max_tokens_per_call
+                                alias.max_tokens_per_call
+                                and current > alias.max_tokens_per_call
                             ):
                                 raise Rejection(429, "call_token_limit")
                             charged = sum(
@@ -455,10 +455,10 @@ async def generate(
                                 if c is not meter.call
                             )
                             if (
-                                route.max_total_tokens
-                                and charged + current > route.max_total_tokens
+                                alias.max_total_tokens
+                                and charged + current > alias.max_total_tokens
                             ):
-                                raise Rejection(429, "route_token_limit")
+                                raise Rejection(429, "alias_token_limit")
                     elif (
                         method in ("item/started", "item/completed")
                         and params["item"]["type"] == "webSearch"
@@ -471,10 +471,10 @@ async def generate(
                             if (
                                 meter
                                 and meter.run
-                                and meter.run.route
+                                and meter.run.alias
                                 and (
-                                    meter.run.route.max_web_operations is not None
-                                    or meter.run.route.max_searches is not None
+                                    meter.run.alias.max_web_operations is not None
+                                    or meter.run.alias.max_searches is not None
                                 )
                             ):
                                 raise Rejection(502, "unverified_web_operation")
@@ -487,10 +487,10 @@ async def generate(
                                 if job:
                                     job.operations += 1
                                     if (
-                                        job.route
-                                        and job.route.max_web_operations is not None
+                                        job.alias
+                                        and job.alias.max_web_operations is not None
                                         and job.operations
-                                        > job.route.max_web_operations
+                                        > job.alias.max_web_operations
                                     ):
                                         meter.operations[identifier] = "excess"
                                         raise Rejection(429, "web_operation_limit")
@@ -515,9 +515,9 @@ async def generate(
                                     previous in query
                                 )
                                 if (
-                                    job.route
-                                    and job.route.max_searches is not None
-                                    and job.search_attempts > job.route.max_searches
+                                    job.alias
+                                    and job.alias.max_searches is not None
+                                    and job.search_attempts > job.alias.max_searches
                                 ):
                                     raise Rejection(429, "search_limit")
                         if method == "item/completed" and (

@@ -1,4 +1,5 @@
 "use client";
+import { references, AliasLinks } from "./alias-graph";
 import { Summary as CostSummary } from "./costs/shared";
 import { visit, replacePage, scopedHref, localPage } from "@/lib/navigation";
 import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
@@ -202,7 +203,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
     return (
       <div className="actions">
         {!compact && c.id !== "typesafe" && (
-          <OpenPlayground variant="primary" target={"provider/" + c.name} />
+          <OpenPlayground variant="primary" account={c.name} />
         )}
         <Edit href={href(c)} name={c.name} compact={compact} />
         {c.kind !== "managed" && (
@@ -271,13 +272,11 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
   const choice = data.provider_catalog.find((p) => p.id === c.id);
   const details = source(c) === "provider" ? data.providers[c.name] : undefined;
   if (view === "detail") {
-    const route = c.name;
-    const group = Object.entries(data.pools).find(([, members]) =>
-      members.includes(route),
-    )?.[0];
+    const accountName = c.name;
+    const aliases = references(data.aliases, c.name);
     const projects = Object.keys(data.projects).filter(
       (n) =>
-        data.projects[n].includes(details ? route : "codex") &&
+        data.projects[n].includes(details ? accountName : "codex") &&
         (!data.pins[n] || details || data.pins[n] === c.name),
     );
     return (
@@ -291,15 +290,18 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
           <span>{c.brand}</span>
           <span>{c.auth}</span>
         </DetailHeader>
-        {data.connection_ids?.[route] && (
+        {data.connection_ids?.[accountName] && (
           <CostSummary
             showTop
-            filters={{ connection: data.connection_ids[route], group: "model" }}
+            filters={{
+              connection: data.connection_ids[accountName],
+              group: "model",
+            }}
           />
         )}
         <div className="detail-layout">
           <div className="detail-stack">
-            <ConnectionUsage name={route} />
+            <ConnectionUsage name={accountName} />
             <ProviderModels accounts={[c]} data={data} individual />
           </div>
           <div className="detail-stack">
@@ -325,25 +327,16 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
                       inline
                       key="id"
                       label="X-AI-Provider"
-                      value={route}
+                      value={accountName}
                     />,
                   ],
-                  [
-                    "Pool",
-                    group ? (
-                      <Link key="group" href={"/pools/" + group}>
-                        {group}
-                      </Link>
-                    ) : (
-                      "None"
-                    ),
-                  ],
+                  ["Aliases", <AliasLinks key="aliases" names={aliases} />],
                   [
                     "Concurrent requests",
                     details?.concurrency ?? "Managed by worker",
                   ],
                   ["Named projects", projects.join(", ") || "None"],
-                  ["Disabled models", data.disabled[route]?.length ?? 0],
+                  ["Disabled models", data.disabled[accountName]?.length ?? 0],
                   ...(details?.video_generation != null
                     ? [
                         [
@@ -356,7 +349,7 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
               />
               <SavedConnectionCheck ctx={ctx} account={c.name} />
             </DetailSection>
-            <Features ctx={ctx} name={route} />
+            <Features ctx={ctx} name={accountName} />
           </div>
         </div>
       </>

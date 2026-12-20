@@ -19,7 +19,7 @@ async def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
         model = payload["model"]
         calls.append(model)
         assert request.headers["x-ai-trace"] == "true"
-        assert ("routing_task" in payload) == (model == "route/intent")
+        assert ("routing_task" in payload) == (model == "intent")
         bad = len(calls) == 3
         body = {
             "model": "answer",
@@ -31,7 +31,7 @@ async def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
             ],
             "usage": {"total_tokens": 7},
         }
-        if model == "route/intent":
+        if model == "intent":
             body["routing"] = {
                 "attempts": [{"tokens": 5}, {"tokens": 7}],
                 "decision_model": "judge",
@@ -48,7 +48,7 @@ async def test_rotated_replay_counts_attempts_and_excludes_failed_pairs():
     intent = report["summary"]["intent"]
     assert intent["accepted"] == intent["paired_count"] == 1
     assert intent["tokens_per_accepted"] == 27
-    assert report["summary"]["ordered"]["tokens_per_accepted"] is None
+    assert report["summary"]["failover"]["tokens_per_accepted"] is None
     assert report["summary"]["baseline"]["tokens_per_accepted"] == 7
     assert "Sparrow" not in json.dumps(report)
 
@@ -59,7 +59,7 @@ async def test_replay_aggregate_usage_and_dry_validation():
         task_id="extract",
         request={"messages": [{"role": "user", "content": "private"}]},
     )
-    arm = benchmark["Arm"](model="route/strict", effort="low", send_task_id=True)
+    arm = benchmark["Arm"](model="strict", effort="low", send_task_id=True)
 
     def send(request):
         data = json.loads(request.content)
@@ -114,8 +114,8 @@ async def test_comparisons_apply_case_schema_to_both_targets():
     from pydantic import ValidationError
 
     arms = {
-        "baseline": benchmark["Arm"](model="pool/team/m"),
-        "named": benchmark["Arm"](model="route/summarize"),
+        "baseline": benchmark["Arm"](model="a/m"),
+        "named": benchmark["Arm"](model="summarize"),
     }
     case = benchmark["Case"](
         id="summary",
@@ -145,7 +145,7 @@ async def test_comparisons_apply_case_schema_to_both_targets():
 
     def send(request):
         data = json.loads(request.content)
-        assert ("validation_schema" in data) == data["model"].startswith("route/")
+        assert ("validation_schema" in data) == ("/" not in data["model"])
         return httpx.Response(
             200,
             json={
@@ -173,7 +173,7 @@ async def test_replay_validates_router_evidence_and_excludes_partial_outputs():
         request={"messages": [{"role": "user", "content": "question"}]},
         require_search=True,
     )
-    arm = benchmark["Arm"](model="route/check")
+    arm = benchmark["Arm"](model="check")
     calls = []
     changes = iter(
         [
@@ -229,7 +229,7 @@ async def test_replay_rejects_ambiguous_envelopes_before_scoring():
     case = benchmark["Case"](
         id="x", request={"messages": [{"role": "user", "content": "test"}]}
     )
-    arm = benchmark["Arm"](model="pool/x/m")
+    arm = benchmark["Arm"](model="x/m")
 
     def send(request):
         return httpx.Response(

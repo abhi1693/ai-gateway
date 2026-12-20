@@ -33,28 +33,29 @@ CASES = {
 @pytest.fixture
 def config():
     root = Path(__file__).resolve().parents[2] / "examples" / "shipyard"
-    routes = {f.stem: json.loads(f.read_bytes()) for f in root.glob("shipyard-*.json")}
-    assert set(routes) == {"shipyard-" + task for task in CASES}
+    aliases = {f.stem: json.loads(f.read_bytes()) for f in root.glob("shipyard-*.json")}
+    assert set(aliases) == {"shipyard-" + task for task in CASES}
     return Settings(
         projects={"app": {"providers": ["codex"]}},
         accounts={"first": {}, "second": {}},
-        pools={"openai": ["first", "second"]},
-        pool_features={"openai": {"web_search": True}},
-        routes=routes,
+        aliases={
+            **aliases,
+            "openai": json.loads((root.parent / "openai.json").read_bytes()),
+        },
     )
 
 
 @pytest.mark.parametrize("task", CASES)
 def test_shipyard_order_and_permissions(config, task):
-    route = config.routes["shipyard-" + task]
+    alias = config.aliases["shipyard-" + task]
     order, effort, timeout = CASES[task]
     research = task == "blog-research"
-    assert route.models == order and route.pools == ["openai"]
-    assert route.deadline_ms == timeout
-    assert not route.connections and not route.decision and not route.evaluator
-    assert route.validate_output and route.output_schema and not route.send_schema
-    assert route.require_search == research
-    assert route.max_attempts == route.max_calls == (2 if research else 1)
+    assert alias.models == order and all(t.alias == "openai" for t in alias.targets)
+    assert alias.deadline_ms == timeout
+    assert not alias.decision and not alias.evaluator
+    assert alias.validate_output and alias.output_schema and not alias.send_schema
+    assert alias.require_search == research
+    assert alias.max_attempts == alias.max_calls == (2 if research else 1)
     data = {
         "messages": [{"role": "user", "content": "{}"}],
         "response_format": {
@@ -64,13 +65,13 @@ def test_shipyard_order_and_permissions(config, task):
     }
     if research:
         data["web_search_options"] = {}
-    policies.apply(route, data, config.projects["app"])
+    policies.apply(alias, data, config.projects["app"])
     assert data["reasoning_effort"] == effort
     catalogs = {name: {LUNA, TERRA, ASTRA} for name in config.accounts}
     for index, expected in enumerate([*order, None]):
         blocked = {name: order[:index] for name in catalogs}
         rows = routing.rank(
-            route, config, catalogs, {}, data, 500, 4096, disabled=blocked
+            alias, config, catalogs, {}, data, 500, 4096, disabled=blocked
         )
         winners = [c.model for c in rows if c.status == "selected"]
         assert winners == ([expected] if expected else [])
@@ -79,7 +80,9 @@ def test_shipyard_order_and_permissions(config, task):
 async def test_shipyard_research_validation_and_search_escalation(
     storage, config, monkeypatch
 ):
-    await seed(storage, Policy(routes=list(config.routes)))
+    await seed(
+        storage, Policy(aliases=[k for k, a in config.aliases.items() if a.published])
+    )
     async with AsyncSession(storage) as session, session.begin():
         (await session.get(db.Workspace, "local")).config = config.model_dump()
     accounts = []
@@ -126,7 +129,7 @@ async def test_shipyard_research_validation_and_search_escalation(
 
     monkeypatch.setattr(codex_chat, "generate", generate)
     payload = {
-        "model": "route/shipyard-blog-research",
+        "model": "shipyard-blog-research",
         "messages": [{"role": "user", "content": "Topic"}],
         "response_format": {
             "type": "json_schema",
@@ -148,9 +151,7 @@ async def test_shipyard_research_validation_and_search_escalation(
         assert send(payload).json()["error"]["code"] == "web_search_required"
         payload["web_search_options"] = {}
         assert (
-            send({**payload, "model": "route/shipyard-blog-drafting"}).json()["error"][
-                "code"
-            ]
+            send({**payload, "model": "shipyard-blog-drafting"}).json()["error"]["code"]
             == "web_search_disabled"
         )
         assert not calls
@@ -163,7 +164,7 @@ async def test_shipyard_research_validation_and_search_escalation(
             result = send(payload)
             assert result.status_code == 200, result.text
             body = result.json()
-            assert calls == [TERRA, ASTRA] and body["model"] == ASTRA
+            assert calls == [TERRA, ASTRA] and body["model"] == "shipyard-blog-research"
             assert body["web_search_calls"] == 1
             assert body["routing"]["total_tokens"] == 20
             assert [a["validation"] for a in body["routing"]["attempts"]] == [

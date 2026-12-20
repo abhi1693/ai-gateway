@@ -616,6 +616,566 @@
         "title": "Adjustment",
         "type": "object"
       },
+      "Alias": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_reasoning": {
+            "default": true,
+            "title": "Allow Reasoning",
+            "type": "boolean"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "maxItems": 16,
+            "title": "Checks",
+            "type": "array"
+          },
+          "concurrency": {
+            "anyOf": [
+              {
+                "maximum": 256.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concurrency"
+          },
+          "deadline_ms": {
+            "anyOf": [
+              {
+                "maximum": 3600000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Ms"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_cache_seconds": {
+            "default": 0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Decision Cache Seconds",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "escalate_on": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "empty_output",
+                    "incomplete_output",
+                    "invalid_json_object",
+                    "schema_mismatch",
+                    "search_missing",
+                    "check_failed",
+                    "evaluation_failed"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalate On"
+          },
+          "evaluator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Evaluator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fallback_model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Model"
+          },
+          "image_editing": {
+            "default": true,
+            "title": "Image Editing",
+            "type": "boolean"
+          },
+          "image_generation": {
+            "default": true,
+            "title": "Image Generation",
+            "type": "boolean"
+          },
+          "image_mask": {
+            "default": true,
+            "title": "Image Mask",
+            "type": "boolean"
+          },
+          "image_references": {
+            "default": true,
+            "title": "Image References",
+            "type": "boolean"
+          },
+          "max_attempts": {
+            "default": 1,
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "max_calls": {
+            "anyOf": [
+              {
+                "maximum": 7.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Calls"
+          },
+          "max_cost_usd": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost Usd"
+          },
+          "max_latency_ms": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3600000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Latency Ms"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "maximum": 131072.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "max_searches": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Searches"
+          },
+          "max_tokens_per_call": {
+            "anyOf": [
+              {
+                "maximum": 1000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tokens Per Call"
+          },
+          "max_total_tokens": {
+            "anyOf": [
+              {
+                "maximum": 1000000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Tokens"
+          },
+          "max_web_operations": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Web Operations"
+          },
+          "min_context": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Context"
+          },
+          "min_quality": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Quality"
+          },
+          "min_success_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Success Pct"
+          },
+          "output_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Schema"
+          },
+          "prefer_subscriptions": {
+            "default": false,
+            "title": "Prefer Subscriptions",
+            "type": "boolean"
+          },
+          "published": {
+            "default": true,
+            "title": "Published",
+            "type": "boolean"
+          },
+          "quota_reserve_pct": {
+            "default": 0,
+            "maximum": 99.0,
+            "minimum": 0.0,
+            "title": "Quota Reserve Pct",
+            "type": "integer"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "require_primary": {
+            "default": false,
+            "title": "Require Primary",
+            "type": "boolean"
+          },
+          "require_search": {
+            "default": false,
+            "title": "Require Search",
+            "type": "boolean"
+          },
+          "retry_rate_limits": {
+            "default": true,
+            "title": "Retry Rate Limits",
+            "type": "boolean"
+          },
+          "routine_tiebreak": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routine Tiebreak"
+          },
+          "send_schema": {
+            "default": false,
+            "title": "Send Schema",
+            "type": "boolean"
+          },
+          "strategy": {
+            "default": "direct",
+            "enum": [
+              "direct",
+              "failover",
+              "round_robin",
+              "weighted_round_robin",
+              "canary",
+              "intent",
+              "balanced",
+              "lowest_cost",
+              "fastest",
+              "highest_quality",
+              "highest_throughput",
+              "custom"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          },
+          "streaming": {
+            "default": true,
+            "title": "Streaming",
+            "type": "boolean"
+          },
+          "strict_limits": {
+            "default": false,
+            "title": "Strict Limits",
+            "type": "boolean"
+          },
+          "structured_output": {
+            "default": "allow",
+            "enum": [
+              "allow",
+              "require",
+              "deny"
+            ],
+            "title": "Structured Output",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/AliasTarget"
+            },
+            "maxItems": 512,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          },
+          "task_only": {
+            "default": false,
+            "title": "Task Only",
+            "type": "boolean"
+          },
+          "task_rules": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "maxProperties": 32,
+            "title": "Task Rules",
+            "type": "object"
+          },
+          "trial_percent": {
+            "default": 0,
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Trial Percent",
+            "type": "integer"
+          },
+          "validate_output": {
+            "default": false,
+            "title": "Validate Output",
+            "type": "boolean"
+          },
+          "web_search": {
+            "default": "allow",
+            "enum": [
+              "allow",
+              "enable",
+              "deny"
+            ],
+            "title": "Web Search",
+            "type": "string"
+          },
+          "weighted_fallbacks": {
+            "default": false,
+            "title": "Weighted Fallbacks",
+            "type": "boolean"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Weights"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "title": "Alias",
+        "type": "object"
+      },
+      "AliasChange": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "$ref": "#/components/schemas/Alias"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "alias"
+        ],
+        "title": "AliasChange",
+        "type": "object"
+      },
+      "AliasTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "catalog": {
+            "default": false,
+            "title": "Catalog",
+            "type": "boolean"
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "weight": {
+            "default": 1,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Weight",
+            "type": "integer"
+          }
+        },
+        "title": "AliasTarget",
+        "type": "object"
+      },
       "Assessment": {
         "additionalProperties": false,
         "properties": {
@@ -826,8 +1386,7 @@
               "provider",
               "connection",
               "token",
-              "route",
-              "pool",
+              "alias",
               "model"
             ],
             "title": "Scope",
@@ -902,8 +1461,7 @@
               "provider",
               "connection",
               "token",
-              "route",
-              "pool",
+              "alias",
               "model"
             ],
             "title": "Scope",
@@ -998,8 +1556,7 @@
               "provider",
               "connection",
               "token",
-              "route",
-              "pool",
+              "alias",
               "model"
             ],
             "title": "Scope",
@@ -1044,6 +1601,13 @@
       "Call": {
         "additionalProperties": false,
         "properties": {
+          "alias_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alias Path",
+            "type": "array"
+          },
           "cached_tokens": {
             "anyOf": [
               {
@@ -1335,6 +1899,7 @@
           "reported_model",
           "connection",
           "target",
+          "alias_path",
           "start_ms",
           "duration_ms",
           "first_token_ms",
@@ -1371,6 +1936,24 @@
               }
             ],
             "title": "Accepted"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "alias_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alias Path",
+            "type": "array"
           },
           "basis": {
             "anyOf": [
@@ -1558,17 +2141,6 @@
             "title": "Payer",
             "type": "string"
           },
-          "pool": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pool"
-          },
           "provider": {
             "anyOf": [
               {
@@ -1635,17 +2207,6 @@
           "role": {
             "title": "Role",
             "type": "string"
-          },
-          "route": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Route"
           },
           "savings": {
             "anyOf": [
@@ -1746,8 +2307,8 @@
           "canonical",
           "offering",
           "operation",
-          "route",
-          "pool",
+          "alias",
+          "alias_path",
           "version",
           "source",
           "benchmark",
@@ -1782,6 +2343,13 @@
       "Candidate": {
         "additionalProperties": false,
         "properties": {
+          "alias_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alias Path",
+            "type": "array"
+          },
           "assessment": {
             "anyOf": [
               {
@@ -1806,6 +2374,13 @@
           "model": {
             "title": "Model",
             "type": "string"
+          },
+          "positions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Positions",
+            "type": "array"
           },
           "reason": {
             "default": "",
@@ -1906,17 +2481,6 @@
             "title": "Name",
             "type": "string"
           },
-          "pool": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pool"
-          },
           "quota": {
             "anyOf": [
               {
@@ -1930,7 +2494,6 @@
         },
         "required": [
           "name",
-          "pool",
           "active",
           "limit",
           "quota",
@@ -4223,13 +4786,6 @@
             "title": "Models",
             "type": "array"
           },
-          "pools": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Pools",
-            "type": "array"
-          },
           "targets": {
             "items": {
               "type": "string"
@@ -4241,7 +4797,6 @@
         "required": [
           "targets",
           "connections",
-          "pools",
           "models"
         ],
         "title": "LogChoices",
@@ -5629,13 +6184,6 @@
           "current": {
             "$ref": "#/components/schemas/MonitoringTotals"
           },
-          "exhausted_pools": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Exhausted Pools",
-            "type": "array"
-          },
           "last_rollup": {
             "anyOf": [
               {
@@ -5744,13 +6292,36 @@
           "targets",
           "connections",
           "capacity",
-          "exhausted_pools",
           "resets",
           "projects",
           "project_limits",
           "queue"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "PlaygroundTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_alias": {
+            "title": "Is Alias",
+            "type": "boolean"
+          },
+          "owned_by": {
+            "title": "Owned By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "is_alias",
+          "owned_by"
+        ],
+        "title": "PlaygroundTarget",
         "type": "object"
       },
       "Point": {
@@ -5797,6 +6368,22 @@
       "Policy": {
         "additionalProperties": false,
         "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                  "type": "string"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          },
           "budget": {
             "anyOf": [
               {
@@ -5867,22 +6454,6 @@
             "title": "Period",
             "type": "string"
           },
-          "routes": {
-            "anyOf": [
-              {
-                "items": {
-                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                  "type": "string"
-                },
-                "maxItems": 128,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Routes"
-          },
           "rpm": {
             "anyOf": [
               {
@@ -5898,41 +6469,6 @@
           }
         },
         "title": "Policy",
-        "type": "object"
-      },
-      "PoolChange": {
-        "additionalProperties": false,
-        "properties": {
-          "features": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FeatureFlags"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "members": {
-            "items": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "type": "string"
-            },
-            "maxItems": 64,
-            "minItems": 2,
-            "title": "Members",
-            "type": "array"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "revision",
-          "members"
-        ],
-        "title": "PoolChange",
         "type": "object"
       },
       "Price": {
@@ -7260,483 +7796,6 @@
         "title": "Revision",
         "type": "object"
       },
-      "Route": {
-        "additionalProperties": false,
-        "properties": {
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/Check"
-            },
-            "maxItems": 16,
-            "title": "Checks",
-            "type": "array"
-          },
-          "concurrency": {
-            "anyOf": [
-              {
-                "maximum": 256.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Concurrency"
-          },
-          "connections": {
-            "items": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "type": "string"
-            },
-            "maxItems": 128,
-            "title": "Connections",
-            "type": "array"
-          },
-          "deadline_ms": {
-            "anyOf": [
-              {
-                "maximum": 3600000.0,
-                "minimum": 100.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deadline Ms"
-          },
-          "decision": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DecisionModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "decision_cache_seconds": {
-            "default": 0,
-            "maximum": 86400.0,
-            "minimum": 0.0,
-            "title": "Decision Cache Seconds",
-            "type": "integer"
-          },
-          "description": {
-            "default": "",
-            "maxLength": 512,
-            "title": "Description",
-            "type": "string"
-          },
-          "escalate_on": {
-            "anyOf": [
-              {
-                "items": {
-                  "enum": [
-                    "empty_output",
-                    "incomplete_output",
-                    "invalid_json_object",
-                    "schema_mismatch",
-                    "search_missing",
-                    "check_failed",
-                    "evaluation_failed"
-                  ],
-                  "type": "string"
-                },
-                "maxItems": 7,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Escalate On"
-          },
-          "evaluator": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Evaluator"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "fallback_model": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fallback Model"
-          },
-          "image_editing": {
-            "default": true,
-            "title": "Image Editing",
-            "type": "boolean"
-          },
-          "image_generation": {
-            "default": true,
-            "title": "Image Generation",
-            "type": "boolean"
-          },
-          "image_mask": {
-            "default": true,
-            "title": "Image Mask",
-            "type": "boolean"
-          },
-          "image_references": {
-            "default": true,
-            "title": "Image References",
-            "type": "boolean"
-          },
-          "max_attempts": {
-            "default": 1,
-            "maximum": 3.0,
-            "minimum": 1.0,
-            "title": "Max Attempts",
-            "type": "integer"
-          },
-          "max_calls": {
-            "anyOf": [
-              {
-                "maximum": 7.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Calls"
-          },
-          "max_cost_usd": {
-            "anyOf": [
-              {
-                "maximum": 100000.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Cost Usd"
-          },
-          "max_latency_ms": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 3600000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Latency Ms"
-          },
-          "max_output_tokens": {
-            "anyOf": [
-              {
-                "maximum": 131072.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Output Tokens"
-          },
-          "max_searches": {
-            "anyOf": [
-              {
-                "maximum": 1000.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Searches"
-          },
-          "max_tokens_per_call": {
-            "anyOf": [
-              {
-                "maximum": 1000000000.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Tokens Per Call"
-          },
-          "max_total_tokens": {
-            "anyOf": [
-              {
-                "maximum": 1000000000.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Total Tokens"
-          },
-          "max_web_operations": {
-            "anyOf": [
-              {
-                "maximum": 1000.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Web Operations"
-          },
-          "min_context": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 10000000000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Min Context"
-          },
-          "min_quality": {
-            "anyOf": [
-              {
-                "maximum": 100.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Min Quality"
-          },
-          "min_success_pct": {
-            "anyOf": [
-              {
-                "maximum": 100.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Min Success Pct"
-          },
-          "models": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 512,
-            "title": "Models",
-            "type": "array"
-          },
-          "output_schema": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Output Schema"
-          },
-          "pools": {
-            "items": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "type": "string"
-            },
-            "maxItems": 64,
-            "title": "Pools",
-            "type": "array"
-          },
-          "prefer_subscriptions": {
-            "default": false,
-            "title": "Prefer Subscriptions",
-            "type": "boolean"
-          },
-          "quota_reserve_pct": {
-            "default": 0,
-            "maximum": 99.0,
-            "minimum": 0.0,
-            "title": "Quota Reserve Pct",
-            "type": "integer"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          },
-          "require_search": {
-            "default": false,
-            "title": "Require Search",
-            "type": "boolean"
-          },
-          "routine_tiebreak": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Routine Tiebreak"
-          },
-          "send_schema": {
-            "default": false,
-            "title": "Send Schema",
-            "type": "boolean"
-          },
-          "steps": {
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "maxItems": 32,
-            "title": "Steps",
-            "type": "array"
-          },
-          "strategy": {
-            "default": "balanced",
-            "enum": [
-              "strict",
-              "canary",
-              "ordered",
-              "intent",
-              "balanced",
-              "lowest_cost",
-              "fastest",
-              "highest_quality",
-              "highest_throughput",
-              "custom"
-            ],
-            "title": "Strategy",
-            "type": "string"
-          },
-          "streaming": {
-            "default": true,
-            "title": "Streaming",
-            "type": "boolean"
-          },
-          "strict_limits": {
-            "default": false,
-            "title": "Strict Limits",
-            "type": "boolean"
-          },
-          "structured_output": {
-            "default": "allow",
-            "enum": [
-              "allow",
-              "require",
-              "deny"
-            ],
-            "title": "Structured Output",
-            "type": "string"
-          },
-          "task_only": {
-            "default": false,
-            "title": "Task Only",
-            "type": "boolean"
-          },
-          "task_rules": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "maxProperties": 32,
-            "title": "Task Rules",
-            "type": "object"
-          },
-          "trial_percent": {
-            "default": 0,
-            "maximum": 50.0,
-            "minimum": 0.0,
-            "title": "Trial Percent",
-            "type": "integer"
-          },
-          "validate_output": {
-            "default": false,
-            "title": "Validate Output",
-            "type": "boolean"
-          },
-          "web_search": {
-            "default": "allow",
-            "enum": [
-              "allow",
-              "enable",
-              "deny"
-            ],
-            "title": "Web Search",
-            "type": "string"
-          },
-          "weights": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Weights"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "title": "Route",
-        "type": "object"
-      },
-      "RouteChange": {
-        "additionalProperties": false,
-        "properties": {
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          },
-          "route": {
-            "$ref": "#/components/schemas/Route"
-          }
-        },
-        "required": [
-          "revision",
-          "route"
-        ],
-        "title": "RouteChange",
-        "type": "object"
-      },
       "Sample": {
         "additionalProperties": false,
         "properties": {
@@ -7798,6 +7857,10 @@
             "title": "Policy Id",
             "type": "string"
           },
+          "requested": {
+            "title": "Requested",
+            "type": "string"
+          },
           "tokens": {
             "anyOf": [
               {
@@ -7826,6 +7889,7 @@
           }
         },
         "required": [
+          "requested",
           "trace_id",
           "created",
           "policy_id",
@@ -8464,34 +8528,6 @@
         "title": "Statement",
         "type": "object"
       },
-      "Step": {
-        "additionalProperties": false,
-        "properties": {
-          "model": {
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          }
-        },
-        "required": [
-          "model"
-        ],
-        "title": "Step",
-        "type": "object"
-      },
       "SubmittedJob": {
         "additionalProperties": false,
         "properties": {
@@ -8535,6 +8571,10 @@
             "title": "Image Formats",
             "type": "array"
           },
+          "is_alias": {
+            "title": "Is Alias",
+            "type": "boolean"
+          },
           "max_file_bytes": {
             "default": 5242880,
             "title": "Max File Bytes",
@@ -8558,6 +8598,7 @@
           }
         },
         "required": [
+          "is_alias",
           "variants",
           "max_output_tokens"
         ],
@@ -9339,6 +9380,9 @@
       "Version": {
         "additionalProperties": false,
         "properties": {
+          "alias": {
+            "$ref": "#/components/schemas/Alias"
+          },
           "created": {
             "anyOf": [
               {
@@ -9357,16 +9401,13 @@
           "revision": {
             "title": "Revision",
             "type": "integer"
-          },
-          "route": {
-            "$ref": "#/components/schemas/Route"
           }
         },
         "required": [
           "revision",
           "policy_id",
           "created",
-          "route"
+          "alias"
         ],
         "title": "Version",
         "type": "object"
@@ -9531,6 +9572,13 @@
       "WorkspaceInfo": {
         "additionalProperties": false,
         "properties": {
+          "aliases": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Alias"
+            },
+            "title": "Aliases",
+            "type": "object"
+          },
           "codex": {
             "title": "Codex",
             "type": "boolean"
@@ -9591,23 +9639,6 @@
             "title": "Pins",
             "type": "object"
           },
-          "pool_features": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/FeatureFlags"
-            },
-            "title": "Pool Features",
-            "type": "object"
-          },
-          "pools": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "title": "Pools",
-            "type": "object"
-          },
           "projects": {
             "additionalProperties": {
               "items": {
@@ -9636,13 +9667,6 @@
             "title": "Revision",
             "type": "integer"
           },
-          "routes": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/Route"
-            },
-            "title": "Routes",
-            "type": "object"
-          },
           "rules": {
             "additionalProperties": {
               "additionalProperties": {
@@ -9669,9 +9693,7 @@
           }
         },
         "required": [
-          "routes",
-          "pool_features",
-          "pools",
+          "aliases",
           "feature_defaults",
           "features",
           "owner",
@@ -10222,8 +10244,7 @@
                 "provider",
                 "connection",
                 "model",
-                "route",
-                "pool",
+                "alias",
                 "token",
                 "operation",
                 "source",
@@ -10320,7 +10341,7 @@
           },
           {
             "in": "query",
-            "name": "route",
+            "name": "alias",
             "required": false,
             "schema": {
               "anyOf": [
@@ -10334,26 +10355,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Route"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
+              "title": "Alias"
             }
           },
           {
@@ -10931,8 +10933,7 @@
                 "provider",
                 "connection",
                 "model",
-                "route",
-                "pool",
+                "alias",
                 "token",
                 "operation",
                 "source",
@@ -11029,7 +11030,7 @@
           },
           {
             "in": "query",
-            "name": "route",
+            "name": "alias",
             "required": false,
             "schema": {
               "anyOf": [
@@ -11043,26 +11044,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Route"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
+              "title": "Alias"
             }
           },
           {
@@ -11500,8 +11482,7 @@
                 "provider",
                 "connection",
                 "model",
-                "route",
-                "pool",
+                "alias",
                 "token",
                 "operation",
                 "source",
@@ -11598,7 +11579,7 @@
           },
           {
             "in": "query",
-            "name": "route",
+            "name": "alias",
             "required": false,
             "schema": {
               "anyOf": [
@@ -11612,26 +11593,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Route"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
+              "title": "Alias"
             }
           },
           {
@@ -12016,7 +11978,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(route|pool|provider)/[A-Za-z0-9_-]{1,48}$",
+                  "pattern": "^[A-Za-z0-9_-]{1,48}/?$",
                   "type": "string"
                 },
                 {
@@ -12024,23 +11986,6 @@
                 }
               ],
               "title": "Target"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
             }
           },
           {
@@ -12803,6 +12748,307 @@
         "summary": "Workspace Activity"
       }
     },
+    "/api/workspace/aliases/{name}": {
+      "delete": {
+        "operationId": "deleteAlias",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Alias"
+      },
+      "post": {
+        "operationId": "createAlias",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliasChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Alias"
+      },
+      "put": {
+        "operationId": "updateAlias",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AliasChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Alias"
+      }
+    },
+    "/api/workspace/aliases/{name}/evaluate": {
+      "post": {
+        "operationId": "evaluateAlias",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Trial"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate Alias"
+      }
+    },
+    "/api/workspace/aliases/{name}/report": {
+      "get": {
+        "operationId": "getAliasReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alias Report"
+      }
+    },
+    "/api/workspace/aliases/{name}/simulate": {
+      "post": {
+        "operationId": "simulateAlias",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Simulation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Candidate"
+                  },
+                  "title": "Response Simulatealias",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Simulate"
+      }
+    },
     "/api/workspace/catalog": {
       "get": {
         "operationId": "getWorkspaceCatalog",
@@ -12978,8 +13224,7 @@
                 "provider",
                 "connection",
                 "model",
-                "route",
-                "pool",
+                "alias",
                 "token",
                 "operation",
                 "source",
@@ -13076,7 +13321,7 @@
           },
           {
             "in": "query",
-            "name": "route",
+            "name": "alias",
             "required": false,
             "schema": {
               "anyOf": [
@@ -13090,26 +13335,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Route"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
+              "title": "Alias"
             }
           },
           {
@@ -13687,8 +13913,7 @@
                 "provider",
                 "connection",
                 "model",
-                "route",
-                "pool",
+                "alias",
                 "token",
                 "operation",
                 "source",
@@ -13785,7 +14010,7 @@
           },
           {
             "in": "query",
-            "name": "route",
+            "name": "alias",
             "required": false,
             "schema": {
               "anyOf": [
@@ -13799,26 +14024,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Route"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
+              "title": "Alias"
             }
           },
           {
@@ -14338,8 +14544,7 @@
                 "provider",
                 "connection",
                 "model",
-                "route",
-                "pool",
+                "alias",
                 "token",
                 "operation",
                 "source",
@@ -14436,7 +14641,7 @@
           },
           {
             "in": "query",
-            "name": "route",
+            "name": "alias",
             "required": false,
             "schema": {
               "anyOf": [
@@ -14450,26 +14655,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Route"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 256,
-                  "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f]+$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
+              "title": "Alias"
             }
           },
           {
@@ -15445,7 +15631,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(route|pool|provider)/[A-Za-z0-9_-]{1,48}$",
+                  "pattern": "^[A-Za-z0-9_-]{1,48}/?$",
                   "type": "string"
                 },
                 {
@@ -15453,23 +15639,6 @@
                 }
               ],
               "title": "Target"
-            }
-          },
-          {
-            "in": "query",
-            "name": "pool",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Pool"
             }
           },
           {
@@ -16470,7 +16639,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(provider|pool)/[a-zA-Z0-9_-]{1,48}$",
+                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
                   "type": "string"
                 },
                 {
@@ -16487,7 +16656,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "type": "string"
+                    "$ref": "#/components/schemas/PlaygroundTarget"
                   },
                   "title": "Response Listplaygroundtargets",
                   "type": "array"
@@ -16508,151 +16677,6 @@
           }
         },
         "summary": "Targets"
-      }
-    },
-    "/api/workspace/pools/{name}": {
-      "delete": {
-        "operationId": "deletePool",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "revision",
-            "required": true,
-            "schema": {
-              "title": "Revision",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Revision"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Pool"
-      },
-      "post": {
-        "operationId": "createPool",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PoolChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Revision"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Save Pool"
-      },
-      "put": {
-        "operationId": "updatePool",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PoolChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Revision"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Save Pool"
       }
     },
     "/api/workspace/providers/{name}": {
@@ -17026,307 +17050,6 @@
           }
         },
         "summary": "Set Video"
-      }
-    },
-    "/api/workspace/routes/{name}": {
-      "delete": {
-        "operationId": "deleteRoute",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "revision",
-            "required": true,
-            "schema": {
-              "title": "Revision",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Revision"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Route"
-      },
-      "post": {
-        "operationId": "createRoute",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RouteChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Revision"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Save Route"
-      },
-      "put": {
-        "operationId": "updateRoute",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RouteChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Revision"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Save Route"
-      }
-    },
-    "/api/workspace/routes/{name}/evaluate": {
-      "post": {
-        "operationId": "evaluateRoute",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Trial"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Result"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Evaluate Route"
-      }
-    },
-    "/api/workspace/routes/{name}/report": {
-      "get": {
-        "operationId": "getRouteReport",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "days",
-            "required": false,
-            "schema": {
-              "default": 7,
-              "maximum": 30,
-              "minimum": 1,
-              "title": "Days",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Report"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Route Report"
-      }
-    },
-    "/api/workspace/routes/{name}/simulate": {
-      "post": {
-        "operationId": "simulateRoute",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Simulation"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Candidate"
-                  },
-                  "title": "Response Simulateroute",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Simulate"
       }
     },
     "/api/workspace/subscriptions/{name}": {

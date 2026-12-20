@@ -23,8 +23,8 @@ REASONS = {
     "audio_output": "The audio cost can’t be predicted before generation. Choose text output or use a local model.",
     "hosted": "The cost of the hosted video container can’t be predicted. Choose a video model with a fixed price.",
     "external_billing": "The provider bills part of this request separately. Choose a model with a known total price.",
-    "classifier": "The router can’t estimate the cost of the classification step. Check the classifier’s rates or use a route without a classifier.",
-    "evaluator": "The router can’t estimate the cost of the review step. Check the reviewer’s rates or use a route without a reviewer.",
+    "classifier": "The router can’t estimate the cost of the classification step. Check the classifier’s rates or use an alias without a classifier.",
+    "evaluator": "The router can’t estimate the cost of the review step. Check the reviewer’s rates or use an alias without a reviewer.",
 }
 UNBOUNDED = "The gateway couldn’t estimate the maximum cost. Choose a model with current prices and a fixed output limit."
 LIMITS = {

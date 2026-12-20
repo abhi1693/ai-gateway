@@ -225,6 +225,7 @@ function CallDetail({
           <Values
             rows={[
               ["Target", c.target],
+              ["Alias path", c.alias_path?.join(" → ") || null],
               ["Reported model", c.reported_model],
               ["Web operations", number(c.web_operations)],
               ["Completed searches", number(c.searches)],
@@ -270,19 +271,17 @@ export function TraceBody({
   });
   const data = q.data;
   const j = data?.job;
-  const [kind, name] = j?.requested.split("/") ?? [];
+  const name = j?.requested;
   const owner = ctx.account.workspaces.find((w) => w.id === j?.workspace_id);
   const conn = (workspace ? getConnections(workspace) : []).find(
     (c) => c.name === j?.connection,
   );
   const settings =
-    kind === "route" && workspace && Object.hasOwn(workspace.routes, name)
-      ? "/routes/" + name
-      : kind === "pool" && workspace && Object.hasOwn(workspace.pools, name)
-        ? "/pools/" + name
-        : kind === "provider" && conn
-          ? href(conn)
-          : null;
+    name && workspace && Object.hasOwn(workspace.aliases, name)
+      ? "/aliases/" + name
+      : name?.includes("/") && conn
+        ? href(conn)
+        : null;
   return (
     <div className="monitor">
       <div className="monitor-bar">

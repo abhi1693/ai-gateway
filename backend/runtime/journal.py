@@ -73,13 +73,11 @@ def _admission():
     busy = func.count().filter(active, table.connection == bindparam("provider"))
     rpm = func.count().filter(local, recent)
     used = func.count().filter(local, active)
-    routed = func.count().filter(active, table.route == bindparam("target"))
     # Comparisons with a NULL limit never match (no configured limit).
     error = case(
         (busy >= bindparam("provider_limit"), "provider_busy"),
         (rpm >= bindparam("rpm_limit"), "project_rpm"),
         (used >= bindparam("project_limit"), "project_limit"),
-        (routed >= bindparam("route_limit"), "route_busy"),
     )
     return (
         select(
@@ -164,7 +162,7 @@ def _registration():
         trace_id="journal_trace",
         owner="owner_id",
         project="project_name",
-        route="target",
+        alias_path="alias_path",
         created="now",
         expires="lease_end",
         connection="provider",
@@ -226,7 +224,20 @@ async def reserve(session, meter, now, activity):
     trace = run.report["trace_id"]
     table = db.AdmissionLease
     project = run.project
-    route = run.report["requested"]
+    alias = run.report["requested"]
+    # The workspace lock serializes competing admissions across replicas.
+    # A continuation can change branches, but it never consumes two slots.
+    if run.alias_limits:
+        counts = await session.exec(
+            db.select(func.jsonb_array_elements_text(table.alias_path), func.count())
+            .where(
+                table.owner == meter.owner, table.expires > now, table.trace_id != trace
+            )
+            .group_by(func.jsonb_array_elements_text(table.alias_path))
+        )
+        for key, occupied in counts:
+            if key in run.alias_limits and occupied >= run.alias_limits[key]:
+                return "alias_busy"
     intent = ledger.intention(meter, now)
     controlled = True
     if not run.registered:
@@ -239,7 +250,7 @@ async def reserve(session, meter, now, activity):
             "now": now,
             "project_name": meter.project,
             "provider": meter.connection,
-            "target": route,
+            "target": alias,
         }
         error, oldest, controlled = (
             await session.exec(
@@ -250,7 +261,7 @@ async def reserve(session, meter, now, activity):
                     "provider_limit": meter.capacity,
                     "rpm_limit": project.requests_per_minute,
                     "project_limit": project.concurrency,
-                    "route_limit": run.route.concurrency if run.route else None,
+                    "alias_path": run.alias_path,
                     **token_values(meter, activity),
                     "journal_trace": trace,
                     "lease_end": now + run.lease_seconds,
@@ -276,7 +287,7 @@ async def reserve(session, meter, now, activity):
                     db.InferenceJob.token_id == meter.identifier,
                 )
                 .values(
-                    trace_id=trace, target=func.coalesce(db.InferenceJob.target, route)
+                    trace_id=trace, target=func.coalesce(db.InferenceJob.target, alias)
                 )
             )
     else:
@@ -303,6 +314,7 @@ async def reserve(session, meter, now, activity):
         ):
             return "execution_expired"
         lease.connection = meter.connection
+        lease.alias_path = run.alias_path
         record.data = run.summary()
         record.monitor = run.timeline.snapshot()
         await session.exec(TOKEN_UPDATE, params=token_values(meter, activity))

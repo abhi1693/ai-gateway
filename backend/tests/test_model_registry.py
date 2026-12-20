@@ -524,7 +524,7 @@ async def test_serving_and_activity_link_only_real_permitted_calls(storage):
 
     server = FastAPI()
     server.mount("/", Router(storage, transport=httpx.MockTransport(send)))
-    prefix = "provider/primary/"
+    prefix = "primary/"
     with TestClient(server) as c:
         ids = {m["id"] for m in c.get("/v1/models", headers=AUTH).json()["data"]}
         assert ids == {prefix + MODEL, prefix + "private-model"}

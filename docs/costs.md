@@ -5,7 +5,7 @@ Use **Account → Activity → Costs** to compare workspaces. In a workspace, **
 ## Read a cost report
 
 1. Choose a time range and scope. Include both live and evaluation calls when checking a budget. A custom range can cover up to 400 days.
-2. Group by workspace, provider, provider account, model, route, pool or API token. A provider groups accounts that use the same service. A provider account identifies a specific connection, even after a rename.
+2. Group by workspace, provider, provider account, model, alias or API token. A provider groups accounts that use the same service. A provider account identifies a specific connection, even after a rename.
 3. Open a group to inspect its calls. Use the trace to understand repeated attempts, classification and review. CSV exports use the active filters and contain up to 25,000 retained calls. Narrow the date range to export a larger report in parts.
 
 One request can incur several charges. If a classifier costs $0.001, a failed first attempt costs $0.004 and the successful retry costs $0.010, the request costs $0.015. Grouping by role shows where it went. A charge can apply to several budgets without being counted several times in the report.
@@ -29,12 +29,12 @@ Choose **New budget**, select what it applies to, enter the USD amount and set *
 | Where you create it | Available targets |
 | --- | --- |
 | Account | Entire account, one workspace, provider or model |
-| Workspace | Entire workspace, provider, provider account, model, pool, route or API token |
+| Workspace | Entire workspace, provider, provider account, model, alias or API token |
 
 A workspace budget is shared by every metered request in that workspace, including API traffic, jobs, Playground, evaluations and future tokens. The same workspace limit can be managed from either view. Account limits also apply. For a model, select a provider to restrict the catalog and the budget to that service. **All providers** matches the exact model ID across services. The picker includes published offerings and models discovered within scope. Search text only filters choices. To add a missing private model, refresh the provider catalog in **Models**.
 
 - **Track only** measures spend and keeps serving requests after the limit is reached. The table changes color at 80%, 90% and 100% and shows the percentage used or over. No notifications are sent.
-- **Enforce** checks every applicable budget before dispatch. A request must fit all of them. A direct target stays pinned. A pool or route can use another eligible target only under its existing routing and access rules. Token-count limits, provider quotas and route ceilings continue to apply independently.
+- **Enforce** checks every applicable budget before dispatch. A request must fit all of them. A direct target stays pinned. An alias can use another eligible target only under its existing routing and access rules. Token-count limits, provider quotas and alias ceilings continue to apply independently.
 
 New limits and interval edits include recorded spending and reservations from the current interval. Changing an amount does not reset usage. Create a separate limit to change the target. Deleting a budget leaves recorded charges intact.
 

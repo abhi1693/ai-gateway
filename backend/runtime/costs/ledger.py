@@ -57,7 +57,7 @@ async def prepare(meter, model, info, data, protocol, project):
 
 
 def check_rules(
-    rules, meter, binding, model, route, target, quote, issue=None, *, additional=()
+    rules, meter, binding, model, alias, alias_path, quote, issue=None, *, additional=()
 ):
     """Read-only prefilter. Sum planned calls only for the caps each would use."""
     if not rules:
@@ -71,12 +71,12 @@ def check_rules(
             token_id=meter.identifier,
             connection_id=source.connection_id if source else None,
             provider=source.service if source else None,
-            route=segment(route, "route"),
-            pool=segment(path, "pool"),
+            alias=alias,
+            alias_path=path or [],
         )
 
     calls = [
-        (candidate(binding, model, target), quote, issue),
+        (candidate(binding, model, alias_path), quote, issue),
         *(
             (candidate(source, name, None), value, role)
             for source, name, value, role in additional
@@ -99,12 +99,6 @@ def operation(data):
         (m for m in ("image", "video", "audio") if m in (data.get("modalities") or ())),
         "chat",
     )
-
-
-def segment(path, category):
-    if path and path.startswith(category + "/"):
-        return path.split("/")[1]
-    return None
 
 
 def intention(meter, now):
@@ -136,8 +130,8 @@ def intention(meter, now):
         canonical=contract.model_id if contract else None,
         offering=contract.offering_id if contract else None,
         operation=price.operation,
-        route=segment(report["requested"], "route"),
-        pool=segment(meter.link["target"], "pool"),
+        alias=report["requested"] if run.alias else None,
+        alias_path=meter.link["alias_path"],
         version=report.get("policy_id"),
         source=run.source,
         benchmark=bool(report.get("benchmark")),

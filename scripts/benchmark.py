@@ -28,7 +28,7 @@ class Strict(BaseModel):
 
 
 class Arm(Strict):
-    model: str = Field(pattern=r"^(provider|pool|route)/.+")
+    model: str = Field(pattern=r"^(?:[A-Za-z0-9_-]{1,48}/.+|[A-Za-z0-9_-]{1,48})$")
     send_task: bool = False
     send_task_id: bool = False
     effort: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
@@ -53,14 +53,12 @@ class Suite(Strict):
     def check(self):
         if len({c.id for c in self.cases}) != len(self.cases):
             raise ValueError("duplicate case")
-        direct = [
-            arm for arm in self.arms.values() if not arm.model.startswith("route/")
-        ]
+        direct = [arm for arm in self.arms.values() if "/" in arm.model]
         if any(arm.send_task or arm.send_task_id for arm in direct):
             raise ValueError("Direct baselines do not accept task fields")
         for case in self.cases:
             if direct and case.request.keys() & LIMIT_FIELDS:
-                raise ValueError("Direct baselines cannot enforce route limits")
+                raise ValueError("Direct baselines cannot enforce alias limits")
             compile_checks(case.request)
             if any(a.send_task for a in self.arms.values()) and not case.task.strip():
                 raise ValueError("missing routing task")
@@ -71,7 +69,6 @@ class Suite(Strict):
                 "routing_task",
                 "task_id",
                 "provider",
-                "pool",
             }:
                 raise ValueError("invalid replay payload")
         return self
@@ -88,7 +85,7 @@ def price(value):
 async def trial(client, arm, case, *, preflight=False):
     checks = await asyncio.to_thread(compile_checks, case.request)
     payload = {**case.request, "model": arm.model}
-    if not arm.model.startswith("route/"):
+    if "/" in arm.model:
         payload.pop("validation_schema", None)
     if arm.send_task:
         payload["routing_task"] = case.task
@@ -141,7 +138,7 @@ async def trial(client, arm, case, *, preflight=False):
             classifier = reported(
                 (trace.get("decision_usage") or {}).get("total_tokens")
             )
-        if arm.model.startswith("route/") and not trace:
+        if "/" not in arm.model and not trace:
             classifier = None
         auxiliary = trace.get("auxiliary", [])
         costs = [

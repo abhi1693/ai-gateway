@@ -19,7 +19,7 @@ BUSY = frozenset(
     {
         "project_limit",
         "provider_busy",
-        "route_busy",
+        "alias_busy",
         "token_rate_limit",
         "token_budget_pending",
     }

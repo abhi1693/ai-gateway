@@ -45,6 +45,12 @@ class ProviderCall:
     delivery: content_files.Delivery | None = None
     blocked_image: str | None = None
 
+    @property
+    def public_model(self):
+        return (
+            self.run.report["requested"] if self.run and self.run.alias else self.model
+        )
+
     async def result(self, body, size=0, *, checked_media=False):
         if self.blocked_image and any(
             (choice.get("message") or {}).get("images")
@@ -81,6 +87,8 @@ class ProviderCall:
                 and observation.structured
             ):
                 await compute(observation.check_output)
+        if self.run and self.run.alias:
+            body["model"] = self.public_model
         return await json_response(
             body, size=size, headers={"Cache-Control": "no-store"}
         )
@@ -102,7 +110,13 @@ class ProviderCall:
                 include = data.get("stream_options") == {"include_usage": True}
                 return Stream(
                     codex_chat.stream(
-                        first, source, meta, usage, include, searches, meter
+                        first,
+                        source,
+                        {**meta, "model": self.public_model},
+                        usage,
+                        include,
+                        searches,
+                        meter,
                     ),
                     stack,
                 )
@@ -325,7 +339,13 @@ class ProviderCall:
         if responses and mime == "text/event-stream":
             if data.get("stream"):
                 return Stream(
-                    grok_responses.stream(upstream, model, meter, include_usage),
+                    grok_responses.stream(
+                        upstream,
+                        model,
+                        meter,
+                        include_usage,
+                        public_model=self.public_model,
+                    ),
                     stack,
                 )
             result = await grok_responses.collect(upstream, model, meter)
@@ -335,7 +355,16 @@ class ProviderCall:
         if data.get("stream"):
             if mime != "text/event-stream":
                 return failure(502, "invalid_provider_stream")
-            return Stream(events(upstream, model, meter, hide_usage), stack)
+            return Stream(
+                events(
+                    upstream,
+                    model,
+                    meter,
+                    hide_usage,
+                    alias=self.public_model if self.run and self.run.alias else None,
+                ),
+                stack,
+            )
         if mime != "application/json":
             return failure(502, "invalid_provider_response")
         raw = b"".join([part async for part in bounded(upstream)])

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from sqlmodel.ext.asyncio.session import AsyncSession
-from test_route_execution import (
+from test_alias_execution import (
     AUTH,
     CHAT,
     DATA,
@@ -21,11 +21,11 @@ from test_route_execution import (
     make,
     provider,
     seed,
-    update_route,
+    update_alias,
 )
 from token_policy import Meter, Policy, describe
 
-SINGLE = {**DATA, "model": "provider/a/m"}
+SINGLE = {**DATA, "model": "a/m"}
 TRACES = "/v1/traces"
 
 
@@ -242,7 +242,7 @@ async def test_classifier_rejection_never_spends_on_answer_or_caches_result(
     from test_routing import classifier, seed_intent
 
     await seed_intent(storage, Policy(budget=500), False)
-    await update_route(storage, decision_cache_seconds=60)
+    await update_alias(storage, decision_cache_seconds=60)
     calls = []
     send = classifier(calls).handler
 
@@ -319,7 +319,12 @@ async def test_warm_database_statement_and_catalog_budgets(storage):
     from sqlalchemy import event
 
     await seed(storage, Policy())
-    await update_route(storage, strategy="ordered", models=["m"], output_schema=SCHEMA)
+    await update_alias(
+        storage,
+        strategy="direct",
+        targets=[{"connection": "a", "model": "m"}],
+        output_schema=SCHEMA,
+    )
     queries = []
     catalogs = []
 
@@ -347,7 +352,7 @@ async def test_warm_database_statement_and_catalog_budgets(storage):
                 for q in queries
             )
             assert "apitoken.activity" not in queries[0]
-    assert sorted(catalogs) == ["a.example", "b.example"]
+    assert catalogs == ["a.example"]
 
 
 async def test_simultaneous_settlement_preserves_every_counter(storage):
@@ -422,8 +427,9 @@ async def test_inflight_revocation_and_rotation_cannot_strand_leases(storage, re
 @pytest.mark.parametrize(
     "strategy",
     [
-        "ordered",
-        "strict",
+        "failover",
+        "round_robin",
+        "weighted_round_robin",
         "balanced",
         "highest_quality",
         "fastest",
@@ -438,22 +444,24 @@ def test_equal_scores_have_stable_order_across_discovery_orders(strategy):
     import routing
     from test_routing import config, detail
 
-    params = {"models": ["m", "n"], "strategy": strategy}
+    params = {
+        "targets": [{"connection": "a", "model": m} for m in ("m", "n")],
+        "strategy": strategy,
+    }
     if strategy == "custom":
         params["weights"] = routing.BALANCED
     if strategy == "intent":
         params["decision"] = {"connection": "a", "model": "m"}
     cfg = config(**params)
-    route = cfg.routes["test"]
+    alias = cfg.aliases["test"]
     for variant in [True, False] if strategy == "canary" else [False]:
         rankings = []
         for order in ("ab", "ba"):
-            cfg.pools["pair"] = list(order)
             values = {name: detail(1, 52, 80, 25) for name in order}
             for item in values.values():
                 item["insights"]["n"] = item["insights"]["m"]
             rows = routing.rank(
-                route.rollout(variant),
+                alias.rollout(variant),
                 cfg,
                 {name: {"m", "n"} for name in order},
                 values,
@@ -468,10 +476,10 @@ def test_equal_scores_have_stable_order_across_discovery_orders(strategy):
 
 async def test_pre_dispatch_change_blocks_escalation_after_rejected_answer(storage):
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["m", "n"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         max_attempts=2,
         output_schema=SCHEMA,
     )
@@ -480,7 +488,9 @@ async def test_pre_dispatch_change_blocks_escalation_after_rejected_answer(stora
 
     async def revision_change(request):
         if request.method == "POST":
-            await update_route(storage, models=["m"])
+            await update_alias(
+                storage, strategy="direct", targets=[{"connection": "a", "model": "m"}]
+            )
         return send(request)
 
     with TestClient(make(storage, revision_change), headers=TRACE) as c:
@@ -606,6 +616,7 @@ async def test_upgrade_existing_project_preserves_grants_and_starts_journal(
         providers={"a": {"provider_id": "groq", "base_url": base_url}},
         projects={"app": {"providers": ["a"]}},
     ).model_dump()
+    config.pop("aliases")
     config["routes"] = {
         "test": {"strategy": "balanced", "connections": ["a"], "models": ["m"]}
     }
@@ -647,14 +658,25 @@ async def test_upgrade_existing_project_preserves_grants_and_starts_journal(
 
     with TestClient(make(engine, upstream), headers=AUTH) as c:
         assert c.get(TRACES).json()["data"] == []
-        assert c.post(CHAT, json={**SINGLE, "model": "provider/a/n"}).status_code == 404
+        assert c.post(CHAT, json={**SINGLE, "model": "a/n"}).status_code == 404
         assert c.post(CHAT, json=DATA).is_success
         trace = c.get(TRACES).json()["data"][0]
-        assert trace["policy_revision"] == 7 and trace["total_tokens"] == 10
+        assert trace["policy_revision"] == 8 and trace["total_tokens"] == 10
         assert len(calls) == 1 and (await activity(engine))["requests"] == 9
     async with AsyncSession(engine) as s:
         row = await s.get(db.Workspace, "local")
-        assert row.config == config and row.credentials == {"a": secret}
+        assert row.credentials == {"a": secret}
+        config.pop("routes")
+        assert row.config == {
+            **config,
+            "aliases": {
+                "test": {
+                    "strategy": "balanced",
+                    "targets": [{"connection": "a", "model": "m"}],
+                    "retry_rate_limits": False,
+                }
+            },
+        }
         assert (await s.get(db.ApiToken, db.digest("air_test"))).policy == {
             "models": ["m", "n"]
         }

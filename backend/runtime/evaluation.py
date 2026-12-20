@@ -54,14 +54,11 @@ async def trial(engine, router, user, name, case, request):
     if case.request.keys() & {
         "model",
         "provider",
-        "pool",
         "stream",
         "stream_options",
-    } or not (
-        case.target == "route/" + name or case.target.startswith(("provider/", "pool/"))
-    ):
+    } or not (case.target == name or "/" in case.target):
         raise HTTPException(
-            400, "Choose this route or a fully qualified direct baseline"
+            400, "Choose this alias or a fully qualified direct baseline"
         )
 
     async def load():
@@ -72,8 +69,8 @@ async def trial(engine, router, user, name, case, request):
             if row.revision != case.revision:
                 raise HTTPException(409, "Workspace changed. Refresh and retry.")
             cfg = db.configuration(row)
-            if name not in cfg.routes:
-                raise HTTPException(404, "Unknown route")
+            if name not in cfg.aliases:
+                raise HTTPException(404, "Unknown alias")
             token = (
                 await s.exec(
                     db.select(db.ApiToken).where(
@@ -94,9 +91,9 @@ async def trial(engine, router, user, name, case, request):
     row, token = await load()
     start = time.monotonic()
     payload = {**case.request, "model": case.target}
-    if not case.target.startswith("route/"):
+    if case.target != name:
         if case.request.keys() & LIMIT_FIELDS:
-            raise HTTPException(400, "A direct baseline cannot enforce route limits")
+            raise HTTPException(400, "A direct baseline cannot enforce alias limits")
         for key in ("validation_schema", "task_id", "routing_task"):
             payload.pop(key, None)
     try:

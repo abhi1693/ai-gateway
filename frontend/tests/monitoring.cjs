@@ -10,7 +10,7 @@ function fixture(now) {
     trace_id: trace,
     request_id: request,
     created: now - 300,
-    requested: "route/studio",
+    requested: "studio",
     token_id: "notebook",
     token_label: "Research notebook",
     policy_id: "f5c03a89dc01c324",
@@ -134,9 +134,8 @@ function fixture(now) {
     if (suffix === "/logs/choices")
       return r.fulfill({
         json: {
-          targets: ["route/studio"],
+          targets: ["studio"],
           connections: ["personal"],
-          pools: ["team"],
           models: [job.model],
         },
       });
@@ -192,7 +191,7 @@ async function check(p, { go, link, button, text, snap, width }) {
     p.locator(".job-status").filter({ hasText: "Recovered" }).first(),
   );
   await p.locator(".log-filters summary").first().click();
-  await pickOption(p.getByLabel("Requested target"), "route/studio");
+  await pickOption(p.getByLabel("Requested target"), "studio");
   await text("More filters").click();
   await p.getByLabel("Workspace revision").fill("4");
   await pickOption(
@@ -215,7 +214,7 @@ async function check(p, { go, link, button, text, snap, width }) {
   assert.equal(await p.getByLabel("Minimum duration (ms)").inputValue(), "350");
   await link("Older requests").click();
   await p.getByText(/No matching requests/).waitFor();
-  assert.equal(new URL(p.url()).searchParams.get("target"), "route/studio");
+  assert.equal(new URL(p.url()).searchParams.get("target"), "studio");
   const input = p.getByLabel("Trace or request ID");
   await input.fill(trace);
   await input.press("Enter");

@@ -14,6 +14,7 @@ from async_work import compute
 from chat_protocol import (
     chat_target,
     failure,
+    is_alias,
     parse,
     payload,
     qualified_model,
@@ -48,26 +49,26 @@ def target(request, headers, body, cfg, selection, disabled):
     policy = request.scope["token_policy"]
     project = policy.narrow(cfg.projects[request.scope["router_project"]], cfg.accounts)
     model = body["model"]
-    if model.startswith("route/"):
-        if not policy.allows_route(model[6:]):
-            raise HTTPException(403, "route_required")
-        if {"pool", "provider"} & body.keys() or "x-ai-provider" in headers:
+    if is_alias(cfg, model, headers, body):
+        if not policy.allows_alias(model):
+            raise HTTPException(403, "alias_required")
+        if "provider" in body or "x-ai-provider" in headers:
             raise HTTPException(400, "invalid_or_conflicting_routing_target")
-        route = cfg.routes.get(model[6:])
-        if not route:
-            raise HTTPException(404, "route_not_found")
-        if not intent.permitted(route, routing.grants(cfg, project), policy, disabled):
+        alias = cfg.published(model)
+        if not alias:
+            raise HTTPException(404, "alias_not_found")
+        if not intent.permitted(alias, routing.grants(cfg, project), policy, disabled):
             raise HTTPException(403, "decision_model_not_granted")
         return model
-    if policy.routes is not None:
-        raise HTTPException(403, "route_required")
+    if policy.aliases is not None:
+        raise HTTPException(403, "alias_required")
     data = body.copy()
     try:
         name = chat_target(data, headers)
     except ValueError:
         raise HTTPException(400, "invalid_or_conflicting_routing_target") from None
     if not name:
-        raise HTTPException(400, "provider_or_pool_required")
+        raise HTTPException(400, "provider_or_alias_required")
     try:
         selection(project, [name], False)
     except ValueError:

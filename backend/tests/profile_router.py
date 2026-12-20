@@ -18,7 +18,7 @@ import telemetry
 from settings import MonitoringSettings
 from sqlalchemy import event, func, select, text
 from sqlmodel.ext.asyncio.session import AsyncSession
-from test_route_execution import (
+from test_alias_execution import (
     AUTH,
     CHAT,
     DATA,
@@ -28,7 +28,7 @@ from test_route_execution import (
     make,
     provider,
 )
-from test_routing import seed, update_route
+from test_routing import seed, update_alias
 from token_policy import Policy, describe
 
 
@@ -106,8 +106,11 @@ async def test_profile(storage, monkeypatch):
     mode = os.getenv("PROFILE_TELEMETRY", "local")
     monkeypatch.setenv("METADATA_PUBLIC_SYNC", "true")
     await seed(storage, Policy())
-    await update_route(
-        storage, strategy="ordered", models=["m", "n"], output_schema=SCHEMA
+    await update_alias(
+        storage,
+        strategy="failover",
+        targets=[{"connection": "a", "model": "m"}, {"connection": "b", "model": "n"}],
+        output_schema=SCHEMA,
     )
     async with AsyncSession(storage) as s, s.begin():
         row = await s.get(db.Workspace, "local")
@@ -117,7 +120,7 @@ async def test_profile(storage, monkeypatch):
             for p in raw["providers"].values():
                 p.update(provider_id="openai", base_url="https://api.openai.com/v1")
         row.config = raw
-        # A large unrelated shared feed should have little impact on a small route.
+        # A large unrelated shared feed should have little impact on a small alias.
         s.add(
             db.PublicFeed(
                 key="openrouter",
@@ -184,7 +187,7 @@ async def test_profile(storage, monkeypatch):
 
         for name, path, body, concurrency in [
             ("preflight", PREVIEW, DATA, 1),
-            ("pool", CHAT, DIRECT, 1),
+            ("direct", CHAT, DIRECT, 1),
             ("validated", CHAT, DATA, 1),
             ("validated", CHAT, DATA, 4),
         ]:
@@ -294,7 +297,7 @@ async def test_profile(storage, monkeypatch):
         ),
         flush=True,
     )
-    # Check the cross-route ordering independently of the named-route index.
+    # Check the cross-alias ordering independently of the alias index.
     async with storage.begin() as conn:
         await conn.execute(text("ANALYZE requestlog"))
         listing = monitoring.page_query("local", monitoring.QueryFields(), time.time())

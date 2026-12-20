@@ -1,0 +1,14 @@
+{
+  "strategy": "round_robin",
+  "published": false,
+  "targets": [
+    {
+      "connection": "first",
+      "catalog": true
+    },
+    {
+      "connection": "second",
+      "catalog": true
+    }
+  ]
+}

@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from service import Router
-from settings import Route
+from settings import Alias
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_routing import (
     AUTH,
@@ -23,13 +23,13 @@ from test_routing import (
     classifier,
     seed,
     seed_intent,
-    update_route,
+    update_alias,
 )
 from token_policy import Policy
 from usage import Usage
 
 PREVIEW = CHAT + "/validate"
-DIRECT = {**DATA, "model": "pool/pair/m"}
+DIRECT = {**DATA, "model": "a/m"}
 SCHEMA = {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
@@ -161,10 +161,10 @@ async def test_validation_work_limit_does_not_report_a_mismatch_or_retry(storage
     assert contracts.validate(oversized, values) is None
     assert contracts.validate('"' + "ø" * 33000 + '"', {"type": "string"}) is None
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["m", "n"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         max_attempts=2,
         output_schema=values,
     )
@@ -183,7 +183,7 @@ async def test_preflight_is_scoped_does_not_spend_and_points_at_unsupported_keyw
     storage,
 ):
     await seed_intent(storage, Policy(rpm=1, budget=50))
-    await update_route(storage, validate_output=True)
+    await update_alias(storage, validate_output=True)
     calls = []
     judge = classifier(calls)
 
@@ -232,12 +232,12 @@ async def test_preflight_is_scoped_does_not_spend_and_points_at_unsupported_keyw
 
 async def test_steps_same_model_effort_and_local_contract(storage):
     await seed(storage, Policy(budget=100, rpm=1))
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        steps=[
-            {"model": "m", "reasoning_effort": "low"},
-            {"model": "m", "reasoning_effort": "high"},
+        strategy="failover",
+        targets=[
+            {"connection": "a", "model": "m", "reasoning_effort": "low"},
+            {"connection": "a", "model": "m", "reasoning_effort": "high"},
         ],
         validate_output=True,
         output_schema=SCHEMA,
@@ -293,7 +293,7 @@ async def test_steps_same_model_effort_and_local_contract(storage):
 
 async def test_task_id_hybrid_and_private_classifier(storage):
     await seed_intent(storage, Policy())
-    await update_route(
+    await update_alias(
         storage, task_only=True, task_rules={"extract": ["m"]}, reasoning_effort="low"
     )
     calls = []
@@ -332,7 +332,7 @@ async def test_task_id_hybrid_and_private_classifier(storage):
 )
 async def test_run_policy_limits(storage, case, expected):
     await seed(storage, Policy())
-    await update_route(storage, **case)
+    await update_alias(storage, **case)
     request = DATA.copy()
     for k, v in [
         ("streaming", {"stream": True}),
@@ -433,7 +433,7 @@ def test_retry_after_uses_utc_calendar_boundaries():
         assert until_reset("month", now) == 1 + (days - 1) * 86400
 
 
-async def test_route_retry_after_waits_for_earliest_recovered_connection(storage):
+async def test_alias_retry_after_waits_for_earliest_recovered_connection(storage):
     import time
 
     await seed(storage, Policy())
@@ -494,10 +494,10 @@ async def test_optional_evaluation_charged_and_scoped(storage, allow):
         storage,
         Policy(rpm=1, budget=100, connections=None if allow else ["provider/a"]),
     )
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["m", "n"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         evaluator={"connection": "b", "model": "m", "criteria": "No speculation."},
         max_attempts=2,
     )
@@ -527,7 +527,7 @@ async def test_optional_evaluation_charged_and_scoped(storage, allow):
 
 async def test_shared_lease_and_release_across_replicas(storage):
     await seed(storage, Policy())
-    await update_route(storage, concurrency=1)
+    await update_alias(storage, concurrency=1)
     started = asyncio.Event()
     resume = asyncio.Event()
     handler = provider([])
@@ -550,7 +550,7 @@ async def test_shared_lease_and_release_across_replicas(storage):
         try:
             await asyncio.wait_for(started.wait(), 5)
             r = await other.post(CHAT, json=DATA)
-            assert r.status_code == 429 and r.json()["error"]["code"] == "route_busy"
+            assert r.status_code == 429 and r.json()["error"]["code"] == "alias_busy"
         finally:
             resume.set()
             assert (await task).is_success
@@ -559,7 +559,7 @@ async def test_shared_lease_and_release_across_replicas(storage):
 
 async def test_deadline_cancels_and_accounts_before_output(storage):
     await seed(storage, Policy(budget=100))
-    await update_route(storage, deadline_ms=350)
+    await update_alias(storage, deadline_ms=350)
     stopped = asyncio.Event()
 
     async def upstream(req):
@@ -584,41 +584,41 @@ async def test_deadline_cancels_and_accounts_before_output(storage):
 async def test_revisions_do_not_replace_grants(storage):
     rev = await seed(storage, Policy())
     original = (await analytics.report(storage, "local", "test", 7)).versions[0]
-    updated = Route(connections=["a"], strategy="strict", models=["n"])
+    updated = Alias(targets=[{"connection": "a", "model": "n"}])
     await db.mutate(
-        storage, "local", "update_route", name="test", revision=rev, route=updated
+        storage, "local", "update_alias", name="test", revision=rev, alias=updated
     )
     versions = (await analytics.report(storage, "local", "test", 7)).versions
-    assert len(versions) == 2 and versions[1].route == original.route
+    assert len(versions) == 2 and versions[1].alias == original.alias
     with pytest.raises(db.ConnectionConflict):
         await db.mutate(
             storage,
             "local",
-            "update_route",
+            "update_alias",
             name="test",
             revision=rev,
-            route=original.route,
+            alias=original.alias,
         )
     await db.mutate(
         storage,
         "local",
-        "update_route",
+        "update_alias",
         name="test",
         revision=rev + 1,
-        route=original.route,
+        alias=original.alias,
     )
     assert (
         await analytics.report(storage, "local", "test", 7)
     ).policy_id == original.policy_id
 
 
-async def test_capabilities_apply_route_denials_and_preflight_buffering(storage):
+async def test_capabilities_apply_alias_denials_and_preflight_buffering(storage):
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage, streaming=False, web_search="deny", structured_output="deny"
     )
     with TestClient(make(storage, provider([]))) as c:
-        result = c.options(CHAT, headers=AUTH, params={"model": "route/test"}).json()
+        result = c.options(CHAT, headers=AUTH, params={"model": "test"}).json()
         for variant in result["variants"]:
             assert not set(variant["parameters"]) & {
                 "stream",
@@ -626,8 +626,11 @@ async def test_capabilities_apply_route_denials_and_preflight_buffering(storage)
                 "response_format",
                 "web_search_options",
             }
-        await update_route(
-            storage, streaming=True, connections=["a"], pools=[], max_total_tokens=30
+        await update_alias(
+            storage,
+            streaming=True,
+            targets=[{"connection": "a", "model": "m"}],
+            max_total_tokens=30,
         )
         body = c.post(PREVIEW, headers=AUTH, json={**DATA, "stream": True}).json()
         assert body["valid"] and body["delivery"] == "buffered"
@@ -645,14 +648,14 @@ async def test_circuit_breaker_does_not_block_another_member(storage):
         return responses(request)
 
     with TestClient(make(storage, upstream)) as c:
-        target = {**DATA, "model": "provider/a/m"}
+        target = {**DATA, "model": "a/m"}
         for _ in range(3):
             assert c.post(CHAT, headers=AUTH, json=target).status_code == 502
         rejected = c.post(CHAT, headers=AUTH, json=target)
         assert rejected.status_code == 503
         assert rejected.json()["error"]["code"] == "provider_cooling_down"
         assert 0 < int(rejected.headers["retry-after"]) <= 30
-        assert c.post(CHAT, headers=AUTH, json=DIRECT).is_success
+        assert c.post(CHAT, headers=AUTH, json={**DATA, "model": "b/m"}).is_success
         assert c.post(CHAT, headers=AUTH, json=DATA).is_success
     assert hosts == ["a.example"] * 3 + ["b.example"] * 2
 
@@ -703,23 +706,29 @@ async def test_preview_apply_export_and_conflict(storage, monkeypatch, capsys):
         await manage.main()
         return json.loads(capsys.readouterr().out)
 
-    original = await command("export-route")
-    assert original["pools"] == ["pair"] and "credentials" not in original
-    proposed = json.dumps({**original, "description": "A revised route"})
+    original = await command("export-alias")
+    assert [t["connection"] for t in original["targets"]] == [
+        "a",
+        "b",
+    ] and "credentials" not in original
+    proposed = json.dumps({**original, "description": "A revised alias"})
     opts = ["--revision", str(rev)]
-    preview = await command("apply-route", *opts, body=proposed)
+    preview = await command("apply-alias", *opts, body=proposed)
     assert preview["change"] == "update" and not preview["applied"]
-    assert await command("export-route") == original
+    assert await command("export-alias") == original
     with pytest.raises(SystemExit):
         await command(
-            "apply-route", *opts, "--apply", body='{"connections":["missing"]}'
+            "apply-alias",
+            *opts,
+            "--apply",
+            body='{"targets":[{"connection":"missing","model":"m"}]}',
         )
-    saved = await command("apply-route", *opts, "--apply", body=proposed)
+    saved = await command("apply-alias", *opts, "--apply", body=proposed)
     assert saved["applied"] and saved["revision"] == rev + 1
     with pytest.raises(SystemExit):
-        await command("apply-route", *opts, "--apply", body=proposed)
+        await command("apply-alias", *opts, "--apply", body=proposed)
     repeated = await command(
-        "apply-route", "--revision", str(rev + 1), "--apply", body=proposed
+        "apply-alias", "--revision", str(rev + 1), "--apply", body=proposed
     )
     assert repeated["change"] == "unchanged" and not repeated["applied"]
     assert (await analytics.report(storage, "local", "test", 7)).policy_id == saved[
@@ -742,7 +751,7 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
         httpx.MockTransport(idp),
         router=Router(storage, transport=httpx.MockTransport(provider(calls))),
     )
-    path = "/api/workspace/routes/replay"
+    path = "/api/workspace/aliases/replay"
     evaluate = path + "/evaluate"
     with TestClient(api, base_url=ORIGIN, follow_redirects=False) as c:
         assert c.get(path + "/report").status_code == 401
@@ -767,7 +776,10 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
             result = c.post(
                 path,
                 headers=h,
-                json={"route": {"connections": ["primary"]}, "revision": rev},
+                json={
+                    "alias": {"targets": [{"connection": "primary", "model": "m"}]},
+                    "revision": rev,
+                },
             )
             assert result.is_success, result.text
             return token["id"], result.json()["revision"]
@@ -776,7 +788,7 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
         key, rev = setup(h)
         case = {
             "token_id": key,
-            "target": "route/replay",
+            "target": "replay",
             "request": {"messages": [{"role": "user", "content": "input-private"}]},
             "expected_json": json.loads(VALID),
             "revision": rev,
@@ -790,7 +802,7 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
         for change, status in (
             ({"revision": rev - 1}, 409),
             ({"token_id": "other"}, 403),
-            ({"target": "route/other"}, 400),
+            ({"target": "other"}, 400),
         ):
             assert (
                 c.post(
@@ -812,11 +824,11 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
             report.json()["metrics"]["requests"] == 0
             and len(report.json()["recent"]) == 1
         )
-        # A direct baseline cannot receive route-only fields, but its output
+        # A direct baseline cannot receive alias-only fields, but its output
         # must pass the exact same case-level schema to count as accepted.
         direct = {
             **case,
-            "target": "provider/primary/m",
+            "target": "primary/m",
             "execute": True,
             "request": {
                 **case["request"],
@@ -852,19 +864,19 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
         assert len(calls) == 2
 
 
-async def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reused_name(
+async def test_token_restricted_to_named_aliases_cannot_bypass_via_direct_or_reused_name(
     storage,
 ):
     from test_routing import config
 
-    p = Policy(routes=["test"])
+    p = Policy(aliases=["test"])
     cfg = config()
     p.validate_access(cfg, "app")
     assert p.restricted()
     for invalid in (
-        Policy(routes=[]),
-        Policy(routes=["other"]),
-        Policy(routes=["test", "test"]),
+        Policy(aliases=[]),
+        Policy(aliases=["other"]),
+        Policy(aliases=["test", "test"]),
     ):
         with pytest.raises(ValueError):
             invalid.validate_access(cfg, "app")
@@ -872,14 +884,12 @@ async def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reus
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         assert [m["id"] for m in c.get("/v1/models", headers=AUTH).json()["data"]] == [
-            "route/test"
+            "test"
         ]
         assert c.get("/v1/models?purpose=decision", headers=AUTH).status_code == 403
         assert c.options("/v1/systemone", headers=AUTH).status_code == 403
-        assert c.options(CHAT, headers=AUTH).json()["model_patterns"] == [
-            "route/<name>"
-        ]
-        for model in ("provider/a/m", "pool/pair/m", "route/other"):
+        assert c.options(CHAT, headers=AUTH).json()["model_patterns"] == ["<alias>"]
+        for model in ("a/m", "b/m", "other"):
             assert (
                 c.options(CHAT, params={"model": model}, headers=AUTH).status_code
                 == 403
@@ -893,13 +903,13 @@ async def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reus
                 )
         assert not calls
         assert c.post(CHAT, json=DATA, headers=AUTH).is_success
-        await db.mutate(storage, "local", "delete_route", name="test", revision=rev)
+        await db.mutate(storage, "local", "delete_alias", name="test", revision=rev)
         await db.mutate(
             storage,
             "local",
-            "create_route",
+            "create_alias",
             name="test",
-            route=cfg.routes["test"],
+            alias=cfg.aliases["test"],
             revision=rev + 1,
         )
         assert not c.get("/v1/models", headers=AUTH).json()["data"]
@@ -907,9 +917,9 @@ async def test_token_restricted_to_named_routes_cannot_bypass_via_direct_or_reus
         assert len(calls) == 1
 
 
-async def test_route_only_token_permits_internal_classifier_and_evaluator(storage):
-    await seed_intent(storage, Policy(routes=["test"]))
-    await update_route(
+async def test_alias_only_token_permits_internal_classifier_and_evaluator(storage):
+    await seed_intent(storage, Policy(aliases=["test"]))
+    await update_alias(
         storage,
         evaluator={"model": "m", "connection": "b", "criteria": "Must be clear"},
     )
@@ -964,7 +974,7 @@ async def test_concurrent_snapshot_refresh_coalesces_and_reads_current_quota(
         )
     assert (await cache.get(meter, ["a"], {}))["a"]["quota"]["model"] == "m"
     assert len(loads) == 1
-    await update_route(storage, description="New revision")
+    await update_alias(storage, description="New revision")
     with pytest.raises(routing.HTTPException) as stale:
         await cache.get(meter, ["a"], {})
     assert stale.value.status_code == 409
@@ -994,11 +1004,10 @@ async def test_codex_operation_budget_is_shared_across_attempts(
         accounts={"sub": {}},
         projects={"app": {"providers": ["codex"]}},
         features={"sub": {"defaults": {"web_search": True}}},
-        routes={
+        aliases={
             "test": {
-                "strategy": "ordered",
-                "models": ["m", "n"],
-                "connections": ["sub"],
+                "strategy": "failover",
+                "targets": [{"connection": "sub", "model": m} for m in ("m", "n")],
                 "web_search": "enable",
                 "require_search": True,
                 "max_web_operations": limit,
@@ -1100,7 +1109,12 @@ async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
     import time
 
     await seed(storage, Policy())
-    await update_route(storage, strategy="canary", trial_percent=50, models=["m", "n"])
+    await update_alias(
+        storage,
+        strategy="canary",
+        trial_percent=50,
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
+    )
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         examples = {}
@@ -1119,7 +1133,10 @@ async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
                 result = c.post(CHAT, headers=TRACE, json=body)
                 assert result.is_success, result.text
                 assert result.json()["routing"]["variant"] == which
-                assert result.json()["model"] == ("n" if which == "candidate" else "m")
+                assert result.json()["model"] == "test"
+                assert result.json()["routing"]["attempts"][0]["model"] == (
+                    "n" if which == "candidate" else "m"
+                )
         assert len(calls) == 4
         report = await analytics.report(storage, "local", "test", 7)
         assert (
@@ -1141,25 +1158,30 @@ async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
                         owner="local",
                         token_id=source.token_id,
                         scope=source.scope,
-                        requested="route/test",
+                        requested="test",
                         trace_id=f"{i:032x}",
                         created=time.time() - i,
                         data=data,
                     )
                 )
         result = c.post(CHAT, headers=TRACE, json=examples["candidate"])
-        assert result.is_success and result.json()["model"] == "m", result.text
+        assert result.is_success and result.json()["model"] == "test", result.text
+        assert result.json()["routing"]["attempts"][0]["model"] == "m"
         assert result.json()["routing"]["variant"] == "held"
-        await update_route(storage, trial_percent=0)
+        await update_alias(storage, trial_percent=0)
         assert (
             c.post(PREVIEW, headers=AUTH, json=examples["candidate"]).json()["variant"]
             == "control"
         )
         assert len(calls) == 5
     with pytest.raises(ValueError):
-        Route(strategy="canary", models=["m"], connections=["a"])
+        Alias(strategy="canary", targets=[{"connection": "a", "model": "m"}])
     with pytest.raises(ValueError):
-        Route(strategy="ordered", models=["m", "n"], trial_percent=1, connections=["a"])
+        Alias(
+            strategy="failover",
+            targets=[{"connection": "a", "model": m} for m in ("m", "n")],
+            trial_percent=1,
+        )
 
 
 def test_sparse_or_evaluation_feedback_does_not_move_production_traffic():
@@ -1184,10 +1206,10 @@ def test_sparse_or_evaluation_feedback_does_not_move_production_traffic():
 
 async def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storage):
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["m", "n"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         max_calls=2,
         max_tokens_per_call=20,
         max_total_tokens=40,
@@ -1214,7 +1236,7 @@ async def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storag
         answer = client.post(CHAT, headers=TRACE, json=body)
         assert (
             answer.status_code == 429
-            and answer.json()["error"]["code"] == "route_call_limit"
+            and answer.json()["error"]["code"] == "alias_call_limit"
         )
         assert len(calls) == 1
         assert not (
@@ -1253,7 +1275,7 @@ async def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storag
 
 async def test_call_cap_counts_decision_and_review_and_saves_no_prompt(storage):
     await seed_intent(storage, Policy())
-    await update_route(
+    await update_alias(
         storage, evaluator={"model": "m", "connection": "b", "criteria": "Be brief"}
     )
     calls = []
@@ -1283,7 +1305,7 @@ async def test_preflight_and_dispatch_reserve_cache_misses_and_mandatory_review(
     storage,
 ):
     await seed_intent(storage, Policy())
-    await update_route(storage, decision_cache_seconds=60)
+    await update_alias(storage, decision_cache_seconds=60)
     calls = []
     body = {**DATA, "routing_task": "hi", "max_calls": 1}
     with TestClient(make(storage, classifier(calls))) as c:
@@ -1305,10 +1327,10 @@ async def test_preflight_and_dispatch_reserve_cache_misses_and_mandatory_review(
 
 async def test_escalation_cannot_spend_the_last_call_without_review(storage):
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["m", "n"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         max_attempts=2,
         evaluator={"model": "m", "connection": "b", "criteria": "Be brief"},
     )
@@ -1316,13 +1338,13 @@ async def test_escalation_cannot_spend_the_last_call_without_review(storage):
     with TestClient(make(storage, provider(calls, VALID, '{"accepted":false}'))) as c:
         result = c.post(CHAT, headers=TRACE, json={**DATA, "max_calls": 3})
         assert result.status_code == 429, result.text
-        assert result.json()["error"]["code"] == "route_call_limit"
+        assert result.json()["error"]["code"] == "alias_call_limit"
         assert len(calls) == 2
 
 
 async def test_unpriced_classifier_blocks_preflight_and_dispatch(storage):
     await seed_intent(storage, Policy())
-    await update_route(storage, max_cost_usd=1)
+    await update_alias(storage, max_cost_usd=1)
     calls = []
     with TestClient(make(storage, classifier(calls))) as c:
         plan = c.post(PREVIEW, headers=AUTH, json=DATA).json()
@@ -1336,7 +1358,7 @@ async def test_unpriced_classifier_blocks_preflight_and_dispatch(storage):
 
 async def test_review_cost_is_reserved_before_sending_answer(storage):
     await seed(storage, Policy())
-    await update_route(
+    await update_alias(
         storage,
         evaluator={"model": "m", "connection": "b", "criteria": "Be brief"},
         max_cost_usd=0.011,
@@ -1348,7 +1370,7 @@ async def test_review_cost_is_reserved_before_sending_answer(storage):
         assert not plan["valid"] and not plan["eligible_candidates"]
         assert c.post(CHAT, headers=AUTH, json=DATA).status_code == 503
         assert not calls
-        await update_route(storage, max_cost_usd=0.03)
+        await update_alias(storage, max_cost_usd=0.03)
         assert c.post(PREVIEW, headers=AUTH, json=DATA).json()["valid"]
         answer = c.post(CHAT, headers=TRACE, json=DATA)
         assert answer.is_success, answer.text
@@ -1360,7 +1382,7 @@ async def test_duplicate_request_fields_rejected_before_dispatch(storage):
     await seed(storage, Policy())
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
-        raw = json.dumps(DATA)[:-1] + ',"model":"route/test"}'
+        raw = json.dumps(DATA)[:-1] + ',"model":"test"}'
         r = c.post(
             CHAT, headers={**AUTH, "Content-Type": "application/json"}, content=raw
         )
@@ -1385,7 +1407,7 @@ async def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage)
                 trace_id="a" * 32,
                 owner="local",
                 project="app",
-                route="route/test",
+                alias_path=["test"],
                 created=now - 900,
                 expires=now - 120,
             )
@@ -1420,18 +1442,16 @@ async def test_readme_policy_and_example(storage):
     doc = (
         (Path(__file__).resolve().parents[2] / "README.md")
         .read_text()
-        .split("### One route per workload")[1]
+        .split("### One alias per workload")[1]
     )
-    policy = Route.model_validate_json(doc.split("```json\n")[1].split("```")[0])
+    policy = Alias.model_validate_json(doc.split("```json\n")[1].split("```")[0])
     body = json.loads(doc.split("-d '")[1].split("'")[0])
     await seed(storage, Policy())
     async with AsyncSession(storage) as s, s.begin():
         ws = await s.get(db.Workspace, "local")
         ws.config = {
             **ws.config,
-            "routes": {"extract": policy.model_dump()},
-            "pools": {"team": ["a", "b"]},
-            "pool_features": {},
+            "aliases": {"extract": policy.model_dump()},
         }
     calls = []
     answer = provider(calls, '{"quote":"made up"}', '{"quote":"at noon"}')
@@ -1449,7 +1469,7 @@ async def test_readme_policy_and_example(storage):
             preflight.text
         )
         result = client.post(CHAT, headers=TRACE, json=body)
-        assert result.is_success and result.json()["model"] == "large", result.text
+        assert result.is_success and result.json()["model"] == "extract", result.text
         assert [r["reasoning_effort"] for r in calls] == ["low", "high"]
         assert result.json()["routing"]["total_tokens"] == 20
         assert "made up" not in result.text

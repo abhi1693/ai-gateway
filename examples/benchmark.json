@@ -1,8 +1,8 @@
 {
   "arms": {
-    "baseline": {"model": "pool/openai/gpt-6.3-astra"},
-    "ordered": {"model": "route/ordered"},
-    "intent": {"model": "route/intent", "send_task": true}
+    "baseline": {"model": "first/gpt-6.3-astra"},
+    "failover": {"model": "failover"},
+    "intent": {"model": "intent", "send_task": true}
   },
   "cases": [
     {

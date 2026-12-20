@@ -17,7 +17,7 @@ const key = Buffer.from(JSON.stringify(["personal", id])).toString("base64url");
 const modelUrl = (account, name) =>
   "/models/" +
   Buffer.from(JSON.stringify([account, name])).toString("base64url");
-const longModel = "provider/collection/" + "a".repeat(80) + ":latest";
+const longModel = "vendor/collection/" + "a".repeat(80) + ":latest";
 const catalog = [
   ["openai", "OpenAI", ["oauth", "api_key"], "https://api.openai.com/v1"],
   [
@@ -77,9 +77,7 @@ const empty = {
   projects: {},
   native_projects: [],
   pins: {},
-  routes: {},
-  pools: {},
-  pool_features: {},
+  aliases: {},
   codex: false,
   rules: {},
   disabled: {},
@@ -97,8 +95,17 @@ function fixture() {
       west: connection("groq"),
     },
     projects: { editorial: ["codex", "lab"] },
-    pools: { openai: ["personal", "research"] },
-    pool_features: { openai: { web_search: false } },
+    aliases: {
+      openai: {
+        strategy: "round_robin",
+        published: false,
+        targets: ["personal", "research"].map((connection) => ({
+          connection,
+          catalog: true,
+        })),
+        web_search: "deny",
+      },
+    },
     features: { personal: { defaults: { web_search: true } } },
     rules: { personal: { [id]: true }, research: { [id]: false } },
     disabled: { research: [id] },
@@ -343,7 +350,10 @@ async function capture(browser, width, height) {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
       return r.fulfill({ status: 409, json: { detail: "Still in use" } });
     }
-    if (s === "/api/workspace/routes/studio/report" && req.method() === "GET") {
+    if (
+      s === "/api/workspace/aliases/studio/report" &&
+      req.method() === "GET"
+    ) {
       const metrics = {
         requests: 10,
         completed: 9,
@@ -385,13 +395,13 @@ async function capture(browser, width, height) {
               revision: 4,
               policy_id: "c19ca9a0",
               created: now,
-              route: data.routes.studio,
+              alias: data.aliases.studio,
             },
             {
               revision: 3,
               policy_id: "e31bd430",
               created: now - 60,
-              route: { strategy: "balanced", pools: ["openai"] },
+              alias: { strategy: "balanced", targets: [{ alias: "openai" }] },
             },
           ],
           recent: [
@@ -413,13 +423,13 @@ async function capture(browser, width, height) {
       });
     }
     if (
-      s === "/api/workspace/routes/studio/evaluate" &&
+      s === "/api/workspace/aliases/studio/evaluate" &&
       req.method() === "POST"
     ) {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
       const payload = req.postDataJSON();
       assert.equal(payload.token_id, "notebook");
-      assert.equal(payload.target, "route/studio");
+      assert.equal(payload.target, "studio");
       assert.equal(payload.execute, false);
       return r.fulfill({
         json: {
@@ -432,11 +442,11 @@ async function capture(browser, width, height) {
       });
     }
     if (
-      s === "/api/workspace/routes/studio/simulate" &&
+      s === "/api/workspace/aliases/studio/simulate" &&
       req.method() === "POST"
     ) {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
-      if (data.routes.studio.strategy === "intent") {
+      if (data.aliases.studio.strategy === "intent") {
         if (req.postDataJSON().routing_task) {
           assert.equal(
             req.postDataJSON().routing_task,
@@ -449,7 +459,8 @@ async function capture(browser, width, height) {
               {
                 model: id,
                 connection: "personal",
-                target: "pool/openai",
+                target: "personal",
+                alias_path: ["studio", "openai"],
                 status: "excluded",
                 reason: "Unsupported reasoning effort",
               },
@@ -463,7 +474,8 @@ async function capture(browser, width, height) {
             {
               model: id,
               connection: "personal",
-              target: "pool/openai",
+              target: "personal",
+              alias_path: ["studio", "openai"],
               status: "selected",
               score: 45,
               metrics: { cost: 0, quality: 64 },
@@ -500,7 +512,8 @@ async function capture(browser, width, height) {
             {
               model: id,
               connection: "personal",
-              target: "pool/openai",
+              target: "personal",
+              alias_path: ["studio", "openai"],
               status: "excluded",
               reason: "Simulated unavailable",
             },
@@ -512,7 +525,8 @@ async function capture(browser, width, height) {
           {
             model: id,
             connection: "personal",
-            target: "pool/openai",
+            target: "personal",
+            alias_path: ["studio", "openai"],
             score: 95,
             subscription: true,
             status: "selected",
@@ -521,37 +535,44 @@ async function capture(browser, width, height) {
           {
             model: id,
             connection: "research",
-            target: "pool/openai",
+            target: "personal",
+            alias_path: ["studio", "openai"],
             status: "excluded",
             reason: "Model disabled",
           },
         ],
       });
     }
-    if (s === "/api/workspace/routes/studio" && data) {
+    if (s === "/api/workspace/aliases/studio" && data) {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
-      if (req.method() === "DELETE") delete data.routes.studio;
+      if (req.method() === "DELETE") delete data.aliases.studio;
       else {
         const payload = req.postDataJSON();
-        assert.deepEqual(payload.route.pools, ["openai"]);
-        if (payload.route.strategy === "intent") {
-          assert.equal(payload.route.routine_tiebreak, "gpt-5.4");
-          assert.deepEqual(payload.route.decision, {
+        assert.equal(payload.alias.targets[0].alias, "openai");
+        if (payload.alias.strategy === "intent") {
+          assert.equal(payload.alias.routine_tiebreak, "gpt-5.4");
+          assert.deepEqual(payload.alias.decision, {
             connection: "decisions",
             model: "jev-latest",
           });
-        } else if (payload.route.strategy === "canary") {
-          assert.equal(payload.route.trial_percent, 5);
-          assert.deepEqual(payload.route.models, ["gpt-5.4", id]);
-        } else if (payload.route.strategy === "ordered") {
-          assert.deepEqual(payload.route.models, ["gpt-5.4", id]);
-          assert.equal(payload.route.max_attempts, 2);
-          assert.equal(payload.route.validate_output, true);
+        } else if (payload.alias.strategy === "canary") {
+          assert.equal(payload.alias.trial_percent, 5);
+          assert.deepEqual(
+            payload.alias.targets.map((t) => t.model),
+            ["gpt-5.4", id],
+          );
+        } else if (payload.alias.strategy === "failover") {
+          assert.deepEqual(
+            payload.alias.targets.map((t) => t.model),
+            ["gpt-5.4", id],
+          );
+          assert.equal(payload.alias.max_attempts, 2);
+          assert.equal(payload.alias.validate_output, true);
         } else {
-          assert.equal(payload.route.strategy, "custom");
-          assert.equal(payload.route.weights.cost, 25);
+          assert.equal(payload.alias.strategy, "custom");
+          assert.equal(payload.alias.weights.cost, 25);
         }
-        data.routes = { studio: payload.route };
+        data.aliases.studio = payload.alias;
       }
       return r.fulfill({ json: { revision: ++data.revision } });
     }
@@ -605,7 +626,10 @@ async function capture(browser, width, height) {
       });
     if (s === "/api/workspace/playground/targets" && data)
       return r.fulfill({
-        json: ["route/studio", "pool/team/m", "provider/personal/m"],
+        json: [
+          { id: "studio", owned_by: "router", is_alias: true },
+          { id: "personal/m", owned_by: "personal", is_alias: false },
+        ],
       });
     if (s === "/api/workspace/models" && data) {
       const accounts = u.searchParams.getAll("account");
@@ -626,7 +650,7 @@ async function capture(browser, width, height) {
       else if (/^\/logs\/[a-f0-9]{32}$/.test(s)) rel = "logs/record.html";
       else if (s !== "/") {
         const match = s.match(
-          /^\/(providers\/connections|models|pools|routes|tokens)(?:\/([\w-]+)(\/edit)?)?$/,
+          /^\/(providers\/connections|models|aliases|tokens)(?:\/([\w-]+)(\/edit)?)?$/,
         );
         if (!match) return reject();
         rel =
@@ -659,7 +683,7 @@ async function capture(browser, width, height) {
         0,
       );
     }
-    if (["/models", "/pools", "/tokens"].includes(route)) {
+    if (["/models", "/aliases", "/tokens"].includes(route)) {
       const add = p.locator('a[href="' + prefix + route + '/add"]');
       assert.equal(await add.count(), 1);
       assert(
@@ -895,17 +919,17 @@ async function capture(browser, width, height) {
   assert(await providerFilter.evaluate((el) => el === document.activeElement));
   assert.equal(await providerFilter.inputValue(), "personal");
   await p.locator('a[href="' + prefix + "/models/" + key + '"]').click();
-  await snap("13-routes", button("Copy pool model ID"));
+  await snap("13-aliases", button("Copy direct model ID"));
   assert.equal(await p.locator("h1").innerText(), id);
   assert.equal(
     new URL(
       await link("Open Playground").getAttribute("href"),
       origin,
     ).searchParams.get("target"),
-    "provider/personal/" + id,
+    "personal/" + id,
   );
-  await text("provider/personal/" + id).waitFor();
-  await text("pool/openai/" + id).waitFor();
+  await text("personal/" + id).waitFor();
+  await link("openai").waitFor();
   await p.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
       value: {
@@ -915,21 +939,21 @@ async function capture(browser, width, height) {
       },
     });
   });
-  await button("Copy pool model ID").click();
+  await button("Copy direct model ID").click();
   await text("Copied.").waitFor({ state: "attached" });
-  assert.equal(await p.evaluate(() => window.copied), "pool/openai/" + id);
+  assert.equal(await p.evaluate(() => window.copied), "personal/" + id);
   await p.getByText("410 ms", { exact: true }).waitFor();
   await text("Latency and token usage").click();
   await text("Rate limited").waitFor();
   await pickOption(p.getByLabel("Measurement window"), "5m");
   await p.getByText("No requests recorded in this window.").waitFor();
   await go(modelUrl("lab", "tinyllama:latest"));
-  await snap("model-local", text("provider/lab/tinyllama:latest"));
+  await snap("model-local", text("lab/tinyllama:latest"));
   await text("No specifications reported for this model.").waitFor();
-  assert.equal(await button("Copy pool model ID").count(), 0);
+  assert.equal(await p.getByText("Referenced by").count(), 0);
   assert.equal(await link("Create image").count(), 0);
   await go(modelUrl("lab", longModel));
-  await snap("model-long", text("provider/lab/" + longModel));
+  await snap("model-long", text("lab/" + longModel));
   assert(
     await p
       .locator(".copy-line code")
@@ -944,18 +968,15 @@ async function capture(browser, width, height) {
     };
   });
   await button("Copy direct model ID").click();
-  assert.equal(
-    await p.evaluate(() => window.copied),
-    "provider/lab/" + longModel,
-  );
+  assert.equal(await p.evaluate(() => window.copied), "lab/" + longModel);
   await go(modelUrl("research", id));
   await text("Disabled").first().waitFor();
   assert.equal(await link("Open Playground").count(), 0);
   for (const [url, ready] of [
-    ["pools", "tbody a"],
-    ["pools/openai", ".facts"],
-    ["pools/openai/edit", "form"],
-    ["pools/add", "form"],
+    ["aliases", "tbody a"],
+    ["aliases/openai", ".facts"],
+    ["aliases/openai/edit", "form"],
+    ["aliases/add", "form"],
     ["tokens", "tbody a"],
     ["tokens/notebook", ".facts"],
     ["tokens/notebook/edit", "form"],
@@ -1076,38 +1097,41 @@ async function capture(browser, width, height) {
   await link("jev-latest").first().click();
   await p.getByText("POST /v1/systemone").waitFor();
   assert.equal(await p.getByText("Web search", { exact: true }).count(), 0);
-  await go("/routes");
-  await link("Add route").click();
-  await p.getByLabel("Route name").fill("studio");
+  await go("/aliases");
+  await link("Add alias").click();
+  await p.getByLabel("Alias name").fill("studio");
   await pickOption(p.getByLabel("Strategy"), "custom");
-  await p.getByLabel("pool/openai").check();
+  await pickOption(
+    p.getByRole("combobox", { name: "Target 1 account or alias" }),
+    "alias:openai",
+  );
   assert.equal(await p.getByLabel("decisions", { exact: true }).count(), 0);
-  await snap("route-add", button("Save route"));
-  await button("Save route").click();
+  await snap("alias-add", button("Save alias"));
+  await button("Save alias").click();
   await p.getByLabel("Estimated input tokens").fill("512");
   await button("Simulate").click();
-  await snap("route-simulation", text("Selected personal / " + id));
+  await snap("alias-simulation", text("Selected personal/" + id));
   await button("Simulate without " + id).click();
   await text("No eligible model").waitFor();
   await button("Restore all models").click();
-  await text("Selected personal / " + id).waitFor();
-  await go("/routes/studio/edit");
+  await text("Selected personal/" + id).waitFor();
+  await go("/aliases/studio/edit");
   await text("Candidate filters").click();
   await p.locator('input[name="min_context"]').fill("32000");
-  await button("Save route").click();
+  await button("Save alias").click();
   await text("32000").waitFor();
   data.tokens[0].policy.connections = null;
   data.tokens[0].policy.models = null;
-  await go("/routes/studio/edit");
+  await go("/aliases/studio/edit");
   await pickOption(p.getByLabel("Strategy"), "intent");
-  assert.equal(await button("Save route").isDisabled(), true);
+  assert.equal(await button("Save alias").isDisabled(), true);
   await pickOption(p.getByLabel("Decision provider account"), "decisions");
   await pickOption(p.getByLabel("Decision model"), "jev-latest");
   await pickOption(
     p.locator('.ui-select[data-name="routine_tiebreak"] > .combo-input'),
     "gpt-5.4",
   );
-  await button("Save route").click();
+  await button("Save alias").click();
   await pickOption(
     p.locator('.ui-select[data-name="token"] > .combo-input'),
     "notebook",
@@ -1124,17 +1148,27 @@ async function capture(browser, width, height) {
   );
   await button("Run decision").click();
   await p.getByText(/Choose Model default/).waitFor();
-  await go("/routes/studio/edit");
-  await pickOption(p.getByLabel("Strategy"), "ordered");
-  await pickOption(p.getByLabel("Add model in priority order"), "gpt-5.4");
-  await pickOption(p.getByLabel("Add model in priority order"), id);
+  await go("/aliases/studio/edit");
+  await pickOption(p.getByLabel("Strategy"), "failover");
+  await pickOption(
+    p.getByRole("combobox", { name: "Primary model filter" }),
+    "gpt-5.4",
+  );
+  await pickOption(
+    p.getByRole("combobox", { name: "Fallback 1 account or alias" }),
+    "alias:openai",
+  );
+  await pickOption(
+    p.getByRole("combobox", { name: "Fallback 1 model filter" }),
+    id,
+  );
   await text("Answer validation").click();
   await p.getByLabel(/Check completion/).check();
   await pickOption(
     p.locator('.ui-select[data-name="attempts"] > .combo-input'),
     "2",
   );
-  await button("Save route").click();
+  await button("Save alias").click();
   await button("Simulate").waitFor();
   await button("Evaluate").click();
   await pickOption(
@@ -1142,20 +1176,17 @@ async function capture(browser, width, height) {
     "notebook",
   );
   await button("Check requests").click();
-  await snap("route-evaluate", text("Compatible"));
+  await snap("alias-evaluate", text("Compatible"));
   const cases = p.getByLabel("Cases (JSON)");
   const sample = JSON.parse(await cases.inputValue());
   sample[0].request.max_total_tokens = 300;
   await cases.fill(JSON.stringify(sample));
   const baseline = p.getByLabel("Direct baseline (optional)");
   await baseline.click();
-  assert.equal(
-    await p.getByRole("option", { name: "route/studio" }).count(),
-    0,
-  );
-  await p.getByRole("option", { name: "pool/team/m" }).click();
+  assert.equal(await p.getByRole("option", { name: "studio" }).count(), 0);
+  await p.getByRole("option", { name: "personal/m" }).click();
   await text(
-    "Direct baselines cannot enforce per-request route limits. Remove the baseline to keep these limits.",
+    "Direct baselines cannot enforce per-request alias limits. Remove the baseline to keep these limits.",
   ).waitFor();
   assert.equal(await button("Check requests").isDisabled(), true);
   await pickOption(baseline, "");
@@ -1166,12 +1197,12 @@ async function capture(browser, width, height) {
   );
   assert.equal(await button("Run comparison").isDisabled(), true);
   await button("Activity").click();
-  await snap("route-activity", text("Recent executions across versions"));
+  await snap("alias-activity", text("Recent executions across versions"));
   await button("Versions").click();
-  await snap("route-versions", button("Restore revision 3?"));
+  await snap("alias-versions", button("Restore revision 3?"));
   await button("Restore revision 3?").click();
   await p.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
-  await go("/routes/studio/edit");
+  await go("/aliases/studio/edit");
   await pickOption(p.getByLabel("Strategy"), "canary");
   const traffic = p.getByLabel("Candidate traffic (%)");
   await traffic.fill("5");
@@ -1182,23 +1213,24 @@ async function capture(browser, width, height) {
     }),
     "Candidate percentage must stay visible while editing",
   );
-  await snap("route-rollout", button("Save route"));
-  await button("Save route").click();
+  await snap("alias-rollout", button("Save alias"));
+  await button("Save alias").click();
   await p.getByLabel(/Simulate the candidate/).check();
   await go("/tokens/add");
-  await p.getByLabel("Limit this token to selected routes").check();
+  await p.getByLabel("Limit this token to selected aliases").check();
   assert.equal(await button("Create token").isDisabled(), true);
-  await p.getByLabel("route/studio").check();
-  await snap("token-routes", button("Create token"));
-  await go("/routes");
-  await snap("route-list", link("studio"));
-  await button("Delete route studio?").click();
+  await p.getByLabel("studio").check();
+  await snap("token-aliases", button("Create token"));
+  await go("/aliases");
+  await snap("alias-list", link("studio"));
+  await button("Delete alias studio?").click();
   await p
     .getByRole("dialog")
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  await p.getByText(/No routes yet/).waitFor();
-  data.routes = { studio: {} };
+  await link("studio").waitFor({ state: "detached" });
+  await link("openai").waitFor();
+  data.aliases = { studio: {} };
   await monitoring.check(p, { go, link, button, text, snap, width });
   await ctx.close();
   assert.deepEqual(errors, []);

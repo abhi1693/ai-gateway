@@ -130,7 +130,7 @@ function Availability({ ctx, offer }: { ctx: CatalogContext; offer: Offer }) {
           <small>Checked {shortDate(item.checked)}</small>
           {item.enabled && offer.facts.operation !== "decision" && (
             <OpenPlayground
-              target={"provider/" + item.name + "/" + item.model}
+              target={item.name + "/" + item.model}
               image={offer.facts.operation === "image" ? {} : undefined}
             />
           )}

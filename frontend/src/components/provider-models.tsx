@@ -137,7 +137,7 @@ export function ProviderModels({
         <CopyField
           inline
           label={"model ID for " + m.name}
-          value={"provider/" + m.provider + "/" + m.name}
+          value={m.provider + "/" + m.name}
         />
       ),
     });

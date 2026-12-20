@@ -37,7 +37,14 @@ class TargetVariant(ImageProfile):
     reasoning_efforts: list[str] | None
 
 
+class PlaygroundTarget(Strict):
+    id: str
+    is_alias: bool
+    owned_by: str
+
+
 class TargetCapabilities(Strict):
+    is_alias: bool
     max_files: int = content_files.MAX_FILES
     max_file_bytes: int = content_files.BYTES_LIMIT
     image_formats: list[str] = Field(
@@ -289,7 +296,7 @@ def install(api, session, engine, router, require):
     @api.get(
         ROOT + "/targets",
         operation_id="listPlaygroundTargets",
-        response_model=list[str],
+        response_model=list[PlaygroundTarget],
     )
     async def targets(
         response: Response,
@@ -297,9 +304,7 @@ def install(api, session, engine, router, require):
         token_id: str = Query(min_length=1, max_length=80),
         video: bool = False,
         image: bool = False,
-        source: str | None = Query(
-            None, pattern=r"^(provider|pool)/[a-zA-Z0-9_-]{1,48}$"
-        ),
+        source: str | None = Query(None, pattern=r"^[a-zA-Z0-9_-]{1,48}$"),
         user=session,
     ):
         response.headers.update(PRIVATE)
@@ -313,10 +318,14 @@ def install(api, session, engine, router, require):
             image=image,
             source=source,
         )
-        order = {"route": 0, "pool": 1, "provider": 2}
         return sorted(
-            (item["id"] for item in data["data"]),
-            key=lambda name: (order.get(name.partition("/")[0], 3), name.casefold()),
+            (
+                PlaygroundTarget(
+                    id=item["id"], is_alias=item["is_alias"], owned_by=item["owned_by"]
+                )
+                for item in data["data"]
+            ),
+            key=lambda item: (not item.is_alias, item.id.casefold()),
         )
 
     @api.get(
@@ -336,9 +345,10 @@ def install(api, session, engine, router, require):
             engine, router, user, token_id, revision, target=target
         )
         project_limit = data["project_max_tokens"]
-        route_limit = data.get("policy", {}).get("limits", {}).get("output_tokens")
+        alias_limit = data.get("policy", {}).get("limits", {}).get("output_tokens")
         return TargetCapabilities(
-            max_output_tokens=min(project_limit, route_limit or project_limit),
+            is_alias=data["is_alias"],
+            max_output_tokens=min(project_limit, alias_limit or project_limit),
             variants=[
                 TargetVariant(
                     **{k: v[k] for k in ImageProfile.model_fields},

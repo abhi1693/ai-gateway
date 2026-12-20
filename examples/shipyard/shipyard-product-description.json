@@ -1,13 +1,16 @@
 {
+  "strategy": "failover",
+  "targets": [
+    {
+      "alias": "openai",
+      "model": "gpt-6-luna"
+    },
+    {
+      "alias": "openai",
+      "model": "gpt-6.1-terra"
+    }
+  ],
   "description": "Rewrite a product description using the maker’s evidence.",
-  "pools": [
-    "openai"
-  ],
-  "strategy": "ordered",
-  "models": [
-    "gpt-6-luna",
-    "gpt-6.1-terra"
-  ],
   "reasoning_effort": "low",
   "deadline_ms": 30000,
   "max_attempts": 1,

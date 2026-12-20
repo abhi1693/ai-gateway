@@ -1,6 +1,6 @@
 # AI Gateway
 
-Self-host OpenAI-compatible chat and isolated Codex workers. Applications choose an exact model ID or a named route. A verified account can manage multiple workspaces. Each API token belongs to exactly one workspace.
+Self-host OpenAI-compatible chat and isolated Codex workers. Applications choose an exact model ID or an alias. A verified account can manage multiple workspaces. Each API token belongs to exactly one workspace.
 
 See the [v1 client contract](docs/api-v1.md) for an executable Python example, preflight, idempotency and failure handling. The [reliability and operations guide](docs/reliability.md) covers the release checks, measurements, upgrades and recovery.
 
@@ -46,7 +46,7 @@ Use **Budgets** in either sidebar to add a USD limit that resets every specified
 
 ### Console logs
 
-The router writes one request summary to the console at `LOG_LEVEL=INFO` and a short line when it dispatches a model call. Use the request ID to follow classifier, answer and evaluator calls. The summary includes HTTP status, elapsed time, trace ID and reported token total when available. Unknown usage is labeled explicitly. The application log uses route templates and excludes query strings, request bodies, provider responses, cookies, API keys and OAuth codes. The router generates an `X-Request-ID` even for rejections before admission. Restrict access to logs and trace identifiers.
+The router writes one request summary to the console at `LOG_LEVEL=INFO` and a short line when it dispatches a model call. Use the request ID to follow classifier, answer and evaluator calls. The summary includes HTTP status, elapsed time, trace ID and reported token total when available. Unknown usage is labeled explicitly. The application log uses endpoint templates and excludes query strings, request bodies, provider responses, cookies, API keys and OAuth codes. The router generates an `X-Request-ID` even for rejections before admission. Restrict access to logs and trace identifiers.
 
 ```sh
 docker compose logs -f router worker
@@ -75,7 +75,7 @@ Choose a signed-in account to switch all AI Gateway tabs on the same origin. Eac
 
 After sign-in, [Workspaces](http://localhost:4501/account/workspaces) lists only the workspaces you own. Registration creates one default workspace. Upgrading keeps the original workspace ID, provider accounts, policies, API tokens, jobs and request history in place.
 
-* Choose **New workspace** and enter a name (1–80 characters) and optional description (up to 500 characters). Names are unique within your account, ignoring case. A new workspace starts empty. It shares no provider credentials, tokens, pools or routes with your other workspaces.
+* Choose **New workspace** and enter a name (1–80 characters) and optional description (up to 500 characters). Names are unique within your account, ignoring case. A new workspace starts empty. It shares no provider credentials, tokens, aliases with your other workspaces.
 * Select a name to open **Overview**. The spend column opens the workspace’s current UTC month in Costs. Use the sidebar selector to change workspaces or return to the account. Switching keeps the section and clears record IDs and filters. Tabs can stay in different workspaces at the same time.
 * Choose **Edit** in Workspaces to update the name or description and copy the workspace ID. Use the star to set the default and place it first. Changing the default leaves open tabs and API tokens in their original workspace.
 * To **Delete** a workspace, make a different workspace the default, finish active requests, finish or cancel queued jobs, cancel device sign-ins and disconnect ChatGPT subscriptions. Type the current name to confirm. Deletion permanently removes the workspace and its local data, including tokens, Playground chats and attachments, job results and history. Revoke provider-side credentials separately if needed.
@@ -93,23 +93,24 @@ Workspace **Overview** shows usage, models, API tokens and request outcomes. **P
 
 **Test connection** lists accessible models without sending a prompt or saving the form. A successful connection can return zero models. For OAuth, finish signing in first. On edit, a blank API key keeps the stored credential. Changing the endpoint requires a new key or explicitly removing the saved key on a provider that supports keyless access.
 
-To rename a provider account, open **Edit**, change **Account name**, then select **Save changes**. This saves the name and settings together without requiring another sign-in. Pools, routes, project pins, model rules and token grants follow the new name. Update applications that use the old name in `provider/<account>/<model>` or `X-AI-Provider`.
+To rename a provider account, open **Edit**, change **Account name**, then select **Save changes**. This saves the name and settings together without requiring another sign-in. Aliases, project pins, model rules and token grants follow the new name. Update applications that use the old name in `<account>/<model>` or `X-AI-Provider`.
 
 ### Connection usage
 
 Open **Provider accounts → provider → account name** to see **Workspace usage** and **Account limits**. The page refreshes every minute while visible. ChatGPT subscriptions show account-wide limits, remaining percentages, reset times in your local time zone and available reset credits when reported. The read-only lookup is cached for 15 seconds and never starts a turn or spends credits. HTTP connections show the latest reported request and token limits from supported rate-limit headers on chat responses, including the model and observation time. After a reset, wait for a new report before relying on the remaining amount.
 
-Connection totals count dispatched calls, including failures, internal calls, streams and pool requests attributed to the selected member. Today and this month use UTC. Missing token reports are tracked separately. Native WebSocket sessions and calls spanning a workspace configuration revision are excluded from connection counters. Token accounting continues independently. Renaming preserves these counters and disconnecting removes them. The separate Costs report retains recorded charges against the original provider account ID through renames and disconnects.
+Connection totals count dispatched calls, including failures, internal calls, streams and alias calls attributed to the selected account. Today and this month use UTC. Missing token reports are tracked separately. Native WebSocket sessions and calls spanning a workspace configuration revision are excluded from connection counters. Token accounting continues independently. Renaming preserves these counters and disconnecting removes them. The separate Costs report retains recorded charges against the original provider account ID through renames and disconnects.
 
-### Pools and model features
+### Choosing a model
 
-Open **Pools → Add pool**, name the pool and select at least two connections of the same provider and connection type. Each connection can belong to one pool. Removing a pool keeps its connections and credentials. Edit or delete a pool before disconnecting a member.
+Call a provider account directly with `<account>/<model>`, for example `mummy/gpt-6.3-astra`. Only the first slash separates the account from the upstream ID. A request for `studio/google/veo-3.1-fast` sends `google/veo-3.1-fast` to the account named `studio`.
 
-* Each Chat Completions request uses a named route or an exact model paired with a connection or pool. Discovery groups pooled connections under their pool. To discover a specific connection directly, use `GET /v1/models` with `X-AI-Provider: personal`. Use the actual connection name even when you have only one ChatGPT subscription.
-* Token grants and project pins always limit eligible members. For chat, the router skips members without the requested model or feature. HTTP connections prefer the least busy healthy members and rotate ties. Three consecutive upstream server failures cool a connection down for 30 seconds. ChatGPT uses account limits and active request counts. The router never retries a submitted prompt on another account. Native Codex WebSockets also require one unambiguous route before connecting.
-* **Pools → Edit → Pool features** applies to every current and future model routed through that pool. **Inherit** uses each member’s settings. **Allow** enables the feature where supported, subject to explicit member and model restrictions. **Block** denies it for every pooled request. Direct connection requests keep their own settings. Save the features and membership together with **Save pool**.
+For a stable model name, [create an alias](#aliases) and send its name alone, for example `research`. Use `GET /v1/models` with the calling token to discover both kinds of IDs. Each entry includes a boolean `is_alias`. An alias can have the same name as a provider account because the direct form always includes a slash.
+
+* Token grants, project pins, account permissions and model access still apply at every level. Internal aliases are available only through a parent. Disabled aliases cannot serve requests.
+* Native Codex WebSockets connect to a single authorized subscription account. They do not resolve aliases.
 * **Provider accounts → provider → Edit → Default features** sets permissions for a connection. **Models → Workspace models → Edit → Model features** overrides individual permissions for that connection and exact model ID. Choose **Inherit** to follow future changes. Feature overrides and model access rules are saved independently.
-* All provider accounts allow all eight feature permissions by default, including web search. Model capabilities, explicit restrictions and token grants still apply. Request a search with `"web_search_options": {}` or use a route configured to enable it. The router forwards this option to compatible HTTP endpoints, maps it to a hosted search tool for Grok Responses and enables live search for that Codex turn. Search can incur charges and share queries with external services.
+* All provider accounts allow all eight feature permissions by default, including web search. Model capabilities, explicit restrictions and token grants still apply. Request a search with `"web_search_options": {}` or use an alias configured to enable it. The router forwards this option to compatible HTTP endpoints, maps it to a hosted search tool for Grok Responses and enables live search for that Codex turn. Search can incur charges and share queries with external services.
 * Disallowed feature requests return HTTP 403 before inference. Permissions cannot add capabilities missing from an upstream model or adapter. They control explicit request options. Providers may perform their own retrieval, including on search-specific models. Disable such models to exclude them. Trusted native RPC is separate from Chat Completions feature permissions.
 
 ### Capability discovery
@@ -118,36 +119,44 @@ Use authenticated `OPTIONS` to inspect a request before spending tokens. For a g
 
 ```sh
 curl -sS -X OPTIONS -H "Authorization: Bearer $API_TOKEN" \
-  'http://localhost:4501/v1/chat/completions?model=route/intent'
+  'http://localhost:4501/v1/chat/completions?model=intent'
 ```
 
 * `OPTIONS /v1/chat/completions` returns required fields, accepted parameters, message roles, body and project token limits, and target patterns.
-* `OPTIONS /v1/chat/completions?model=pool/openai/gpt-6.3-astra` inspects one pool and model. Use `provider/<connection>/<model>` for a single connection or `route/<name>` for a saved route. URL-encode model IDs containing query delimiters.
+* `OPTIONS /v1/chat/completions?model=mummy/gpt-6.3-astra` inspects an account and model. Use `?model=research` to inspect an alias. URL-encode IDs containing query delimiters.
 * `OPTIONS /v1/models` describes catalog filters. Use `GET /v1/models` to list accessible IDs.
 * `OPTIONS /v1/systemone` describes the decision request and question types.
 
 For a target, `common_parameters` lists fields permitted across the returned candidates. `common_reasoning_efforts` lists levels explicitly advertised by all of them. Omit the effort if this list is empty and you need a portable request. Each `variants` entry groups matching connection, target and model combinations. Keep parameters and levels from the same variant together. A null `reasoning_efforts` means unknown levels. An empty list means explicit levels are unavailable. `unconfirmed_features` lists permitted features without confirmed provider support.
 
-This is a capability check. It does not reserve capacity, test a prompt, classify intent, or charge token usage. Target lookups may refresh model catalogs. Only available catalogs contribute to the result. Quotas, route limits, prompt size, model availability and final authorization can still affect dispatch. The endpoints require a bearer token and return `Cache-Control: no-store`. They do not enable cross-origin browser access.
+This is a capability check. It does not reserve capacity, test a prompt, classify intent, or charge token usage. Target lookups may refresh model catalogs. Only available catalogs contribute to the result. Quotas, alias limits, prompt size, model availability and final authorization can still affect dispatch. The endpoints require a bearer token and return `Cache-Control: no-store`. They do not enable cross-origin browser access.
 
-### Routes
+### Aliases
 
-Under **Routes → Add route**, choose a name, one or more connections or pools, and a strategy. An empty model filter includes future models on the selected targets. A selected model ID applies across targets. Pool targets keep pool restrictions. Selecting a member directly also permits the direct path with its own permissions. Routes can span providers. TypeSafe connections can classify intent. Only chat connections can answer.
+Open **Aliases → Add alias**. Choose a name, a strategy and targets. A target can be a provider account with a model from its catalog or another alias. Pin a model on a nested alias to narrow its choices. Strategies that support a whole catalog can include new models as they become available.
 
-After saving, open the detail page to copy the model ID or simulate a request. For example, after creating a route named `balanced`, use the following request.
+For example, create an internal round-robin alias for two accounts. Create a published `research` alias with that alias as its primary and a third account as its fallback. A client needs only the published name.
 
 ```sh
 curl -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
   http://localhost:4501/v1/chat/completions \
-  -d '{"model":"route/balanced","messages":[{"role":"user","content":"Summarize this incident report."}]}'
+  -d '{"model":"research","messages":[{"role":"user","content":"Summarize this incident report."}]}'
 ```
 
-Send the route ID alone without a provider, pool or `X-AI-Provider` header. Unfiltered chat discovery includes routes with a connection and model accessible to the token. Eligibility is checked again at dispatch. The router sends only the selected upstream model ID, and the response identifies the actual model. Only the Intent strategy calls a decision model. An unknown route returns 404. If no model qualifies, the router returns 503 with `no_eligible_model` before answer generation. Answer retries are disabled by default.
+Copy the ID from the detail page or simulate a request before using it. Send the name alone, without an account selector. JSON and streaming responses keep the alias as `model`. Send `X-AI-Trace: true` on a non-streaming request to inspect the actual models in `routing.attempts`. Direct calls return the upstream model ID.
 
-| Strategy | Ranking signal |
+* Failover starts with the primary. An unavailable target can be skipped before dispatch. Requiring the primary prevents skipping a required step. Weighted fallbacks share traffic **only when the primary cannot serve it**.
+* Round-robin distributes turns across eligible targets. Weighted round-robin uses relative weights, so weights 3 and 1 mean three turns out of four for the first target when both stay eligible. PostgreSQL coordinates selections across workers. Discovery, preflight and simulation consume no turns.
+* By default a new alias can try another eligible target after an explicit upstream rate limit before any output. It does not replay ambiguous provider failures or partial streams. Configure output validation and the attempt limit separately to escalate rejected answers.
+* An alias graph can have up to four levels and 512 expanded targets. Cycles are rejected even on disabled targets. Keep classifiers, evaluators, exact task rules and controlled rollouts on the entry alias. Each selected branch must fit all applicable permissions and budgets.
+* Changing a child affects every parent. Remove references before deleting a child or disconnecting an account. Direct calls never use the fallback list.
+
+| Strategy | Selection |
 | --- | --- |
-| Strict order | Require the next specified step, including its effort |
-| Ordered policy | First eligible step in your list |
+| Direct | One model or nested alias |
+| Failover | Primary, then ordered or weighted fallbacks |
+| Round-robin | Equal turns among available targets |
+| Weighted round-robin | Turns proportional to the target weights |
 | Controlled rollout | Compare a control and a candidate with a stable, opt-in traffic split |
 | Intent | Exact task rules first, otherwise a selected classifier chooses ranking weights |
 | Lowest cost | Smallest estimated base token charge |
@@ -157,30 +166,27 @@ Send the route ID alone without a provider, pool or `X-AI-Provider` header. Unfi
 | Balanced | Quality 30%, cost 25%, latency 20%, success rate 15%, throughput 10% |
 | Custom | Choose five integer percentages totaling 100 |
 
-Each metric is scaled between the worst and best eligible values, reversing cost and latency. Equal known values get full credit. A missing metric earns zero in a weighted strategy and excludes candidates in a single-metric strategy that needs it. Ties favor greater weighted data coverage, lower active load, then target, connection and model in lexical order. Preferring subscriptions puts eligible subscriptions ahead of other candidates before comparing scores. Subscription access counts as zero marginal API cost and still consumes quota. Named routes skip exhausted ChatGPT accounts and do not use reset credits.
+Each metric is scaled between the worst and best eligible values, reversing cost and latency. Equal known values get full credit. A missing metric earns zero in a weighted strategy and excludes candidates in a single-metric strategy that needs it. Ties favor greater weighted data coverage, lower active load, then target, connection and model in lexical order. Preferring subscriptions puts eligible subscriptions ahead of other candidates before comparing scores. Subscription access counts as zero marginal API cost and still consumes quota. Aliases skip exhausted ChatGPT accounts and do not use reset credits.
 
-Fastest and Highest throughput start without local measurements. By default, they return no match until a qualifying request supplies the metric. To start immediately, edit the route and choose a fallback model ID. The router uses it only when no eligible candidate has the required 24-hour metric. A connection and model with only failed requests in that window cannot win either strategy. All grants, feature checks and limits apply to the fallback. Its score stays blank. The router never sends a probe to build history.
+Fastest and Highest throughput start without local measurements. By default, they return no match until a qualifying request supplies the metric. To start immediately, edit the alias and choose a fallback model ID. The router uses it only when no eligible candidate has the required 24-hour metric. A connection and model with only failed requests in that window cannot win either strategy. All grants, feature checks and limits apply to the fallback. Its score stays blank. The router never sends a probe to build history.
 
 Limits are admission filters. Unknown or expired metadata cannot satisfy a configured limit. The cost estimate uses serialized request bytes plus framing as a conservative input proxy and the requested output limit or project maximum for output. A priced media request can satisfy a spending limit when its maximum charge is known. Paid Codex and hosted web search with unpredictable fees cannot satisfy an enforced USD budget. Estimates cannot enforce an actual invoice ceiling or guarantee a response deadline. Leave explicit output limits unset to allow Codex, which does not accept Chat Completions token-limit parameters.
 
-The simulator uses the saved inventory, supplied token counts, feature requirements and optional token grants. Except for Intent, simulation is local and consumes no credits. Open **Models → Workspace models** to refresh missing inventory. Current capacity, provider catalog changes, actual request shape and final admission checks can change the live result. The simulator displays candidates, exclusion counts and relative scores. Use **Simulate without** to exclude the winning model ID across all connections and pools, then repeat to see further alternatives. Scores are recalculated for the remaining candidates. **Restore all models** clears these temporary exclusions. Neither action changes the saved route. Edit or delete routes from the list. Connection renames follow routes automatically. Remove references before deleting a connection or pool.
+The simulator uses the saved inventory, supplied token counts, feature requirements and optional token grants. Except for Intent, simulation is local and consumes no credits. Open **Models → Workspace models** to refresh missing inventory. Current capacity, provider catalog changes, actual request shape and final admission checks can change the live result. The simulator displays candidates, exclusion counts and relative scores. Use **Simulate without** to exclude the winning model ID across all connections, then repeat to see further alternatives. Scores are recalculated for the remaining candidates. **Restore all models** clears these temporary exclusions. Neither action changes the saved alias. Edit or delete aliases from the list. Connection renames follow aliases automatically. Remove references before deleting a connection.
 
-### One route per workload
+### One alias per workload
 
-Use a named route as the application's contract for a recurring job. Save its description, approved destinations, model order, effort, output checks, escalation rules and budgets together. Applications keep using `model: "route/<name>"`. No separate workload object or workload ID is required.
+Use a stable name for a recurring job and save the destination, effort, validation and budgets together. Start with **Direct** for a single model. Choose **Failover** when another target can handle the task. A target may repeat the same model at a different reasoning effort. An explicit client effort must agree with the selected step.
 
-For a predictable job, start with **Strict order** and one model. Add a second step only when a measured failure justifies escalation. **Ordered policy** can skip an unavailable step before dispatch. **Strict order** stops when the next step is unavailable. Neither mode retries an ambiguous upstream failure. A step can repeat a model with a different effort. An explicit client effort must agree with the selected step. Use a separate route when one job must always use a specific effort or validation policy.
-
-For example, a route named `extract` could use a pool called `team` with two model IDs taken from **Models → Workspace models**. Replace the example IDs with models available to that pool.
+For example, the `extract` alias below requires a verbatim quote. If the first answer fails local checks, the second model gets one attempt. Replace `a`, `b` and the model IDs with accounts and models available in your workspace.
 
 ```json
 {
   "description": "Extract a verbatim quotation from the supplied record",
-  "pools": ["team"],
-  "strategy": "ordered",
-  "steps": [
-    {"model": "small", "reasoning_effort": "low"},
-    {"model": "large", "reasoning_effort": "high"}
+  "strategy": "failover",
+  "targets": [
+    {"connection": "a", "model": "small", "reasoning_effort": "low"},
+    {"connection": "b", "model": "large", "reasoning_effort": "high"}
   ],
   "validate_output": true,
   "output_schema": {
@@ -203,19 +209,19 @@ Send the same body to `POST /v1/chat/completions/validate` for preflight and to 
 ```sh
 curl -sS -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
   http://localhost:4501/v1/chat/completions/validate \
-  -d '{"model":"route/extract","messages":[{"role":"user","content":"{\"text\":\"The meeting starts at noon.\"}"}]}'
+  -d '{"model":"extract","messages":[{"role":"user","content":"{\"text\":\"The meeting starts at noon.\"}"}]}'
 ```
 
 Read the `valid` flag even for HTTP 200. Preflight returns eligible candidate count, whether an intent decision is needed, effective limits, delivery mode, and independent generation, validation and measurement checks. A schema issue identifies the keyword and JSON pointer. Generation compatibility at the provider stays unconfirmed. Preflight may refresh catalogs or quota information. It never submits a prompt, runs a classifier or evaluator, spends a reset credit, reserves a provider slot or charges the token budget. Invalid JSON, invalid authorization and unknown targets can still return HTTP errors. Capacity and permissions are checked again on the real request.
 
 ### Execution budgets
 
-Set these in **Routes → Edit → Execution budgets**. On named routes a client can also supply `deadline_ms`, `max_calls`, `max_tokens_per_call`, `max_total_tokens`, `max_searches` and `max_web_operations` at the top level. The smaller value applies. Router limits never go to upstream models.
+Set these in **Aliases → Edit → Execution budgets**. On aliases a client can also supply `deadline_ms`, `max_calls`, `max_tokens_per_call`, `max_total_tokens`, `max_searches` and `max_web_operations` at the top level. The smaller value applies. Router limits never go to upstream models.
 
 | Control | Behavior |
 | --- | --- |
 | `deadline_ms` | Total request deadline, including discovery, classification, retries, evaluation and delivery. Expiry cancels local work and requests a Codex interrupt when the turn ID is known. An already-started stream reports failure in-band. |
-| `concurrency` | Shared PostgreSQL admission limit for this named route. A full route returns 429. |
+| `concurrency` | Shared PostgreSQL admission limit for this alias. A full alias returns 429. |
 | `max_calls` | Maximum dispatched model calls, including the classifier, answers and evaluator. A cached classification consumes no call. Before starting or escalating, the router checks for room to answer and run any mandatory evaluation. |
 | `max_attempts` | One to three answer attempts. Validation must be enabled for retries. |
 | `max_output_tokens` | Sets the provider output parameter up to the project's limit. Excludes adapters such as Codex that reject an explicit output cap. |
@@ -225,33 +231,33 @@ Set these in **Routes → Edit → Execution budgets**. On named routes a client
 | `max_cost_usd` | Estimate the marginal token cost across model calls. Missing prices block dispatch under a cost limit. Preflight accounts for the classifier and the minimum evaluator request. The router checks the actual review payload again when the answer is available. Subscription quota is separate from dollar cost. |
 | `strict_limits` | Reject a request before inference when the requested usage, monetary or hosted web ceiling can only be estimated or observed after dispatch. |
 
-An observed limit stops further work and withholds the answer. The upstream can already have charged for the operation. A disconnected HTTP client cannot guarantee that an external provider stops processing. Token budgets span requests. Use `Retry-After` for rate limits, exhausted token budgets, provider cooldowns and reported quota windows. Delays are estimates when reset data is unavailable. Route ceilings apply to a single request, including its internal attempts. An application coordinating several requests must track its remaining job budget.
+An observed limit stops further work and withholds the answer. The upstream can already have charged for the operation. A disconnected HTTP client cannot guarantee that an external provider stops processing. Token budgets span requests. Use `Retry-After` for rate limits, exhausted token budgets, provider cooldowns and reported quota windows. Delays are estimates when reset data is unavailable. Alias ceilings apply to a single request, including its internal attempts. An application coordinating several requests must track its remaining job budget.
 
-### Comparing and restoring route versions
+### Comparing and restoring alias versions
 
-**Versions** shows up to 20 saved policies. Restoring one saves a new revision and revalidates workspace references. Settings and version history contain user-entered policy text, schemas and evaluation criteria. Keep credentials and private examples out of these fields. Deleting the route removes its versions and removes that name from explicit token grants.
+**Versions** shows up to 20 saved policies. Restoring one saves a new revision and revalidates workspace references. Settings and version history contain user-entered policy text, schemas and evaluation criteria. Keep credentials and private examples out of these fields. Deleting the alias removes its versions and removes that name from explicit token grants.
 
-Operators can keep a policy in version control. Copy the workspace ID and current revision from the app or `router-admin --workspace "$WORKSPACE" show`. `export-route` outputs only the route. `apply-route` reads JSON on stdin, previews by default and refuses stale revisions. A repeated unchanged apply does not write another version.
+Operators can keep a policy in version control. Copy the workspace ID and current revision from the app or `router-admin --workspace "$WORKSPACE" show`. `export-alias` outputs only the alias. `apply-alias` reads JSON on stdin, previews by default and refuses stale revisions. A repeated unchanged apply does not write another version.
 
 ```sh
-docker compose exec -T router router-admin --workspace "$WORKSPACE" export-route extract > extract.json
-docker compose exec -T router router-admin --workspace "$WORKSPACE" apply-route extract --revision "$REVISION" < extract.json
-docker compose exec -T router router-admin --workspace "$WORKSPACE" apply-route extract --revision "$REVISION" --apply < extract.json
+docker compose exec -T router router-admin --workspace "$WORKSPACE" export-alias extract > extract.json
+docker compose exec -T router router-admin --workspace "$WORKSPACE" apply-alias extract --revision "$REVISION" < extract.json
+docker compose exec -T router router-admin --workspace "$WORKSPACE" apply-alias extract --revision "$REVISION" --apply < extract.json
 ```
 
-**Controlled rollout** uses step one as the control and step two as the candidate. Additional steps are shared fallbacks. Set candidate traffic from 0% (paused) to 50%. A token-specific hash of the route name, task and messages keeps identical requests on the same path. The percentage describes the expected share of distinct inputs. Actual traffic varies with repeated inputs. The router sends no duplicate shadow calls. The control cannot implicitly select the candidate as a fallback. An ineligible candidate can fall back to the control. The simulator can inspect either path locally.
+**Controlled rollout** uses step one as the control and step two as the candidate. Additional steps are shared fallbacks. Set candidate traffic from 0% (paused) to 50%. A token-specific hash of the alias name, task and messages keeps identical requests on the same path. The percentage describes the expected share of distinct inputs. Actual traffic varies with repeated inputs. The router sends no duplicate shadow calls. The control cannot implicitly select the candidate as a fallback. An ineligible candidate can fall back to the control. The simulator can inspect either path locally.
 
 The router can hold candidate traffic back for a token when the candidate's upper 95% Wilson bound is below the control's lower bound. This uses the latest 20 eligible first attempts per arm among 500 recent executions within 30 days, scoped to the same token, grants, workspace revision and policy. A failed or retried first step counts as a rejection. Successful first steps need application feedback. Evaluation traffic is excluded. The hold is recalculated as the evidence changes. Check **Activity** for assignment and actual model results before promotion. To pause persistently, set the candidate percentage to zero. Promotion requires an explicit policy edit.
 
 ### Intent routing
 
-Choose **Routes → Add route → Intent**, then select a decision connection and a model from its catalog. Choose the answer connections or pools separately. Grant the calling API token access to both the decision model and at least one answer model, including their connections. Send the usual Chat Completions request with `"model": "route/<name>"`.
+Choose **Aliases → Add alias → Intent**, then select a decision connection and a model from its catalog. Choose the answer connections separately. Grant the calling API token access to both the decision model and at least one answer model, including their connections. Send the usual Chat Completions request with `"model": "<name>"`.
 
-When the latest user message contains evidence rather than a task, supply a top-level `routing_task` string (1–2048 characters, nonblank) on an Intent route. The classifier receives this text in place of the user message, plus classification instructions. The answer model receives the original messages without the routing field. Keep answer instructions in the messages. Other routes and direct targets reject this field.
+When the latest user message contains evidence rather than a task, supply a top-level `routing_task` string (1–2048 characters, nonblank) on an Intent alias. The classifier receives this text in place of the user message, plus classification instructions. The answer model receives the original messages without the routing field. Keep answer instructions in the messages. Other aliases and direct targets reject this field.
 
 ```json
 {
-  "model": "route/intent",
+  "model": "intent",
   "routing_task": "Extract product details from supplied JSON evidence",
   "messages": [
     {"role": "system", "content": "Extract the product name and category as JSON."},
@@ -273,25 +279,25 @@ For routine tasks you can choose a preferred model to break ties after scoring a
 
 On tied scores, confirmed and allowed reasoning, web search or structured output support breaks ties for the corresponding profile before data coverage. Clients must still explicitly request these features. A classifier cannot enable them, change grants or supply a destination. The selected answer model receives the original conversation.
 
-**Usage and privacy.** Both calls can incur charges. The route cost limit includes estimates for decision, answer and evaluation calls. The router counts one client request, records reported token usage for each call separately and rechecks authorization and budget before answering. Chat Completions usage describes the answer. The decision provider may retain the user message under its own policies.
+**Usage and privacy.** Both calls can incur charges. The alias cost limit includes estimates for decision, answer and evaluation calls. The router counts one client request, records reported token usage for each call separately and rechecks authorization and budget before answering. Chat Completions usage describes the answer. The decision provider may retain the user message under its own policies.
 
-**Preview.** Select a token and enter a routing task or test prompt on the route detail page. **Run decision** and each rerun can make a billable classifier call. The answer remains simulated using the supplied token estimates. Results show the classifier, probabilities, applied weights and candidate ranking. Simulated exclusions apply to answer candidates.
+**Preview.** Select a token and enter a routing task or test prompt on the alias detail page. **Run decision** and each rerun can make a billable classifier call. The answer remains simulated using the supplied token estimates. Results show the classifier, probabilities, applied weights and candidate ranking. Simulated exclusions apply to answer candidates.
 
 ### Predictable tasks and classification caching
 
-Choose **Ordered policy** for a known workflow. Add models in priority order. The first eligible model wins without a decision call. Grants, quotas, request features and route limits still apply. A minimum intelligence index excludes missing or stale quality scores. Benchmark scores cannot guarantee correct answers.
+Choose **Failover** for a known workflow. Add models in priority order. The first eligible model wins without a decision call. Grants, quotas, request features and alias limits still apply. A minimum intelligence index excludes missing or stale quality scores. Benchmark scores cannot guarantee correct answers.
 
-Use an optional `task_id` of 1–96 letters, digits, underscores, hyphens or dots to select an exact rule. The ID takes precedence over `routing_task` for matching. A matching rule skips classification and uses its own model order. Unmatched requests follow the route strategy. The ID and task hint are stripped from the answering model's request. For Intent, enable **Require an explicit task** to prevent sending the latest user message to a classifier. If both fields are present, the classifier sees `routing_task`.
+Use an optional `task_id` of 1–96 letters, digits, underscores, hyphens or dots to select an exact rule. The ID takes precedence over `routing_task` for matching. A matching rule skips classification and uses its own model order. Unmatched requests follow the alias strategy. The ID and task hint are stripped from the answering model's request. For Intent, enable **Require an explicit task** to prevent sending the latest user message to a classifier. If both fields are present, the classifier sees `routing_task`.
 
-For mixed workloads, add an exact task rule to an **Intent** route. For example, map `Extract product fields` to two approved model IDs in priority order. A matching `routing_task` skips classification and uses only those models. A different spelling takes the usual classification path. Intent routes still require access to the configured classifier. Keep sensitive data out of rule names.
+For mixed workloads, add an exact task rule to an **Intent** alias. For example, map `Extract product fields` to two approved model IDs in priority order. A matching `routing_task` skips classification and uses only those models. A different spelling takes the usual classification path. Intent aliases still require access to the configured classifier. Keep sensitive data out of rule names.
 
-Set the classification cache duration to 1–86400 seconds to reuse decisions for identical explicit task strings. Zero disables caching. The cache stores only the classification, keyed by token, policy, workspace revision, route and exact task. Each workspace gateway holds up to 512 entries in memory. Restarts and gateway eviction clear them. Send `X-AI-Cache: bypass` to classify afresh without replacing an entry. A hit still checks authorization, ranks current candidates and generates a fresh answer. Simulations do not populate the cache.
+Set the classification cache duration to 1–86400 seconds to reuse decisions for identical explicit task strings. Zero disables caching. The cache stores only the classification, keyed by token, policy, workspace revision, alias and exact task. Each workspace gateway holds up to 512 entries in memory. Restarts and gateway eviction clear them. Send `X-AI-Cache: bypass` to classify afresh without replacing an entry. A hit still checks authorization, ranks current candidates and generates a fresh answer. Simulations do not populate the cache.
 
 ### Validate answers before delivery
 
 **Check completion and structured output** requires a completed, nonempty answer and checks requested JSON objects or JSON schemas. **Require a completed web search** requires `web_search_options: {}` and a completed Codex search event. It cannot establish whether a cited source supports a claim.
 
-On any named route, add a top-level `validation_schema` to check JSON locally, independently of the provider's generation schema. This field never leaves the router. For example, use a provider-compatible schema in `response_format` and add this stricter local constraint.
+On any alias, add a top-level `validation_schema` to check JSON locally, independently of the provider's generation schema. This field never leaves the router. For example, use a provider-compatible schema in `response_format` and add this stricter local constraint.
 
 ```json
 {
@@ -313,7 +319,7 @@ The default is one answer attempt. With validation enabled, choose up to three a
 
 ### Playground
 
-Open **Playground** in a workspace or start from a provider account, model, pool or route. Choose an active API token, then search the catalog and select an authorized target. Playground and route comparisons only offer targets available to that token. To find a missing model, refresh its provider catalog in **Models** and check the token’s access and selected output format. The browser uses the signed-in session and a token ID. The gateway applies the same grants, limits, metering and traces as it does for client requests.
+Open **Playground** in a workspace or start from a provider account, model or alias. Choose an active API token, then search the catalog and select an authorized target. Playground and alias comparisons only offer targets available to that token. To find a missing model, refresh its provider catalog in **Models** and check the token’s access and selected output format. The browser uses the signed-in session and a token ID. The gateway applies the same grants, limits, metering and traces as it does for client requests.
 
 - Send with Enter or the arrow button. Use Shift+Enter for a new line. Stream text as it arrives when the target allows it. **Stop** interrupts the request. Keep the page open while a reply is running. For unattended work, use the [jobs API](#background-inference).
 - Open **Settings** to adjust generation and routing parameters. **Messages** lets you add system or developer instructions, edit roles or reorder the context for the next turn.
@@ -332,7 +338,7 @@ The gateway automatically saves submitted turns in the workspace until you delet
 
 #### Generate or edit an image
 
-Start in **Playground** or use **Open Playground** on a provider account, pool or named route. Select an API token, choose **Image** under **Output format**, then select a target. The form shows the options available to that token. For a draft on a direct OpenAI connection, choose a listed GPT Image model, **Landscape · 1536 × 864** and **Low**.
+Start in **Playground** or use **Open Playground** on a provider account or alias. Select an API token, choose **Image** under **Output format**, then select a target. The form shows the options available to that token. For a draft on a direct OpenAI connection, choose a listed GPT Image model, **Landscape · 1536 × 864** and **Low**.
 
 - Enter a prompt alone to generate a new image. Add references without a source to guide the new composition.
 - To edit a poster, upload it as **Source image** and add the logo and color sample as **Reference images**. Try “Replace the badge in the top right with the logo in reference 1. Match the mint green in reference 2. Keep the rest of the poster unchanged.” Click a thumbnail to enlarge it. Each image can be replaced or removed separately.
@@ -340,13 +346,13 @@ Start in **Playground** or use **Open Playground** on a provider account, pool o
 
 Use still PNG, JPEG or WebP files. The source, references and mask share a six-file, 5 MiB limit. Some models accept fewer images. Send your instruction, then preview and download the result in the conversation. Choose **Edit image** beside the download to use that result as the source for a new instruction. **Reuse prompt** copies text only. Add any references and mask again before submitting a new edit. Each submission or restart can incur charges.
 
-Connection, pool, model and route settings control image output, source editing, references and masks. The route simulator checks eligible models using counts and options. Choose the source size to simulate pixel protection. **Create image with this route** carries the image settings and expected inputs into Playground. Upload the files there or select **Use different inputs** to change the plan. See the [request examples and provider support](docs/api-v1.md#image-generation).
+Connection, model and alias settings control image output, source editing, references and masks. The alias simulator checks eligible models using counts and options. Choose the source size to simulate pixel protection. **Create image with this alias** carries the image settings and expected inputs into Playground. Upload the files there or select **Use different inputs** to change the plan. See the [request examples and provider support](docs/api-v1.md#image-generation).
 
 #### Generate video or audio
 
 New direct OpenAI API key and OpenRouter accounts have video enabled by default. Existing video settings are preserved. For animations, check **Enable OpenAI-hosted video** in the OpenAI account editor. Reopen Playground, choose a listed target such as GPT-6.3 Astra, then select **Video (.mp4)**. Describe one short scene. The model writes and runs animation code in a fresh [OpenAI-hosted container](https://developers.openai.com/api/docs/guides/tools-shell) with outbound networking disabled. Include any facts you want shown in the prompt. The model cannot visit URLs. Check the target’s output limit for reasoning and code. OpenAI bills for model tokens and container use. Ordinary chat keeps using Chat Completions. Codex subscriptions do not expose video generation through this router.
 
-For an approval step, see the [video planning and rendering routes](examples/video/README.md). Your app can revise the proposed scenes, script and music before submitting a separate render job.
+For an approval step, see the [video planning and rendering aliases](examples/video/README.md). Your app can revise the proposed scenes, script and music before submitting a separate render job.
 
 For [OpenRouter video generation](https://openrouter.ai/docs/guides/overview/multimodal/video-generation), check **Enable text-to-video models** in the OpenRouter account editor. Reopen Playground after changes. Video generation can incur separate charges. Tokens with a token usage budget cannot use this adapter because it provides no token counts.
 
@@ -377,7 +383,7 @@ The jobs API temporarily stores encrypted inputs and outputs in PostgreSQL using
 
 ### Traces and application feedback
 
-Admitted calls return `X-AI-Trace-ID`. Send `X-AI-Trace: true` for direct, pooled or named requests to add `routing` to non-streaming JSON. This records the requested route, workspace revision, task rule match, decision latency, cache state, reported classifier usage, ranking explanation, selected model and attempt outcomes when available. The top-level `model` remains the returned model. Clients should check the requested route and their own allowed model IDs. The standard `usage` field covers the returned answer only. `routing.total_tokens` includes all reported attempts, classifiers and evaluators. Missing usage makes the total unknown. `estimated_usd` is an admission estimate. `usage_estimate_usd` uses observed token counts and known prices. Subscription charges and missing rates remain unknown.
+Admitted calls return `X-AI-Trace-ID`. Send `X-AI-Trace: true` for direct and alias requests to add `routing` to non-streaming JSON. This records the requested alias, workspace revision, task rule match, decision latency, cache state, reported classifier usage, ranking explanation, selected model and attempt outcomes when available. For an alias, compare the top-level `model` and `routing.requested` to the requested name. Check the last successful attempt against your own upstream model allowlist. The standard `usage` field covers the returned answer only. `routing.total_tokens` includes all reported attempts, classifiers and evaluators. Missing usage makes the total unknown. `estimated_usd` is an admission estimate. `usage_estimate_usd` uses observed token counts and known prices. Subscription charges and missing rates remain unknown.
 
 Send a unique printable ASCII `Idempotency-Key` up to 128 characters to prevent duplicate dispatches with the same token for 24 hours. A repeated key reaching admission returns HTTP 409, including while a request is pending. Earlier authorization or capacity checks can still reject it. Keep the same credential across retries. The key is stored as a keyed digest. The router keeps no copy of the answer for replay. Use a fresh key for an intentional new attempt.
 
@@ -388,13 +394,13 @@ curl -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
   http://localhost:4501/v1/feedback
 ```
 
-PostgreSQL stores payload-free summaries of admitted calls for up to 30 days, including streams and requests without inline tracing. The metadata worker performs cleanup even with public sync disabled. Each token can read its latest 50 executions under the current workspace revision, project and token policy. Trace history uses PostgreSQL and excludes messages, answers and raw task text. An explicit task has a token-specific fingerprint. Submit a boolean `accepted`, optionally a score from 0 to 1 and a reason from `incorrect_facts`, `format`, `incomplete`, `irrelevant`, `unsupported_claim`, `quality`, `safety` or `other`. Resubmission replaces that rating. The `quality` section groups ratings of delivered answers by route, task fingerprint and selected model. Ratings inform the opt-in controlled rollout guard. They never promote a model automatically.
+PostgreSQL stores payload-free summaries of admitted calls for up to 30 days, including streams and requests without inline tracing. The metadata worker performs cleanup even with public sync disabled. Each token can read its latest 50 executions under the current workspace revision, project and token policy. Trace history uses PostgreSQL and excludes messages, answers and raw task text. An explicit task has a token-specific fingerprint. Submit a boolean `accepted`, optionally a score from 0 to 1 and a reason from `incorrect_facts`, `format`, `incomplete`, `irrelevant`, `unsupported_claim`, `quality`, `safety` or `other`. Resubmission replaces that rating. The `quality` section groups ratings of delivered answers by alias, task fingerprint and selected model. Ratings inform the opt-in controlled rollout guard. They never promote a model automatically.
 
-**Activity** shows current-policy results across the full selected window. Recommendations use the latest 2,000 matching jobs. It reports approximate latency percentiles, estimated router overhead, attempts, recoveries, usage coverage, cached input and reasoning tokens, web operations, structured checks, and application acceptance. Cost per accepted result includes failed attempts and requires complete price and acceptance coverage. Recent executions include earlier versions and evaluation runs, labeled separately.
+**Activity** summarizes requests made to this alias under the current policy across the selected window. Recommendations use the latest 2,000 matching jobs. The report covers approximate latency percentiles, estimated router overhead, attempts, recoveries, usage coverage, cached input and reasoning tokens, web operations, structured checks, and application acceptance. Cost per accepted result includes failed attempts and requires complete price and acceptance coverage. Recent executions also show calls through a parent alias, earlier versions and evaluation runs.
 
 ### Compare policies with a replay dataset
 
-Use **Routes → Evaluate** with an active token and a JSON array of curated cases. Preflight is the default. A live comparison requires confirmation, uses the same metering as an application request and can include a direct provider or pool baseline. The browser accepts up to 50 cases and 100 requests per run. Both targets must satisfy the case's response schema and local `validation_schema`, even when the baseline receives no local validation instructions. An unsupported case schema blocks replay. Direct baselines cannot enforce per-request route budgets, so use only route targets for cases that include those limits. For a comparable task, supply explicit effort and search options in the case when needed. Exported results exclude message and response text. Stopping a live run cannot undo charges already incurred.
+Use **Aliases → Evaluate** with an active token and a JSON array of curated cases. Preflight is the default. A live comparison requires confirmation, uses the same metering as an application request and can include a direct provider baseline. The browser accepts up to 50 cases and 100 requests per run. Both targets must satisfy the case's response schema and local `validation_schema`, even when the baseline receives no local validation instructions. An unsupported case schema blocks replay. Direct baselines cannot enforce per-request alias budgets, so use only alias targets for cases that include those limits. For a comparable task, supply explicit effort and search options in the case when needed. Exported results exclude message and response text. Stopping a live run cannot undo charges already incurred.
 
 For the CLI, copy [the example suite](examples/benchmark.json) and replace its targets with accessible IDs. Use curated examples safe to send to every participating provider. The first arm is the baseline. Replay runs candidate arms separately from production traffic and never serves their answers to application users.
 
@@ -406,17 +412,17 @@ backend/.venv/bin/python scripts/benchmark.py examples/benchmark.json --prefligh
 backend/.venv/bin/python scripts/benchmark.py examples/benchmark.json --run --repeats 3 > report.json
 ```
 
-The dry run validates the suite without sending requests. Set `--base-url` to an HTTPS router origin or a loopback HTTP origin. Each live trial gets its own idempotency key. Re-running the CLI starts new jobs and can incur charges again. The tool rotates arm order and reports accepted counts, valid-response median, p95 and p99 latency, paired median differences against successful baseline cases, and model counts per case. Set `send_task`, `send_task_id`, `effort` or `bypass_cache` per arm. Evaluation calls use `X-AI-Evaluation: true` to exclude their traces from production route metrics and rollout decisions. They still count toward request, usage and capacity limits. Cases can check `expected_json`, required text fragments with `contains`, and `require_search`. Total reported tokens per accepted answer include failed attempts, classification and evaluation. Missing usage makes that metric unknown. The report omits messages and answers. Review representative samples for factual quality independently.
+The dry run validates the suite without sending requests. Set `--base-url` to an HTTPS router origin or a loopback HTTP origin. Each live trial gets its own idempotency key. Re-running the CLI starts new jobs and can incur charges again. The tool rotates arm order and reports accepted counts, valid-response median, p95 and p99 latency, paired median differences against successful baseline cases, and model counts per case. Set `send_task`, `send_task_id`, `effort` or `bypass_cache` per arm. Evaluation calls use `X-AI-Evaluation: true` to exclude their traces from production alias metrics and rollout decisions. They still count toward request, usage and capacity limits. Cases can check `expected_json`, required text fragments with `contains`, and `require_search`. Total reported tokens per accepted answer include failed attempts, classification and evaluation. Missing usage makes that metric unknown. The report omits messages and answers. Review representative samples for factual quality independently.
 
 ### Reasoning compatibility and errors
 
-Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models → Workspace models** shows provider-advertised levels and **Simulate** accepts a specific level. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. Pool entries combine known levels from authorized members. A missing list means unknown support.
+Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models → Workspace models** shows provider-advertised levels and **Simulate** accepts a specific level. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. For an alias, inspect the common and variant-specific levels with `OPTIONS`. A missing list means unknown support.
 
 Chat routing filters incompatible connections before inference. An effort rejection returns HTTP 400 with `unsupported_reasoning_effort`. The router never substitutes a different effort. If no level list is published, the adapter may still reject the request. Codex schema and context errors use `unsupported_output_schema` and `context_length_exceeded` (400). Quota and rate limits use `codex_rate_limited` (429). Unclassified failures use `codex_turn_failed` (502). After streaming starts, check the SSE error object. Raw provider diagnostics stay private.
 
 ### Verifying Codex web searches
 
-For Codex connections and pools, read the top-level integer `web_search_calls` from a successful Chat Completions response. For SSE, read it from the chunk with `choices[0].finish_reason == "stop"`, before the optional usage-only chunk and `[DONE]`. This works with or without `stream_options.include_usage`.
+For Codex connections, read the top-level integer `web_search_calls` from a successful Chat Completions response. For SSE, read it from the chunk with `choices[0].finish_reason == "stop"`, before the optional usage-only chunk and `[DONE]`. This works with or without `stream_options.include_usage`.
 
 * A positive count means Codex reported completed web search items for this thread and turn. The router counts each item ID once, including older events without an action. It excludes starts, page opens, find-in-page actions, and events from other turns. It exposes no queries or search results in this field.
 * When available, non-streaming Codex results include counts by action in `web_operations`. Opening a page (`openPage`) can occur even if `web_search_calls` is zero.
@@ -425,11 +431,11 @@ For Codex connections and pools, read the top-level integer `web_search_calls` f
 
 ### Token permissions and limits
 
-Enable **Limit this token to selected routes** to require the application's requests to pass through saved policies. The token cannot call connections, pools, standalone decision models or native WebSockets directly. The selected routes still need connection and model access, including for classifiers and evaluators. Deleting a granted route removes the grant even when someone later reuses its name. The default allows direct, pooled and named requests within existing grants.
+Enable **Limit this token to selected aliases** to require the application's requests to pass through saved policies. The token cannot call connections, standalone decision models or native WebSockets directly. The selected aliases still need connection and model access, including for classifiers and evaluators. Deleting a granted alias removes the grant even when someone later reuses its name. The default allows direct and alias requests within existing grants.
 
 New personal tokens default to all current and future connections. Project tokens can only narrow their project’s grants.
 
-* Clear **Include all current and future provider accounts** to freeze the current list. Check only the accounts this application needs. One selected ChatGPT connection pins routing to it. Several grant access to those connections. Configure routing separately in Pools. Renames update token grants. Disconnecting removes explicit grants, even if the name is reused.
+* Clear **Include all current and future provider accounts** to freeze the current list. Check only the accounts this application needs. One selected ChatGPT connection pins routing to it. Several grant access to those connections. Configure routing separately in Aliases. Renames update token grants. Disconnecting removes explicit grants, even if the name is reused.
 * Clear **Allow all enabled models** to select exact IDs across the permitted connections. Workspace restrictions still apply. Both discovery and chat enforce the selection. A provider header cannot expand access. Native WebSockets require an explicitly trusted project with `codex=true` and no token-level connection, model, rate or usage restrictions.
 * Set expiration in your local time. The optional rolling one-minute limit counts admitted chat attempts in addition to the project limit. Request counts and last chat time start when metering is installed. The token list and details update usage every 30 seconds while visible.
 * Optional daily and monthly **token-count limits** reset at midnight UTC on the first day of the next period. For USD limits, use [Budgets](docs/costs.md). The router admits one chat at a time for budgeted tokens. Each request counts toward its start period. A response may cross the threshold. Subsequent chats return HTTP 429. This is a usage threshold, not a hard billing cap.
@@ -443,15 +449,15 @@ curl -H "Authorization: Bearer $API_TOKEN" http://localhost:4501/v1/models
 
 Use `http://localhost:4501/v1` as the OpenAI client base URL. Set the client's API key to the new token. Send the exact model ID returned by discovery to `POST /v1/chat/completions`. The endpoint supports JSON and SSE. Raw Codex RPC uses `ws://localhost:4501/` for explicitly authorized clients only.
 
-Use the `id` returned by discovery as the OpenAI SDK's `model` argument. Direct requests use `provider/<connection>/<model>`. Pool requests use `pool/<pool-name>/<model>`. The remaining path is the exact upstream model ID, including any slashes. The Models detail page shows the IDs for both routes.
+Use the `id` returned by discovery as the OpenAI SDK's `model` argument. For a provider account the format is `<account>/<model>`. For an alias use the name as shown under **Aliases**.
 
 ```sh
 curl -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
   http://localhost:4501/v1/chat/completions \
-  -d '{"model":"pool/openai/gpt-6.3-astra","messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"model":"personal/gpt-6.3-astra","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-Clients sending the raw model ID can instead include `"provider":"personal"` or `"pool":"openai"` in the request body, or set the `X-AI-Provider` header to `personal` or `pool/openai`. A missing or conflicting selection returns HTTP 400 before discovery. Token grants, model permissions and upstream requests continue to use the raw model ID.
+Use the same IDs for jobs and Playground. `X-AI-Provider` filters model discovery to one account. A provider selector cannot override an alias. Model grants and upstream requests use the exact provider model ID.
 
 ## Model registry and workspace measurements
 
@@ -459,7 +465,7 @@ Open **Providers** or **Models** in the account view to browse the installation'
 
 **Account → Models → Self-hosted** shows the last successful inventories from your Ollama, LM Studio and vLLM accounts. Each row identifies its workspace and provider account, even when several servers list the same model ID. Select the model to open its workspace details. To refresh an inventory, open **Models → Workspace models** in that workspace and select **Refresh**.
 
-In a workspace, **Models → Catalog** uses the same records. **Enabled here** checks the last saved inventory and current direct connection rules. For combined filters, one listing and one enabled account must meet the conditions. A listing alone never makes a model appear in `/v1/models`. Token permissions, route and pool rules, available quota and live discovery still apply at request time. A model's media tools are shown separately from its native outputs.
+In a workspace, **Models → Catalog** uses the same records. **Enabled here** checks the last saved inventory and current direct connection rules. For combined filters, one listing and one enabled account must meet the conditions. A listing alone never makes a model appear in `/v1/models`. Token permissions, alias rules, available quota and live discovery still apply at request time. A model's media tools are shown separately from its native outputs.
 
 Open **Models → Workspace models** to manage discovered IDs, including custom endpoints and unreviewed models. Select a model for capabilities, source timestamps, external benchmarks when published, endpoint comparisons, account quota and local traffic. An em dash means unknown. **Edit → Metadata overrides** sets connection-specific limits and base prices. Clear these fields to restore automatic values. Overrides cannot grant access.
 
@@ -499,10 +505,10 @@ curl -H "Authorization: Bearer $API_TOKEN" 'http://localhost:4501/v1/models?purp
 # Example for a connection named decisions. Use an ID returned by discovery.
 curl -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
   http://localhost:4501/v1/systemone \
-  -d '{"model":"provider/decisions/jev-latest","state":"I was charged twice","questions":{"billing":{"type":"noul","instructions":"Is this about billing?"}}}'
+  -d '{"model":"decisions/jev-latest","state":"I was charged twice","questions":{"billing":{"type":"noul","instructions":"Is this about billing?"}}}'
 ```
 
-The router accepts [System One](https://docs.typesafe.ai/api/system-one) questions of type `noul`, `choice`, and `score`. The response contains the provider-reported model, answers, and usage. Both input and output tokens count toward the router token budget. Connection and pool permissions apply. Chat discovery and Chat Completions exclude these models. Every decision requires an explicit model selection.
+The router accepts [System One](https://docs.typesafe.ai/api/system-one) questions of type `noul`, `choice`, and `score`. The response contains the provider-reported model, answers, and usage. Both input and output tokens count toward the router token budget. Connection and model permissions apply. Chat discovery and Chat Completions exclude these models. Every decision requires an explicit model selection.
 
 ## Provider catalog
 
@@ -570,7 +576,7 @@ Provider configuration is stored in PostgreSQL. Accounts, projects, routing poli
 
 In **Provider accounts → OpenAI → Add with OAuth**, enter a unique account name and select **Continue with ChatGPT**. Leave the page open, choose **Open OpenAI** and enter the one-time code there. Use a trusted browser on localhost or HTTPS. Never share the device code. If your organization restricts device sign-in, check with the ChatGPT workspace administrator.
 
-The router waits up to 15 minutes for approval. After confirmation it checks the account type, adds the worker to your workspace and opens **Models → Workspace models**. No API key or restart is required. Repeat with a different name for each subscription. Select a connection by name or create a pool in **Pools**. Personal API tokens include these connections.
+The router waits up to 15 minutes for approval. After confirmation it checks the account type, adds the worker to your workspace and opens **Models → Workspace models**. No API key or restart is required. Repeat with a different name for each subscription. Select a connection by name or create an alias in **Aliases**. Personal API tokens include these connections.
 
 **Reconnect** keeps the current login until a new one succeeds. **Disconnect** stops that worker and removes its saved login from the account volume. Remove dependent project pins first. Device codes are bound to the current browser session. Keep the account volume private and use one router replica.
 
@@ -588,7 +594,7 @@ docker compose run --rm --entrypoint router-admin router --workspace "$WORKSPACE
 docker compose up --build --watch
 ```
 
-* Repeat `set-account` and `device-login` for each subscription. All eligible accounts are shared across the workspace by default. Create a named pool to distribute requests. A pin never falls back.
+* Repeat `set-account` and `device-login` for each subscription. All eligible accounts are shared across the workspace by default. Create a round-robin alias to distribute requests. A pin never falls back.
 * For API billing, use `set-account NAME --key-stdin` with `docker compose run --rm -T` and pipe the key from a secret manager. The key is encrypted in PostgreSQL and bound to the workspace and account. API mode can incur charges immediately.
 * Use `remove-account NAME` to remove the database configuration after clearing affected project grants. The persistent subscription home remains on the account volume. Use `auto-reset on` or `auto-reset off` to change the workspace reset policy. New workspaces start with automatic resets off.
 * Earned reset attempts require fresh exhaustion across every eligible subscription, all natural resets more than one hour away and at least two credits on the selected account. Unknown quota or an eligible API account blocks spending. The PostgreSQL reservation rechecks the nearest reset, workspace revision and token grants after quota refresh. The ledger reserves at most one attempt per subscription per rolling 24 hours, including failures and timeouts. Use one replica.
@@ -598,7 +604,7 @@ docker compose up --build --watch
 
 ## Deployment and tests
 
-Keep one router supervisor for Codex worker homes. PostgreSQL leases coordinate project, route and HTTP provider capacity across concurrent requests and router processes. This does not distribute ownership of Codex homes. A crashed process leaves a bounded lease until the request deadline plus one minute. Unsettled budgeted requests remain blocked for the budget period when usage is unknown.
+Keep one router supervisor for Codex worker homes. PostgreSQL leases coordinate project, alias and HTTP provider capacity across concurrent requests and router processes. This does not distribute ownership of Codex homes. A crashed process leaves a bounded lease until the request deadline plus one minute. Unsettled budgeted requests remain blocked for the budget period when usage is unknown.
 
 Render the Kubernetes base with `kubectl kustomize deploy`. Supply the same environment values via the `ai-gateway-env` Secret, with PGHOST pointing to the external PostgreSQL service. The migration init container waits for PostgreSQL. The router listens on port 4501. Internal port 4502 serves `/livez` for process liveness and `/readyz` for database schema and worker readiness. Pin the same image digest for the migration, router and metadata worker containers.
 

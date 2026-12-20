@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Button, Input, Label, Select, Textarea } from "@/ui/atoms";
-import type { Check, Route, Step, Catalog } from "@/lib/api/generated";
+import type { Check, Alias, Catalog } from "@/lib/api/generated";
 import { imageKeys, imageLabels } from "./image-features";
 
 const levels = [
@@ -39,7 +39,7 @@ export function Effort({
             }
           : { defaultValue: value ?? "" })}
       >
-        <option value="">{change ? "Inherit route" : "Model default"}</option>
+        <option value="">{change ? "Inherit alias" : "Model default"}</option>
         {[...new Set([...choices, ...(value ? [value] : [])])].map((v) => (
           <option key={v} value={v}>
             {v}
@@ -50,104 +50,12 @@ export function Effort({
   );
 }
 
-export function Steps({
-  steps,
-  change,
-  available,
-  catalog,
-}: {
-  steps: Step[];
-  change: (steps: Step[]) => void;
-  available: string[];
-  catalog: Catalog[];
-}) {
-  return (
-    <div className="wide route-steps">
-      {steps.map((step, index) => {
-        const facts = catalog
-          .filter(
-            (c) =>
-              c.models?.[step.model] && c.models?.[step.model] !== "hidden",
-          )
-          .map((c) => c.insights?.[step.model]?.reasoning_efforts);
-        const supported =
-          facts.length && facts.every((v) => Array.isArray(v))
-            ? [...new Set(facts.flatMap((v) => v ?? []))]
-            : undefined;
-        return (
-          <div className="row" key={index}>
-            <strong>
-              {index + 1}. {step.model}
-              {!available.includes(step.model) ? " · unavailable" : ""}
-            </strong>
-            <Effort
-              label={"Step " + (index + 1) + " effort"}
-              value={step.reasoning_effort}
-              levels={supported}
-              change={(v) =>
-                change(
-                  steps.map((s, i) =>
-                    i === index ? { ...step, reasoning_effort: v } : s,
-                  ),
-                )
-              }
-            />
-            <div className="actions">
-              <Button
-                type="button"
-                disabled={!index}
-                onClick={() => {
-                  const next = [...steps];
-                  [next[index - 1], next[index]] = [
-                    next[index],
-                    next[index - 1],
-                  ];
-                  change(next);
-                }}
-              >
-                Move up
-              </Button>
-              <Button
-                type="button"
-                onClick={() => change(steps.filter((_, i) => i !== index))}
-              >
-                Remove
-              </Button>
-            </div>
-          </div>
-        );
-      })}
-      <Label>
-        Add model in priority order
-        <Select
-          value=""
-          disabled={steps.length >= 32}
-          onChange={(e) => {
-            if (e.target.value) change([...steps, { model: e.target.value }]);
-          }}
-        >
-          <option value="">Choose a model</option>
-          {available.sort().map((m) => (
-            <option value={m} key={m}>
-              {m}
-            </option>
-          ))}
-        </Select>
-        <small>
-          Repeat a model with a different effort to escalate on validation
-          failure.
-        </small>
-      </Label>
-    </div>
-  );
-}
-
-export function Features({ route }: { route?: Route }) {
+export function Features({ alias }: { alias?: Alias }) {
   return (
     <>
       <Label>
         Web search
-        <Select name="web_search" defaultValue={route?.web_search ?? "allow"}>
+        <Select name="web_search" defaultValue={alias?.web_search ?? "allow"}>
           <option value="allow">When requested</option>
           <option value="enable">Enable on every request</option>
           <option value="deny">Disabled</option>
@@ -157,7 +65,7 @@ export function Features({ route }: { route?: Route }) {
         Structured output
         <Select
           name="structured_output"
-          defaultValue={route?.structured_output ?? "allow"}
+          defaultValue={alias?.structured_output ?? "allow"}
         >
           <option value="allow">When requested</option>
           <option value="require">Require JSON</option>
@@ -168,30 +76,38 @@ export function Features({ route }: { route?: Route }) {
         <Input
           type="checkbox"
           name="streaming"
-          defaultChecked={route?.streaming ?? true}
+          defaultChecked={alias?.streaming ?? true}
         />
         Allow streaming
       </Label>
+      <Label className="check">
+        <Input
+          type="checkbox"
+          name="allow_reasoning"
+          defaultChecked={alias?.allow_reasoning ?? true}
+        />
+        Allow reasoning effort
+      </Label>
       <Effort
         name="reasoning_effort"
-        value={route?.reasoning_effort}
-        label="Route effort"
+        value={alias?.reasoning_effort}
+        label="Alias effort"
       />
       {imageKeys.map((key) => (
         <Label className="check" key={key}>
           <Input
             type="checkbox"
             name={key}
-            defaultChecked={route?.[key] ?? true}
+            defaultChecked={alias?.[key] ?? true}
           />
           Allow {imageLabels[key].toLowerCase()}
         </Label>
       ))}
       <small className="wide">
         Image output is required for edits. Masks require a source image.
-        Provider account, model and pool permissions still apply. Conflicting
-        effort requests are rejected. Web search may send queries to external
-        services.
+        Provider account, model and nested alias permissions still apply.
+        Conflicting effort requests are rejected. Web search may send queries to
+        external services.
       </small>
     </>
   );
@@ -219,7 +135,7 @@ export function Checks({
   const [ids, setIds] = useState(() => items.map((_, i) => i));
   const next = useRef(items.length);
   return (
-    <div className="wide route-checks">
+    <div className="wide alias-checks">
       {items.map((item, i) => {
         const update = (v: Check) =>
           change(items.map((row, k) => (k === i ? v : row)));
@@ -308,7 +224,7 @@ export function Checks({
   );
 }
 
-type Failure = NonNullable<Route["escalate_on"]>[number];
+type Failure = NonNullable<Alias["escalate_on"]>[number];
 const failures: Record<Failure, string> = {
   empty_output: "Empty answer",
   incomplete_output: "Incomplete answer",
@@ -319,13 +235,13 @@ const failures: Record<Failure, string> = {
   evaluation_failed: "Evaluator rejection",
 };
 export function Escalation({
-  route,
+  alias,
   enabled,
 }: {
-  route?: Route;
+  alias?: Alias;
   enabled: boolean;
 }) {
-  const [count, setCount] = useState(route?.max_attempts ?? 1);
+  const [count, setCount] = useState(alias?.max_attempts ?? 1);
   if (!enabled) return null;
   return (
     <>
@@ -356,7 +272,7 @@ export function Escalation({
                   name="escalate_on"
                   value={k}
                   defaultChecked={
-                    route?.escalate_on?.includes(k as Failure) ?? true
+                    alias?.escalate_on?.includes(k as Failure) ?? true
                   }
                 />
                 {v}
@@ -373,20 +289,20 @@ export function Escalation({
 }
 
 export function EvaluationModel({
-  route,
+  alias,
   connections,
   catalog,
   enabled,
   change,
 }: {
-  route?: Route;
+  alias?: Alias;
   connections: string[];
   catalog: Catalog[];
   enabled: boolean;
   change: (checked: boolean) => void;
 }) {
   const [connection, setConnection] = useState(
-    route?.evaluator?.connection ?? "",
+    alias?.evaluator?.connection ?? "",
   );
   const models = Object.entries(
     catalog.find((c) => c.source.split("/")[1] === connection)?.models ?? {},
@@ -431,8 +347,8 @@ export function EvaluationModel({
               name="review_model"
               key={connection + models.length}
               defaultValue={
-                connection === route?.evaluator?.connection
-                  ? route?.evaluator?.model
+                connection === alias?.evaluator?.connection
+                  ? alias?.evaluator?.model
                   : ""
               }
             >
@@ -451,7 +367,7 @@ export function EvaluationModel({
               name="criteria"
               rows={3}
               maxLength={1024}
-              defaultValue={route?.evaluator?.criteria}
+              defaultValue={alias?.evaluator?.criteria}
               placeholder="Every claim must be supported by the supplied evidence."
             />
           </Label>
@@ -473,7 +389,7 @@ const budgets = [
   ["concurrency", "Concurrent requests", 1, 256],
 ] as const;
 
-export function Budgets({ route }: { route?: Route }) {
+export function Budgets({ alias }: { alias?: Alias }) {
   return (
     <>
       {budgets.map(([k, label, min, max]) => (
@@ -484,7 +400,7 @@ export function Budgets({ route }: { route?: Route }) {
             min={min}
             max={max}
             name={k}
-            defaultValue={route?.[k] ?? ""}
+            defaultValue={alias?.[k] ?? ""}
             placeholder="No limit"
           />
         </Label>
@@ -500,7 +416,7 @@ export function Budgets({ route }: { route?: Route }) {
         <Input
           name="strict_limits"
           type="checkbox"
-          defaultChecked={route?.strict_limits}
+          defaultChecked={alias?.strict_limits}
         />
         Reject requests when a configured budget can only be estimated or
         observed
@@ -514,7 +430,7 @@ export function controls(
   checks: Check[],
   reviewing: boolean,
   schema: string,
-): Partial<Route> {
+): Partial<Alias> {
   const text = (key: string) => String(form.get(key) ?? "").trim();
   const output = schema.trim() ? JSON.parse(schema) : null;
   if (
@@ -532,9 +448,10 @@ export function controls(
     ),
     strict_limits: form.has("strict_limits"),
     streaming: form.has("streaming"),
+    allow_reasoning: form.has("allow_reasoning"),
     ...Object.fromEntries(imageKeys.map((k) => [k, form.has(k)])),
-    structured_output: text("structured_output") as Route["structured_output"],
-    web_search: text("web_search") as Route["web_search"],
+    structured_output: text("structured_output") as Alias["structured_output"],
+    web_search: text("web_search") as Alias["web_search"],
     reasoning_effort: text("reasoning_effort") || null,
     task_only: form.has("task_only"),
     output_schema: output,

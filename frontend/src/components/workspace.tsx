@@ -5,7 +5,6 @@ import {
   Box,
   CircleUserRound,
   KeyRound,
-  Layers,
   LayoutDashboard,
   ListChecks,
   ListFilter,
@@ -46,12 +45,11 @@ const links = [
   ["Playground", "/playground", MessagesSquare],
   ["Logs", "/logs", ListFilter],
   ["Jobs", "/jobs", ListChecks],
-  ["Budgets", "/budgets", Wallet],
-  ["Provider accounts", "/providers/connections", Plug],
-  ["Pools", "/pools", Layers],
-  ["Routes", "/routes", Route],
+  ["Aliases", "/aliases", Route],
   ["Models", "/models", Box],
+  ["Provider accounts", "/providers/connections", Plug],
   ["API tokens", "/tokens", KeyRound],
+  ["Budgets", "/budgets", Wallet],
 ] as const;
 
 type Session = {

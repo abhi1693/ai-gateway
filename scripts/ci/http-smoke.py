@@ -80,11 +80,9 @@ async def exercise(proc):
     ) as client:
         await ready(proc, client)
         client.headers["Authorization"] = "Bearer " + token
-        assert (await client.get("models")).json()["data"][0][
-            "id"
-        ] == "provider/local/fixture"
+        assert (await client.get("models")).json()["data"][0]["id"] == "local/fixture"
         request = {
-            "model": "provider/local/fixture",
+            "model": "local/fixture",
             "messages": [{"role": "user", "content": "Hello"}],
         }
         assert (await client.post("chat/completions", json=request)).json()["choices"][
@@ -95,7 +93,7 @@ async def exercise(proc):
         )
         assert "Hello" in response.text and response.text.endswith("data: [DONE]\n\n")
         assert len(calls) == 2
-        case = {**request, "model": "route/extract", "max_calls": 1}
+        case = {**request, "model": "extract", "max_calls": 1}
         check = await client.post("chat/completions/validate", json=case)
         assert check.json()["valid"] and len(calls) == 2
         headers = {"Idempotency-Key": "test", "X-AI-Trace": "true"}

@@ -26,7 +26,7 @@ export function problem(error: unknown) {
     : "Could not reach AI Gateway. Try again.";
 }
 
-// Playground and route comparisons must use the same live, token-scoped
+// Playground and alias comparisons must use the same live, token-scoped
 // catalog. A public offering alone never grants permission to invoke a model.
 export function useTargetCatalog(
   ctx: Context,

@@ -22,7 +22,8 @@ export function useTargets(
   const [scope, setScope] = useState(initial.scope);
   const selected = available.some((t) => t.id === token);
   const catalog = useTargetCatalog(ctx, token, output, scope);
-  const listed = catalog.data?.includes(target) ?? false;
+  const item = catalog.data?.find((row) => row.id === target);
+  const listed = !!item;
   const params = { revision, token_id: token, target };
   const ready = selected && listed;
   const check = useGetPlaygroundCapabilities(params, {
@@ -65,19 +66,12 @@ export function useTargets(
     error,
     capabilities,
     variants,
+    isAlias: item?.is_alias ?? false,
     choices: catalog.data ?? [],
     ready: ready && !!variants.length && !error,
   };
 }
 export type Targets = ReturnType<typeof useTargets>;
-
-function service(id: string) {
-  return id.startsWith("route/")
-    ? Route
-    : id.startsWith("pool/")
-      ? Layers
-      : Plug;
-}
 
 export function TargetBar({
   data,
@@ -104,10 +98,10 @@ export function TargetBar({
   } = data;
   const prompt =
     output === "image"
-      ? "Choose an image model or route"
+      ? "Choose an image model or alias"
       : output === "video"
-        ? "Choose a video model or route"
-        : "Choose a model or route";
+        ? "Choose a video model or alias"
+        : "Choose a model or alias";
   function update(id: string) {
     setTarget(id);
     change();
@@ -124,7 +118,7 @@ export function TargetBar({
           <Combobox
             label="Target"
             disabled={busy || !selected || !choices.length}
-            value={choices.includes(target) ? target : ""}
+            value={choices.some((item) => item.id === target) ? target : ""}
             choices={[
               {
                 value: "",
@@ -132,10 +126,11 @@ export function TargetBar({
                 disabled: true,
                 icon: <Icon icon={Layers} />,
               },
-              ...choices.map((id) => ({
+              ...choices.map(({ id, is_alias }) => ({
                 value: id,
                 label: id,
-                icon: <Icon icon={service(id)} />,
+                group: is_alias ? "Aliases" : "Provider models",
+                icon: <Icon icon={is_alias ? Route : Plug} />,
               })),
             ]}
             onChange={update}

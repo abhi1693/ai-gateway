@@ -26,15 +26,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from model_registry import api as registry_api
 from providers import ProviderChoice, catalog, definition
-from pydantic import Field, SecretStr, TypeAdapter
+from pydantic import Field, SecretStr, TypeAdapter, ValidationError
 from settings import (
     FEATURE_DEFAULTS,
     AccountDefaults,
+    Alias,
     FeatureFlags,
     FeaturePolicy,
     Name,
     Provider,
-    Route,
     Strict,
 )
 from subscriptions import routes
@@ -127,25 +127,17 @@ class TokenInfo(Strict):
     project: str
 
 
-class PoolChange(Strict):
-    features: FeatureFlags | None = None
-    revision: int
-    members: list[Name] = Field(min_length=2, max_length=64)
-
-
 class FeatureChange(AccountDefaults):
     model: str | None = None
 
 
-class RouteChange(Strict):
+class AliasChange(Strict):
     revision: int
-    route: Route
+    alias: Alias
 
 
 class WorkspaceInfo(Strict):
-    routes: dict[str, Route]
-    pool_features: dict[str, FeatureFlags]
-    pools: dict[str, list[str]]
+    aliases: dict[str, Alias]
     feature_defaults: FeatureFlags
     features: dict[str, FeaturePolicy]
     owner: str
@@ -333,6 +325,17 @@ def workspace_app(
             raise
         except db.ConnectionConflict as exc:
             raise HTTPException(409, str(exc)) from None
+        except ValidationError as exc:
+            # A configuration error can contain credentials. Only expose
+            # messages explicitly authored for the alias editor.
+            from alias_graph import GraphError
+
+            if action in ("create_alias", "update_alias"):
+                for error in exc.errors(include_input=False, include_url=False):
+                    problem = error.get("ctx", {}).get("error")
+                    if isinstance(problem, GraphError):
+                        raise HTTPException(400, str(problem)) from None
+            raise HTTPException(400, "Invalid operation") from None
         except (ValueError, OSError):
             raise HTTPException(400, "Invalid operation") from None
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
@@ -432,50 +435,50 @@ def workspace_app(
         return JSONResponse(info.model_dump(), headers={"Cache-Control": "no-store"})
 
     @api.post(
-        "/api/workspace/routes/{name}",
-        operation_id="createRoute",
+        "/api/workspace/aliases/{name}",
+        operation_id="createAlias",
         response_model=Revision,
     )
     @api.put(
-        "/api/workspace/routes/{name}",
-        operation_id="updateRoute",
+        "/api/workspace/aliases/{name}",
+        operation_id="updateAlias",
         response_model=Revision,
     )
-    async def save_route(request: Request, name: Name, body: RouteChange, user=session):
+    async def save_alias(request: Request, name: Name, body: AliasChange, user=session):
         return await run(
             user,
-            "create_route" if request.method == "POST" else "update_route",
+            "create_alias" if request.method == "POST" else "update_alias",
             name=name,
-            route=body.route,
+            alias=body.alias,
             revision=body.revision,
         )
 
     @api.delete(
-        "/api/workspace/routes/{name}",
-        operation_id="deleteRoute",
+        "/api/workspace/aliases/{name}",
+        operation_id="deleteAlias",
         response_model=Revision,
     )
-    async def delete_route(name: Name, revision: int, user=session):
-        return await run(user, "delete_route", name=name, revision=revision)
+    async def delete_alias(name: Name, revision: int, user=session):
+        return await run(user, "delete_alias", name=name, revision=revision)
 
     @api.get(
-        "/api/workspace/routes/{name}/report",
-        operation_id="getRouteReport",
+        "/api/workspace/aliases/{name}/report",
+        operation_id="getAliasReport",
         response_model=analytics.Report,
     )
-    async def route_report(
+    async def alias_report(
         name: Name, response: Response, days: int = Query(7, ge=1, le=30), user=session
     ):
         response.headers["Cache-Control"] = "no-store"
         return await analytics.report(engine, user["owner"], name, days)
 
     @api.post(
-        "/api/workspace/routes/{name}/evaluate",
-        operation_id="evaluateRoute",
+        "/api/workspace/aliases/{name}/evaluate",
+        operation_id="evaluateAlias",
         response_model=evaluation.Result,
         max_body_size=content_files.WIRE_LIMIT + 4096,
     )
-    async def evaluate_route(
+    async def evaluate_alias(
         name: Name,
         body: evaluation.Trial,
         request: Request,
@@ -486,8 +489,8 @@ def workspace_app(
         return await evaluation.trial(engine, router, user, name, body, request)
 
     @api.post(
-        "/api/workspace/routes/{name}/simulate",
-        operation_id="simulateRoute",
+        "/api/workspace/aliases/{name}/simulate",
+        operation_id="simulateAlias",
         response_model=list[routing.Candidate],
     )
     async def simulate(
@@ -497,34 +500,6 @@ def workspace_app(
         return await routing.simulate(
             engine, user["owner"], name, body, (pools or {}).get(user["owner"]), router
         )
-
-    @api.post(
-        "/api/workspace/pools/{name}",
-        operation_id="createPool",
-        response_model=Revision,
-    )
-    @api.put(
-        "/api/workspace/pools/{name}",
-        operation_id="updatePool",
-        response_model=Revision,
-    )
-    async def save_pool(request: Request, name: Name, body: PoolChange, user=session):
-        return await run(
-            user,
-            "create_pool" if request.method == "POST" else "update_pool",
-            name=name,
-            members=body.members,
-            pool_features=body.features,
-            revision=body.revision,
-        )
-
-    @api.delete(
-        "/api/workspace/pools/{name}",
-        operation_id="deletePool",
-        response_model=Revision,
-    )
-    async def delete_pool(name: Name, revision: int, user=session):
-        return await run(user, "delete_pool", name=name, revision=revision)
 
     @api.put(
         "/api/workspace/features/{name}",

@@ -1,13 +1,16 @@
 {
+  "strategy": "failover",
+  "targets": [
+    {
+      "alias": "openai",
+      "model": "gpt-6.1-terra"
+    },
+    {
+      "alias": "openai",
+      "model": "gpt-6.3-astra"
+    }
+  ],
   "description": "Research the topic on the web and prepare a sourced brief and interview questions. Escalate a failed check once.",
-  "pools": [
-    "openai"
-  ],
-  "strategy": "ordered",
-  "models": [
-    "gpt-6.1-terra",
-    "gpt-6.3-astra"
-  ],
   "reasoning_effort": "high",
   "deadline_ms": 240000,
   "max_attempts": 2,

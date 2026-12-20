@@ -54,7 +54,7 @@ def check_playground(origin, idp):
                     "Idempotency-Key": "browser-api-job",
                 },
                 json={
-                    "model": "provider/first/m",
+                    "model": "first/m",
                     "messages": [
                         {"role": "system", "content": "Private system message."},
                         {"role": "user", "content": "A job created by a client."},

@@ -44,8 +44,7 @@ const kinds: Record<Kind, string> = {
   connection: dimensions.connection,
   model: "Model",
   token: "API token",
-  route: "Route",
-  pool: "Pool",
+  alias: "Alias",
 };
 const modes = { track: "Track only", enforce: "Enforce" };
 export const pattern = "(0|[1-9][0-9]{0,11})(\\.[0-9]{1,12})?";

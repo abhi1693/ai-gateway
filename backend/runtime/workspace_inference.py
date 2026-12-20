@@ -50,9 +50,6 @@ async def authorized_call(
         if restart_of is not None:
             # Only the authenticated session path supplies this ASGI scope.
             scope["workspace_job_owner"] = user["owner"]
-        elif target is None and not source:
-            # Session pickers show both pools and their authorized members.
-            scope["workspace_catalog"] = True
         await router.dispatch(scope, receive, send, token, workspace)
 
     async with httpx.AsyncClient(
@@ -71,9 +68,7 @@ async def authorized_call(
             response = await client.get(
                 "/v1/models",
                 params={"purpose": purpose} if purpose else None,
-                headers={"X-AI-Provider": source.removeprefix("provider/")}
-                if source
-                else None,
+                headers={"X-AI-Provider": source} if source else None,
             )
         else:
             response = await client.post(
@@ -93,8 +88,8 @@ async def authorized_call(
             "invalid_request": "Check the messages and other Chat Completions fields.",
             "request_too_large": "Keep text under 1 MiB and attachments under 5 MiB.",
             "model_catalog_unavailable": "The model catalog is unavailable. Check your provider accounts and try again.",
-            "route_required": "This token only allows named routes. Choose a route or another token.",
-            "provider_not_found": "This token cannot use that connection or pool. Check access or choose another target.",
+            "alias_required": "This token only allows named aliases. Choose an alias or another token.",
+            "provider_not_found": "This token cannot use that provider account. Check access or choose another target.",
             "idempotency_conflict": "This submission changed. Check Jobs before submitting again.",
             "workspace_changed": "Workspace changed. Refresh and try again.",
         }.get(code, "Check the target and the selected token’s permissions.")

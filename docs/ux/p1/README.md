@@ -130,14 +130,4 @@ Check that the first useful action is visible without scrolling, a phone user ca
 
 ## Reproduce the baseline
 
-Run from a checkout of the current UI with Node, Chrome and the frontend dependencies installed. The harness expects the original labels and is a baseline recorder, not a test that should force future screens to match them.
-
-```sh
-npm --prefix frontend ci
-npm --prefix frontend run build
-tools_dir=$(mktemp -d)
-npm install --prefix "$tools_dir" --no-save playwright@1.64.1
-NODE_PATH="$tools_dir/node_modules" node docs/ux/p1/capture.cjs "$tools_dir/captures"
-```
-
-The runner serves only exported files and synthetic JSON through browser interception. It rejects unexpected requests and captures an anonymous entry screen separately from simulated signed-in views. It uses a fixed clock, English locale and Asia/Kolkata time. Outputs are full-page PNG files and a metrics file for each viewport. No real registration, provider login, inference, token issuance, deletion or live user testing is included.
+The original capture script and labels are available in the historical checkout with the baseline. For current pages, build the frontend and use `npm --prefix frontend run test:workspace -- /tmp/gateway-screens`. This uses synthetic data.

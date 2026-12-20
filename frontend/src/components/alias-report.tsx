@@ -6,13 +6,13 @@ import { poll } from "@/lib/api/polling";
 import { RotateCcw } from "lucide-react";
 import { Button, Label, Link, Select } from "@/ui/atoms";
 import {
-  useGetRouteReport,
-  useUpdateRoute,
+  useGetAliasReport,
+  useUpdateAlias,
   type Report,
 } from "@/lib/api/generated";
 import { Confirm, Facts, Table } from "./resources";
 import { Panel, type Context } from "./workspace";
-import { RouteEvaluation } from "./route-evaluation";
+import { AliasEvaluation } from "./alias-evaluation";
 
 const number = (value: number | null) =>
   value == null
@@ -36,8 +36,8 @@ function MetricsView({ data }: { data: Report }) {
     <>
       <p>
         Current policy · {data.policy_id} · {number(m.requests)} finished
-        requests. Latency percentiles are approximate. Evaluation runs are
-        excluded.
+        requests sent directly to this alias. Latency percentiles are
+        approximate. Evaluation runs are excluded.
       </p>
       {m.requests > 0 && (
         <>
@@ -169,6 +169,10 @@ function MetricsView({ data }: { data: Report }) {
         </>
       )}
       <h3>Recent executions across versions</h3>
+      <small>
+        Includes requests through parent aliases. Each row shows the original
+        request, final model and total time.
+      </small>
       <Table
         label="executions"
         rows={data.recent}
@@ -187,7 +191,11 @@ function MetricsView({ data }: { data: Report }) {
             ),
           },
           {
-            label: "Model",
+            label: "Requested alias",
+            value: (r) => r.requested,
+          },
+          {
+            label: "Final model",
             value: (r) => r.model ?? "—",
             render: (r) => (
               <>
@@ -237,15 +245,16 @@ function History({
   name: string;
   versions: Report["versions"];
 }) {
-  const restore = useUpdateRoute({ request: ctx.options });
+  const restore = useUpdateAlias({ request: ctx.options });
   return (
     <>
       <p>
-        Review saved policies or restore one as a new version. Current provider
-        account permissions, project grants and token limits still apply.
+        Restoring creates a new version of this alias. Policy IDs and restores
+        use the current versions of nested aliases. Account permissions and
+        token limits still apply.
       </p>
       {versions.map((v, i) => (
-        <div key={v.revision} className="route-version">
+        <div key={v.revision} className="alias-version">
           <div className="row">
             <div>
               <strong>
@@ -261,7 +270,7 @@ function History({
                 download={name + "-" + v.revision + ".json"}
                 href={
                   "data:application/json;charset=utf-8," +
-                  encodeURIComponent(JSON.stringify(v.route, null, 2))
+                  encodeURIComponent(JSON.stringify(v.alias, null, 2))
                 }
                 variant="secondary"
               >
@@ -278,9 +287,9 @@ function History({
                     ctx.run(async () => {
                       await restore.mutateAsync({
                         name,
-                        data: { revision: ctx.data.revision, route: v.route },
+                        data: { revision: ctx.data.revision, alias: v.alias },
                       });
-                      visit("/routes/" + name);
+                      visit("/aliases/" + name);
                     }, "Version restored.")
                   }
                 >
@@ -292,7 +301,7 @@ function History({
           </div>
           <details>
             <summary>View configuration</summary>
-            <pre>{JSON.stringify(v.route, null, 2)}</pre>
+            <pre>{JSON.stringify(v.alias, null, 2)}</pre>
           </details>
         </div>
       ))}
@@ -310,7 +319,7 @@ function ReportView({
   history: boolean;
 }) {
   const [days, setDays] = useState(7);
-  const { data, isError } = useGetRouteReport(
+  const { data, isError } = useGetAliasReport(
     name,
     { days },
     { query: poll(30_000) },
@@ -318,11 +327,11 @@ function ReportView({
   return (
     <section className="panel">
       <div className="record-head">
-        <h2>{history ? "Policy versions" : "Route activity"}</h2>
+        <h2>{history ? "Policy versions" : "Alias activity"}</h2>
         <div className="actions">
           <Link
             href={requestLink({
-              target: "route/" + name,
+              target: name,
               period: days === 1 ? "24h" : days === 7 ? "7d" : "30d",
             })}
           >
@@ -359,7 +368,7 @@ function ReportView({
 }
 
 const tabs = ["Overview", "Evaluate", "Activity", "Versions"] as const;
-export function RouteSections({
+export function AliasSections({
   ctx,
   name,
   children,
@@ -368,27 +377,32 @@ export function RouteSections({
   name: string;
   children: ReactNode;
 }) {
-  const [page, setPage] = useState<(typeof tabs)[number]>("Overview");
+  const alias = ctx.data.aliases[name];
+  const canEvaluate = alias.published !== false && alias.enabled !== false;
+  const [selected, setPage] = useState<(typeof tabs)[number]>("Overview");
+  const page = selected === "Evaluate" && !canEvaluate ? "Overview" : selected;
   return (
     <>
-      <nav className="route-sections" aria-label="Route details">
-        {tabs.map((t) => (
-          <Button
-            key={t}
-            type="button"
-            variant="quiet"
-            aria-current={page === t ? "page" : undefined}
-            onClick={() => setPage(t)}
-          >
-            {t}
-          </Button>
-        ))}
+      <nav className="alias-sections" aria-label="Alias details">
+        {tabs
+          .filter((t) => t !== "Evaluate" || canEvaluate)
+          .map((t) => (
+            <Button
+              key={t}
+              type="button"
+              variant="quiet"
+              aria-current={page === t ? "page" : undefined}
+              onClick={() => setPage(t)}
+            >
+              {t}
+            </Button>
+          ))}
       </nav>
       {page === "Overview" ? (
         children
       ) : page === "Evaluate" ? (
-        <Panel title="Evaluate route">
-          <RouteEvaluation ctx={ctx} name={name} />
+        <Panel title="Evaluate alias">
+          <AliasEvaluation ctx={ctx} name={name} />
         </Panel>
       ) : (
         <ReportView ctx={ctx} name={name} history={page === "Versions"} />

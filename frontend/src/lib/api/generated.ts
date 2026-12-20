@@ -301,9 +301,108 @@ export interface Adjustment {
   updated: string | null;
 }
 
-export type AssessmentProbabilities = {[key: string]: number};
+export type AliasOutputSchema = { [key: string]: unknown } | null;
 
-export type AssessmentUsage = {[key: string]: number} | null;
+export type AliasStrategy = typeof AliasStrategy[keyof typeof AliasStrategy];
+
+
+export const AliasStrategy = {
+  direct: 'direct',
+  failover: 'failover',
+  round_robin: 'round_robin',
+  weighted_round_robin: 'weighted_round_robin',
+  canary: 'canary',
+  intent: 'intent',
+  balanced: 'balanced',
+  lowest_cost: 'lowest_cost',
+  fastest: 'fastest',
+  highest_quality: 'highest_quality',
+  highest_throughput: 'highest_throughput',
+  custom: 'custom',
+} as const;
+
+export type AliasStructuredOutput = typeof AliasStructuredOutput[keyof typeof AliasStructuredOutput];
+
+
+export const AliasStructuredOutput = {
+  allow: 'allow',
+  require: 'require',
+  deny: 'deny',
+} as const;
+
+export type AliasTaskRules = {[key: string]: string[]};
+
+export type AliasWebSearch = typeof AliasWebSearch[keyof typeof AliasWebSearch];
+
+
+export const AliasWebSearch = {
+  allow: 'allow',
+  enable: 'enable',
+  deny: 'deny',
+} as const;
+
+export type CheckOperator = typeof CheckOperator[keyof typeof CheckOperator];
+
+
+export const CheckOperator = {
+  exists: 'exists',
+  equals: 'equals',
+  contains: 'contains',
+  equals_field: 'equals_field',
+  matches_input: 'matches_input',
+  grounded_in: 'grounded_in',
+  subset_of: 'subset_of',
+} as const;
+
+export interface Check {
+  operator: CheckOperator;
+  /**
+     * @maxLength 256
+     * @pattern ^(?:/(?:[^~/\x00-\x1f]|~[01])*)*$
+     */
+  path: string;
+  source?: string | null;
+  value?: string | number | boolean | null;
+}
+
+export interface DecisionModel {
+  /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
+  connection: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  model: string;
+}
+
+export interface Evaluator {
+  /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
+  connection: string;
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  criteria: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  model: string;
+}
+
+export interface AliasTarget {
+  alias?: string | null;
+  catalog?: boolean;
+  connection?: string | null;
+  enabled?: boolean;
+  model?: string | null;
+  reasoning_effort?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 10000
+     */
+  weight?: number;
+}
 
 export interface Weights {
   /**
@@ -332,6 +431,89 @@ export interface Weights {
      */
   throughput: number;
 }
+
+export interface Alias {
+  allow_reasoning?: boolean;
+  /** @maxItems 16 */
+  checks?: Check[];
+  concurrency?: number | null;
+  deadline_ms?: number | null;
+  decision?: DecisionModel | null;
+  /**
+     * @minimum 0
+     * @maximum 86400
+     */
+  decision_cache_seconds?: number;
+  /** @maxLength 512 */
+  description?: string;
+  enabled?: boolean;
+  escalate_on?: ('empty_output' | 'incomplete_output' | 'invalid_json_object' | 'schema_mismatch' | 'search_missing' | 'check_failed' | 'evaluation_failed')[] | null;
+  evaluator?: Evaluator | null;
+  fallback_model?: string | null;
+  image_editing?: boolean;
+  image_generation?: boolean;
+  image_mask?: boolean;
+  image_references?: boolean;
+  /**
+     * @minimum 1
+     * @maximum 3
+     */
+  max_attempts?: number;
+  max_calls?: number | null;
+  max_cost_usd?: number | null;
+  max_latency_ms?: number | null;
+  max_output_tokens?: number | null;
+  max_searches?: number | null;
+  max_tokens_per_call?: number | null;
+  max_total_tokens?: number | null;
+  max_web_operations?: number | null;
+  min_context?: number | null;
+  min_quality?: number | null;
+  min_success_pct?: number | null;
+  output_schema?: AliasOutputSchema;
+  prefer_subscriptions?: boolean;
+  published?: boolean;
+  /**
+     * @minimum 0
+     * @maximum 99
+     */
+  quota_reserve_pct?: number;
+  reasoning_effort?: string | null;
+  require_primary?: boolean;
+  require_search?: boolean;
+  retry_rate_limits?: boolean;
+  routine_tiebreak?: string | null;
+  send_schema?: boolean;
+  strategy?: AliasStrategy;
+  streaming?: boolean;
+  strict_limits?: boolean;
+  structured_output?: AliasStructuredOutput;
+  /**
+     * @minItems 1
+     * @maxItems 512
+     */
+  targets: AliasTarget[];
+  task_only?: boolean;
+  task_rules?: AliasTaskRules;
+  /**
+     * @minimum 0
+     * @maximum 50
+     */
+  trial_percent?: number;
+  validate_output?: boolean;
+  web_search?: AliasWebSearch;
+  weighted_fallbacks?: boolean;
+  weights?: Weights | null;
+}
+
+export interface AliasChange {
+  alias: Alias;
+  revision: number;
+}
+
+export type AssessmentProbabilities = {[key: string]: number};
+
+export type AssessmentUsage = {[key: string]: number} | null;
 
 export interface Assessment {
   confidence: number;
@@ -389,8 +571,7 @@ export const BudgetEditScope = {
   provider: 'provider',
   connection: 'connection',
   token: 'token',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   model: 'model',
 } as const;
 
@@ -438,8 +619,7 @@ export const BudgetPolicyScope = {
   provider: 'provider',
   connection: 'connection',
   token: 'token',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   model: 'model',
 } as const;
 
@@ -485,8 +665,7 @@ export const BudgetStatusScope = {
   provider: 'provider',
   connection: 'connection',
   token: 'token',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   model: 'model',
 } as const;
 
@@ -516,6 +695,7 @@ export interface BudgetStatus {
 }
 
 export interface Call {
+  alias_path: string[];
   cached_tokens: number | null;
   catalog_revision?: string | null;
   connection: string | null;
@@ -549,6 +729,8 @@ export interface Call {
 
 export interface CallCost {
   accepted: boolean | null;
+  alias: string | null;
+  alias_path: string[];
   basis: string | null;
   benchmark: boolean;
   canonical: string | null;
@@ -572,7 +754,6 @@ export interface CallCost {
   outcome: string | null;
   owner: string;
   payer: string;
-  pool: string | null;
   provider: string | null;
   quote: string | null;
   reason: string | null;
@@ -581,7 +762,6 @@ export interface CallCost {
   reserved: string;
   revision: number;
   role: string;
-  route: string | null;
   savings: string | null;
   source: string;
   state: string;
@@ -606,10 +786,12 @@ export const CandidateStatus = {
 } as const;
 
 export interface Candidate {
+  alias_path?: string[];
   assessment?: Assessment | null;
   connection: string;
   metrics?: CandidateMetrics;
   model: string;
+  positions?: number[];
   reason?: string;
   reasoning_effort?: string | null;
   score?: number | null;
@@ -651,7 +833,6 @@ export interface Capacity {
   exhausted: boolean | null;
   limit: number | null;
   name: string;
-  pool: string | null;
   quota: Quota | null;
 }
 
@@ -869,30 +1050,6 @@ export interface ChatHistory {
   more: boolean;
 }
 
-export type CheckOperator = typeof CheckOperator[keyof typeof CheckOperator];
-
-
-export const CheckOperator = {
-  exists: 'exists',
-  equals: 'equals',
-  contains: 'contains',
-  equals_field: 'equals_field',
-  matches_input: 'matches_input',
-  grounded_in: 'grounded_in',
-  subset_of: 'subset_of',
-} as const;
-
-export interface Check {
-  operator: CheckOperator;
-  /**
-     * @maxLength 256
-     * @pattern ^(?:/(?:[^~/\x00-\x1f]|~[01])*)*$
-     */
-  path: string;
-  source?: string | null;
-  value?: string | number | boolean | null;
-}
-
 export interface Comparison {
   connection_id?: string | null;
   difference: string;
@@ -1067,16 +1224,6 @@ export interface CostReport {
   start: number;
 }
 
-export interface DecisionModel {
-  /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
-  connection: string;
-  /**
-     * @minLength 1
-     * @maxLength 256
-     */
-  model: string;
-}
-
 export type ProviderErrorCode = typeof ProviderErrorCode[keyof typeof ProviderErrorCode] | null;
 
 
@@ -1199,21 +1346,6 @@ export interface Detail {
   reset_decisions: string[];
   strategy: string | null;
   task_rule: boolean;
-}
-
-export interface Evaluator {
-  /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
-  connection: string;
-  /**
-     * @minLength 1
-     * @maxLength 1024
-     */
-  criteria: string;
-  /**
-     * @minLength 1
-     * @maxLength 256
-     */
-  model: string;
 }
 
 export type FactsOperation = typeof FactsOperation[keyof typeof FactsOperation];
@@ -1416,7 +1548,6 @@ export interface LocalModel {
 export interface LogChoices {
   connections: string[];
   models: string[];
-  pools: string[];
   targets: string[];
 }
 
@@ -1630,7 +1761,6 @@ export interface Overview {
   capacity: Capacity[];
   connections: Change[];
   current: MonitoringTotals;
-  exhausted_pools: string[];
   last_rollup: number | null;
   latency: OverviewLatency;
   mode: OverviewMode;
@@ -1646,6 +1776,12 @@ export interface Overview {
   trend: Point[];
 }
 
+export interface PlaygroundTarget {
+  id: string;
+  is_alias: boolean;
+  owned_by: string;
+}
+
 export type PolicyPeriod = typeof PolicyPeriod[keyof typeof PolicyPeriod];
 
 
@@ -1655,25 +1791,14 @@ export const PolicyPeriod = {
 } as const;
 
 export interface Policy {
+  aliases?: string[] | null;
   budget?: number | null;
   connections?: string[] | null;
   expires?: number | null;
   models?: string[] | null;
   paused?: boolean;
   period?: PolicyPeriod;
-  routes?: string[] | null;
   rpm?: number | null;
-}
-
-export interface PoolChange {
-  features?: FeatureFlags | null;
-  /**
-     * @minItems 2
-     * @maxItems 64
-     * @items.pattern ^[a-zA-Z0-9_-]{1,48}$
-     */
-  members: string[];
-  revision: number;
 }
 
 export type ProgressStatus = typeof ProgressStatus[keyof typeof ProgressStatus];
@@ -1800,140 +1925,17 @@ export interface Sample {
   model: string | null;
   outcome: string;
   policy_id: string;
+  requested: string;
   tokens: number | null;
   trace_id: string;
   variant?: string | null;
 }
 
-export interface Step {
-  /**
-     * @minLength 1
-     * @maxLength 256
-     */
-  model: string;
-  reasoning_effort?: string | null;
-}
-
-export type RouteStrategy = typeof RouteStrategy[keyof typeof RouteStrategy];
-
-
-export const RouteStrategy = {
-  strict: 'strict',
-  canary: 'canary',
-  ordered: 'ordered',
-  intent: 'intent',
-  balanced: 'balanced',
-  lowest_cost: 'lowest_cost',
-  fastest: 'fastest',
-  highest_quality: 'highest_quality',
-  highest_throughput: 'highest_throughput',
-  custom: 'custom',
-} as const;
-
-export type RouteStructuredOutput = typeof RouteStructuredOutput[keyof typeof RouteStructuredOutput];
-
-
-export const RouteStructuredOutput = {
-  allow: 'allow',
-  require: 'require',
-  deny: 'deny',
-} as const;
-
-export type RouteWebSearch = typeof RouteWebSearch[keyof typeof RouteWebSearch];
-
-
-export const RouteWebSearch = {
-  allow: 'allow',
-  enable: 'enable',
-  deny: 'deny',
-} as const;
-
-export type RouteOutputSchema = { [key: string]: unknown } | null;
-
-export type RouteTaskRules = {[key: string]: string[]};
-
-export interface Route {
-  /** @maxItems 16 */
-  checks?: Check[];
-  concurrency?: number | null;
-  /**
-     * @maxItems 128
-     * @items.pattern ^[a-zA-Z0-9_-]{1,48}$
-     */
-  connections?: string[];
-  deadline_ms?: number | null;
-  decision?: DecisionModel | null;
-  /**
-     * @minimum 0
-     * @maximum 86400
-     */
-  decision_cache_seconds?: number;
-  /** @maxLength 512 */
-  description?: string;
-  escalate_on?: ('empty_output' | 'incomplete_output' | 'invalid_json_object' | 'schema_mismatch' | 'search_missing' | 'check_failed' | 'evaluation_failed')[] | null;
-  evaluator?: Evaluator | null;
-  fallback_model?: string | null;
-  image_editing?: boolean;
-  image_generation?: boolean;
-  image_mask?: boolean;
-  image_references?: boolean;
-  /**
-     * @minimum 1
-     * @maximum 3
-     */
-  max_attempts?: number;
-  max_calls?: number | null;
-  max_cost_usd?: number | null;
-  max_latency_ms?: number | null;
-  max_output_tokens?: number | null;
-  max_searches?: number | null;
-  max_tokens_per_call?: number | null;
-  max_total_tokens?: number | null;
-  max_web_operations?: number | null;
-  min_context?: number | null;
-  min_quality?: number | null;
-  min_success_pct?: number | null;
-  /** @maxItems 512 */
-  models?: string[];
-  output_schema?: RouteOutputSchema;
-  /**
-     * @maxItems 64
-     * @items.pattern ^[a-zA-Z0-9_-]{1,48}$
-     */
-  pools?: string[];
-  prefer_subscriptions?: boolean;
-  /**
-     * @minimum 0
-     * @maximum 99
-     */
-  quota_reserve_pct?: number;
-  reasoning_effort?: string | null;
-  require_search?: boolean;
-  routine_tiebreak?: string | null;
-  send_schema?: boolean;
-  /** @maxItems 32 */
-  steps?: Step[];
-  strategy?: RouteStrategy;
-  streaming?: boolean;
-  strict_limits?: boolean;
-  structured_output?: RouteStructuredOutput;
-  task_only?: boolean;
-  task_rules?: RouteTaskRules;
-  /**
-     * @minimum 0
-     * @maximum 50
-     */
-  trial_percent?: number;
-  validate_output?: boolean;
-  web_search?: RouteWebSearch;
-  weights?: Weights | null;
-}
-
 export interface Version {
+  alias: Alias;
   created: number | null;
   policy_id: string;
   revision: number;
-  route: Route;
 }
 
 export interface Report {
@@ -1983,11 +1985,6 @@ export interface Result {
 
 export interface Revision {
   revision: number;
-}
-
-export interface RouteChange {
-  revision: number;
-  route: Route;
 }
 
 export type SendChatRequest = { [key: string]: unknown };
@@ -2130,6 +2127,7 @@ export interface TargetVariant {
 
 export interface TargetCapabilities {
   image_formats?: string[];
+  is_alias: boolean;
   max_file_bytes?: number;
   max_files?: number;
   max_output_tokens: number;
@@ -2264,6 +2262,8 @@ export interface WorkspaceEdit {
   version: number;
 }
 
+export type WorkspaceInfoAliases = {[key: string]: Alias};
+
 export type WorkspaceInfoConnectionIds = {[key: string]: string};
 
 export type WorkspaceInfoDisabled = {[key: string]: string[]};
@@ -2272,19 +2272,14 @@ export type WorkspaceInfoFeatures = {[key: string]: FeaturePolicy};
 
 export type WorkspaceInfoPins = {[key: string]: string};
 
-export type WorkspaceInfoPoolFeatures = {[key: string]: FeatureFlags};
-
-export type WorkspaceInfoPools = {[key: string]: string[]};
-
 export type WorkspaceInfoProjects = {[key: string]: string[]};
 
 export type WorkspaceInfoProviders = {[key: string]: ProviderInfo};
 
-export type WorkspaceInfoRoutes = {[key: string]: Route};
-
 export type WorkspaceInfoRules = {[key: string]: {[key: string]: boolean}};
 
 export interface WorkspaceInfo {
+  aliases: WorkspaceInfoAliases;
   codex: boolean;
   connection_ids: WorkspaceInfoConnectionIds;
   csrf_token: string;
@@ -2295,13 +2290,10 @@ export interface WorkspaceInfo {
   native_projects: string[];
   owner: string;
   pins: WorkspaceInfoPins;
-  pool_features: WorkspaceInfoPoolFeatures;
-  pools: WorkspaceInfoPools;
   projects: WorkspaceInfoProjects;
   provider_catalog: ProviderChoice[];
   providers: WorkspaceInfoProviders;
   revision: number;
-  routes: WorkspaceInfoRoutes;
   rules: WorkspaceInfoRules;
   subscriptions: string[];
   tokens: TokenInfo[];
@@ -2408,8 +2400,7 @@ export type GetAccountCostsParams = {
   provider?: string | null;
   connection?: string | null;
   model?: string | null;
-  route?: string | null;
-  pool?: string | null;
+  alias?: string | null;
   token?: string | null;
   operation?: string | null;
   source?: string | null;
@@ -2448,8 +2439,7 @@ export const GetAccountCostsGroup = {
   provider: 'provider',
   connection: 'connection',
   model: 'model',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   token: 'token',
   operation: 'operation',
   source: 'source',
@@ -2491,8 +2481,7 @@ export type GetAccountChargesParams = {
   provider?: string | null;
   connection?: string | null;
   model?: string | null;
-  route?: string | null;
-  pool?: string | null;
+  alias?: string | null;
   token?: string | null;
   operation?: string | null;
   source?: string | null;
@@ -2537,8 +2526,7 @@ export const GetAccountChargesGroup = {
   provider: 'provider',
   connection: 'connection',
   model: 'model',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   token: 'token',
   operation: 'operation',
   source: 'source',
@@ -2580,8 +2568,7 @@ export type ExportAccountCostsParams = {
   provider?: string | null;
   connection?: string | null;
   model?: string | null;
-  route?: string | null;
-  pool?: string | null;
+  alias?: string | null;
   token?: string | null;
   operation?: string | null;
   source?: string | null;
@@ -2620,8 +2607,7 @@ export const ExportAccountCostsGroup = {
   provider: 'provider',
   connection: 'connection',
   model: 'model',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   token: 'token',
   operation: 'operation',
   source: 'source',
@@ -2650,7 +2636,6 @@ export type ListAccountLogsParams = {
   period?: ListAccountLogsPeriod;
   mode?: ListAccountLogsMode;
   target?: string | null;
-  pool?: string | null;
   connection?: string | null;
   model?: string | null;
   token_id?: string | null;
@@ -2793,6 +2778,18 @@ export const GetWorkspaceActivityMeasure = {
   estimated_usd: 'estimated_usd',
 } as const;
 
+export type DeleteAliasParams = {
+  revision: number;
+};
+
+export type GetAliasReportParams = {
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  days?: number;
+};
+
 export type GetWorkspaceCostsParams = {
   period?: GetWorkspaceCostsPeriod;
   start?: number | null;
@@ -2802,8 +2799,7 @@ export type GetWorkspaceCostsParams = {
   provider?: string | null;
   connection?: string | null;
   model?: string | null;
-  route?: string | null;
-  pool?: string | null;
+  alias?: string | null;
   token?: string | null;
   operation?: string | null;
   source?: string | null;
@@ -2842,8 +2838,7 @@ export const GetWorkspaceCostsGroup = {
   provider: 'provider',
   connection: 'connection',
   model: 'model',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   token: 'token',
   operation: 'operation',
   source: 'source',
@@ -2885,8 +2880,7 @@ export type GetWorkspaceChargesParams = {
   provider?: string | null;
   connection?: string | null;
   model?: string | null;
-  route?: string | null;
-  pool?: string | null;
+  alias?: string | null;
   token?: string | null;
   operation?: string | null;
   source?: string | null;
@@ -2931,8 +2925,7 @@ export const GetWorkspaceChargesGroup = {
   provider: 'provider',
   connection: 'connection',
   model: 'model',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   token: 'token',
   operation: 'operation',
   source: 'source',
@@ -2974,8 +2967,7 @@ export type ExportWorkspaceCostsParams = {
   provider?: string | null;
   connection?: string | null;
   model?: string | null;
-  route?: string | null;
-  pool?: string | null;
+  alias?: string | null;
   token?: string | null;
   operation?: string | null;
   source?: string | null;
@@ -3014,8 +3006,7 @@ export const ExportWorkspaceCostsGroup = {
   provider: 'provider',
   connection: 'connection',
   model: 'model',
-  route: 'route',
-  pool: 'pool',
+  alias: 'alias',
   token: 'token',
   operation: 'operation',
   source: 'source',
@@ -3062,7 +3053,6 @@ export type ListWorkspaceLogsParams = {
   period?: ListWorkspaceLogsPeriod;
   mode?: ListWorkspaceLogsMode;
   target?: string | null;
-  pool?: string | null;
   connection?: string | null;
   model?: string | null;
   token_id?: string | null;
@@ -3236,24 +3226,8 @@ export type ListPlaygroundTargetsParams = {
   source?: string | null;
 };
 
-export type DeletePoolParams = {
-  revision: number;
-};
-
 export type DeleteModelRuleParams = {
   model: string;
-};
-
-export type DeleteRouteParams = {
-  revision: number;
-};
-
-export type GetRouteReportParams = {
-  /**
-   * @minimum 1
-   * @maximum 30
-   */
-  days?: number;
 };
 
 export type RevokeToken200 = {[key: string]: boolean};
@@ -5318,6 +5292,496 @@ export function useGetWorkspaceActivity<TData = Awaited<ReturnType<typeof getWor
 
 
 
+
+export const getDeleteAliasUrl = (name: string,
+    params: DeleteAliasParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/aliases/${name}?${stringifiedParams}` : `/api/workspace/aliases/${name}`
+}
+
+/**
+ * @summary Delete Alias
+ */
+export const deleteAlias = async (name: string,
+    params: DeleteAliasParams, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getDeleteAliasUrl(name,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAliasMutationKey = () => ['deleteAlias'] as const;
+
+export const getDeleteAliasMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAlias>>, TError,DeleteAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAlias>>, TError,DeleteAliasMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAliasMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAlias>>, DeleteAliasMutationVariables> = (props) => {
+          const {name,params} = props ?? {};
+
+          return  deleteAlias(name,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAliasMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAlias>>>
+
+    export type DeleteAliasMutationError = HTTPValidationError
+    export type DeleteAliasMutationVariables = {name: string;params: DeleteAliasParams}
+
+    /** @summary Delete Alias */
+export const useDeleteAlias = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAlias>>, TError,DeleteAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAlias>>,
+        TError,
+        DeleteAliasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAliasMutationOptions(options), queryClient);
+    }
+
+export const getCreateAliasUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/aliases/${name}`
+}
+
+/**
+ * @summary Save Alias
+ */
+export const createAlias = async (name: string,
+    aliasChange: AliasChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getCreateAliasUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(aliasChange)
+  }
+);}
+
+
+
+
+
+export const getCreateAliasMutationKey = () => ['createAlias'] as const;
+
+export const getCreateAliasMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAlias>>, TError,CreateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAlias>>, TError,CreateAliasMutationVariables, TContext> => {
+
+const mutationKey = getCreateAliasMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAlias>>, CreateAliasMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  createAlias(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAliasMutationResult = NonNullable<Awaited<ReturnType<typeof createAlias>>>
+    export type CreateAliasMutationBody = AliasChange
+    export type CreateAliasMutationError = HTTPValidationError
+    export type CreateAliasMutationVariables = {name: string;data: AliasChange}
+
+    /** @summary Save Alias */
+export const useCreateAlias = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAlias>>, TError,CreateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAlias>>,
+        TError,
+        CreateAliasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAliasMutationOptions(options), queryClient);
+    }
+
+export const getUpdateAliasUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/aliases/${name}`
+}
+
+/**
+ * @summary Save Alias
+ */
+export const updateAlias = async (name: string,
+    aliasChange: AliasChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getUpdateAliasUrl(name),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(aliasChange)
+  }
+);}
+
+
+
+
+
+export const getUpdateAliasMutationKey = () => ['updateAlias'] as const;
+
+export const getUpdateAliasMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAlias>>, TError,UpdateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAlias>>, TError,UpdateAliasMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAliasMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAlias>>, UpdateAliasMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  updateAlias(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAliasMutationResult = NonNullable<Awaited<ReturnType<typeof updateAlias>>>
+    export type UpdateAliasMutationBody = AliasChange
+    export type UpdateAliasMutationError = HTTPValidationError
+    export type UpdateAliasMutationVariables = {name: string;data: AliasChange}
+
+    /** @summary Save Alias */
+export const useUpdateAlias = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAlias>>, TError,UpdateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAlias>>,
+        TError,
+        UpdateAliasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAliasMutationOptions(options), queryClient);
+    }
+
+export const getEvaluateAliasUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/aliases/${name}/evaluate`
+}
+
+/**
+ * @summary Evaluate Alias
+ */
+export const evaluateAlias = async (name: string,
+    trial: Trial, options?: Parameters<typeof request>[1]): Promise<Result> => {
+
+  return request<Result>(getEvaluateAliasUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(trial)
+  }
+);}
+
+
+
+
+
+export const getEvaluateAliasMutationKey = () => ['evaluateAlias'] as const;
+
+export const getEvaluateAliasMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof evaluateAlias>>, TError,EvaluateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof evaluateAlias>>, TError,EvaluateAliasMutationVariables, TContext> => {
+
+const mutationKey = getEvaluateAliasMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof evaluateAlias>>, EvaluateAliasMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  evaluateAlias(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EvaluateAliasMutationResult = NonNullable<Awaited<ReturnType<typeof evaluateAlias>>>
+    export type EvaluateAliasMutationBody = Trial
+    export type EvaluateAliasMutationError = HTTPValidationError
+    export type EvaluateAliasMutationVariables = {name: string;data: Trial}
+
+    /** @summary Evaluate Alias */
+export const useEvaluateAlias = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof evaluateAlias>>, TError,EvaluateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof evaluateAlias>>,
+        TError,
+        EvaluateAliasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getEvaluateAliasMutationOptions(options), queryClient);
+    }
+
+export const getGetAliasReportUrl = (name: string,
+    params?: GetAliasReportParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/aliases/${name}/report?${stringifiedParams}` : `/api/workspace/aliases/${name}/report`
+}
+
+/**
+ * @summary Alias Report
+ */
+export const getAliasReport = async (name: string,
+    params?: GetAliasReportParams, options?: Parameters<typeof request>[1]): Promise<Report> => {
+
+  return request<Report>(getGetAliasReportUrl(name,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAliasReportQueryKey = (name: string,
+    params?: GetAliasReportParams,) => {
+    const queryKey = [
+    `/api/workspace/aliases/${name}/report`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAliasReport>>, HTTPValidationError>;
+    }
+
+
+export const getGetAliasReportQueryOptions = <TData = Awaited<ReturnType<typeof getAliasReport>>, TError = HTTPValidationError>(name: string,
+    params?: GetAliasReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAliasReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAliasReportQueryKey(name,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAliasReport>>> = ({ signal }) => getAliasReport(name,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAliasReport>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAliasReport>>, TError> }
+}
+
+export type GetAliasReportQueryResult = NonNullable<Awaited<ReturnType<typeof getAliasReport>>>
+export type GetAliasReportQueryError = HTTPValidationError
+
+
+/** @summary Alias Report */
+export function useGetAliasReport<TData = Awaited<ReturnType<typeof getAliasReport>>, TError = HTTPValidationError>(
+ name: string,
+    params: undefined |  GetAliasReportParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAliasReport>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAliasReport>>,
+          TError,
+          Awaited<ReturnType<typeof getAliasReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAliasReport>>, TError> }
+/** @summary Alias Report */
+export function useGetAliasReport<TData = Awaited<ReturnType<typeof getAliasReport>>, TError = HTTPValidationError>(
+ name: string,
+    params?: GetAliasReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAliasReport>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAliasReport>>,
+          TError,
+          Awaited<ReturnType<typeof getAliasReport>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAliasReport>>, TError> }
+/** @summary Alias Report */
+export function useGetAliasReport<TData = Awaited<ReturnType<typeof getAliasReport>>, TError = HTTPValidationError>(
+ name: string,
+    params?: GetAliasReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAliasReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAliasReport>>, TError> }
+/** @summary Alias Report */
+export function useGetAliasReport<TData = Awaited<ReturnType<typeof getAliasReport>>, TError = HTTPValidationError>(
+ name: string,
+    params?: GetAliasReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAliasReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAliasReport>>, TError> } {
+
+  const queryOptions = getGetAliasReportQueryOptions(name,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAliasReport>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSimulateAliasUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/aliases/${name}/simulate`
+}
+
+/**
+ * @summary Simulate
+ */
+export const simulateAlias = async (name: string,
+    simulation: Simulation, options?: Parameters<typeof request>[1]): Promise<Candidate[]> => {
+
+  return request<Candidate[]>(getSimulateAliasUrl(name),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(simulation)
+  }
+);}
+
+
+
+
+
+export const getSimulateAliasMutationKey = () => ['simulateAlias'] as const;
+
+export const getSimulateAliasMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateAlias>>, TError,SimulateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof simulateAlias>>, TError,SimulateAliasMutationVariables, TContext> => {
+
+const mutationKey = getSimulateAliasMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof simulateAlias>>, SimulateAliasMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  simulateAlias(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SimulateAliasMutationResult = NonNullable<Awaited<ReturnType<typeof simulateAlias>>>
+    export type SimulateAliasMutationBody = Simulation
+    export type SimulateAliasMutationError = HTTPValidationError
+    export type SimulateAliasMutationVariables = {name: string;data: Simulation}
+
+    /** @summary Simulate */
+export const useSimulateAlias = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateAlias>>, TError,SimulateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof simulateAlias>>,
+        TError,
+        SimulateAliasMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSimulateAliasMutationOptions(options), queryClient);
+    }
 
 export const getGetWorkspaceCatalogUrl = () => {
 
@@ -8758,9 +9222,9 @@ export const getListPlaygroundTargetsUrl = (params: ListPlaygroundTargetsParams,
 /**
  * @summary Targets
  */
-export const listPlaygroundTargets = async (params: ListPlaygroundTargetsParams, options?: Parameters<typeof request>[1]): Promise<string[]> => {
+export const listPlaygroundTargets = async (params: ListPlaygroundTargetsParams, options?: Parameters<typeof request>[1]): Promise<PlaygroundTarget[]> => {
 
-  return request<string[]>(getListPlaygroundTargetsUrl(params),
+  return request<PlaygroundTarget[]>(getListPlaygroundTargetsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -8848,233 +9312,6 @@ export function useListPlaygroundTargets<TData = Awaited<ReturnType<typeof listP
 
 
 
-
-export const getDeletePoolUrl = (name: string,
-    params: DeletePoolParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/workspace/pools/${name}?${stringifiedParams}` : `/api/workspace/pools/${name}`
-}
-
-/**
- * @summary Delete Pool
- */
-export const deletePool = async (name: string,
-    params: DeletePoolParams, options?: Parameters<typeof request>[1]): Promise<Revision> => {
-
-  return request<Revision>(getDeletePoolUrl(name,params),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getDeletePoolMutationKey = () => ['deletePool'] as const;
-
-export const getDeletePoolMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePool>>, TError,DeletePoolMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof deletePool>>, TError,DeletePoolMutationVariables, TContext> => {
-
-const mutationKey = getDeletePoolMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deletePool>>, DeletePoolMutationVariables> = (props) => {
-          const {name,params} = props ?? {};
-
-          return  deletePool(name,params,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type DeletePoolMutationResult = NonNullable<Awaited<ReturnType<typeof deletePool>>>
-
-    export type DeletePoolMutationError = HTTPValidationError
-    export type DeletePoolMutationVariables = {name: string;params: DeletePoolParams}
-
-    /** @summary Delete Pool */
-export const useDeletePool = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePool>>, TError,DeletePoolMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof deletePool>>,
-        TError,
-        DeletePoolMutationVariables,
-        TContext
-      > => {
-      return useMutation(getDeletePoolMutationOptions(options), queryClient);
-    }
-
-export const getCreatePoolUrl = (name: string,) => {
-
-
-
-
-  return `/api/workspace/pools/${name}`
-}
-
-/**
- * @summary Save Pool
- */
-export const createPool = async (name: string,
-    poolChange: PoolChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
-
-  return request<Revision>(getCreatePoolUrl(name),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(poolChange)
-  }
-);}
-
-
-
-
-
-export const getCreatePoolMutationKey = () => ['createPool'] as const;
-
-export const getCreatePoolMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPool>>, TError,CreatePoolMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof createPool>>, TError,CreatePoolMutationVariables, TContext> => {
-
-const mutationKey = getCreatePoolMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPool>>, CreatePoolMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
-
-          return  createPool(name,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreatePoolMutationResult = NonNullable<Awaited<ReturnType<typeof createPool>>>
-    export type CreatePoolMutationBody = PoolChange
-    export type CreatePoolMutationError = HTTPValidationError
-    export type CreatePoolMutationVariables = {name: string;data: PoolChange}
-
-    /** @summary Save Pool */
-export const useCreatePool = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPool>>, TError,CreatePoolMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createPool>>,
-        TError,
-        CreatePoolMutationVariables,
-        TContext
-      > => {
-      return useMutation(getCreatePoolMutationOptions(options), queryClient);
-    }
-
-export const getUpdatePoolUrl = (name: string,) => {
-
-
-
-
-  return `/api/workspace/pools/${name}`
-}
-
-/**
- * @summary Save Pool
- */
-export const updatePool = async (name: string,
-    poolChange: PoolChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
-
-  return request<Revision>(getUpdatePoolUrl(name),
-  {
-    ...options,
-    method: 'PUT',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(poolChange)
-  }
-);}
-
-
-
-
-
-export const getUpdatePoolMutationKey = () => ['updatePool'] as const;
-
-export const getUpdatePoolMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePool>>, TError,UpdatePoolMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof updatePool>>, TError,UpdatePoolMutationVariables, TContext> => {
-
-const mutationKey = getUpdatePoolMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updatePool>>, UpdatePoolMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
-
-          return  updatePool(name,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type UpdatePoolMutationResult = NonNullable<Awaited<ReturnType<typeof updatePool>>>
-    export type UpdatePoolMutationBody = PoolChange
-    export type UpdatePoolMutationError = HTTPValidationError
-    export type UpdatePoolMutationVariables = {name: string;data: PoolChange}
-
-    /** @summary Save Pool */
-export const useUpdatePool = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePool>>, TError,UpdatePoolMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof updatePool>>,
-        TError,
-        UpdatePoolMutationVariables,
-        TContext
-      > => {
-      return useMutation(getUpdatePoolMutationOptions(options), queryClient);
-    }
 
 export const getDeleteProviderUrl = (name: string,) => {
 
@@ -9694,496 +9931,6 @@ export const useSetVideoGeneration = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getSetVideoGenerationMutationOptions(options), queryClient);
-    }
-
-export const getDeleteRouteUrl = (name: string,
-    params: DeleteRouteParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/workspace/routes/${name}?${stringifiedParams}` : `/api/workspace/routes/${name}`
-}
-
-/**
- * @summary Delete Route
- */
-export const deleteRoute = async (name: string,
-    params: DeleteRouteParams, options?: Parameters<typeof request>[1]): Promise<Revision> => {
-
-  return request<Revision>(getDeleteRouteUrl(name,params),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getDeleteRouteMutationKey = () => ['deleteRoute'] as const;
-
-export const getDeleteRouteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteRoute>>, TError,DeleteRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof deleteRoute>>, TError,DeleteRouteMutationVariables, TContext> => {
-
-const mutationKey = getDeleteRouteMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteRoute>>, DeleteRouteMutationVariables> = (props) => {
-          const {name,params} = props ?? {};
-
-          return  deleteRoute(name,params,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type DeleteRouteMutationResult = NonNullable<Awaited<ReturnType<typeof deleteRoute>>>
-
-    export type DeleteRouteMutationError = HTTPValidationError
-    export type DeleteRouteMutationVariables = {name: string;params: DeleteRouteParams}
-
-    /** @summary Delete Route */
-export const useDeleteRoute = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteRoute>>, TError,DeleteRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof deleteRoute>>,
-        TError,
-        DeleteRouteMutationVariables,
-        TContext
-      > => {
-      return useMutation(getDeleteRouteMutationOptions(options), queryClient);
-    }
-
-export const getCreateRouteUrl = (name: string,) => {
-
-
-
-
-  return `/api/workspace/routes/${name}`
-}
-
-/**
- * @summary Save Route
- */
-export const createRoute = async (name: string,
-    routeChange: RouteChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
-
-  return request<Revision>(getCreateRouteUrl(name),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(routeChange)
-  }
-);}
-
-
-
-
-
-export const getCreateRouteMutationKey = () => ['createRoute'] as const;
-
-export const getCreateRouteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRoute>>, TError,CreateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof createRoute>>, TError,CreateRouteMutationVariables, TContext> => {
-
-const mutationKey = getCreateRouteMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createRoute>>, CreateRouteMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
-
-          return  createRoute(name,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof createRoute>>>
-    export type CreateRouteMutationBody = RouteChange
-    export type CreateRouteMutationError = HTTPValidationError
-    export type CreateRouteMutationVariables = {name: string;data: RouteChange}
-
-    /** @summary Save Route */
-export const useCreateRoute = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRoute>>, TError,CreateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createRoute>>,
-        TError,
-        CreateRouteMutationVariables,
-        TContext
-      > => {
-      return useMutation(getCreateRouteMutationOptions(options), queryClient);
-    }
-
-export const getUpdateRouteUrl = (name: string,) => {
-
-
-
-
-  return `/api/workspace/routes/${name}`
-}
-
-/**
- * @summary Save Route
- */
-export const updateRoute = async (name: string,
-    routeChange: RouteChange, options?: Parameters<typeof request>[1]): Promise<Revision> => {
-
-  return request<Revision>(getUpdateRouteUrl(name),
-  {
-    ...options,
-    method: 'PUT',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(routeChange)
-  }
-);}
-
-
-
-
-
-export const getUpdateRouteMutationKey = () => ['updateRoute'] as const;
-
-export const getUpdateRouteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRoute>>, TError,UpdateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof updateRoute>>, TError,UpdateRouteMutationVariables, TContext> => {
-
-const mutationKey = getUpdateRouteMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateRoute>>, UpdateRouteMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
-
-          return  updateRoute(name,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type UpdateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof updateRoute>>>
-    export type UpdateRouteMutationBody = RouteChange
-    export type UpdateRouteMutationError = HTTPValidationError
-    export type UpdateRouteMutationVariables = {name: string;data: RouteChange}
-
-    /** @summary Save Route */
-export const useUpdateRoute = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRoute>>, TError,UpdateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof updateRoute>>,
-        TError,
-        UpdateRouteMutationVariables,
-        TContext
-      > => {
-      return useMutation(getUpdateRouteMutationOptions(options), queryClient);
-    }
-
-export const getEvaluateRouteUrl = (name: string,) => {
-
-
-
-
-  return `/api/workspace/routes/${name}/evaluate`
-}
-
-/**
- * @summary Evaluate Route
- */
-export const evaluateRoute = async (name: string,
-    trial: Trial, options?: Parameters<typeof request>[1]): Promise<Result> => {
-
-  return request<Result>(getEvaluateRouteUrl(name),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(trial)
-  }
-);}
-
-
-
-
-
-export const getEvaluateRouteMutationKey = () => ['evaluateRoute'] as const;
-
-export const getEvaluateRouteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof evaluateRoute>>, TError,EvaluateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof evaluateRoute>>, TError,EvaluateRouteMutationVariables, TContext> => {
-
-const mutationKey = getEvaluateRouteMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof evaluateRoute>>, EvaluateRouteMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
-
-          return  evaluateRoute(name,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type EvaluateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof evaluateRoute>>>
-    export type EvaluateRouteMutationBody = Trial
-    export type EvaluateRouteMutationError = HTTPValidationError
-    export type EvaluateRouteMutationVariables = {name: string;data: Trial}
-
-    /** @summary Evaluate Route */
-export const useEvaluateRoute = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof evaluateRoute>>, TError,EvaluateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof evaluateRoute>>,
-        TError,
-        EvaluateRouteMutationVariables,
-        TContext
-      > => {
-      return useMutation(getEvaluateRouteMutationOptions(options), queryClient);
-    }
-
-export const getGetRouteReportUrl = (name: string,
-    params?: GetRouteReportParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/workspace/routes/${name}/report?${stringifiedParams}` : `/api/workspace/routes/${name}/report`
-}
-
-/**
- * @summary Route Report
- */
-export const getRouteReport = async (name: string,
-    params?: GetRouteReportParams, options?: Parameters<typeof request>[1]): Promise<Report> => {
-
-  return request<Report>(getGetRouteReportUrl(name,params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetRouteReportQueryKey = (name: string,
-    params?: GetRouteReportParams,) => {
-    const queryKey = [
-    `/api/workspace/routes/${name}/report`, ...(params ? [params] : [])
-    ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getRouteReport>>, HTTPValidationError>;
-    }
-
-
-export const getGetRouteReportQueryOptions = <TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(name: string,
-    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetRouteReportQueryKey(name,params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRouteReport>>> = ({ signal }) => getRouteReport(name,params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: name !== null && name !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
-}
-
-export type GetRouteReportQueryResult = NonNullable<Awaited<ReturnType<typeof getRouteReport>>>
-export type GetRouteReportQueryError = HTTPValidationError
-
-
-/** @summary Route Report */
-export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
- name: string,
-    params: undefined |  GetRouteReportParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRouteReport>>,
-          TError,
-          Awaited<ReturnType<typeof getRouteReport>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
-/** @summary Route Report */
-export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
- name: string,
-    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRouteReport>>,
-          TError,
-          Awaited<ReturnType<typeof getRouteReport>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
-/** @summary Route Report */
-export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
- name: string,
-    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> }
-/** @summary Route Report */
-export function useGetRouteReport<TData = Awaited<ReturnType<typeof getRouteReport>>, TError = HTTPValidationError>(
- name: string,
-    params?: GetRouteReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRouteReport>>, TError, TData>>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> } {
-
-  const queryOptions = getGetRouteReportQueryOptions(name,params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRouteReport>>, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getSimulateRouteUrl = (name: string,) => {
-
-
-
-
-  return `/api/workspace/routes/${name}/simulate`
-}
-
-/**
- * @summary Simulate
- */
-export const simulateRoute = async (name: string,
-    simulation: Simulation, options?: Parameters<typeof request>[1]): Promise<Candidate[]> => {
-
-  return request<Candidate[]>(getSimulateRouteUrl(name),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(simulation)
-  }
-);}
-
-
-
-
-
-export const getSimulateRouteMutationKey = () => ['simulateRoute'] as const;
-
-export const getSimulateRouteMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateRoute>>, TError,SimulateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof simulateRoute>>, TError,SimulateRouteMutationVariables, TContext> => {
-
-const mutationKey = getSimulateRouteMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof simulateRoute>>, SimulateRouteMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
-
-          return  simulateRoute(name,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type SimulateRouteMutationResult = NonNullable<Awaited<ReturnType<typeof simulateRoute>>>
-    export type SimulateRouteMutationBody = Simulation
-    export type SimulateRouteMutationError = HTTPValidationError
-    export type SimulateRouteMutationVariables = {name: string;data: Simulation}
-
-    /** @summary Simulate */
-export const useSimulateRoute = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateRoute>>, TError,SimulateRouteMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof simulateRoute>>,
-        TError,
-        SimulateRouteMutationVariables,
-        TContext
-      > => {
-      return useMutation(getSimulateRouteMutationOptions(options), queryClient);
     }
 
 export const getDisconnectSubscriptionUrl = (name: string,) => {

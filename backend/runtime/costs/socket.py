@@ -25,11 +25,10 @@ class Turn:
 class Socket:
     """One in-flight turn per thread. Socket turns have no enforceable output ceiling."""
 
-    def __init__(self, meter, binding, account, target):
+    def __init__(self, meter, binding, account):
         self.meter = meter
         self.account = account
         self.binding = binding
-        self.target = target
         self.models = {}
         self.active = {}
         self.previous = {}
@@ -83,7 +82,6 @@ class Socket:
                 canonical=contract.model_id if contract else None,
                 offering=contract.offering_id if contract else None,
                 operation="chat",
-                pool=ledger.segment(self.target, "pool"),
                 source="socket",
                 details={
                     "quote_issue": "codex" if self.account.api else None,

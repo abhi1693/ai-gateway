@@ -10,11 +10,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from service import Router
-from settings import FeatureFlags, FeaturePolicy, Route, Settings
+from settings import Alias, FeatureFlags, FeaturePolicy, Settings
 from sqlmodel.ext.asyncio.session import AsyncSession
 from token_policy import Policy
 
-DATA = {"model": "route/test", "messages": [{"role": "user", "content": "hi"}]}
+DATA = {"model": "test", "messages": [{"role": "user", "content": "hi"}]}
 AUTH = {"Authorization": "Bearer air_test"}
 
 
@@ -25,8 +25,13 @@ def config(**options):
             for k in ["a", "b"]
         },
         projects={"app": {"providers": ["a", "b"]}},
-        pools={"pair": ["a", "b"]},
-        routes={"test": {"pools": ["pair"], **options}},
+        aliases={
+            "test": {
+                "strategy": "balanced",
+                "targets": [{"connection": n, "catalog": True} for n in ("a", "b")],
+                **options,
+            }
+        },
     )
 
 
@@ -56,7 +61,7 @@ def detail(price, quality, latency, throughput):
 
 def scores(cfg, **kw):
     return routing.rank(
-        cfg.routes["test"],
+        cfg.aliases["test"],
         cfg,
         {"a": {"m"}, "b": {"m"}},
         kw.pop("details", {"a": detail(2, 88, 90, 10), "b": detail(4, 65, 70, 13)}),
@@ -116,17 +121,17 @@ def test_constraints_and_missing_values():
         == "a"
     )
     with pytest.raises(ValidationError):
-        Route(
-            connections=["a"],
+        Alias(
+            targets=[{"connection": "a", "model": "m"}],
             strategy="custom",
             weights=dict.fromkeys(routing.BALANCED, 30),
         )
     with pytest.raises(ValidationError):
-        config(pools=["missing"])
+        config(targets=[{"alias": "missing"}])
     with pytest.raises(ValidationError):
         Settings(
             providers={"t": {"base_url": "https://api.typesafe.ai/v1"}},
-            routes={"test": {"connections": ["t"]}},
+            aliases={"test": {"targets": [{"connection": "t", "model": "m"}]}},
             projects={"app": {"providers": ["t"]}},
         )
 
@@ -137,7 +142,7 @@ async def seed(storage, policy):
         row.identity = "owner"
         row.registered_at = 1
         row.config = config(strategy="lowest_cost").model_dump()
-        row.config["pool_features"] = {"pair": {"streaming": False}}
+        row.config["aliases"]["test"]["streaming"] = False
         s.add(
             db.ApiToken(
                 owner="local",
@@ -167,7 +172,7 @@ async def seed(storage, policy):
     return row.revision
 
 
-async def test_token_pool_and_simulation(storage):
+async def test_token_alias_and_simulation(storage):
     calls = []
 
     def send(req):
@@ -202,15 +207,15 @@ async def test_token_pool_and_simulation(storage):
     with TestClient(app) as client:
         path = "/v1/chat/completions"
         ids = {m["id"] for m in client.get("/v1/models", headers=AUTH).json()["data"]}
-        assert ids == {"pool/pair/m", "route/test"}
+        assert ids == {"b/m", "test"}
 
         def ask(**fields):
             return client.post(path, headers=AUTH, json={**DATA, **fields})
 
         assert ask(provider="b").status_code == 400
-        assert ask(model="route/missing").status_code == 404
-        assert ask(stream=True).status_code == 503
-        assert ask().json()["model"] == "m"
+        assert ask(model="missing").status_code == 404
+        assert ask(stream=True).status_code == 403
+        assert ask().json()["model"] == "test"
         assert ask().status_code == 429
         assert calls == ["GET", "POST"]
 
@@ -248,13 +253,16 @@ def test_cross_provider_subscription_and_pinned_account():
         accounts={"one": {}, "two": {}},
         providers={"cloud": {"base_url": "https://api.groq.com/openai/v1"}},
         projects={"p": {"providers": ["codex", "cloud"], "pin": "one"}},
-        pools={"team": ["one", "two"]},
-        routes={
+        aliases={
+            "team": {
+                "strategy": "round_robin",
+                "targets": [{"connection": n, "model": "m"} for n in ("one", "two")],
+            },
             "smart": {
-                "connections": ["cloud"],
-                "pools": ["team"],
+                "strategy": "balanced",
+                "targets": [{"connection": "cloud", "model": "m"}, {"alias": "team"}],
                 "prefer_subscriptions": True,
-            }
+            },
         },
     )
     project = cfg.projects["p"]
@@ -264,11 +272,11 @@ def test_cross_provider_subscription_and_pinned_account():
 
     def choose(**options):
         return routing.rank(
-            cfg.routes["smart"], cfg, catalogs, details, {**DATA, **options}, 100, 200
+            cfg.aliases["smart"], cfg, catalogs, details, {**DATA, **options}, 100, 200
         )
 
     rows = choose()
-    assert rows[0].connection == "one" and rows[0].target == "pool/team"
+    assert rows[0].connection == "one" and rows[0].alias_path[-1] == "team"
     assert rows[-1].reason == "Connection not granted"
     assert choose(max_tokens=200)[0].connection == "cloud"
     details["one"]["quota"] = {
@@ -281,7 +289,7 @@ def test_cross_provider_subscription_and_pinned_account():
     assert all(r.status == "excluded" for r in choose(web_search_options={}))
 
 
-async def test_route_limit_fail_closed_and_no_dispatch(storage):
+async def test_alias_limit_fail_closed_and_no_dispatch(storage):
     await seed(storage, Policy())
     async with AsyncSession(storage) as s, s.begin():
         row = await s.get(db.Workspace, "local")
@@ -326,7 +334,11 @@ def test_performance_fallback(strategy):
         strict = config(**{"strategy": strategy, "fallback_model": "m", **rule})
         assert all(c.status == "excluded" for c in scores(strict, details=cold))
     with pytest.raises(ValidationError):
-        config(strategy=strategy, fallback_model="m", models=["other"])
+        config(
+            strategy=strategy,
+            fallback_model="m",
+            targets=[{"connection": "a", "model": "other"}],
+        )
 
 
 async def seed_intent(storage, policy, jev=True):
@@ -340,7 +352,7 @@ async def seed_intent(storage, policy, jev=True):
             else {"provider_id": "groq", "base_url": "https://judge.example/v1"}
         )
         raw["projects"]["app"].update(providers=["a", "b", "judge"], concurrency=1)
-        raw["routes"]["test"].update(
+        raw["aliases"]["test"].update(
             strategy="intent",
             decision={
                 "connection": "judge",
@@ -422,7 +434,7 @@ async def test_intent_live(storage, jev):
         }
         r = client.post("/v1/chat/completions", headers=AUTH, json=data)
         assert r.status_code == 200, r.text
-        assert r.json()["model"] == "m"
+        assert r.json()["model"] == "test"
         assert (
             client.post("/v1/chat/completions", headers=AUTH, json=data).status_code
             == 429
@@ -625,7 +637,7 @@ def test_email_subscription_tie():
         decision={"connection": "a", "model": "judge"},
         prefer_subscriptions=True,
     )
-    route = cfg.routes["test"]
+    alias = cfg.aliases["test"]
     facts = {
         m: {
             "values": {"intelligence_index": v},
@@ -636,7 +648,7 @@ def test_email_subscription_tie():
 
     def rank(disabled=()):
         return routing.rank(
-            route,
+            alias,
             cfg,
             {"a": set(facts)},
             {"a": {"subscription": True, "insights": facts}},
@@ -648,7 +660,7 @@ def test_email_subscription_tie():
         )
 
     assert rank()[0].score == 45 and "3 models tied" in rank()[0].reason
-    route.routine_tiebreak = "terra"
+    alias.routine_tiebreak = "terra"
     assert rank()[0].model == "terra"
     assert rank(["terra"])[0].model != "terra"
     facts["luna"]["windows"] = {"24h": {"duration_ms": 200}}
@@ -702,7 +714,7 @@ async def test_task_description_isolated_and_effort_checked_before_decision(
             {"reasoning_effort": "none"},
             {"routing_task": " "},
             {"routing_task": "x" * 2049},
-            {"model": "provider/a/m"},
+            {"model": "a/m"},
         ]:
             res = client.post(
                 "/v1/chat/completions", headers=AUTH, json={**data, **override}
@@ -791,7 +803,7 @@ async def test_capability_contract_is_authenticated_and_local(storage):
 
 
 @pytest.mark.parametrize("judge", [False, True])
-async def test_route_capabilities_respect_grants_and_never_infer(storage, judge):
+async def test_alias_capabilities_respect_grants_and_never_infer(storage, judge):
     await seed_intent(
         storage,
         Policy(
@@ -823,8 +835,8 @@ async def test_route_capabilities_respect_grants_and_never_infer(storage, judge)
                 "/v1/chat/completions", params={"model": model}, headers=AUTH
             )
 
-        assert options("provider/a/m").status_code == 404
-        r = options("route/test")
+        assert options("a/m").status_code == 404
+        r = options("test")
         if not judge:
             assert r.status_code == 404 and not calls
             return
@@ -838,8 +850,8 @@ async def test_route_capabilities_respect_grants_and_never_infer(storage, judge)
         assert "stream" not in result["common_parameters"]
         assert result["variants"][0]["candidates"] == 1
         assert "secret" not in r.text and "judge" not in r.text
-        assert options("pool/pair/secret").status_code == 404
-        direct = options("provider/b/m").json()
+        assert options("b/secret").status_code == 404
+        direct = options("b/m").json()
         assert (
             "stream" in direct["common_parameters"]
             and "routing_task" not in direct["common_parameters"]
@@ -849,11 +861,11 @@ async def test_route_capabilities_respect_grants_and_never_infer(storage, judge)
         assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
 
 
-async def update_route(storage, **kwargs):
+async def update_alias(storage, **kwargs):
     async with AsyncSession(storage) as s, s.begin():
         row = await s.get(db.Workspace, "local")
         raw = json.loads(json.dumps(row.config))
-        raw["routes"]["test"].update(kwargs)
+        raw["aliases"]["test"].update(kwargs)
         row.config = raw
         row.revision += 1
 
@@ -864,7 +876,7 @@ CHAT = "/v1/chat/completions"
 
 async def test_exact_classification_cache_and_policy_override(storage):
     await seed_intent(storage, Policy(budget=1000))
-    await update_route(storage, decision_cache_seconds=60, task_rules={"draft": ["m"]})
+    await update_alias(storage, decision_cache_seconds=60, task_rules={"draft": ["m"]})
     calls = []
     api = FastAPI()
     api.mount("/", Router(storage, transport=classifier(calls)))
@@ -887,7 +899,7 @@ async def test_exact_classification_cache_and_policy_override(storage):
         policy = send("draft")
         assert policy["task_rule"] and "decision_model" not in policy
         assert send("hi", {**TRACE, "X-AI-Cache": "bypass"})["decision_cache"] == "off"
-        await update_route(storage, decision_cache_seconds=30)
+        await update_alias(storage, decision_cache_seconds=30)
         assert not client.get("/v1/traces", headers=AUTH).json()["data"]
         assert send("hi")["decision_cache"] == "miss"
         assert calls.count("api.typesafe.ai") == 3
@@ -900,14 +912,11 @@ async def test_exact_classification_cache_and_policy_override(storage):
 @pytest.mark.parametrize("stream", [True, False])
 async def test_validation_escalation_trace_and_feedback(storage, stream):
     await seed(storage, Policy(budget=100, rpm=1))
-    if stream:
-        async with AsyncSession(storage) as s, s.begin():
-            row = await s.get(db.Workspace, "local")
-            row.config = {**row.config, "pool_features": {}}
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["small", "large"],
+        streaming=True,
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("small", "large")],
         validate_output=True,
         max_attempts=2,
     )
@@ -972,7 +981,7 @@ async def test_validation_escalation_trace_and_feedback(storage, stream):
         assert client.get("/v1/traces", headers=AUTH).json()["quality"] == [
             {
                 "model": "large",
-                "route": "route/test",
+                "alias": "test",
                 "task_id": None,
                 "rated": 1,
                 "accepted": 1,
@@ -1012,10 +1021,10 @@ async def test_escalation_boundaries(storage, case, expected):
             models=["small"] if case == "disabled" else None,
         ),
     )
-    await update_route(
+    await update_alias(
         storage,
-        strategy="ordered",
-        models=["small", "large"],
+        strategy="failover",
+        targets=[{"connection": "a", "model": m} for m in ("small", "large")],
         validate_output=True,
         max_attempts=2,
     )

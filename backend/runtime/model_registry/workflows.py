@@ -105,7 +105,7 @@ def private_access(row, link, name, model, checked, info, policy: FeaturePolicy)
     """Current direct account rules over the last successful inventory.
 
     Never union two accounts or apply a public listing as a positive grant.
-    Pool, route and token rules are evaluated later, by request discovery.
+    Alias and token rules are evaluated later, by request discovery.
     """
     flags = policy.effective(model)
     video = row.config["providers"].get(name, {}).get("video_generation", False)

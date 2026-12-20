@@ -1,0 +1,102 @@
+"""Browser-to-PostgreSQL alias authoring and metered Playground calls."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import httpx
+from browser_support import run_browser
+from test_playground import PROVIDER, URL, respond
+
+import catalog
+
+
+def check_aliases(origin, idp):
+    with httpx.Client(base_url=origin, trust_env=False) as client:
+        assert idp.login(client, "editor", register=True).status_code == 303
+        path = "/api/workspace"
+        client.headers.update(
+            {"origin": origin, "X-CSRF-Token": client.get(path).json()["csrf_token"]}
+        )
+        for name in ("first", "second"):
+            client.post(
+                path + "/providers/" + name,
+                json={**PROVIDER, "api_key": "fixture-secret"},
+            ).raise_for_status()
+        token = (
+            client.post(
+                path + "/tokens", json={"name": "Testing", "policy": {"models": ["m"]}}
+            )
+            .raise_for_status()
+            .json()["token"]
+        )
+        workspace = client.headers["X-Workspace-ID"]
+        for removed in ("pools", "routes"):
+            assert (
+                client.get(
+                    f"/w/{workspace}/{removed}",
+                    headers={"Authorization": "Bearer " + token},
+                ).status_code
+                == 404
+            )
+        subprocess.run(
+            ["node", "tests/aliases-browser.cjs"],
+            cwd=Path(__file__).resolve().parents[2] / "frontend",
+            input=json.dumps(
+                {
+                    "origin": origin,
+                    "workspace": workspace,
+                    "cookies": dict(client.cookies),
+                }
+            ),
+            text=True,
+            check=True,
+            timeout=100,
+        )
+        aliases = client.get(path).json()["aliases"]
+        assert set(aliases) == {"workers", "answer"}
+        assert aliases["answer"]["strategy"] == "failover"
+        assert aliases["answer"]["targets"][0]["alias"] == "workers"
+        assert not aliases["workers"]["published"]
+        assert [t["weight"] for t in aliases["workers"]["targets"]] == [3, 1]
+        headers = {"Authorization": "Bearer " + token, "X-AI-Trace": "true"}
+        catalog = (
+            client.get("/v1/models", headers=headers).raise_for_status().json()["data"]
+        )
+        assert {item["id"]: item["is_alias"] for item in catalog} == {
+            "first/m": False,
+            "second/m": False,
+            "answer": True,
+        }
+        result = (
+            client.post(
+                "/v1/chat/completions",
+                headers=headers,
+                json={
+                    "model": "answer",
+                    "messages": [{"role": "user", "content": "After edit"}],
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert result["model"] == "answer"
+        assert result["routing"]["attempts"][0]["model"] == "m"
+
+
+async def test_alias_authoring(storage, monkeypatch):
+    calls = []
+
+    def upstream(req):
+        if req.method == "POST":
+            calls.append(json.loads(req.content))
+        return respond(req)
+
+    monkeypatch.setattr(
+        catalog, "provider_transport", lambda *_: httpx.MockTransport(upstream)
+    )
+    await run_browser(storage, monkeypatch, [URL], upstream, check_aliases)
+    assert [(c["model"], c["messages"][-1]["content"]) for c in calls] == [
+        ("m", "Browser alias check"),
+        ("m", "After edit"),
+    ]

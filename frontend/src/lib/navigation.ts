@@ -2,7 +2,7 @@
 // Scope belongs to this tab's address. Never read a shared last-used workspace.
 const prefix = /^\/w\/([a-f0-9]{32})(?=\/|$)/;
 const internal =
-  /^\/(?:providers|pools|models|routes|tokens|jobs|playground|overview|logs|budgets)(?:[/?#]|$)/;
+  /^\/(?:providers|models|aliases|tokens|jobs|playground|overview|logs|budgets)(?:[/?#]|$)/;
 
 export function workspaceId() {
   if (typeof window !== "undefined")

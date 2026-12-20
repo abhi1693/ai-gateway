@@ -14,7 +14,8 @@ WINDOWS = {"1h": HOUR, "24h": 24 * HOUR, "7d": 7 * 86400, "30d": RETENTION}
 
 
 def group_name(requested):
-    return "/".join(requested.split("/", 2)[:2])
+    account, slash, _ = requested.partition("/")
+    return account + slash
 
 
 class Groups:

@@ -63,6 +63,7 @@ def model_id(value):
     if (
         not isinstance(value, str)
         or not value.isprintable()
+        or value.startswith("/")
         or not 1 <= len(value) <= 256
     ):
         raise ValueError

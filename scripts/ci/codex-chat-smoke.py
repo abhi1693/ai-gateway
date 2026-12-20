@@ -43,7 +43,7 @@ async def main():
             response = await client.post(
                 "/v1/chat/completions",
                 json={
-                    "model": "provider/test/" + model,
+                    "model": "test/" + model,
                     "stream": stream,
                     "web_search_options": {},
                     "messages": [

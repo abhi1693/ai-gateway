@@ -5,6 +5,7 @@ import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
 
+import alias_graph
 import codex_chat
 import console
 import content_files
@@ -27,6 +28,7 @@ from chat_protocol import (
     chat_target,
     denied_feature,
     failure,
+    is_alias,
     payload,
     qualified_model,
     rejection,
@@ -158,11 +160,10 @@ def install(
             provider.token_field,
         )
 
-    cursors = {}
     default_policy = FeaturePolicy()
 
     def selection(project, targets, decision):
-        # Intersect grants and pins before exposing pool names or looking up catalogs.
+        # Intersect grants and pins before looking up catalogs.
         sources = [n for n in project.providers if n != "codex"]
         accounts = [
             n
@@ -196,7 +197,7 @@ def install(
             return None
 
         def collect():
-            routes = {}
+            aliases = {}
             for source, ids in zip(selected, catalogs, strict=True):
                 if not ids:
                     continue
@@ -215,10 +216,10 @@ def install(
                         and name not in policy.models
                     ):
                         continue
-                    routes.setdefault(name, {}).setdefault(selected[source], []).append(
-                        source
-                    )
-            return routes
+                    aliases.setdefault(name, {}).setdefault(
+                        selected[source], []
+                    ).append(source)
+            return aliases
 
         # A direct call needs at most one set lookup per connection, even
         # for providers with thousands of models. Full listings run off-loop.
@@ -290,13 +291,13 @@ def install(
                 name, model, data, project, info, inputs=upper, decision=decision
             )
             if reason := ledger.check_rules(
-                rules, meter, registered.get(name), model, None, target, bound, issue
+                rules, meter, registered.get(name), model, None, [], bound, issue
             ):
                 denied[name] = reason
         return denied
 
     async def choose(
-        route,
+        alias,
         project,
         policy,
         meter,
@@ -310,12 +311,13 @@ def install(
     ):
         before = time.monotonic()
         names = sorted(
-            {n for n, _ in route.targets(cfg.pools)} & routing.grants(cfg, project)
+            {leaf.connection for leaf in alias_graph.leaves(cfg, alias)}
+            & routing.grants(cfg, project)
         )
         if not names or not meter:
             return None
         decision = (
-            route.decision if run.classifier_required and not run.assessment else None
+            alias.decision if run.classifier_required and not run.assessment else None
         )
         prompt = run.task or next(
             (m["content"] for m in reversed(run.messages) if m["role"] == "user"),
@@ -323,7 +325,7 @@ def install(
         )
         if decision and (not prompt or not prompt.strip()):
             raise HTTPException(400, "decision_prompt_required")
-        aux = [model for model in (decision, route.evaluator) if model]
+        aux = [model for model in (decision, alias.evaluator) if model]
         sources = sorted(set(names) | {model.connection for model in aux})
         catalogs = dict(
             zip(
@@ -339,7 +341,7 @@ def install(
                 raise HTTPException(
                     503,
                     "evaluator_unavailable"
-                    if model is route.evaluator
+                    if model is alias.evaluator
                     else "decision_model_unavailable",
                 )
         accounts = (
@@ -354,7 +356,7 @@ def install(
             await asyncio.gather(*(a.refresh() for a in accounts.values()))
             details = await snapshots.get(
                 meter,
-                sources if route.max_cost_usd is not None or meter.enforced else names,
+                sources if alias.max_cost_usd is not None or meter.enforced else names,
                 routing.reports(pool) if accounts else {},
             )
             run.phase("metadata", start)
@@ -365,14 +367,14 @@ def install(
         denials = []
 
         def remaining(include_decision):
-            route = run.route
-            if route.max_cost_usd is None and not rules:
-                return route, []
+            alias = run.alias
+            if alias.max_cost_usd is None and not rules:
+                return alias, []
             additional = []
             if include_decision and decision:
                 _, payload = intent.prepare(cfg, decision, prompt)
                 additional.append((decision, payload))
-            if reviewer := route.evaluator:
+            if reviewer := alias.evaluator:
                 # The answer length is unknown. Check the minimum review envelope
                 # here, then quote the full request again before dispatch.
                 payload = intent.review(reviewer, run.messages, {"choices": []})
@@ -393,16 +395,16 @@ def install(
                 )
                 for aux, payload in additional
             ]
-            if route.max_cost_usd is None:
-                return route, costs
-            budget = route.max_cost_usd - run.cost()
+            if alias.max_cost_usd is None:
+                return alias, costs
+            budget = alias.max_cost_usd - run.cost()
             for _, _, quote, _ in costs:
                 if quote is None:
                     raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
                 budget -= float(quote)
             if budget < 0:
                 raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
-            return route.model_copy(update={"max_cost_usd": budget}), costs
+            return alias.model_copy(update={"max_cost_usd": budget}), costs
 
         async def ranked(assessment=None):
             # Take snapshots on the loop before scoring. Admission still
@@ -422,19 +424,16 @@ def install(
             return result
 
         def score(assessment, active, limits, cooling):
-            route, additional = remaining(assessment is None)
+            alias, additional = remaining(assessment is None)
 
-            def blocked(name, model, options):
-                if model in run.attempted and not route.steps:
-                    return "Already attempted"
+            def blocked(name, model, options, effective):
                 caps = support_for(name, model).for_request(options)
                 unsupported = caps.unsupported(
                     options,
-                    policy
-                    and (
-                        policy.budget
-                        or route.max_total_tokens
-                        or route.max_tokens_per_call
+                    bool(
+                        (policy and policy.budget)
+                        or effective.max_total_tokens
+                        or effective.max_tokens_per_call
                     ),
                     max_tokens=project.max_tokens,
                     dimensions=dimensions,
@@ -442,13 +441,12 @@ def install(
                 if unsupported == "unsupported_reasoning_effort":
                     return "Unsupported reasoning effort"
                 if "image" in options.get("modalities", ()) and (
-                    policies.requires_text(route) or run.schemas
+                    policies.requires_text(effective) or run.entry_schemas
                 ):
-                    return "image_requires_unstructured_route"
+                    return "image_requires_unstructured_alias"
                 if caps.video_only and (
-                    route.evaluator
-                    or route.checks
-                    or (route.validate_output and run.schemas)
+                    policies.requires_text(effective)
+                    or (effective.validate_output and run.entry_schemas)
                 ):
                     return "unsupported_video_request"
                 if unsupported in content_files.FILE_ERRORS:
@@ -469,7 +467,7 @@ def install(
                         try:
                             grok_responses.translate(
                                 {
-                                    **data,
+                                    **options,
                                     "model": model,
                                     "max_tokens": project.max_tokens,
                                 },
@@ -486,7 +484,7 @@ def install(
                     registered.get(c.connection),
                     c.model,
                     run.report["requested"],
-                    c.target,
+                    c.alias_path,
                     quote,
                     issue,
                     additional=additional,
@@ -497,7 +495,7 @@ def install(
                 return None
 
             return routing.rank(
-                route,
+                alias,
                 cfg,
                 catalogs,
                 details,
@@ -513,6 +511,9 @@ def install(
                 protocol_for=lambda n, m, d: support_for(n, m).for_request(d).protocol,
                 financial=financial,
                 next_step=run.next_step,
+                attempted=run.attempted,
+                project=project,
+                alias_name=run.report["requested"],
                 capacity=lambda name: active.get(name, 0),
                 policy=policy,
                 disabled=disabled,
@@ -521,7 +522,7 @@ def install(
         rows = await ranked()
         if preview and rows and rows[0].status == "selected":
             return rows
-        if route.decision and rows and rows[0].status == "selected":
+        if alias.decision and rows and rows[0].status == "selected":
             first_decision = run.assessment is None
             result = await run.assess(decision_cache, assess, cfg, prompt)
             if error := run.budget_error(calls_needed=run.answer_calls):
@@ -534,6 +535,15 @@ def install(
                     rules = await budgets.restrictions(meter)
             rows = await ranked(result)
         if rows and rows[0].status == "selected":
+            await alias_graph.rotate(
+                meter.engine,
+                meter.owner,
+                run.report["requested"],
+                alias,
+                cfg,
+                rows,
+                advance=not preview,
+            )
             c = rows[0]
             run.answer_info = (
                 details.get(c.connection, {}).get("insights", {}).get(c.model, {})
@@ -566,7 +576,7 @@ def install(
                 routing.quota_retry_after(
                     details[c.connection].get("quota"),
                     c.model,
-                    route.quota_reserve_pct,
+                    alias.quota_reserve_pct,
                     accounts[c.connection].limits.reset
                     if c.connection in accounts and accounts[c.connection].limits
                     else None,
@@ -582,6 +592,8 @@ def install(
             raise HTTPException(400, "unsupported_reasoning_effort")
         if not run.attempted:
             for candidate in rows:
+                if candidate.reason == "unsupported_validation_schema":
+                    raise HTTPException(400, candidate.reason)
                 if candidate.reason in content_files.FILE_ERRORS:
                     status = 403 if candidate.reason.endswith("_disabled") else 400
                     raise HTTPException(status, candidate.reason)
@@ -679,29 +691,29 @@ def install(
                 return failure(400, str(exc))
             except (TypeError, ValueError, RecursionError, TimeoutError):
                 return failure(400, "invalid_request")
-            routed = data["model"].startswith("route/")
+            routed = not decision and is_alias(
+                cfg, data["model"], request.headers, data
+            )
             if (
                 policy
-                and policy.routes is not None
+                and policy.aliases is not None
                 and not request.scope.get("intent_decision")
-                and (
-                    not routed or decision or not policy.allows_route(data["model"][6:])
-                )
+                and (not routed or decision or not policy.allows_alias(data["model"]))
             ):
-                return failure(403, "route_required")
+                return failure(403, "alias_required")
             request.scope["execution_start"] = now
-            cfg_route = (
-                cfg.routes.get(data["model"][6:])
-                if data["model"].startswith("route/")
+            cfg_alias = (
+                cfg.published(data["model"])
+                if not decision and is_alias(cfg, data["model"], request.headers, data)
                 else None
             )
             if data.keys() & policies.LIMIT_FIELDS:
                 try:
-                    request.scope["limited_route"] = policies.tighten(cfg_route, data)
-                    cfg_route = request.scope["limited_route"]
+                    request.scope["limited_alias"] = policies.tighten(cfg_alias, data)
+                    cfg_alias = request.scope["limited_alias"]
                 except HTTPException as exc:
                     return failure(400, exc.detail)
-            budget = cfg_route.deadline_ms if cfg_route and not preview else None
+            budget = cfg_alias.deadline_ms if cfg_alias else None
             request.scope["execution_deadline"] = now + (
                 (budget or 3600000) / 1000 if not preview else 30
             )
@@ -725,12 +737,12 @@ def install(
                     response.stack = stack.pop_all()
                 return response
             except TimeoutError:
-                response = failure(504, "route_deadline_exceeded")
+                response = failure(504, "alias_deadline_exceeded")
             except HTTPException as exc:
                 response = rejection(exc)
             except SQLAlchemyError as exc:
                 # Set the failure outcome before the exit stack writes a
-                # partially completed route, e.g. after a paid classifier.
+                # partially completed alias, e.g. after a paid classifier.
                 response = await database_unavailable(request, exc)
             if job := request.scope.get("execution"):
                 return await job.decorate(response)
@@ -743,16 +755,16 @@ def install(
             await content_files.prepare(data, request.scope)
         task_id = data.pop("task_id", None)
         task = data.pop("routing_task", None)
-        routed = data["model"].startswith("route/")
+        routed = not decision and is_alias(cfg, data["model"], request.headers, data)
         if "validation_schema" in data and (
             not routed or not isinstance(data["validation_schema"], dict)
         ):
             return failure(400, "invalid_validation_schema")
         schema = data.pop("validation_schema", None)
         if task_id and not routed:
-            return failure(400, "task_id_requires_route")
+            return failure(400, "task_id_requires_alias")
         if task and not routed:
-            return failure(400, "routing_task_requires_intent_route")
+            return failure(400, "routing_task_requires_intent_alias")
         if not decision:
             fmt = data.get("response_format", {"type": "text"})
             if (
@@ -773,17 +785,13 @@ def install(
             if not data.get("stream"):
                 data.pop("stream_options", None)
         if routed:
-            if (
-                decision
-                or "x-ai-provider" in request.headers
-                or {"provider", "pool"} & data.keys()
-            ):
+            if decision or "x-ai-provider" in request.headers or "provider" in data:
                 return failure(400, "invalid_or_conflicting_routing_target")
-            config = cfg.routes.get(data["model"][6:])
+            config = cfg.published(data["model"])
             if not config:
-                return failure(404, "route_not_found")
+                return failure(404, "alias_not_found")
             if task and not config.decision:
-                return failure(400, "routing_task_requires_intent_route")
+                return failure(400, "routing_task_requires_intent_alias")
             if not intent.permitted(
                 config, routing.grants(cfg, project), policy, disabled
             ):
@@ -797,7 +805,7 @@ def install(
                 return failure(400, "invalid_token_limit")
             run = None
             try:
-                effective = request.scope.get("limited_route", config)
+                effective = request.scope.get("limited_alias", config)
 
                 def prepare():
                     # Compile policy checks, fingerprint and size the input once.
@@ -807,6 +815,7 @@ def install(
                         data,
                         project,
                         task=task or task_id,
+                        supply_limit=False,
                     )
                     prepared = execution.Execution(
                         request,
@@ -818,8 +827,9 @@ def install(
                         task_id=task_id,
                     )
                     prepared.input_tokens = routing.input_estimate(data)
-                    if config is not effective:
-                        prepared.report["policy_id"] = execution.policy_id(config)
+                    prepared.report["policy_id"] = execution.policy_id(
+                        config, cfg.aliases
+                    )
                     return prepared
 
                 run = await compute(prepare)
@@ -827,7 +837,7 @@ def install(
                 run.plan(decision_cache)
                 if preview:
                     rows = await choose(
-                        run.route,
+                        run.alias,
                         project,
                         policy,
                         run.meter,
@@ -843,13 +853,13 @@ def install(
                         data,
                         schema,
                         eligible,
-                        route=run.route,
+                        alias=run.alias,
                         classifier=run.classifier_required,
                         variant=run.report.get("variant"),
                     )
                 request.scope["execution"] = run
                 stack.push_async_callback(run.save)
-                response = await run_route(
+                response = await run_alias(
                     request, project, policy, admission, data, run, stack
                 )
             except HTTPException as exc:
@@ -858,7 +868,7 @@ def install(
                         data,
                         schema,
                         0,
-                        route=run.route if run else effective,
+                        alias=run.alias if run else effective,
                         issue=exc.detail,
                         cost_reason=getattr(exc, "cost_reason", None),
                         reset_at=getattr(exc, "reset_at", None),
@@ -876,23 +886,22 @@ def install(
             except ValueError:
                 return failure(400, "invalid_or_conflicting_routing_target")
             if target is None:
-                return failure(400, "provider_or_pool_required")
+                return failure(400, "provider_or_alias_required")
             model = data["model"]
             before = time.monotonic()
             try:
-                routes = await discover(
+                aliases = await discover(
                     selection(project, [target], decision), policy, model=model
                 )
             except ValueError:
                 return failure(404, "provider_not_found")
             finally:
                 timeline.mark(request.scope, "discovery", before)
-            if routes is None:
+            if aliases is None:
                 return failure(503, "model_catalog_unavailable")
-            if model not in routes:
+            if model not in aliases:
                 return failure(404, "model_not_found")
-            route = target
-            members = routes[model][route]
+            members = [target]
         if preview:
             if "max_tokens" in data and "max_completion_tokens" in data:
                 return failure(400, "conflicting_token_limits")
@@ -903,21 +912,18 @@ def install(
                 return failure(400, "invalid_token_limit")
             eligible = 0
             issue = None
-            group = (
-                cfg.pool_features.get(route[5:]) if route.startswith("pool/") else None
-            )
             exclusions = []
             denied = await budget_denials(
                 request.scope.get("token_meter"),
                 members,
                 model,
                 data,
-                route,
+                target,
                 project,
                 decision,
             )
             for n in members:
-                flags = cfg.features.get(n, default_policy).effective(model, group)
+                flags = cfg.features.get(n, default_policy).effective(model)
                 caps = support_for(n, model).for_request(data)
                 issue = denied_feature(data, flags) or caps.unsupported(
                     data,
@@ -968,7 +974,7 @@ def install(
                 run = execution.Execution(
                     request,
                     None,
-                    {**data, "model": qualified_model(route, model)},
+                    {**data, "model": qualified_model(target, model)},
                     None,
                     None,
                     project=project,
@@ -978,8 +984,8 @@ def install(
             run.attempt(
                 routing.Candidate(
                     model=model,
-                    connection="",
-                    target=route,
+                    connection=target,
+                    target=target,
                     reasoning_effort=data.get("reasoning_effort"),
                 ),
                 run.meter,
@@ -992,8 +998,7 @@ def install(
             policy,
             admission,
             data,
-            route,
-            members,
+            target,
             stack,
             decision=decision,
             run=run,
@@ -1003,26 +1008,37 @@ def install(
             return await run.decorate(response)
         return response
 
-    async def run_route(request, project, policy, admission, data, run, stack):
-        route = run.route
-        for index in range(route.max_attempts):
+    async def run_alias(request, project, policy, admission, data, run, stack):
+        root = run.alias
+        run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
+        validation_attempts = 0
+        last_failure = None
+        # Bound even pre-dispatch races. Only explicit validation escalation
+        # and a definitive rate-limit rejection can repeat a dispatched call.
+        for index in range(7):
+            alias = run.alias = root
+            execution.select_deadline(request.scope, root)
+            if last_failure is not None and run.budget_error(
+                calls_needed=run.answer_calls
+            ):
+                return last_failure
             if error := run.budget_error(calls_needed=run.answer_calls):
                 return failure(429, error)
             if (
-                route.max_searches is not None
+                alias.max_searches is not None
                 and "web_search_options" in data
-                and run.search_attempts >= route.max_searches
+                and run.search_attempts >= alias.max_searches
             ):
                 return failure(429, "search_limit")
             if (
-                route.max_web_operations is not None
+                alias.max_web_operations is not None
                 and "web_search_options" in data
-                and run.operations >= route.max_web_operations
+                and run.operations >= alias.max_web_operations
             ):
                 return failure(429, "web_operation_limit")
             meter = request.scope["new_meter"]() if index else run.meter
             choice = await choose(
-                route,
+                alias,
                 project,
                 policy,
                 meter,
@@ -1033,34 +1049,77 @@ def install(
                 dimensions=request.scope.get("image_dimensions", ()),
             )
             if choice is None:
+                if last_failure is not None:
+                    return last_failure
                 if index:
                     break
                 return failure(503, "no_eligible_model")
+            outgoing = {**data, "model": choice.model}
+            await compute(run.apply_branch, cfg, root, choice, outgoing)
+            alias = run.alias
+            execution.select_deadline(request.scope, alias)
+            if error := run.budget_error(calls_needed=run.answer_calls):
+                return failure(429, error)
+            if (
+                alias.max_cost_usd is not None
+                and run.cost() + choice.metrics.get("cost", 0) > alias.max_cost_usd
+            ):
+                return failure(429, "alias_cost_limit")
+            if "web_search_options" in outgoing:
+                if (
+                    alias.max_searches is not None
+                    and run.search_attempts >= alias.max_searches
+                ):
+                    return failure(429, "search_limit")
+                if (
+                    alias.max_web_operations is not None
+                    and run.operations >= alias.max_web_operations
+                ):
+                    return failure(429, "web_operation_limit")
             run.attempt(choice, meter)
             attempt = run.report["attempts"][-1]
-            outgoing = {**data, "model": choice.model}
             args = (
                 request,
                 project,
                 policy,
                 admission,
                 outgoing,
-                choice.target,
-                [choice.connection],
+                choice.connection,
             )
             if choice.reasoning_effort:
                 outgoing["reasoning_effort"] = choice.reasoning_effort
-            if not run.buffered:
-                response = await execute(*args, stack, run=run)
-                attempt["status"] = response.status_code
-                return response
-            # Never release partial content or retry a transport/provider failure.
-            outgoing.pop("stream_options", None)
-            outgoing.pop("stream", None)
+            if run.buffered:
+                outgoing.pop("stream_options", None)
+                outgoing.pop("stream", None)
             async with AsyncExitStack() as attempt_stack:
                 response = await execute(*args, attempt_stack, run=run)
                 attempt["status"] = response.status_code
                 if response.status_code != 200:
+                    code = (await unpack(response))["error"]["code"]
+                    before_send = meter.observation.dispatched is None and code in {
+                        "provider_busy",
+                        "provider_cooling_down",
+                        "codex_unavailable",
+                        "codex_model_not_listed",
+                        "provider_credentials_unavailable",
+                        "alias_busy",
+                    }
+                    limited = (
+                        meter.observation.provider_status == 429
+                        and not meter.stats
+                        and all(
+                            cfg.aliases[n].retry_rate_limits for n in choice.alias_path
+                        )
+                    )
+                    if before_send or limited:
+                        attempt.update(success=False, error=code)
+                        last_failure = response
+                        continue
+                    return response
+                last_failure = None
+                if not run.buffered:
+                    # Settle after public delivery, including streamed chunks.
+                    stack.push_async_callback(attempt_stack.pop_all().aclose)
                     return response
                 result = await unpack(response)
                 run.record_usage(meter)
@@ -1073,9 +1132,9 @@ def install(
                         execution.invalid,
                         result,
                         run.schemas,
-                        route.require_search,
+                        alias.require_search,
                         run.json_object,
-                        route.checks,
+                        alias.checks,
                         run.messages,
                     )
                     if run.verify
@@ -1101,19 +1160,19 @@ def install(
                             }
                 if error:
                     meter.observation.success = False
-                elif not route.evaluator and not data.get("stream"):
+                elif not alias.evaluator and not data.get("stream"):
                     # The last check has passed. Settle the accepted answer, usage
                     # and project lease together, as for an unbuffered response.
                     run.status = response.status_code
             # Release the answer slot and settle token usage before the independent
             # evaluator starts. Evaluators can only veto, never choose a provider.
-            if not error and route.evaluator:
+            if not error and alias.evaluator:
                 if violation := run.budget_error(calls_needed=1):
                     return failure(429, violation)
                 start = time.monotonic()
                 try:
                     approved = await request.scope["review"](
-                        route.evaluator, run.messages, result, run
+                        alias.evaluator, run.messages, result, run
                     )
                 finally:
                     run.phase("evaluation", start)
@@ -1127,12 +1186,17 @@ def install(
                     include = data.get("stream_options") == {"include_usage": True}
                     return Stream(execution.buffered(result, include), stack)
                 return response
+            validation_attempts += 1
+            if choice.step is not None:
+                run.next_step = choice.step + 1
             console.annotate(validation=error)
+            if validation_attempts >= alias.max_attempts:
+                break
             if error in {"refused", "validation_limit"} or (
-                route.escalate_on is not None and error not in route.escalate_on
+                alias.escalate_on is not None and error not in alias.escalate_on
             ):
                 break
-        return failure(502, "output_validation_failed")
+        return last_failure or failure(502, "output_validation_failed")
 
     async def execute(
         request,
@@ -1140,22 +1204,14 @@ def install(
         policy,
         admission,
         data,
-        route,
-        members,
+        member,
         stack,
         *,
         decision=False,
         run=None,
     ):
         model = data["model"]
-        routed = bool(run and run.route)
-        pool_flags = (
-            cfg.pool_features.get(route.removeprefix("pool/"))
-            if route.startswith("pool/")
-            else None
-        )
-        allowed = []
-        errors = []
+        routed = bool(run and run.alias)
         # A chat or Codex turn can emit an image even in Automatic mode.
         # Keep vision-to-text working, but enforce output policy on delivery.
         implicit_images = (
@@ -1164,62 +1220,33 @@ def install(
             else {}
         )
         image_blocks = {}
-        for member in members:
-            flags = cfg.features.get(member, default_policy).effective(
-                model, pool_flags
-            )
-            if denied := denied_feature(data, flags):
-                errors.append((403, denied))
-            elif unsupported := support_for(member, model).unsupported(
-                data,
-                policy and policy.budget,
-                max_tokens=project.max_tokens,
-                dimensions=request.scope.get("image_dimensions", ()),
+        flags = cfg.features.get(member, default_policy).effective(model)
+        if denied := denied_feature(data, flags):
+            return failure(403, denied)
+        if unsupported := support_for(member, model).unsupported(
+            data,
+            policy and policy.budget,
+            max_tokens=project.max_tokens,
+            dimensions=request.scope.get("image_dimensions", ()),
+        ):
+            return failure(400, unsupported)
+        for feature, used in implicit_images.items():
+            if used and (
+                not flags[feature] or routed and not getattr(run.alias, feature)
             ):
-                errors.append((400, unsupported))
-            else:
-                allowed.append(member)
-                for feature, used in implicit_images.items():
-                    if used and (
-                        not flags[feature]
-                        or (routed and not getattr(run.route, feature))
-                    ):
-                        image_blocks[member] = feature + "_disabled"
-                        break
-        if not allowed:
-            return failure(*errors[0])
+                image_blocks[member] = feature + "_disabled"
+                break
         meter = run.meter if run else request.scope.get("token_meter")
-        if len(allowed) > 1:
-            denied = await budget_denials(
-                meter, allowed, model, data, route, project, decision
-            )
-            if denied:
-                if len(denied) == len(allowed):
-                    return rejection(budget_error(denied.values()))
-                allowed = [n for n in allowed if n not in denied]
-        if allowed[0] in cfg.accounts:
-            pin = allowed[0] if len(allowed) == 1 else frozenset(allowed)
+        pin = member
+        if member in cfg.accounts:
             source_name = "codex"
         else:
-            healthy = [n for n in allowed if not admission.backoff(n)]
-            if not healthy:
-                return failure(
-                    503,
-                    "provider_cooling_down",
-                    min(admission.backoff(n) for n in allowed),
-                )
-            ready = [
-                n
-                for n in healthy
-                if admission.providers[n] < cfg.providers[n].concurrency
-            ]
-            if not ready:
+            if delay := admission.backoff(member):
+                return failure(503, "provider_cooling_down", delay)
+            if admission.providers[member] >= cfg.providers[member].concurrency:
                 return failure(429, "provider_busy")
-            fewest = min(admission.providers[n] for n in ready)
-            ready = [n for n in ready if admission.providers[n] == fewest]
-            index = cursors.get(route, 0)
-            source_name = ready[index % len(ready)]
-            cursors[route] = index + 1
+            admission.reserve(stack, admission.providers, member)
+            source_name = member
         call = ProviderCall(
             model,
             meter,
@@ -1284,11 +1311,11 @@ def install(
                         meter.call["estimated_usd"] = (
                             float(quote) if quote is not None else None
                         )
-                        if job.route and job.route.max_cost_usd is not None:
+                        if job.alias and job.alias.max_cost_usd is not None:
                             estimate = meter.call.get("estimated_usd")
                             if (
                                 estimate is None
-                                or estimate + job.cost() > job.route.max_cost_usd
+                                or estimate + job.cost() > job.alias.max_cost_usd
                             ):
                                 return failure(
                                     400, "auxiliary_cost_unavailable_or_exceeded"
@@ -1328,8 +1355,8 @@ def install(
             return None
 
         if run and not routed:
-            run.report["attempts"][-1]["subscription"] = source_name == "codex" and all(
-                cfg.accounts[n].auth == "chatgpt" for n in allowed
+            run.report["attempts"][-1]["subscription"] = (
+                source_name == "codex" and cfg.accounts[member].auth == "chatgpt"
             )
         if source_name == "codex":
             try:
@@ -1393,7 +1420,6 @@ def install(
                 data = grok_responses.translate(data, token_field)
             except (TypeError, KeyError, AttributeError, ValueError):
                 return failure(400, "unsupported_grok_request")
-        admission.reserve(stack, admission.providers, source_name)
         # Credential refresh can wait on both the identity provider and database.
         # Revalidate all grants after it, immediately before the actual request.
         try:

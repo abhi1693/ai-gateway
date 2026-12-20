@@ -25,7 +25,7 @@ def check_images(origin, idp):
         )
 
         def create(path, **data):
-            if path.startswith(("pools/", "routes/")):
+            if path.startswith("aliases/"):
                 data["revision"] = client.get(w).json()["revision"]
             client.post(w + "/" + path, json=data).raise_for_status()
 
@@ -36,7 +36,13 @@ def check_images(origin, idp):
                 method="api_key",
                 api_key="synthetic",
             )
-        create("pools/studio", members=["one", "two"])
+        create(
+            "aliases/studio",
+            alias={
+                "strategy": "round_robin",
+                "targets": [{"connection": n, "model": FLARE} for n in ("one", "two")],
+            },
+        )
         create(
             "providers/network",
             provider_id="openrouter",
@@ -44,12 +50,15 @@ def check_images(origin, idp):
             api_key="synthetic",
         )
         create(
-            "routes/art",
-            route={"pools": ["studio"], "models": [FLARE], "strategy": "strict"},
+            "aliases/art",
+            alias={"targets": [{"alias": "studio"}]},
         )
         create(
-            "routes/plain",
-            route={"connections": ["one"], "models": [FLARE], "image_mask": False},
+            "aliases/plain",
+            alias={
+                "targets": [{"connection": "one", "model": FLARE}],
+                "image_mask": False,
+            },
         )
         create("tokens", name="Notebook")
         subprocess.run(

@@ -1,17 +1,17 @@
-import type { FeatureFlags, ImageProfile, Route } from "@/lib/api/generated";
+import type { FeatureFlags, ImageProfile, Alias } from "@/lib/api/generated";
 
 export const imageLabels = {
   image_generation: "Image output",
   image_editing: "Source image editing",
   image_references: "Reference images",
   image_mask: "Edit masks",
-} satisfies Partial<Record<keyof FeatureFlags & keyof Route, string>>;
+} satisfies Partial<Record<keyof FeatureFlags & keyof Alias, string>>;
 
 export const imageKeys = Object.keys(
   imageLabels,
 ) as (keyof typeof imageLabels)[];
 
-export function imageSummary(flags: Route | ImageProfile) {
+export function imageSummary(flags: Alias | ImageProfile) {
   if ("image_generation" in flags && flags.image_generation === false)
     return "Blocked";
   return [

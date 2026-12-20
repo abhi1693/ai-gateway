@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Label, Link, Select, Textarea } from "@/ui/atoms";
-import { useEvaluateRoute, type Result, type Trial } from "@/lib/api/generated";
+import { useEvaluateAlias, type Result, type Trial } from "@/lib/api/generated";
 import { useTargetCatalog } from "./inference";
 import { Table } from "./resources";
 import type { Context } from "./workspace";
@@ -41,7 +41,7 @@ function parse(value: string, intent: boolean): Example[] {
       if (
         !Array.isArray(request?.messages) ||
         !request.messages.length ||
-        ["model", "provider", "pool", "stream", "stream_options"].some(
+        ["model", "provider", "stream", "stream_options"].some(
           (k) => k in request,
         )
       )
@@ -97,7 +97,7 @@ function Summary({ rows }: { rows: Row[] }) {
   );
 }
 
-export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
+export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
   const [value, setValue] = useState(sample);
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
@@ -108,12 +108,12 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
   const [repeats, setRepeats] = useState(1);
   const [token, setToken] = useState("");
   const catalog = useTargetCatalog(ctx, token);
-  const direct = (catalog.data ?? []).filter(
-    (id) => id.startsWith("provider/") || id.startsWith("pool/"),
-  );
+  const direct = (catalog.data ?? [])
+    .filter((item) => !item.is_alias)
+    .map((item) => item.id);
   const unavailable = !!baseline && !direct.includes(baseline);
   const [consent, setConsent] = useState(false);
-  const evaluate = useEvaluateRoute({
+  const evaluate = useEvaluateAlias({
     request: { ...ctx.options, signal: controller.signal },
     mutation: { gcTime: 0, retry: false },
   });
@@ -122,12 +122,9 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
   const running = planned > 0;
   let cases: Example[] = [];
   try {
-    cases = parse(value, ctx.data.routes?.[name]?.strategy === "intent");
+    cases = parse(value, ctx.data.aliases?.[name]?.strategy === "intent");
   } catch {}
-  const targets = [
-    "route/" + name,
-    ...(baseline.trim() ? [baseline.trim()] : []),
-  ];
+  const targets = [name, ...(baseline.trim() ? [baseline.trim()] : [])];
   const unsupportedBaseline =
     !!baseline.trim() &&
     cases.some(({ request }) =>
@@ -204,7 +201,7 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
         direct baseline. Only a live run sends prompts to providers.
       </p>
       <form
-        className="route-editor"
+        className="alias-editor"
         onChange={() => {
           if (!running) {
             setRows([]);
@@ -303,14 +300,14 @@ export function RouteEvaluation({ ctx, name }: { ctx: Context; name: string }) {
         <small className="wide">
           Use up to 50 cases. Include messages in request, and optionally
           contains, expected_json or require_search for acceptance. Both targets
-          must pass the case’s JSON checks. Only the named route receives task
+          must pass the case’s JSON checks. Only the named alias receives task
           hints. Results exclude messages and answers. For image requests,
           acceptance checks delivery only. Use Playground to upload images,
           inspect the result and download it.
         </small>
         {unsupportedBaseline && (
           <small className="wide" role="alert">
-            Direct baselines cannot enforce per-request route limits. Remove the
+            Direct baselines cannot enforce per-request alias limits. Remove the
             baseline to keep these limits.
           </small>
         )}

@@ -88,14 +88,8 @@ function Filters({
     enabled: open,
     staleTime: 30_000,
   });
-  const {
-    pools = [],
-    targets = [],
-    connections = [],
-    models = [],
-  } = choices.data ?? {};
+  const { targets = [], connections = [], models = [] } = choices.data ?? {};
   const extra = [
-    "pool",
     "connection",
     "token_id",
     "request_id",
@@ -156,7 +150,11 @@ function Filters({
             value={params.workspace_id}
           />
         )}
-        {select("target", "Requested target", targets)}
+        {select("target", "Requested target", targets, (name) =>
+          name.endsWith("/")
+            ? name.slice(0, -1) + " · Provider account"
+            : name + " · Alias",
+        )}
         {select("model", "Model", models)}
         {choices.isError && (
           <small role="alert">
@@ -169,7 +167,6 @@ function Filters({
           <summary>More filters</summary>
           <div className="monitor-filters">
             {select("connection", "Provider account", connections)}
-            {select("pool", "Pool", pools)}
             {select(
               "token_id",
               "API token",

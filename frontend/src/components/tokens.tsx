@@ -61,7 +61,14 @@ function Editor({
   const [connections, setConnections] = useState<string[] | null>(
     policy?.connections ?? null,
   );
-  const [routes, setRoutes] = useState<string[] | null>(policy?.routes ?? null);
+  const published = Object.keys(data.aliases).filter(
+    (name) =>
+      data.aliases[name].published !== false &&
+      data.aliases[name].enabled !== false,
+  );
+  const [aliases, setAliases] = useState<string[] | null>(
+    policy?.aliases ?? null,
+  );
   const [models, setModels] = useState<string[] | null>(policy?.models ?? null);
   const [query, setQuery] = useState("");
   const choosing = models !== null;
@@ -118,7 +125,7 @@ function Editor({
             project,
             policy: {
               connections,
-              routes,
+              aliases,
               models,
               expires: expiry
                 ? Math.floor(new Date(expiry).getTime() / 1000)
@@ -194,43 +201,43 @@ function Editor({
         {data.native_projects.includes(project) && (
           <small className="wide">
             This project allows native Codex access only when the token has no
-            route, provider account, model, rate or usage restrictions.
+            alias, provider account, model, rate or usage restrictions.
           </small>
         )}
         <fieldset className="wide">
-          <legend>Route access</legend>
+          <legend>Alias access</legend>
           <Label className="check">
             <Input
               type="checkbox"
-              checked={routes !== null}
-              onChange={(e) => setRoutes(e.target.checked ? [] : null)}
+              checked={aliases !== null}
+              onChange={(e) => setAliases(e.target.checked ? [] : null)}
             />
-            Limit this token to selected routes
+            Limit this token to selected aliases
           </Label>
-          {routes && (
+          {aliases && (
             <div className="token-grid">
-              {Object.keys(data.routes)
-                .sort()
-                .map((name) => (
-                  <Label key={name} className="check">
-                    <Input
-                      type="checkbox"
-                      checked={routes.includes(name)}
-                      onChange={() => setRoutes(toggle(routes, name))}
-                    />
-                    route/{name}
-                  </Label>
-                ))}
+              {[...new Set([...published, ...aliases])].sort().map((name) => (
+                <Label key={name} className="check">
+                  <Input
+                    type="checkbox"
+                    checked={aliases.includes(name)}
+                    onChange={() => setAliases(toggle(aliases, name))}
+                  />
+                  {name}
+                  {!published.includes(name) && " · Unavailable"}
+                </Label>
+              ))}
             </div>
           )}
           <small>
-            {routes === null ? (
-              "Direct provider accounts, pools and routes are available within the grants below."
-            ) : Object.keys(data.routes).length ? (
-              "Choose at least one route. Direct calls are blocked. Include its answer, decision and evaluation models in the grants below."
+            {aliases === null ? (
+              "Provider accounts and aliases are available within the grants below."
+            ) : published.length ? (
+              "Choose at least one alias. Direct calls are blocked. Include its answer, decision and evaluation models in the grants below."
             ) : (
               <>
-                No routes available. <Link href="/routes/add">Add a route</Link>
+                No aliases available.{" "}
+                <Link href="/aliases/add">Add an alias</Link>
               </>
             )}
           </small>
@@ -378,7 +385,7 @@ function Editor({
             variant="primary"
             disabled={
               busy ||
-              routes?.length === 0 ||
+              aliases?.length === 0 ||
               connections?.length === 0 ||
               models?.length === 0
             }
@@ -560,10 +567,10 @@ function Body({ ctx, view }: { ctx: Context; view: View }) {
             t.project === personal ? "Personal workspace" : t.project,
           ],
           [
-            "Route access",
-            p.routes
-              ? p.routes.map((r) => "route/" + r).join(", ") || "No routes"
-              : "Direct, pools and routes",
+            "Alias access",
+            p.aliases
+              ? p.aliases.join(", ") || "No aliases"
+              : "Direct models and aliases",
           ],
           ["Provider accounts", scope(t)],
           ["Models", p.models?.join(", ") ?? "All enabled"],

@@ -1,5 +1,6 @@
 "use client";
 
+import { references, AliasLinks } from "./alias-graph";
 import { Summary as CostSummary } from "./costs/shared";
 import { useState, type ReactNode } from "react";
 import { ChevronRight, Plus, Plug } from "lucide-react";
@@ -212,10 +213,7 @@ export function ProviderAccounts({
 }) {
   const { id, accounts, choice } = group;
   const catalog = choice && !id.startsWith("custom-");
-  const pool = (c: Connection) =>
-    Object.entries(data.pools).find(([, members]) =>
-      members.includes(c.name),
-    )?.[0];
+  const aliases = (c: Connection) => references(data.aliases, c.name);
   return (
     <>
       <DetailHeader
@@ -275,17 +273,14 @@ export function ProviderAccounts({
                     ]
                   : []),
                 { label: "Authentication", value: (c) => c.auth },
-                ...(accounts.some(pool)
+                ...(accounts.some((c) => aliases(c).length)
                   ? [
                       {
-                        label: "Pool",
-                        value: (c: Connection) => pool(c) ?? "—",
-                        render: (c: Connection) =>
-                          pool(c) ? (
-                            <Link href={"/pools/" + pool(c)}>{pool(c)}</Link>
-                          ) : (
-                            "—"
-                          ),
+                        label: "Aliases",
+                        value: (c: Connection) => aliases(c).join(", "),
+                        render: (c: Connection) => (
+                          <AliasLinks names={aliases(c)} />
+                        ),
                       },
                     ]
                   : []),

@@ -26,9 +26,9 @@ function rawPayload(raw: string, target: string): Payload {
     throw new Error("Include a nonempty messages array.");
   if (data.model !== undefined && data.model !== target.trim())
     throw new Error("Use the selected target or remove model from the JSON.");
-  if ("provider" in data || "pool" in data)
+  if ("provider" in data)
     throw new Error(
-      "Choose a qualified target above instead of a provider or pool field.",
+      "Choose an alias or provider model in the target selector.",
     );
   return { ...data, model: target.trim() };
 }

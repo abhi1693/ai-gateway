@@ -303,7 +303,7 @@ def gateway(
             return
         if len(set(routes.values())) != 1:
             await ws.send_denial_response(
-                PlainTextResponse("Select a connection or pool with X-AI-Provider", 409)
+                PlainTextResponse("Select a provider account with X-AI-Provider", 409)
             )
             return
         pin = next(iter(routes)) if len(routes) == 1 else frozenset(routes)
@@ -336,7 +336,6 @@ def gateway(
                             meter,
                             (registered or {}).get(account.name),
                             account,
-                            routes[account.name],
                         )
                         if meter
                         else None

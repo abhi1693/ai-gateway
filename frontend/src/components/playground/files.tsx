@@ -193,7 +193,7 @@ export function FileSettings({
         {waiting && expected && (
           <div className="pg-plan">
             <small role="status">
-              Match the route simulation.{" "}
+              Match the alias simulation.{" "}
               {[
                 expected.source && "Source image",
                 expected.references > 0 &&
