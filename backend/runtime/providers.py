@@ -202,38 +202,8 @@ class Capabilities:
                 return f"unsupported_{media}_output"
         if self.image_only and "image" not in outputs:
             return "image_request_required"
-        if plan := image_inputs.layout(request):
-            if plan.edit and not self.image_inputs:
-                return "unsupported_image_editing"
-            if plan.references and not self.image_inputs:
-                return "unsupported_image_references"
-            if plan.mask and not self.accepts_mask:
-                return "unsupported_image_mask"
-            if plan.count < self.image_min_inputs:
-                return "image_inputs_required"
-            if plan.count > self.image_max_inputs:
-                return "image_model_input_limit"
-            if any(
-                min(w, h) < self.image_min_edge or w * h > self.image_max_pixels
-                for w, h in dimensions
-            ):
-                return "image_model_dimensions"
-            options = request.get("image", {})
-            if (
-                "aspect_ratio" in options
-                and options["aspect_ratio"] not in self.image_ratios
-            ):
-                return "unsupported_image_options"
-            if "size" in options and (
-                not self.image_sizes
-                or options["size"] not in ("auto", *self.image_sizes)
-            ):
-                return "unsupported_image_options"
-            if "quality" in options and (
-                not self.image_qualities
-                or options["quality"] not in ("auto", *self.image_qualities)
-            ):
-                return "unsupported_image_options"
+        if error := self._unsupported_image(request, dimensions):
+            return error
         if self.image_only:
             if self.usage is False and budget:
                 return "usage_reporting_unavailable"
@@ -242,6 +212,13 @@ class Capabilities:
                 responses=self.protocol == "openai_responses_image",
                 max_tokens=max_tokens,
             )
+        return (
+            self._unsupported_modalities(request, inputs, outputs)
+            or self._unsupported_video(request, outputs, budget, max_tokens)
+            or self._unsupported_options(request, budget)
+        )
+
+    def _unsupported_modalities(self, request, inputs, outputs):
         for kind, actual, available in (
             ("input", inputs, self.inputs),
             ("output", outputs, self.outputs),
@@ -256,6 +233,67 @@ class Capabilities:
             and request["audio"]["format"] != "wav"
         ):
             return "unsupported_audio_format"
+        return None
+
+    def _unsupported_options(self, request, budget):
+        if (
+            "reasoning_effort" in request
+            and self.efforts is not None
+            and request["reasoning_effort"] not in self.efforts
+        ):
+            return "unsupported_reasoning_effort"
+        if error := self._unsupported_search(request):
+            return error
+        if self.streaming is False and request.get("stream"):
+            return "streaming_not_supported"
+        fmt = request.get("response_format")
+        if (
+            self.structured is False
+            and isinstance(fmt, dict)
+            and fmt.get("type") in ("json_schema", "json_object")
+        ):
+            return "structured_output_not_supported"
+        if self.usage is False and budget:
+            return "usage_reporting_unavailable"
+        return None
+
+    def _unsupported_image(self, request, dimensions):
+        if not (plan := image_inputs.layout(request)):
+            return None
+        if plan.edit and not self.image_inputs:
+            return "unsupported_image_editing"
+        if plan.references and not self.image_inputs:
+            return "unsupported_image_references"
+        if plan.mask and not self.accepts_mask:
+            return "unsupported_image_mask"
+        if plan.count < self.image_min_inputs:
+            return "image_inputs_required"
+        if plan.count > self.image_max_inputs:
+            return "image_model_input_limit"
+        if any(
+            min(w, h) < self.image_min_edge or w * h > self.image_max_pixels
+            for w, h in dimensions
+        ):
+            return "image_model_dimensions"
+        return self._unsupported_image_options(request.get("image", {}))
+
+    def _unsupported_image_options(self, options):
+        if (
+            "aspect_ratio" in options
+            and options["aspect_ratio"] not in self.image_ratios
+        ):
+            return "unsupported_image_options"
+        for key, supported in (
+            ("size", self.image_sizes),
+            ("quality", self.image_qualities),
+        ):
+            if key in options and (
+                not supported or options[key] not in ("auto", *supported)
+            ):
+                return "unsupported_image_options"
+        return None
+
+    def _unsupported_video(self, request, outputs, budget, max_tokens):
         options = request.get("video")
         if options and (
             not self.video_only
@@ -294,38 +332,20 @@ class Capabilities:
                 return "unsupported_video_request"
             if budget and self.usage is False:
                 return "video_budget_unsupported"
-        if (
-            "reasoning_effort" in request
-            and self.efforts is not None
-            and request["reasoning_effort"] not in self.efforts
-        ):
-            return "unsupported_reasoning_effort"
+        return None
+
+    def _unsupported_search(self, request):
         if self.search_only and "web_search_options" not in request:
             return "web_search_required"
-        if self.search_only and searxng.requested(request):
-            return "web_search_not_supported"
         if searxng.requested(request):
+            if self.search_only:
+                return "web_search_not_supported"
             if not searxng.endpoint():
                 return "searxng_unconfigured"
-            if (
-                self.image_only
-                or self.video_only
-                or set(request.get("modalities", ())) - {"text"}
-            ):
+            if self.video_only or set(request.get("modalities", ())) - {"text"}:
                 return "unsupported_search_output"
         elif self.web_search is False and "web_search_options" in request:
             return "web_search_not_supported"
-        if self.streaming is False and request.get("stream"):
-            return "streaming_not_supported"
-        fmt = request.get("response_format")
-        if (
-            self.structured is False
-            and isinstance(fmt, dict)
-            and fmt.get("type") in ("json_schema", "json_object")
-        ):
-            return "structured_output_not_supported"
-        if self.usage is False and budget:
-            return "usage_reporting_unavailable"
         return None
 
 
