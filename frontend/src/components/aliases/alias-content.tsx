@@ -24,7 +24,13 @@ import { aliasStatus, targetLabel } from "./graph";
 import { AliasLinks } from "./alias-links";
 import { TargetList } from "./target-list";
 import { strategyDescription, strategies } from "./strategies";
-import { limits, limitKeys, href } from "./policy";
+import {
+  limits,
+  limitKeys,
+  href,
+  failoverMode,
+  automaticFailover,
+} from "./policy";
 import { AliasEditor } from "./alias-editor";
 
 export function AliasContent({ ctx, view }: { ctx: Context; view: View }) {
@@ -180,13 +186,30 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
   const facts: [string, ReactNode][] = [];
   if (strategy === "canary")
     facts.push(["Candidate traffic", (row.trial_percent ?? 0) + "%"]);
-  if (row.targets.length > 1 || row.targets[0]?.alias)
+  if (
+    row.targets.length > 1 ||
+    row.targets[0]?.alias ||
+    row.targets[0]?.catalog
+  ) {
+    const enabled = row.failover_enabled !== false && !row.require_primary;
+    const policy = failoverMode(row) === "custom" ? "Custom" : "Automatic";
+    const attempts =
+      row.failover_attempts ?? automaticFailover.failover_attempts;
     facts.push([
-      "On provider rate limit",
-      row.retry_rate_limits === false || row.require_primary
-        ? "Stop"
-        : "Try next eligible target",
+      "Failover",
+      enabled
+        ? policy +
+          " · " +
+          attempts +
+          (attempts === 1 ? " attempt" : " attempts")
+        : "Off",
     ]);
+    if (enabled)
+      facts.push([
+        "Session affinity",
+        row.session_affinity === false ? "Off" : "On",
+      ]);
+  }
   if (row.decision) {
     facts.push([
       "Decision model",

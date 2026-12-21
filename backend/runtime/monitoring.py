@@ -11,6 +11,7 @@ from aggregates import Latencies, MonitoringTotals, last_connection, terminal
 from analytics import interval
 from chat_protocol import provider_hint
 from connection_usage import Quota
+from failover import FailoverSummary
 from fastapi import HTTPException, Query, Response
 from model_registry.choices import model_choices
 from provider_errors import ProviderError
@@ -208,6 +209,7 @@ class AccountLogFields(QueryFields):
 
 
 class Job(Strict):
+    failover: FailoverSummary | None = None
     workspace_id: str
     input_tokens: int | None
     output_tokens: int | None
@@ -250,6 +252,12 @@ class Span(Strict):
 
 
 class Call(Strict):
+    fallback: bool = False
+    session_affinity: bool = False
+    failure: str | None = None
+    circuit: str | None = None
+    cooldown_seconds: int | None = None
+    slow: bool = False
     provider_id: str | None = None
     model_id: str | None = None
     offering_id: str | None = None
@@ -507,6 +515,7 @@ def entry(log, label):
         return sum(values) if values and None not in values else None
 
     return Job(
+        failover=data.get("failover"),
         workspace_id=log.owner,
         input_tokens=total("prompt_tokens", "input_tokens"),
         output_tokens=total("completion_tokens", "output_tokens"),
@@ -561,6 +570,12 @@ def call_details(row):
             duration = item.get("latency_ms")
             calls.append(
                 Call(
+                    fallback=item.get("fallback", False),
+                    session_affinity=item.get("session_affinity", False),
+                    failure=item.get("failure") or item.get("error"),
+                    circuit=item.get("circuit"),
+                    cooldown_seconds=item.get("cooldown_seconds"),
+                    slow=item.get("slow", False),
                     role=role,
                     model=item["model"],
                     reported_model=item.get("reported_model"),

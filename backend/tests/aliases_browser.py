@@ -21,7 +21,7 @@ def check_aliases(origin, idp):
         for name in ("first", "second"):
             client.post(
                 path + "/providers/" + name,
-                json={**PROVIDER, "api_key": "fixture-secret"},
+                json={**PROVIDER, "api_key": f"fixture-secret-{name}"},
             ).raise_for_status()
         token = (
             client.post(
@@ -86,10 +86,17 @@ def check_aliases(origin, idp):
 
 async def test_alias_authoring(storage, monkeypatch):
     calls = []
+    accounts = []
 
     def upstream(req):
+        account = req.headers["authorization"].removeprefix("Bearer fixture-secret-")
+        assert account in ("first", "second")
+        req.headers["authorization"] = "Bearer fixture-secret"
         if req.method == "POST":
             calls.append(json.loads(req.content))
+            accounts.append(account)
+            if len(calls) == 1:
+                return httpx.Response(503)
         return respond(req)
 
     monkeypatch.setattr(
@@ -98,5 +105,14 @@ async def test_alias_authoring(storage, monkeypatch):
     await run_browser(storage, monkeypatch, [URL], upstream, check_aliases)
     assert [(c["model"], c["messages"][-1]["content"]) for c in calls] == [
         ("m", "Browser alias check"),
+        ("m", "Browser alias check"),
+        ("m", "Keep chatting"),
         ("m", "After edit"),
+    ]
+    assert accounts[0] != accounts[1] == accounts[2]
+    assert calls[0] == calls[1]
+    assert [m["content"] for m in calls[2]["messages"]] == [
+        "Browser alias check",
+        "A reply 🦊",
+        "Keep chatting",
     ]

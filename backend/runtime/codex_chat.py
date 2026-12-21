@@ -7,6 +7,7 @@ import uuid
 from contextlib import suppress
 
 import content_files
+import failover
 import image_inputs
 import searxng
 from async_work import compute, decode, encode, file_io
@@ -43,9 +44,10 @@ ERROR_MESSAGES = {
 
 
 class Rejection(Exception):
-    def __init__(self, status, code):
+    def __init__(self, status, code, cause=None):
         self.status = status
         self.code = code
+        self.cause = "rate_limit" if code == "codex_rate_limited" else cause
 
     def public(self):
         return {
@@ -83,7 +85,27 @@ def rejection(error):
             )
         ):
             return Rejection(429, "codex_rate_limited")
-    return Rejection(502, "codex_turn_failed")
+        status = error.get("status") or error.get("status_code")
+        if type(status) is not int:
+            status = (
+                503
+                if any(
+                    term in text
+                    for term in (
+                        "serveroverloaded",
+                        "server_overloaded",
+                        "internal server error",
+                        "service unavailable",
+                        "server_error",
+                        "internalservererror",
+                    )
+                )
+                else 400
+            )
+        return Rejection(
+            502, "codex_turn_failed", failover.classify(status, {"message": text})
+        )
+    return Rejection(502, "codex_turn_failed", "rejected")
 
 
 class Unavailable(Exception):
@@ -403,7 +425,9 @@ async def generate(
                         if images.unusable or (images.attempted and not images.urls):
                             raise Rejection(502, "codex_image_unavailable")
                         if not size and not images.urls:
-                            raise rejection(params["turn"].get("error") or turn_error)
+                            if problem := params["turn"].get("error") or turn_error:
+                                raise rejection(problem)
+                            raise Rejection(502, "codex_turn_failed", "empty_response")
                         check_output_size(size, images.size)
                         if meter:
                             meter.observation.images = len(images.urls)
@@ -529,6 +553,8 @@ async def generate(
                         method in ("item/started", "item/completed")
                         and params["item"]["type"] == "imageGeneration"
                     ):
+                        if meter:
+                            meter.operation = "image"
                         if method == "item/completed":
                             await images.capture(params["item"])
                         else:
@@ -638,6 +664,8 @@ async def stream(first, source, meta, usage, include_usage, searches, meter=None
             )
         yield "data: [DONE]\n\n"
     except Rejection as exc:
+        if meter:
+            meter.observation.failure = exc.cause or "rejected"
         yield stream_error(
             meter, status=exc.status, code=exc.code, message=exc.public()["message"]
         )

@@ -151,6 +151,26 @@ class ConnectionUsage(SQLModel, table=True):
     activity: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
 
+class ProviderCircuit(SQLModel, table=True):
+    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE", primary_key=True)
+    connection: str = Field(primary_key=True)
+    model: str = Field(primary_key=True)
+    revision: int
+    failures: int = 0
+    openings: int = 0
+    retry_at: float = 0
+    probes: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+    reason: str
+    updated: float
+
+
+class SessionPin(SQLModel, table=True):
+    digest: str = Field(primary_key=True)
+    token_id: str = Field(foreign_key="apitoken.id", ondelete="CASCADE")
+    target: str
+    expires: float = Field(index=True)
+
+
 class ApiToken(SQLModel, table=True):
     digest: str = Field(primary_key=True)
     id: str = Field(default_factory=lambda: secrets.token_hex(16))
@@ -397,7 +417,10 @@ def read_key(row, name):
 
 
 async def describe(s, row):
+    import circuits
+
     return {
+        "circuits": await circuits.describe(s, row.id, row.revision),
         "owner": row.id,
         "revision": row.revision,
         "connection_ids": row.connection_ids,
@@ -481,6 +504,18 @@ def set_video(raw, name, enabled):
     provider["video_generation"] = enabled
 
 
+def set_preferences(raw, name, preferences):
+    set_features(raw, name, preferences.flags)
+    if preferences.circuit_breaker is not None:
+        set_breaker(raw, name, preferences.circuit_breaker)
+
+
+def set_breaker(raw, name, breaker):
+    raw.setdefault("features", {}).setdefault(name, {})["circuit_breaker"] = (
+        breaker.model_dump()
+    )
+
+
 def set_features(raw, name, change, model=None):
     from catalog import model_id
 
@@ -559,6 +594,7 @@ async def mutate(
     alias=None,
     defaults=None,
     video_generation=None,
+    circuit_breaker=None,
     revision=None,
 ):
     from catalog import model_id
@@ -664,6 +700,10 @@ async def mutate(
                     raise ValueError("Video is an account setting")
                 set_video(raw, name, feature_change.video_generation)
             set_features(raw, name, feature_change.flags, feature_change.model)
+            if feature_change.circuit_breaker is not None:
+                if feature_change.model is not None:
+                    raise ValueError("Circuit breakers are an account setting")
+                set_breaker(raw, name, feature_change.circuit_breaker)
         elif action in ("enable_video", "disable_video"):
             if revision != row.revision:
                 raise ConnectionConflict("Workspace changed. Reload before saving.")
@@ -697,6 +737,7 @@ async def mutate(
                 if (
                     revision is not None
                     or defaults is not None
+                    or circuit_breaker is not None
                     or video_generation is not None
                 ) and revision != row.revision:
                     raise ConnectionConflict("Workspace changed. Reload before saving.")
@@ -705,6 +746,8 @@ async def mutate(
                     set_video(raw, name, video_generation)
                 if defaults is not None:
                     set_features(raw, name, defaults)
+                if circuit_breaker is not None:
+                    set_breaker(raw, name, circuit_breaker)
             if projects is not None:
                 if set(projects) - raw["projects"].keys():
                     raise ValueError("Unknown project")
@@ -806,6 +849,7 @@ async def update_connection(
     key=None,
     defaults=None,
     video_generation=None,
+    circuit_breaker=None,
 ):
     """Commit the account name, credentials and permissions as one revision."""
     async with AsyncSession(engine) as session, session.begin():
@@ -828,6 +872,8 @@ async def update_connection(
             set_features(raw, replacement, defaults)
         if video_generation is not None:
             set_video(raw, replacement, video_generation)
+        if circuit_breaker is not None:
+            set_breaker(raw, replacement, circuit_breaker)
         row.config = raw
         configuration(row)
         row.revision += 1

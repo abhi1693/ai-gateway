@@ -20,7 +20,7 @@ from model_facts import SyncSettings, identity
 from pool import matches
 from pydantic import Field
 from settings import ROTATING, SEQUENTIAL, FeaturePolicy, Strict
-from sqlalchemy import bindparam
+from sqlalchemy import bindparam, null
 from sqlalchemy.orm import load_only
 
 BALANCED = {
@@ -91,11 +91,14 @@ async def snapshot(engine, owner, revision, names, quotas):
     }
 
 
-QUOTAS = (
+AVAILABILITY = (
     db.select(
         db.Workspace.revision,
         db.ConnectionUsage.name,
         db.ConnectionUsage.activity["quota"],
+        null().label("model"),
+        null().label("retry_at"),
+        null().label("probes"),
     )
     .outerjoin(
         db.ConnectionUsage,
@@ -103,6 +106,22 @@ QUOTAS = (
         & db.ConnectionUsage.name.in_(bindparam("names", expanding=True)),
     )
     .where(db.Workspace.id == bindparam("owner_id"))
+    # One fresh snapshot for quotas and circuit state, even on a warm cache.
+    .union_all(
+        db.select(
+            db.ProviderCircuit.revision,
+            db.ProviderCircuit.connection,
+            null(),
+            db.ProviderCircuit.model,
+            db.ProviderCircuit.retry_at,
+            db.ProviderCircuit.probes,
+        ).where(
+            db.ProviderCircuit.owner == bindparam("owner_id"),
+            db.ProviderCircuit.revision == bindparam("revision"),
+            db.ProviderCircuit.connection.in_(bindparam("names", expanding=True)),
+            db.ProviderCircuit.retry_at > 0,
+        )
+    )
 )
 
 
@@ -116,18 +135,29 @@ class Snapshots:
         self.locks = WeakValueDictionary()
 
     @staticmethod
-    async def _fresh_quotas(meter, names):
+    async def _availability(meter, names):
         async with meter.engine.connect() as connection:
             # Fetch quota and revision together in one read-only statement.
             await connection.execution_options(isolation_level="AUTOCOMMIT")
             rows = (
                 await connection.execute(
-                    QUOTAS, {"owner_id": meter.owner, "names": names}
+                    AVAILABILITY,
+                    {
+                        "owner_id": meter.owner,
+                        "names": names,
+                        "revision": meter.revision,
+                    },
                 )
             ).all()
-        if not rows or rows[0][0] != meter.revision:
+        quotas, circuits = {}, {}
+        if not rows or any(row.revision != meter.revision for row in rows):
             raise HTTPException(409, "workspace_changed")
-        return {name: quota for _, name, quota in rows if name is not None}
+        for row in rows:
+            if row.model is not None:
+                circuits.setdefault(row.name, []).append(row)
+            elif row.name is not None:
+                quotas[row.name] = row[2]
+        return quotas, circuits
 
     async def get(self, meter, names, quotas, *, prices_only=False):
         key = (meter.owner, meter.revision, tuple(sorted(names)))
@@ -154,16 +184,21 @@ class Snapshots:
                 self.cache.move_to_end(key)
                 if len(self.cache) > 8:
                     self.cache.popitem(last=False)
-                return details
-            details = item[1]
-            self.cache.move_to_end(key)
+            else:
+                details = item[1]
+                self.cache.move_to_end(key)
         # Direct requests consult these public/model facts only to estimate
         # cost. Authorization still happens in the admission transaction.
         if prices_only:
             return details
-        fresh = await self._fresh_quotas(meter, names)
+        fresh, circuits = await self._availability(meter, names)
         return {
-            n: {**v, "quota": quotas.get(n) or fresh.get(n)} for n, v in details.items()
+            n: {
+                **v,
+                "quota": quotas.get(n) or fresh.get(n),
+                "circuits": circuits.get(n, ()),
+            }
+            for n, v in details.items()
         }
 
 

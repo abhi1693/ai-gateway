@@ -4,6 +4,16 @@
       "AccountDefaults": {
         "additionalProperties": false,
         "properties": {
+          "circuit_breaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CircuitBreaker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "flags": {
             "$ref": "#/components/schemas/FeatureFlags"
           },
@@ -720,6 +730,18 @@
               }
             ]
           },
+          "failover_attempts": {
+            "default": 3,
+            "maximum": 7.0,
+            "minimum": 1.0,
+            "title": "Failover Attempts",
+            "type": "integer"
+          },
+          "failover_enabled": {
+            "default": true,
+            "title": "Failover Enabled",
+            "type": "boolean"
+          },
           "fallback_model": {
             "anyOf": [
               {
@@ -959,6 +981,33 @@
             "title": "Require Search Query",
             "type": "boolean"
           },
+          "retry_ambiguous": {
+            "default": false,
+            "title": "Retry Ambiguous",
+            "type": "boolean"
+          },
+          "retry_on": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "connection_error",
+                    "server_error",
+                    "model_unavailable",
+                    "upstream_failure",
+                    "empty_response"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry On"
+          },
           "retry_rate_limits": {
             "default": true,
             "title": "Retry Rate Limits",
@@ -995,6 +1044,11 @@
           "send_schema": {
             "default": false,
             "title": "Send Schema",
+            "type": "boolean"
+          },
+          "session_affinity": {
+            "default": true,
+            "title": "Session Affinity",
             "type": "boolean"
           },
           "strategy": {
@@ -1595,6 +1649,17 @@
             ],
             "title": "Catalog Revision"
           },
+          "circuit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circuit"
+          },
           "connection": {
             "anyOf": [
               {
@@ -1605,6 +1670,17 @@
               }
             ],
             "title": "Connection"
+          },
+          "cooldown_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cooldown Seconds"
           },
           "dispatched": {
             "title": "Dispatched",
@@ -1642,6 +1718,22 @@
               }
             ],
             "title": "Estimated Usd"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "fallback": {
+            "default": false,
+            "title": "Fallback",
+            "type": "boolean"
           },
           "first_token_ms": {
             "anyOf": [
@@ -1786,6 +1878,16 @@
           "searches": {
             "title": "Searches",
             "type": "integer"
+          },
+          "session_affinity": {
+            "default": false,
+            "title": "Session Affinity",
+            "type": "boolean"
+          },
+          "slow": {
+            "default": false,
+            "title": "Slow",
+            "type": "boolean"
           },
           "start_ms": {
             "anyOf": [
@@ -2739,6 +2841,68 @@
         "title": "Check",
         "type": "object"
       },
+      "CircuitBreaker": {
+        "additionalProperties": false,
+        "properties": {
+          "cooldown_seconds": {
+            "default": 30,
+            "maximum": 3600.0,
+            "minimum": 1.0,
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "failure_threshold": {
+            "default": 3,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Failure Threshold",
+            "type": "integer"
+          },
+          "max_cooldown_seconds": {
+            "default": 300,
+            "maximum": 86400.0,
+            "minimum": 1.0,
+            "title": "Max Cooldown Seconds",
+            "type": "integer"
+          },
+          "recovery_probes": {
+            "default": 1,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Recovery Probes",
+            "type": "integer"
+          },
+          "scope": {
+            "default": "model",
+            "enum": [
+              "model",
+              "connection"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "slow_call_ms": {
+            "anyOf": [
+              {
+                "maximum": 3600000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slow Call Ms"
+          }
+        },
+        "title": "CircuitBreaker",
+        "type": "object"
+      },
       "Comparison": {
         "additionalProperties": false,
         "properties": {
@@ -2866,6 +3030,16 @@
       "ConnectionUpdate": {
         "additionalProperties": false,
         "properties": {
+          "circuit_breaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CircuitBreaker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "defaults": {
             "anyOf": [
               {
@@ -3685,9 +3859,152 @@
         "title": "Facts",
         "type": "object"
       },
+      "FailoverMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "extra_ms": {
+            "title": "Extra Ms",
+            "type": "integer"
+          },
+          "extra_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Usd"
+          },
+          "fallback_requests": {
+            "title": "Fallback Requests",
+            "type": "integer"
+          },
+          "primary_calls": {
+            "title": "Primary Calls",
+            "type": "integer"
+          },
+          "primary_failures": {
+            "title": "Primary Failures",
+            "type": "integer"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Reasons",
+            "type": "object"
+          },
+          "recovered": {
+            "title": "Recovered",
+            "type": "integer"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "session_hits": {
+            "title": "Session Hits",
+            "type": "integer"
+          },
+          "switched": {
+            "title": "Switched",
+            "type": "integer"
+          },
+          "unknown_costs": {
+            "title": "Unknown Costs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "primary_calls",
+          "primary_failures",
+          "fallback_requests",
+          "switched",
+          "recovered",
+          "session_hits",
+          "extra_ms",
+          "extra_usd",
+          "unknown_costs",
+          "reasons"
+        ],
+        "title": "FailoverMetrics",
+        "type": "object"
+      },
+      "FailoverSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "extra_ms": {
+            "title": "Extra Ms",
+            "type": "integer"
+          },
+          "extra_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Usd"
+          },
+          "primary_attempted": {
+            "title": "Primary Attempted",
+            "type": "boolean"
+          },
+          "primary_failed": {
+            "title": "Primary Failed",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "session_hit": {
+            "title": "Session Hit",
+            "type": "boolean"
+          },
+          "switches": {
+            "title": "Switches",
+            "type": "integer"
+          },
+          "used_fallback": {
+            "title": "Used Fallback",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "primary_attempted",
+          "primary_failed",
+          "used_fallback",
+          "session_hit",
+          "switches",
+          "extra_ms",
+          "extra_usd",
+          "reasons"
+        ],
+        "title": "FailoverSummary",
+        "type": "object"
+      },
       "FeatureChange": {
         "additionalProperties": false,
         "properties": {
+          "circuit_breaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CircuitBreaker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "flags": {
             "$ref": "#/components/schemas/FeatureFlags"
           },
@@ -3823,6 +4140,16 @@
       "FeaturePolicy": {
         "additionalProperties": false,
         "properties": {
+          "circuit_breaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CircuitBreaker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "defaults": {
             "$ref": "#/components/schemas/FeatureFlags"
           },
@@ -3874,6 +4201,54 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Health": {
+        "additionalProperties": false,
+        "properties": {
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "state",
+          "failures",
+          "reason",
+          "retry_at"
+        ],
+        "title": "Health",
         "type": "object"
       },
       "ImageProfile": {
@@ -4184,6 +4559,16 @@
           "evaluation": {
             "title": "Evaluation",
             "type": "boolean"
+          },
+          "failover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailoverSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "http_status": {
             "anyOf": [
@@ -4757,6 +5142,16 @@
             "title": "Evaluation",
             "type": "boolean"
           },
+          "failover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailoverSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "http_status": {
             "anyOf": [
               {
@@ -5113,6 +5508,16 @@
           "evaluator_tokens": {
             "title": "Evaluator Tokens",
             "type": "integer"
+          },
+          "failover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailoverMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "invalid": {
             "title": "Invalid",
@@ -5592,6 +5997,16 @@
           "failed": {
             "title": "Failed",
             "type": "integer"
+          },
+          "failover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailoverMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "failure_p95_ms": {
             "anyOf": [
@@ -6900,6 +7315,16 @@
             ],
             "description": "Local providers accept a custom URL or their configured default. Omit this field for other providers. A different URL is rejected.",
             "title": "Base Url"
+          },
+          "circuit_breaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CircuitBreaker"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "concurrency": {
             "default": 8,
@@ -9290,6 +9715,16 @@
               "$ref": "#/components/schemas/Alias"
             },
             "title": "Aliases",
+            "type": "object"
+          },
+          "circuits": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/Health"
+              },
+              "type": "array"
+            },
+            "title": "Circuits",
             "type": "object"
           },
           "codex": {

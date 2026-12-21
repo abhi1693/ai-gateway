@@ -105,6 +105,20 @@ export function TraceBody({
               {j.attempts === 1 ? "answer attempt" : "answer attempts"} ·{" "}
               {number(j.retries)} {j.retries === 1 ? "retry" : "retries"}
             </p>
+            {j.failover?.used_fallback && (
+              <p className="monitor-help">
+                {j.failover.session_hit && !j.failover.switches
+                  ? "Kept on fallback"
+                  : "Fallback used"}
+                {!!j.failover.reasons.length &&
+                  " · " + j.failover.reasons.map(label).join(", ")}
+                {!!j.failover.switches &&
+                  " · " +
+                    ms(j.failover.extra_ms) +
+                    " before switching · Failed attempt cost " +
+                    usd(j.failover.extra_usd)}
+              </p>
+            )}
             <ExecutionCost trace={j.trace_id} />
             <div className="monitor-ids">
               <CopyField label="Trace ID" value={j.trace_id} />

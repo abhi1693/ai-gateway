@@ -127,13 +127,31 @@ FEATURE_DEFAULTS = FeatureFlags(
 )
 
 
+class CircuitBreaker(Strict):
+    enabled: bool = True
+    scope: Literal["model", "connection"] = "model"
+    failure_threshold: int = Field(default=3, ge=1, le=100)
+    cooldown_seconds: int = Field(default=30, ge=1, le=3600)
+    max_cooldown_seconds: int = Field(default=300, ge=1, le=86400)
+    recovery_probes: int = Field(default=1, ge=1, le=10)
+    slow_call_ms: int | None = Field(default=None, ge=100, le=3600000)
+
+    @model_validator(mode="after")
+    def cooldown_range(self):
+        if self.cooldown_seconds > self.max_cooldown_seconds:
+            raise ValueError("Maximum cooldown must cover the initial cooldown")
+        return self
+
+
 class AccountDefaults(Strict):
+    circuit_breaker: CircuitBreaker | None = None
     revision: int
     flags: FeatureFlags
     video_generation: bool | None = None
 
 
 class FeaturePolicy(Strict):
+    circuit_breaker: CircuitBreaker | None = None
     defaults: FeatureFlags = Field(default_factory=FeatureFlags)
     models: dict[str, FeatureFlags] = Field(default_factory=dict, max_length=4096)
 
@@ -264,6 +282,15 @@ class RequestLimits(Strict):
     deadline_ms: int | None = Field(default=None, ge=100, le=3600000)
 
 
+RetryCondition = Literal[
+    "connection_error",
+    "server_error",
+    "model_unavailable",
+    "upstream_failure",
+    "empty_response",
+]
+
+
 class Alias(RequestLimits):
     image_generation: bool = True
     image_editing: bool = True
@@ -277,7 +304,12 @@ class Alias(RequestLimits):
     allow_reasoning: bool = True
     require_primary: bool = False
     weighted_fallbacks: bool = False
+    failover_enabled: bool = True
+    failover_attempts: int = Field(default=3, ge=1, le=7)
+    retry_on: list[RetryCondition] | None = Field(default=None, max_length=5)
     retry_rate_limits: bool = True
+    retry_ambiguous: bool = False
+    session_affinity: bool = True
     task_only: bool = False
     streaming: bool = True
     structured_output: Literal["allow", "require", "deny"] = "allow"
@@ -337,6 +369,8 @@ class Alias(RequestLimits):
 
     @model_validator(mode="after")
     def valid(self):
+        if self.retry_on and len(set(self.retry_on)) != len(self.retry_on):
+            raise ValueError("Choose each failover condition once")
         if self.strategy == "direct" and len(self.targets) != 1:
             raise ValueError("Direct aliases have exactly one target")
         if self.strategy in ROTATING | {"failover", "canary"} and len(self.targets) < 2:

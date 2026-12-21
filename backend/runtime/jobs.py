@@ -6,6 +6,7 @@ import re
 import time
 from functools import wraps
 
+import affinity
 import alias_graph
 import content_files
 import intent
@@ -82,6 +83,8 @@ def target(request, headers, body, cfg, selection, disabled):
 
 def forwarded(headers):
     result = {}
+    if session := affinity.session(headers):
+        result[affinity.HEADER] = session
     for name in ("x-ai-provider", "x-ai-cache", "x-ai-trace", "x-ai-evaluation"):
         if name in headers:
             value = headers[name]

@@ -388,7 +388,7 @@ async def save(engine, user, attempt, kind, data):
         ).model_dump()
         row.config = {**row.config, "providers": providers}
         if attempt.preferences:
-            db.set_features(row.config, attempt.name, attempt.preferences.flags)
+            db.set_preferences(row.config, attempt.name, attempt.preferences)
             if attempt.preferences.video_generation is not None:
                 db.set_video(
                     row.config, attempt.name, attempt.preferences.video_generation

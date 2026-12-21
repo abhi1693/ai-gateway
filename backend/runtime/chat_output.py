@@ -7,6 +7,7 @@ import uuid
 
 import console
 import execution
+import failover
 import httpx
 import searxng
 from async_work import decode, encode
@@ -44,11 +45,11 @@ def capture_usage(body, meter):
 async def error_details(response, meter, *, openai):
     """Read a bounded error once for usage and allowlisted diagnostics."""
     body = None
+    mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
     if (
         (meter or openai)
         and response.headers.get("content-encoding", "identity") == "identity"
-        and response.headers.get("content-type", "").split(";")[0].strip().lower()
-        == "application/json"
+        and mime in ("application/json", "application/problem+json", "text/plain")
     ):
         raw = bytearray()
         try:
@@ -58,10 +59,15 @@ async def error_details(response, meter, *, openai):
                         break
                     raw.extend(chunk)
                 else:
-                    body = await decode(raw, object_pairs_hook=unique_object)
-                    capture_usage(body, meter)
+                    if mime == "text/plain":
+                        body = {"message": raw.decode("utf-8", errors="replace")}
+                    else:
+                        body = await decode(raw, object_pairs_hook=unique_object)
+                        capture_usage(body, meter)
         except (TimeoutError, httpx.HTTPError, ValueError, RecursionError):
             pass
+    if meter:
+        meter.observation.failure = failover.classify(response.status_code, body)
     if openai:
         return diagnostic(response.headers, body, response.status_code)
     return None
@@ -145,29 +151,52 @@ def public_result(data, model, *, stream=None, usage=None):
 async def event_data(response):
     """Parse data lines without repeatedly copying the remaining response."""
     pending = bytearray()
-    async with asyncio.timeout(300):
-        async for chunk in bounded(response):
-            fields = chunk.split(b"\n")
-            pending.extend(fields[0])
-            if len(fields) == 1:
+    # The alias router may read the first event in a different task from
+    # the delivery task. Never suspend a timeout context across a yield.
+    end = asyncio.get_running_loop().time() + 300
+    chunks = bounded(response)
+    while True:
+        async with asyncio.timeout_at(end):
+            chunk = await anext(chunks, None)
+        if chunk is None:
+            if not pending:
+                return
+            # Do not discard a final provider error if the stream closes
+            # before its trailing newline.
+            chunk = b"\n"
+        fields = chunk.split(b"\n")
+        pending.extend(fields[0])
+        if len(fields) == 1:
+            continue
+        fields[0] = bytes(pending)
+        pending = bytearray(fields.pop())
+        for line in fields:
+            line = line.strip()
+            if not line or line.startswith((b":", b"event:", b"id:", b"retry:")):
                 continue
-            fields[0] = bytes(pending)
-            pending = bytearray(fields.pop())
-            for line in fields:
-                line = line.strip()
-                if not line or line.startswith((b":", b"event:", b"id:", b"retry:")):
-                    continue
-                if not line.startswith(b"data:"):
-                    raise ValueError
-                yield line[5:].strip()
+            if not line.startswith(b"data:"):
+                raise ValueError
+            yield line[5:].strip()
 
 
 def stream_error(meter=None, *, code="upstream_error", status=502, message=None):
-    console.annotate(error=code)
+    priming = getattr(meter, "priming", False)
+    if not priming:
+        console.annotate(error=code)
     if meter:
-        meter.observation.success = False
-        meter.observation.status = status
-        if meter.run:
+        obs = meter.observation
+        obs.success = False
+        if not obs.failure:
+            obs.failure = (
+                "timeout"
+                if status == 504
+                else "interrupted"
+                if obs.first
+                else "empty_response"
+            )
+        if not priming or obs.status < 400:
+            obs.status = status
+        if meter.run and not priming:
             meter.run.status = status
             meter.call["status"] = status
     error = {
@@ -186,6 +215,8 @@ async def events(response, model, meter=None, hide_usage=False, *, alias=None):
         async for raw in event_data(response):
             if raw == b"[DONE]":
                 if not finished or seen != finished:
+                    if meter and not meter.observation.first:
+                        meter.observation.failure = "empty_response"
                     raise ValueError
                 if meter:
                     meter.observation.completed()
@@ -193,6 +224,19 @@ async def events(response, model, meter=None, hide_usage=False, *, alias=None):
                 return
             data = await decode(raw, object_pairs_hook=unique_object)
             usage = capture_usage(data, meter)
+            if isinstance(data, dict) and "error" in data:
+                failover.in_band(meter, data)
+                raise ValueError
+            if (
+                meter
+                and isinstance(data, dict)
+                and data.get("choices") == []
+                and not usage
+                and not meter.observation.first
+            ):
+                # Some providers send a metadata-only frame before the
+                # first token. Only EOF or [DONE] establishes an empty reply.
+                continue
             obj = public_result(data, model, stream=meta, usage=usage)
             if not seen:
                 meta = {key: obj[key] for key in ("id", "created", "model")}
@@ -220,8 +264,12 @@ async def events(response, model, meter=None, hide_usage=False, *, alias=None):
     except (TimeoutError, httpx.TimeoutException):
         yield stream_error(meter, code="provider_timeout", status=504)
         return
-    except (ValueError, TypeError, RecursionError, httpx.HTTPError):
-        pass
+    except httpx.HTTPError:
+        if meter:
+            meter.observation.failure = "interrupted"
+    except (ValueError, TypeError, RecursionError):
+        if meter and not meter.observation.failure:
+            meter.observation.failure = "invalid_response"
     yield stream_error(meter)
 
 
@@ -235,6 +283,44 @@ class Stream(StreamingResponse):
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
         self.stack = stack
+
+    async def prime(self, meter):
+        """Hold role/usage frames until real output or a terminal rejection."""
+        source = self.body_iterator
+        prefix = []
+        size = 0
+        meter.priming = True
+        try:
+            async for frame in source:
+                if frame.strip() == "data: [DONE]":
+                    break
+                obj = await decode(frame[6:])
+                if "error" in obj:
+                    break
+                prefix.append(frame)
+                choices = obj["choices"]
+                if any(
+                    (item["delta"].get("content") or "").strip()
+                    or item["delta"].get("refusal")
+                    or item.get("finish_reason") in ("length", "content_filter")
+                    for item in choices
+                ):
+                    self.body_iterator = replay(prefix, source)
+                    return True
+                size += len(frame)
+                if len(prefix) >= 32 or size > 65536:
+                    # An active but malformed stream may already be billable.
+                    meter.observation.failure = "invalid_response"
+                    break
+        finally:
+            meter.priming = False
+        await source.aclose()
+        obs = meter.observation
+        obs.success = False
+        obs.failure = obs.failure or "empty_response"
+        if obs.status < 400:
+            obs.status = 502
+        return False
 
     async def __call__(self, scope, receive, send):
         async def deliver(message):
@@ -281,3 +367,13 @@ class Stream(StreamingResponse):
                     console.log.warning(
                         "Stream settlement failed (%s)", type(exc).__name__
                     )
+
+
+async def replay(prefix, source):
+    try:
+        for frame in prefix:
+            yield frame
+        async for frame in source:
+            yield frame
+    finally:
+        await source.aclose()

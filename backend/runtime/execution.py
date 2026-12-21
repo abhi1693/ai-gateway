@@ -10,8 +10,11 @@ from collections import Counter, OrderedDict
 from typing import Literal
 from weakref import WeakValueDictionary
 
+import affinity
 import console
+import failover
 import policies
+import searxng
 from async_work import complete, compute, json_response, unpack
 from contracts import ValidationLimit, document
 from costs import ledger
@@ -181,6 +184,9 @@ class Execution:
         self.answer_info = {}
         self.cost_ids = {}
         self.chat_id = request.scope.get("playground_chat")
+        self.pin_key = self.pinned = self.pin_target = None
+        self.pin_hit = self.fallback = False
+        self.skip_reason = None
         self.turn_id = request.scope.get("playground_turn")
         self.source = (
             "playground"
@@ -224,6 +230,8 @@ class Execution:
         self.alias_limits = {}
         self.alias_path = [data["model"]] if alias else []
         self.attempted = set()
+        self.failed_targets = set()
+        self.failover_count = 0
         self.next_step = 0
         self.assessment = None
         self.lease_seconds = 60 + (
@@ -237,6 +245,7 @@ class Execution:
         self.abort = None
         self.operations = 0
         self.search_attempts = 0
+        self.retrieval = None
         self.report = {
             "trace_id": secrets.token_hex(16),
             "requested": data["model"],
@@ -256,6 +265,19 @@ class Execution:
             self.report["benchmark"] = True
         if self.batch:
             self.report["processing"] = "batch"
+        elif (
+            alias
+            and alias.failover_enabled
+            and alias.session_affinity
+            and not self.report.get("benchmark")
+        ):
+            self.pin_key = affinity.digest(
+                self.meter,
+                data["model"],
+                self.task,
+                self.chat_id,
+                affinity.session(request.headers),
+            )
         if self.task:
             self.report["task_id"] = hmac.digest(
                 self.meter.digest.encode(), (task_id or self.task).encode(), "sha256"
@@ -263,6 +285,7 @@ class Execution:
 
     async def assign(self, data):
         if self.alias.strategy != "canary":
+            await affinity.load(self)
             return
         # Sticky for identical input within this policy and credential. Never
         # persist the input or use a caller-supplied flag to choose a variant.
@@ -284,6 +307,9 @@ class Execution:
             variant = "held" if held else "candidate"
         self.alias = self.alias.rollout(variant == "candidate")
         self.report["variant"] = variant
+        if self.pin_key:
+            self.pin_key = hashlib.sha256((self.pin_key + variant).encode()).hexdigest()
+            await affinity.load(self)
         console.annotate(variant=variant)
 
     def phase(self, key, start):
@@ -381,13 +407,20 @@ class Execution:
 
     def attempt(self, choice, meter):
         meter.target = choice.target
-        self.answer_start = time.monotonic()
+        previous = self.report["attempts"]
+        now = time.monotonic()
+        if previous and previous[-1].get("retry_reason"):
+            previous[-1]["retry_delay_ms"] = round(1000 * (now - self.answer_start))
+        self.answer_start = now
         self.attempted.add((choice.connection, choice.model, choice.reasoning_effort))
         self.report["attempts"].append(
             {
                 "model": choice.model,
                 "alias_path": choice.alias_path,
                 "score": choice.score,
+                "fallback": self.fallback,
+                **({"skip_reason": self.skip_reason} if self.skip_reason else {}),
+                "session_affinity": self.pin_hit,
                 "reason": choice.reason,
                 "effort": choice.reasoning_effort,
                 "step": choice.step,
@@ -433,7 +466,7 @@ class Execution:
                 1000 * ((obs.finished or time.monotonic()) - meter.call_start)
             ),
             success=obs.success,
-            searches=len(meter.searches) + int(bool(meter.searxng)),
+            searches=len(meter.searches) + int("searxng" in meter.operations),
             **({"search_provider": "searxng"} if meter.searxng else {}),
             web_operations=len(meter.operations),
             operations=dict(Counter(meter.operations.values())),
@@ -441,6 +474,16 @@ class Execution:
             schema_valid=obs.valid,
         )
         ledger.describe(meter)
+        if obs.failure:
+            item["failure"] = obs.failure
+            if (
+                not meter.sent
+                and not meter.stats
+                and obs.failure
+                in ("connection_error", "rate_limit", "model_unavailable")
+            ):
+                # Explicit declines and connect failures have no inference tokens.
+                item["tokens"] = 0
         if obs.images:
             item["generated_images"] = obs.images
         if obs.reported_model:
@@ -458,7 +501,26 @@ class Execution:
         return self.report["attempts"] + self.report["auxiliary"]
 
     def cost(self):
-        return sum(c["estimated_usd"] for c in self.calls() if c.get("dispatched"))
+        amounts = [c.get("estimated_usd") for c in self.calls() if c.get("dispatched")]
+        return float("inf") if None in amounts else sum(amounts)
+
+    def search_budget_error(self, data):
+        if "web_search_options" not in data:
+            return None
+        if self.retrieval is not None and searxng.requested(data):
+            # The validated request uses the same evidence without a new query.
+            return None
+        if (
+            self.alias.max_searches is not None
+            and self.search_attempts >= self.alias.max_searches
+        ):
+            return "search_limit"
+        if (
+            self.alias.max_web_operations is not None
+            and self.operations >= self.alias.max_web_operations
+        ):
+            return "web_operation_limit"
+        return None
 
     def budget_error(self, *, calls_needed=0):
         if not self.alias:
@@ -467,12 +529,12 @@ class Execution:
         if self.alias.max_calls and len(charged) + calls_needed > self.alias.max_calls:
             return "alias_call_limit"
         if self.alias.max_tokens_per_call is not None:
-            if not all(charged):
+            if None in charged:
                 return "alias_usage_unknown"
             if max(charged, default=0) > self.alias.max_tokens_per_call:
                 return "call_token_limit"
         if self.alias.max_total_tokens is not None:
-            if not all(charged):
+            if None in charged:
                 return "alias_usage_unknown"
             if (
                 sum(charged) > self.alias.max_total_tokens
@@ -487,7 +549,7 @@ class Execution:
         calls = [x for x in self.calls() if x.get("dispatched")]
         self.report["total_tokens"] = (
             sum(x["tokens"] for x in calls)
-            if calls and all(x.get("tokens") for x in calls)
+            if calls and all(x.get("tokens") is not None for x in calls)
             else None
         )
         self.report["estimated_usd"] = (
@@ -500,6 +562,8 @@ class Execution:
             self.report["cost"] = summary
         value = summary.get("usd")
         self.report["usage_estimate_usd"] = float(value) if value is not None else None
+        if self.alias:
+            self.report["failover"] = failover.summary(self.report["attempts"])
         self.report["retries"] = max(
             0, len([a for a in self.report["attempts"] if a.get("dispatched")]) - 1
         )

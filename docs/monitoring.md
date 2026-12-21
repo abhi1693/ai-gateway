@@ -23,6 +23,23 @@ For direct OpenAI failures, the trace can show the provider request ID, a recogn
 
 For example, suppose a classifier reports 120 tokens. A first model uses 1,400 tokens but violates the requested schema. A second model passes with 2,100 tokens. The details page shows three calls, two attempts, one recovery and 3,620 reported tokens. The answer's own usage is 2,100. The app can still reject the answer for missing evidence. The timeline and reason codes are sufficient to investigate without retaining the response.
 
+## Investigate failover
+
+Open **Aliases → Activity** for the current policy and follow the trace to inspect each attempt. A request may start on a fallback because the primary was unavailable or because the conversation stayed on a previous fallback. These skips do not count as failed provider calls.
+
+| Measure | What it counts |
+| --- | --- |
+| Primary failure rate | Requests with a provider failure on the first dispatched primary call divided by requests that tried a primary. |
+| Requests using a fallback | Requests that dispatched to a fallback, including pinned conversations and routes that skipped an unavailable primary. |
+| Successful failovers | Completed requests divided by requests that dispatched another answer call after a provider failure. Validation retries alone do not count. |
+| Kept on fallback | Requests that reused an eligible session pin. |
+| Average time before switching | Time spent on failed attempts and reselection, summed per request and averaged over requests that switched. |
+| Cost of failed attempts | Usage-based cost of the failed calls preceding a switch. Unknown if any of these charges cannot be estimated. |
+
+JSON traces expose `routing.failover` and per-attempt `failure`, `retry_reason`, `fallback` and `session_affinity` fields. Reason counts include skipped targets and failed calls. No raw provider message or session ID appears in these fields.
+
+Open the affected account's **Connection health** to see failures, cooldowns and credential issues. Closed circuits accept requests. Open circuits skip the affected model or connection. A half-open circuit admits a limited number of real requests to test recovery. Workers coordinate these probes through PostgreSQL. No background inference is sent. Authentication and access errors flag the account without opening a circuit. Check credentials or access before retrying.
+
 ## Read the numbers
 
 Select the last hour, 24 hours, 7 days or 30 days. Reports exclude evaluation jobs by default. Open a link with `mode=evaluation` to view only evaluation jobs. Select **Exit evaluations** to return. Classifier and evaluator calls within an ordinary job stay with that job.

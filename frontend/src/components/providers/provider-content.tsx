@@ -19,6 +19,7 @@ import { PageHeader } from "@/ui/templates/page-header";
 import { SavedConnectionCheck } from "./saved-connection-check";
 import { ProviderModels } from "./provider-models";
 import { CopyField } from "@/ui/molecules/fields";
+import { CircuitStatus } from "./circuit-status";
 import { ConnectionUsage } from "./connection-usage";
 import { Features } from "@/components/features/features";
 import { useState, useEffect } from "react";
@@ -162,6 +163,7 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
         )}
         <div className="detail-layout">
           <div className="detail-stack">
+            <CircuitStatus rows={data.circuits?.[accountName]} />
             <ConnectionUsage name={accountName} />
             <ProviderModels accounts={[c]} data={data} individual />
           </div>
@@ -194,6 +196,16 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
                   ],
                   ["Aliases", <AliasLinks key="aliases" names={aliases} />],
                   ["Concurrent requests", details?.concurrency],
+                  [
+                    "Circuit breaker",
+                    data.features[accountName]?.circuit_breaker?.enabled ===
+                    false
+                      ? "Off"
+                      : data.features[accountName]?.circuit_breaker?.scope ===
+                          "connection"
+                        ? "Per connection"
+                        : "Per model",
+                  ],
                   ["Named projects", projects.join(", ") || "None"],
                   ["Disabled models", data.disabled[accountName]?.length ?? 0],
                   ...(details?.video_generation != null

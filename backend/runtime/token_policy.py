@@ -215,6 +215,9 @@ class Meter:
         self.retry_after = 1
         self.started = 0
         self.sent = False
+        self.priming = False
+        self.breaker = None
+        self.probe = None
 
     async def authorized(self, session, *, read=False):
         """Acquire locks in the same order as owner and permission changes."""
@@ -382,6 +385,7 @@ class Meter:
                     params={
                         "token_id": self.identifier,
                         "provider": self.connection,
+                        "circuit_model": self.circuit_key[2] if self.breaker else None,
                         "owner_id": self.owner,
                         "subject": self.identity,
                     },
@@ -421,8 +425,16 @@ class Meter:
                     "connection_activity": activity_update(self, previous, total),
                 }
             if self.run:
+                import circuits
                 from costs import ledger
 
+                if revision == self.revision and self.breaker:
+                    circuit = (
+                        activity[3]
+                        if activity
+                        else await s.get(db.ProviderCircuit, self.circuit_key)
+                    )
+                    await circuits.observe(s, self, circuit)
                 receipt = await ledger.settle(
                     s,
                     self,

@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  CircuitSettings,
+  readCircuit,
+} from "@/components/providers/circuit-settings";
 import { Check, Minus, ShieldCheck, Workflow } from "lucide-react";
 import { DetailList, DetailSection } from "@/ui/templates/detail";
 import { Form, Button, Icon } from "@/ui/atoms";
@@ -107,13 +111,21 @@ export function Features({
             () =>
               save.mutateAsync({
                 name,
-                data: { revision: data.revision, model, flags: next },
+                data: {
+                  revision: data.revision,
+                  model,
+                  flags: next,
+                  circuit_breaker: readCircuit(form),
+                },
               }),
             "Feature settings saved.",
           );
         }}
       >
         <FeatureFields flags={flags} base={base} busy={busy} />
+        {!model && (
+          <CircuitSettings current={policy?.circuit_breaker} disabled={busy} />
+        )}
         <div className="actions wide">
           <Button type="submit" variant="primary" disabled={busy}>
             Save features

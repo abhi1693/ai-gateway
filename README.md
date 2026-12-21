@@ -147,7 +147,7 @@ Copy the model ID from the published alias. Send the name alone, without an acco
 
 * Failover starts with the primary. An unavailable target can be skipped before dispatch. Requiring the primary prevents skipping a required step. Weighted fallbacks share traffic **only when the primary cannot serve it**.
 * Round-robin distributes turns across eligible targets. Weighted round-robin uses relative weights, so weights 3 and 1 mean three turns out of four for the first target when both stay eligible. PostgreSQL coordinates selections across workers. Discovery and preflight consume no turns.
-* By default a new alias can try another eligible target after an explicit upstream rate limit before any output. It does not replay ambiguous provider failures or partial streams. Configure output validation and the attempt limit separately to escalate rejected answers.
+* Automatic failover allows up to three provider attempts before output starts. The router skips unavailable targets and checks permissions, request features and remaining budgets on every attempt. [Configure failover](#provider-failover) separately from answer validation.
 * An alias graph can have up to four levels and 512 expanded targets. Cycles are rejected even on disabled targets. Keep classifiers, evaluators, exact task rules and controlled rollouts on the entry alias. Each selected branch must fit all applicable permissions and budgets.
 * Changing a child affects every parent. Remove references before deleting a child or disconnecting an account. Direct calls never use the fallback list.
 
@@ -173,6 +173,16 @@ Fastest and Highest throughput start without local measurements. By default, the
 Limits are admission filters. Unknown or expired metadata cannot satisfy a configured limit. The cost estimate uses serialized request bytes plus framing as a conservative input proxy and the requested output limit or project maximum for output. A priced media request can satisfy a spending limit when its maximum charge is known. Paid Codex and hosted web search with unpredictable fees cannot satisfy an enforced USD budget. Estimates cannot enforce an actual invoice ceiling or guarantee a response deadline. Leave explicit output limits unset to allow Codex, which does not accept Chat Completions token-limit parameters.
 
 To check a published alias, open **Evaluate**, choose a token, enter test cases and select **Check requests**. Preflight checks compatibility without running inference. Use **Open Playground** to send a prompt and inspect the answer.
+
+### Provider failover
+
+In **Aliases → Edit → Routing**, choose how to handle an outage. **Automatic** tries another eligible target on a connection failure, a server error (including 522 and 524), a rate limit without usage, a recognized missing model or upstream outage, or an empty reply. Changing a condition selects **Custom**. **Off** returns the selected provider's failure. Eligibility checks can still skip an unavailable target before the first call. **Require primary** restricts the route to its required step.
+
+Requests can reach more than one provider. Enable **Retry timeouts and interrupted requests** only if a second charge is acceptable. The gateway never switches providers after sending any part of an answer. It stops on authentication failures, permission errors, ordinary invalid requests, safety refusals and exhausted budgets. A direct account/model request never switches targets.
+
+Playground conversations and standard job continuations can stay on a successful fallback for six idle hours. API clients can opt into the same behavior with [`X-AI-Session`](docs/api-v1.md#conversation-affinity). Send the complete message history on each API turn.
+
+Edit an account's **Circuit breaker** to isolate failures by model or across the entire connection. By default three consecutive failures pause the affected model for 30 seconds. The next eligible request tests recovery. A failed test doubles the pause up to five minutes. Successful recovery clears it. An optional slow-call threshold counts a slow response toward the next pause while still delivering it. [Inspect failover activity and connection health](docs/monitoring.md#investigate-failover).
 
 ### One alias per workload
 
@@ -223,7 +233,8 @@ Open the alias and choose **Edit → Limits** to set request limits and model re
 | `deadline_ms` | Total request deadline, including discovery, classification, retries, evaluation and delivery. Expiry cancels local work and requests a Codex interrupt when the turn ID is known. An already-started stream reports failure in-band. |
 | `concurrency` | Shared PostgreSQL admission limit for this alias. A full alias returns 429. |
 | `max_calls` | Maximum dispatched model calls, including the classifier, answers and evaluator. A cached classification consumes no call. Before starting or escalating, the router checks for room to answer and run any mandatory evaluation. |
-| `max_attempts` | One to three answer attempts. Validation must be enabled for retries. |
+| `failover_attempts` | One to seven provider attempts for availability failures, including the first call. Default three. Skips before dispatch consume no attempt. |
+| `max_attempts` | One to three answer attempts for validation. Validation must be enabled to escalate. |
 | `max_output_tokens` | Sets the provider output parameter up to the project's limit. Excludes adapters such as Codex that reject an explicit output cap. |
 | `max_tokens_per_call` and `max_total_tokens` | Check cumulative reported usage per call and across calls. Stop on excess or unknown usage. A Codex usage event can interrupt a running turn. HTTP providers may only report usage at completion. |
 | `max_searches` and `max_web_operations` | Count distinct Codex search items and all web activities, including page opens and finds, across attempts. Unknown activities provisionally count as searches. A zero ceiling blocks requested search. Positive ceilings require observable web operations. |
@@ -313,7 +324,7 @@ A saved `output_schema` is always enforced. Enable `send_schema` to use it as th
 
 An optional evaluator receives the latest user text, the proposed answer and the configured criteria. Choose a trusted chat provider explicitly. Only a strict boolean verdict can approve an answer. The evaluator has no routing authority. Malformed verdicts, refusals, timeouts and upstream errors stop the request. Each model call uses the caller's permissions and budget.
 
-The default is one answer attempt. With validation enabled, choose up to three attempts and the specific failures eligible for escalation. A retry can send the same input to another authorized provider. The router rechecks grants, usage and available estimated spend. Exhausted validation returns HTTP 502 with `output_validation_failed`. Validation and observed budgets buffer streaming output until checks pass.
+The router checks one answer by default. With validation enabled, choose up to three validation attempts and the specific failures eligible for escalation. A retry can send the same input to another authorized provider. The router rechecks grants, usage and available estimated spend. Exhausted validation returns HTTP 502 with `output_validation_failed`. Validation and observed budgets buffer streaming output until checks pass.
 
 ### Playground
 

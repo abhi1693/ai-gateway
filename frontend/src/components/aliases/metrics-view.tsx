@@ -1,5 +1,6 @@
 "use client";
 
+import { FailoverMetrics } from "./failover-metrics";
 import { OutcomeTable } from "./outcome-table";
 import { traceLink } from "@/components/monitoring/links";
 import { Link } from "@/ui/atoms";
@@ -84,6 +85,7 @@ export function MetricsView({ data }: { data: Report }) {
             every delivered answer. Subscription cost and missing prices remain
             unknown.
           </small>
+          <FailoverMetrics metrics={m.failover} />
           {Object.keys(data.variants ?? {}).length > 0 && (
             <>
               <h3>Rollout results</h3>

@@ -32,7 +32,8 @@ export function CallDetail({
     <li>
       <div className="monitor-call">
         <strong>
-          {index + 1}. {label(c.role)}
+          {index + 1}. {c.fallback ? "Fallback" : label(c.role)}
+          {c.session_affinity && <small>Session affinity</small>}
         </strong>
         <div>
           {connection ? (
@@ -93,6 +94,14 @@ export function CallDetail({
             <small>
               {number(c.generated_images)}{" "}
               {c.generated_images === 1 ? "image" : "images"} generated
+            </small>
+          )}
+          {c.failure && <small>{label(c.failure)}</small>}
+          {c.slow && <small>Slow call</small>}
+          {c.circuit && (
+            <small>
+              Circuit {label(c.circuit).toLowerCase()}
+              {c.cooldown_seconds ? " · " + c.cooldown_seconds + " s" : ""}
             </small>
           )}
           {c.provider_status != null && (

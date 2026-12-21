@@ -269,3 +269,47 @@ async def test_search_provider_policy(storage, monkeypatch):
             await client.post(CHAT, json={**DIRECT, "web_search_options": {}})
         ).status_code == 503
         assert (await client.post(CHAT, json=DIRECT)).status_code == 200
+
+
+async def test_failover_reuses_search_only_within_request(storage, monkeypatch):
+    monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+    monkeypatch.setenv("API_SEARCH_PROVIDER", "searxng")
+    await seed(storage, Policy())
+    await update_alias(
+        storage,
+        strategy="failover",
+        web_search="enable",
+        require_search=True,
+        max_searches=1,
+        max_web_operations=1,
+        targets=[{"connection": n, "model": "m"} for n in ("a", "b")],
+    )
+    queries, calls = [], []
+
+    async def search(q):
+        queries.append(q)
+        return [
+            {
+                "title": "Result",
+                "url": "https://example.org",
+                "snippet": "fresh-" + str(len(queries)),
+            }
+        ]
+
+    monkeypatch.setattr(searxng, "search", search)
+    errors = [httpx.Response(503), "ok", httpx.Response(503), "ok"]
+    with TestClient(make(storage, provider(calls, *errors)), headers=AUTH) as c:
+        for i in (1, 2):
+            result = c.post(CHAT, json=DATA, headers={"X-AI-Trace": "true"})
+            assert result.is_success, result.text
+            answer = result.json()
+            assert answer["web_search_calls"] == 1
+            assert answer["web_search_provider"] == "searxng"
+            assert queries == ["hi"] * i
+            assert calls[-2] == calls[-1] and "web_search_options" not in calls[-1]
+            assert "fresh-" + str(i) in calls[-1]["messages"][-1]["content"]
+            assert "fresh-" not in json.dumps(answer["routing"])
+            assert [item["searches"] for item in answer["routing"]["attempts"]] == [
+                1,
+                0,
+            ]

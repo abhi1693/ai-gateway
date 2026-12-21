@@ -119,9 +119,6 @@ def follow_up(job, encrypted, content, search_query=None):
 
 def prepare(meter, body, headers, dedupe, ttl, target, restart_of=None):
     # Never store the bearer, client idempotency key, cookies or arbitrary headers.
-    raw = json.dumps(
-        [headers, body], ensure_ascii=False, allow_nan=False, separators=(",", ":")
-    ).encode()
     canonical = json.dumps([headers, body], ensure_ascii=False, sort_keys=True).encode()
     now = time.time()
     job = Job(
@@ -139,6 +136,13 @@ def prepare(meter, body, headers, dedupe, ttl, target, restart_of=None):
         deadline=now + ttl,
         available=now,
     )
+    # Keep a stable conversation across follow-ups. Generate the default
+    # after fingerprinting so idempotent submissions still match.
+    if "/" not in target:
+        headers = {"x-ai-session": job.id, **headers}
+    raw = json.dumps(
+        [headers, body], ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode()
     job.request = encrypt(job, "request", raw)
     return job
 

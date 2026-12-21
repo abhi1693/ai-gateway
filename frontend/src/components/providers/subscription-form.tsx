@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  CircuitSettings,
+  readCircuit,
+} from "@/components/providers/circuit-settings";
 import { visit } from "@/lib/navigation";
 import { Form, Button, Icon, Link, Input, Label } from "@/ui/atoms";
 import { useEffect, useState } from "react";
@@ -90,6 +94,7 @@ export function SubscriptionForm({
   function preferencesFor(fields: FormData): AccountDefaults {
     return {
       revision: data.revision,
+      circuit_breaker: readCircuit(fields),
       flags: readFeatures(fields),
       video_generation: openrouter ? fields.has("video_generation") : undefined,
     };
@@ -270,6 +275,7 @@ export function SubscriptionForm({
                 name,
                 subscription: provider === "openai",
                 defaults: preferences.flags,
+                circuit_breaker: preferences.circuit_breaker,
                 video_generation: preferences.video_generation,
               });
               return;
@@ -377,6 +383,15 @@ export function SubscriptionForm({
               disabled={busy || starting}
             />
           </div>
+          <CircuitSettings
+            current={
+              draft?.circuit_breaker ??
+              (reconnect
+                ? data.features[reconnect]?.circuit_breaker
+                : undefined)
+            }
+            disabled={busy || starting}
+          />
           <div className="actions">
             <Link href={target} variant="secondary">
               Cancel

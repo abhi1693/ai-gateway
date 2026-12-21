@@ -300,7 +300,7 @@ Restart is available for `succeeded`, `failed`, `cancelled`, `interrupted` and `
 
 For clients using `/v1/jobs`, the submitting token, its grants and workspace revision define visibility. A different token, a rotated credential or a revised workspace cannot use a job ID to fetch an earlier result or restart that job. The worker reauthorizes before dispatch and publication. Job metadata, status events and logs exclude messages, answers and bearer tokens.
 
-An idle worker claims a job from PostgreSQL. A token with a usage budget can have only one outstanding charge. Its jobs wait while a live request holds that reservation, and workers can serve other tokens. An internal retry after a capacity rejection **before admission** keeps the original queue deadline and releases its temporary project rate reservation. Once admitted, the queue never retries a paid operation. The selected alias retains its own configured escalation policy.
+An idle worker claims a job from PostgreSQL. A token with a usage budget can have only one outstanding charge. Its jobs wait while a live request holds that reservation, and workers can serve other tokens. An internal retry after a capacity rejection **before admission** keeps the original queue deadline and releases its temporary project rate reservation. Once admitted, the queue never retries a paid operation. Standard jobs use the selected alias’s failover and validation policies inside that execution. A dispatched Batch request never fails over to another provider or to standard pricing.
 
 `cancelled` stops local delivery and requests upstream cancellation when possible. `interrupted` means the worker could not establish a final result. Reconcile the trace and possible usage before deciding whether to submit new work. A full workspace queue returns 429 `job_queue_full`.
 
@@ -359,13 +359,47 @@ async def classify(job_id, text, accept):
 
 Persist the outcome before acknowledging the job. Submit feedback independently with the returned trace ID. A failed feedback request must never trigger regeneration. In a high-volume client, reuse connections and run discovery during integration or configuration changes. Only run per-request preflight when it adds useful information.
 
+## Conversation affinity
+
+Send `X-AI-Session` with a published alias to keep subsequent calls on a successful fallback. Reuse the session value across turns. Use a different `Idempotency-Key` for each new generation. For example, a second turn might send
+
+```bash
+curl -sS "$GATEWAY_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "X-AI-Session: chat-482" \
+  -H "Idempotency-Key: chat-482-turn-2" \
+  -d '{"model":"research","messages":[{"role":"user","content":"Which tests failed?"},{"role":"assistant","content":"The login test failed."},{"role":"user","content":"How can I reproduce it?"}]}'
+```
+
+* Use one opaque, printable ASCII value of 1–128 characters without surrounding spaces. Omit the header to let the strategy choose independently each turn. The gateway keeps the session ID out of provider headers and traces.
+* The pin controls routing only. Include the complete conversation in `messages`. Playground and standard job continuations supply a session automatically.
+* Pins are scoped to the credential, permissions, workspace revision, alias, task and rollout variant. They expire after six idle hours. A changed policy or an ineligible target triggers normal selection. A failed or partial answer cannot establish a pin. Evaluation and Batch runs bypass affinity.
+* Set `session_affinity: false` on the alias to disable it. Clients cannot use the header to select a particular provider.
+
+## Provider failover
+
+Configure the alias in **Routing**. The client can narrow the overall call and usage limits. Every attempt must still satisfy the token, alias path, feature requirements, deadline and spending limits.
+
+| Alias setting | Behavior |
+| --- | --- |
+| `failover_enabled` | Defaults to true. Disable it to return a provider failure immediately. |
+| `failover_attempts` | Defaults to three, including the first call. Valid range 1–7. A pre-dispatch skip costs no attempt. |
+| `retry_on` | Omitted or null enables all five causes. A list selects any subset of `connection_error`, `server_error`, `model_unavailable`, `upstream_failure` and `empty_response`. |
+| `retry_rate_limits` | Defaults to true. A provider 429 without reported usage can switch targets. Local token and project limits always apply. |
+| `retry_ambiguous` | Defaults to false. Opt in for timeouts and interrupted transport before output starts. The first call may still finish and be billed. |
+
+Nested aliases use the smaller attempt limit and the intersection of permitted retries on the selected path. Failover reuses the original messages and applies the new target's request policy. If SearXNG has already returned results for the same request, eligible attempts reuse that evidence and count one search. Each new request searches independently. It never repeats a failed connection/model pair. An alias can also escalate a failed answer check under `max_attempts`. Across both policies the gateway dispatches at most seven answer calls, subject to the tighter `max_calls` limit including auxiliary calls.
+
+The gateway inspects the start of a stream before delivery. A role-only event does not commit the response. A provider error before content can trigger failover. Once output begins the stream stays with that provider. Refusals, ordinary request errors and access failures stop retries. Direct requests keep their specified target. Dispatched Batch jobs never switch providers. Media generation has stricter retry limits because remote work can continue after disconnection.
+
 ## Delivery and accounting
 
 * JSON uses `object: chat.completion`, `id`, `created`, `model` and indexed `choices` containing `message` and `finish_reason`. JSON and SSE return the requested alias as `model` for aliases and the upstream model ID for direct requests. To check which model served an alias, request `X-AI-Trace: true` with non-streaming JSON. Check `routing.requested` and apply your upstream allowlist to the final successful entry in `routing.attempts`. Treat refusal, truncation and content filtering as separate outcomes.
 * `response_format` guides generation. An alias can enforce local `validation_schema` separately. [Local checks](../README.md#validate-answers-before-delivery) use a bounded schema subset. A provider accepting a schema does not guarantee local enforcement. The application must verify facts, exact quotes, supported claims and domain rules. A completed search event establishes that a search ran.
 * `X-AI-Trace: true` adds `routing` on JSON execution results. Save `X-AI-Trace-ID` on admission. Early rejections may have no persisted trace. `usage` covers the returned answer. `routing.total_tokens` covers all dispatched attempts, classifiers and evaluators. Missing totals and unpriced costs are unknown. A subscription's estimated marginal cost for admission is separate from a measured dollar charge.
 * Request `stream: true` for SSE. Use `stream_options: {"include_usage": true}` for usage when supported. Parse `data:` frames, join deltas by choice index, check the finish reason and require the final `[DONE]`. An in-band `error` or early EOF means delivery failed even after HTTP 200. Discard partial results. Validated aliases buffer until checks pass. For streaming, use the trace header and history for full accounting.
-* A saved policy can escalate a failed local check within its attempt and call limits. Refusals, validation work exhaustion, ambiguous transport errors and provider failures do not trigger implicit answer retries. Each dispatched call can consume quota. Cancellation stops local work and requests upstream interruption where possible. A provider may already have billed the request.
+* A saved policy can escalate a failed local check within its attempt and call limits. Refusals and validation work exhaustion stop escalation. [Provider failover](#provider-failover) handles availability failures separately. Each dispatched call can consume quota. Cancellation stops local work and requests upstream interruption where possible. A provider may already have billed the request.
 
 ### Generated images
 
@@ -404,6 +438,7 @@ For direct OpenAI calls, `error.provider_error` can include a provider `request_
 | 400 | `image_request_required`, `unsupported_image_output`, `unsupported_image_request`, `unsupported_image_options`, `image_prompt_too_long` | Select image output, check the target and supported settings, and use a single prompt for direct OpenAI generation. |
 | 502 | `audio_output_missing`, `image_output_missing`, `image_size_mismatch`, `image_ratio_mismatch`, `image_preservation_failed`, `image_generation_incomplete`, `image_generation_refused`, `invalid_provider_file`, `video_output_missing` | The file could not be delivered. Check the trace before retrying. |
 | 502 | `codex_image_unavailable`, `output_validation_failed`, `invalid_provider_response`, `provider_unavailable` | Withhold the result. Inspect the failed attempt and usage before deciding whether to start another job. |
+| 503 | `provider_cooling_down` | Wait for `Retry-After` and check the account’s circuit status. An eligible alias can route around the paused model. |
 | 503, 504 | `model_catalog_unavailable`, `no_eligible_model`, `configuration_unavailable`, `alias_deadline_exceeded`, `provider_timeout` | Inspect readiness, eligibility, traces and upstream health. Treat missing acknowledgement as an unknown outcome. |
 
 Use one nonblank printable ASCII `Idempotency-Key` of at most 128 characters per logical generation. Admission records a keyed digest in PostgreSQL for 24-hour duplicate protection on the **same credential**, even across restarts. A repeated live Chat Completions key returns `409 duplicate_request` once it reaches duplicate checking. Earlier auth, capacity or policy checks can reject it first. Live Chat Completions never saves the answer for replay. The [jobs API](#background-inference) returns the original job and retains a successful result for a bounded time. Rotation, a different credential, expiry or restoring an earlier database snapshot can remove this protection. Do not rotate tokens or create new keys to resolve an ambiguous timeout. This mechanism cannot guarantee exactly-once provider delivery.

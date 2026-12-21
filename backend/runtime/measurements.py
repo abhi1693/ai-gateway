@@ -22,6 +22,7 @@ class Observation:
         self.first = None
         self.status = 0
         self.provider_status = None
+        self.failure = None
         self.images = 0
         self.success = False
         self.structured = False

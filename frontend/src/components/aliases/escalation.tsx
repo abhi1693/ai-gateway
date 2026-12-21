@@ -60,8 +60,8 @@ export function Escalation({
             ))}
           </div>
           <small>
-            Retries can send the original request to another provider and incur
-            charges. Refusals, timeouts and provider errors stop the request.
+            Refusals always stop the request. Each additional answer counts
+            toward the call limit.
           </small>
         </Fieldset>
       )}

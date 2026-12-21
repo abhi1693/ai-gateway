@@ -6,12 +6,15 @@ from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
 from dataclasses import replace
 
+import affinity
 import alias_graph
+import circuits
 import codex_chat
 import console
 import content_files
 import discovery
 import execution
+import failover
 import grok_responses
 import httpx
 import image_inputs
@@ -58,17 +61,8 @@ class Admission:
         self.calls = defaultdict(deque)
         self.previews = defaultdict(deque)
         self.projects = Counter()
-        self.errors = Counter()
-        self.until = {}
         self.providers = Counter()
         self.websockets = asyncio.Semaphore(64)
-
-    def backoff(self, name):
-        remaining = self.until.get(name, 0) - time.monotonic()
-        if remaining > 0:
-            return int(remaining) + 1
-        self.until.pop(name, None)
-        return 0
 
     def refund_job(self, name, started):
         # An internal capacity retry is still the same project request. The
@@ -76,18 +70,6 @@ class Admission:
         window = self.calls[name]
         if window and window[0] <= started:
             window.remove(started)
-
-    def observe(self, name, meter):
-        if meter.observation.dispatched is None:
-            return
-        if meter.observation.success:
-            self.errors.pop(name, None)
-            self.until.pop(name, None)
-        elif meter.observation.status >= 500:
-            self.errors[name] += 1
-            if self.errors[name] >= 3:
-                self.errors.pop(name, None)
-                self.until[name] = time.monotonic() + 30
 
     @staticmethod
     def reserve(stack, counts, name):
@@ -442,7 +424,10 @@ def install(
                 raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
             return alias.model_copy(update={"max_cost_usd": budget}), costs
 
+        cooling = {}
+
         async def ranked(assessment=None):
+            nonlocal cooling
             # Take snapshots on the loop before scoring. Admission still
             # rechecks the winning connection after the asynchronous work.
             active = {
@@ -452,7 +437,7 @@ def install(
                 for name in names
             }
             limits = {name: a.limits for name, a in accounts.items()}
-            cooling = {name for name in names if admission.backoff(name)}
+            cooling = {} if run.batch else circuits.cooling(cfg, details)
             rank_start = time.monotonic()
             denials.clear()
             result = await compute(score, assessment, active, limits, cooling)
@@ -480,6 +465,8 @@ def install(
                     max_tokens=project.max_tokens,
                     dimensions=dimensions,
                 )
+                if (name, model) in run.failed_targets:
+                    return "Already failed"
                 if unsupported == "unsupported_reasoning_effort":
                     return "Unsupported reasoning effort"
                 if "image" in options.get("modalities", ()) and (
@@ -493,14 +480,14 @@ def install(
                     return "unsupported_video_request"
                 if unsupported in content_files.FILE_ERRORS:
                     return unsupported
+                if (name, model) in cooling or (name, "") in cooling:
+                    return "Connection cooling down"
                 if name in cfg.accounts:
                     if not limits.get(name):
                         return "Subscription unavailable"
                     if limits[name].exhausted:
                         return "Quota exhausted"
                 else:
-                    if name in cooling:
-                        return "Connection cooling down"
                     if active[name] >= cfg.providers[name].concurrency:
                         return "Connection busy"
                     if unsupported:
@@ -582,15 +569,31 @@ def install(
                     rules = await budgets.restrictions(meter)
             rows = await ranked(result)
         if rows and rows[0].status == "selected":
-            await alias_graph.rotate(
-                meter.engine,
-                meter.owner,
-                run.report["requested"],
-                alias,
-                cfg,
-                rows,
-            )
-            c = rows[0]
+            c = await affinity.select(run, rows)
+            if c is None:
+                await alias_graph.rotate(
+                    meter.engine,
+                    meter.owner,
+                    run.report["requested"],
+                    alias,
+                    cfg,
+                    rows,
+                )
+                c = rows[0]
+            run.skip_reason = None
+            if not run.attempted and any(c.positions) and not run.pinned:
+                for other in rows:
+                    if other.status == "excluded" and other.positions < c.positions:
+                        cause = {
+                            "Connection cooling down": "circuit_open",
+                            "Connection busy": "provider_busy",
+                            "Quota exhausted": "quota_exhausted",
+                            "Subscription unavailable": "codex_unavailable",
+                            "Model unavailable": "model_unavailable",
+                        }.get(other.reason)
+                        if cause:
+                            run.skip_reason = cause
+                            break
             run.answer_info = (
                 details.get(c.connection, {}).get("insights", {}).get(c.model, {})
             )
@@ -603,7 +606,7 @@ def install(
             c.reason == "Connection cooling down" for c in rows
         ):
             delay = min(
-                admission.backoff(c.connection)
+                cooling.get((c.connection, c.model)) or cooling[(c.connection, "")]
                 for c in rows
                 if c.reason == "Connection cooling down"
             )
@@ -1078,29 +1081,17 @@ def install(
         run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
         validation_attempts = 0
         last_failure = None
-        # Bound even pre-dispatch races. Only explicit validation escalation
-        # and a definitive rate-limit rejection can repeat a dispatched call.
-        for index in range(7):
+        # Allow a bounded number of admission races independently of the
+        # dispatch ceiling. Every retry still passes the normal grant and budget checks.
+        for index in range(14):
+            if sum(bool(a.get("dispatched")) for a in run.report["attempts"]) >= 7:
+                break
             alias = run.alias = root
             execution.select_deadline(request.scope, root)
-            if last_failure is not None and run.budget_error(
-                calls_needed=run.answer_calls
-            ):
-                return last_failure
             if error := run.budget_error(calls_needed=run.answer_calls):
+                return last_failure or failure(429, error)
+            if error := run.search_budget_error(data):
                 return failure(429, error)
-            if (
-                alias.max_searches is not None
-                and "web_search_options" in data
-                and run.search_attempts >= alias.max_searches
-            ):
-                return failure(429, "search_limit")
-            if (
-                alias.max_web_operations is not None
-                and "web_search_options" in data
-                and run.operations >= alias.max_web_operations
-            ):
-                return failure(429, "web_operation_limit")
             meter = request.scope["new_meter"]() if index else run.meter
             choice = await choose(
                 alias,
@@ -1130,17 +1121,9 @@ def install(
                 and run.cost() + choice.metrics.get("cost", 0) > alias.max_cost_usd
             ):
                 return failure(429, "alias_cost_limit")
-            if "web_search_options" in outgoing:
-                if (
-                    alias.max_searches is not None
-                    and run.search_attempts >= alias.max_searches
-                ):
-                    return failure(429, "search_limit")
-                if (
-                    alias.max_web_operations is not None
-                    and run.operations >= alias.max_web_operations
-                ):
-                    return failure(429, "web_operation_limit")
+            if error := run.search_budget_error(outgoing):
+                return failure(429, error)
+            affinity.record(run, choice, root, cfg, alias)
             run.attempt(choice, meter)
             attempt = run.report["attempts"][-1]
             args = (
@@ -1158,29 +1141,29 @@ def install(
                 outgoing.pop("stream", None)
             async with AsyncExitStack() as attempt_stack:
                 response = await execute(*args, attempt_stack, run=run)
+                if (
+                    isinstance(response, Stream)
+                    and choice.connection not in cfg.accounts
+                ) and not await response.prime(meter):
+                    status = meter.observation.status
+                    response = failure(
+                        status if status in (400, 422, 429, 504) else 502,
+                        "provider_timeout" if status == 504 else "upstream_error",
+                    )
                 attempt["status"] = response.status_code
                 if response.status_code != 200:
                     code = (await unpack(response))["error"]["code"]
-                    before_send = meter.observation.dispatched is None and code in {
-                        "provider_busy",
-                        "provider_cooling_down",
-                        "codex_unavailable",
-                        "codex_model_not_listed",
-                        "provider_credentials_unavailable",
-                        "alias_busy",
-                    }
-                    limited = (
-                        meter.observation.provider_status == 429
-                        and not meter.stats
-                        and all(
-                            cfg.aliases[n].retry_rate_limits for n in choice.alias_path
-                        )
-                    )
-                    if before_send or limited:
-                        attempt.update(success=False, error=code)
+                    attempt.update(success=False, error=code)
+                    if failover.retry(alias, meter, code, run.failover_count):
+                        if meter.observation.dispatched is not None:
+                            run.failover_count += 1
+                        attempt["retry_reason"] = meter.observation.failure or code
+                        run.failed_targets.add((choice.connection, choice.model))
                         last_failure = response
                         continue
                     return response
+                if last_failure is not None:
+                    console.recovered()
                 last_failure = None
                 if not run.buffered:
                     # Settle after public delivery, including streamed chunks.
@@ -1313,8 +1296,6 @@ def install(
         if member in cfg.accounts:
             source_name = "codex"
         else:
-            if delay := admission.backoff(member):
-                return failure(503, "provider_cooling_down", delay)
             if admission.providers[member] >= cfg.providers[member].concurrency:
                 return failure(429, "provider_busy")
             admission.reserve(stack, admission.providers, member)
@@ -1338,7 +1319,10 @@ def install(
             return failure(400, "search_query_required")
 
         async def retrieve():
-            # Admission, feature checks and limits apply before disclosing a query.
+            # Only reuse evidence from this execution after normal admission.
+            if run and run.retrieval is not None:
+                suffix, meter.searxng = run.retrieval
+                return suffix
             try:
                 started = time.monotonic()
                 rows = await searxng.search(request.scope["search_query"])
@@ -1362,7 +1346,10 @@ def install(
                     run.search_attempts += 1
                 if error := await meter.recheck():
                     return failure(401 if error == "invalid_api_key" else 409, error)
-            return searxng.prompt(rows)
+            suffix = searxng.prompt(rows)
+            if run and meter:
+                run.retrieval = (suffix, meter.searxng)
+            return suffix
 
         async def admit():
             if meter:
@@ -1390,6 +1377,13 @@ def install(
                         meter.operation = "decision"
                     job.begin_call(meter, role, model)
                     name = meter.connection
+                    if name and not job.batch:
+                        meter.breaker = circuits.policy(cfg, name)
+                        meter.circuit_key = (
+                            meter.owner,
+                            name,
+                            circuits.key(meter.breaker, model),
+                        )
                     if role == "answer" and routed:
                         info = job.answer_info
                     elif name in cfg.accounts and cfg.accounts[name].auth == "chatgpt":
@@ -1438,11 +1432,12 @@ def install(
                         "workspace_changed": 409,
                         "duplicate_request": 409,
                         "execution_expired": 409,
+                        "provider_cooling_down": 503,
                     }.get(error, 429)
                     return failure(
                         code,
                         error,
-                        meter.retry_after if code == 429 else None,
+                        meter.retry_after if code in (429, 503) else None,
                     )
                 meter.include_search_query = request.scope.get("include_query", True)
                 meter.routed = routed or parent is not None
@@ -1570,8 +1565,6 @@ def install(
         try:
             # Request-scoped clients never share cookies or credentials.
             sockets = request.scope.get("connections")
-            if meter and not (run and run.batch):
-                stack.callback(admission.observe, source_name, meter)
             if sockets and meter and transport is None:
                 outbound = sockets.borrow(
                     stack,

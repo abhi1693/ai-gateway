@@ -238,9 +238,9 @@ async def test_primary_precedes_weighted_fallbacks(storage):
 
 @pytest.mark.parametrize(
     ("status", "enabled", "recovered"),
-    [(429, True, True), (429, False, False), (503, True, False), (400, True, False)],
+    [(429, True, True), (429, False, False), (503, True, True), (400, True, False)],
 )
-async def test_retry_only_on_explicit_rate_limit(storage, status, enabled, recovered):
+async def test_retry_on_rate_limit_or_server_error(storage, status, enabled, recovered):
     await setup(
         storage,
         {

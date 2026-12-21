@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  CircuitSettings,
+  readCircuit,
+} from "@/components/providers/circuit-settings";
 import { useState, useRef } from "react";
 import { Plug } from "lucide-react";
 import {
@@ -83,6 +87,7 @@ export function ProviderForm({
 
         const settings = credentials(fields);
         const preferences = {
+          circuit_breaker: readCircuit(fields),
           defaults: permissions ? readFeatures(fields) : undefined,
           video_generation: video ? fields.has("video_generation") : undefined,
         };
@@ -237,6 +242,10 @@ export function ProviderForm({
           />
         )}
       </div>
+      <CircuitSettings
+        current={editing ? data.features[editing]?.circuit_breaker : undefined}
+        disabled={disabled}
+      />
       <div className="actions">
         <Link href={target} variant="secondary">
           Cancel

@@ -139,7 +139,7 @@ async def save(engine, user, name, home_id, preferences=None):
             accounts[name] = {"auth": "chatgpt", "home_id": home_id}
         row.config = {**row.config, "accounts": accounts}
         if preferences:
-            db.set_features(row.config, name, preferences.flags)
+            db.set_preferences(row.config, name, preferences)
         if home_id is None:
             row.config.get("features", {}).pop(name, None)
             row.rules = {k: v for k, v in row.rules.items() if k != name}

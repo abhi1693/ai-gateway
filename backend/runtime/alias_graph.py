@@ -11,6 +11,7 @@ from settings import MAX_DEPTH, MAX_LEAVES, ROTATING, Alias, RequestLimits
 # No branch can reset an ancestor's ceilings.
 CEILINGS = (
     *RequestLimits.model_fields,
+    "failover_attempts",
     "max_cost_usd",
     "max_output_tokens",
     "max_latency_ms",
@@ -23,6 +24,10 @@ SWITCHES = (
     "image_references",
     "image_mask",
     "allow_reasoning",
+    "failover_enabled",
+    "retry_rate_limits",
+    "retry_ambiguous",
+    "session_affinity",
 )
 
 
@@ -81,6 +86,12 @@ def combine(parent, child):
         for field in fields:
             values = (getattr(parent, field), getattr(child, field))
             updates[field] = op((v for v in values if v is not None), default=None)
+    if child.retry_on is not None:
+        updates["retry_on"] = [
+            cause
+            for cause in child.retry_on
+            if parent.retry_on is None or cause in parent.retry_on
+        ]
     for key in SWITCHES:
         updates[key] = getattr(parent, key) and getattr(child, key)
     for key in (

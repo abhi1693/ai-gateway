@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import codex_chat
 import content_files
+import failover
 import grok_responses
 import httpx
 import openai_batch
@@ -54,6 +55,10 @@ class ProviderCall:
         )
 
     async def result(self, body, size=0, *, checked_media=False):
+        if self.run and self.run.alias and failover.empty(body):
+            self.meter.observation.failure = "empty_response"
+            self.meter.observation.status = 502
+            return failure(502, "invalid_provider_response")
         body.update(searxng.evidence(self.meter))
         if self.blocked_image and any(
             (choice.get("message") or {}).get("images")
@@ -156,16 +161,29 @@ class ProviderCall:
         except TimeoutError:
             if meter:
                 meter.observation.status = 504
+                meter.observation.failure = "timeout"
             return failure(504, "provider_timeout")
         except codex_chat.Rejection as exc:
             if meter:
                 meter.observation.status = exc.status
+                meter.observation.failure = exc.cause
             return failure(
                 exc.status,
                 exc.code,
                 meter.retry_after if meter and exc.status == 429 else None,
             )
-        except (StopAsyncIteration, *codex_chat.ERRORS):
+        except (StopAsyncIteration, *codex_chat.ERRORS) as exc:
+            if meter:
+                meter.observation.status = 502
+                meter.observation.failure = (
+                    "empty_response"
+                    if isinstance(exc, StopAsyncIteration)
+                    else "invalid_response"
+                    if not isinstance(exc, (OSError, codex_chat.WebSocketException))
+                    else "interrupted"
+                    if meter.observation.dispatched
+                    else "connection_error"
+                )
             return failure(502, "codex_turn_failed")
 
     async def http(
@@ -296,13 +314,35 @@ class ProviderCall:
                     image,
                     openai,
                 )
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            status = 504 if isinstance(exc, httpx.TimeoutException) else 502
+            if meter:
+                meter.observation.status = status
+                meter.observation.failure = "connection_error"
+                if not (image or video or self.run and self.run.batch):
+                    meter.sent = False
+            return failure(
+                status, "provider_timeout" if status == 504 else "provider_unavailable"
+            )
         except (httpx.TimeoutException, TimeoutError):
             if meter:
                 meter.observation.status = 504
+                meter.observation.failure = "timeout"
             return failure(504, "provider_timeout")
-        except (httpx.HTTPError, ValueError, RecursionError, OverflowError, TypeError):
+        except (
+            httpx.HTTPError,
+            ValueError,
+            RecursionError,
+            OverflowError,
+            TypeError,
+        ) as exc:
             if meter:
                 meter.observation.status = 502
+                meter.observation.failure = meter.observation.failure or (
+                    "interrupted"
+                    if isinstance(exc, httpx.HTTPError)
+                    else "invalid_response"
+                )
             return failure(502, "invalid_provider_response")
 
     async def receive(
@@ -329,6 +369,12 @@ class ProviderCall:
             meter.report = header_quota(upstream.headers, model)
         if status != 200:
             detail = await error_details(upstream, meter, openai=openai)
+            if (
+                meter
+                and meter.observation.failure == "model_unavailable"
+                and not meter.stats
+            ):
+                meter.sent = False
             if status in (400, 422, 429):
                 delay = upstream.headers.get("retry-after", "")
                 if meter:
@@ -353,6 +399,14 @@ class ProviderCall:
         if upstream.headers.get("content-encoding", "identity") != "identity":
             return failure(502, "unexpected_encoding")
         mime = upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+        if meter and not mime:
+            # An empty HTTP 200 often has no Content-Type at all.
+            meter.observation.failure = (
+                "invalid_response"
+                if await anext(bounded(upstream), None)
+                else "empty_response"
+            )
+            raise ValueError
         if data.get("audio", {}).get("format") == "pcm16":
             if mime != "text/event-stream":
                 return failure(502, "invalid_provider_stream")
@@ -379,9 +433,7 @@ class ProviderCall:
             return await self.result(
                 result, len(result["choices"][0]["message"]["content"] or "")
             )
-        if data.get("stream"):
-            if mime != "text/event-stream":
-                return failure(502, "invalid_provider_stream")
+        if data.get("stream") and mime == "text/event-stream":
             return Stream(
                 events(
                     upstream,
@@ -393,10 +445,35 @@ class ProviderCall:
                 stack,
             )
         if mime != "application/json":
-            return failure(502, "invalid_provider_response")
+            if meter:
+                meter.observation.failure = "invalid_response"
+            return failure(
+                502,
+                "invalid_provider_stream"
+                if data.get("stream")
+                else "invalid_provider_response",
+            )
         raw = b"".join([part async for part in bounded(upstream)])
+        if meter and not raw.strip():
+            meter.observation.failure = "empty_response"
+            raise ValueError
         body = await decode(raw, object_pairs_hook=unique_object)
         usage = capture_usage(body, meter)
+        if meter and isinstance(body, dict):
+            if body.get("error"):
+                failover.in_band(meter, body)
+                status = meter.observation.status
+                return failure(
+                    status if status in (400, 422, 429, 504) else 502, "upstream_error"
+                )
+            if not (decision or image or responses) and failover.empty(body):
+                meter.observation.failure = "empty_response"
+        # A provider may send a JSON error instead of the requested event
+        # stream. Classify it above, but never substitute JSON for an answer.
+        if data.get("stream"):
+            if meter and not meter.observation.failure:
+                meter.observation.failure = "invalid_response"
+            return failure(502, "invalid_provider_stream")
         if image:
             via_tool = image == "openai_responses_image"
             try:

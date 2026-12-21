@@ -1021,6 +1021,7 @@ async function capture(browser, width, height) {
     "http://inference.internal:11434/v1",
   );
   assert(await endpoint.isEditable());
+  assert(newFields.includes("breaker"));
   assert.deepEqual(await providerFields(), newFields);
   await endpoint.fill("http://inference.lan:11434/v1");
   await testConnection.click();

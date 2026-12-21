@@ -8,8 +8,8 @@ export function RoutingOptions({
   change,
   models,
 }: EditorProps & { models: string[] }) {
-  const { strategy = "direct", targets, fallback_model: fallback } = alias;
-  if (strategy === "direct" && !targets[0]?.alias) return null;
+  const { strategy = "direct", fallback_model: fallback } = alias;
+  if (!scored(strategy)) return null;
   return (
     <div className="alias-routing-options">
       {(strategy === "fastest" || strategy === "highest_throughput") && (
@@ -35,23 +35,13 @@ export function RoutingOptions({
           </Select>
         </Label>
       )}
-      {!(strategy === "failover" && alias.require_primary) && (
-        <Checkbox
-          checked={alias.retry_rate_limits !== false}
-          onChange={(e) => change({ retry_rate_limits: e.target.checked })}
-        >
-          Try another eligible target after a provider rate limit (HTTP 429)
-        </Checkbox>
-      )}
-      {scored(strategy) && (
-        <Checkbox
-          name="prefer"
-          checked={!!alias.prefer_subscriptions}
-          onChange={(e) => change({ prefer_subscriptions: e.target.checked })}
-        >
-          Prefer eligible subscriptions before comparing scores
-        </Checkbox>
-      )}
+      <Checkbox
+        name="prefer"
+        checked={!!alias.prefer_subscriptions}
+        onChange={(e) => change({ prefer_subscriptions: e.target.checked })}
+      >
+        Prefer eligible subscriptions before comparing scores
+      </Checkbox>
     </div>
   );
 }

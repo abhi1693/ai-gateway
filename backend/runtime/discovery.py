@@ -476,6 +476,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 ],
                 query=["model"],
                 optional_headers=[
+                    "X-AI-Session",
                     "X-AI-Trace",
                     "X-AI-Cache",
                     "Idempotency-Key",

@@ -3,6 +3,7 @@ import type { Context } from "@/components/workspace/context";
 import { AliasAccess } from "./alias-access";
 import { changeStrategy, type EditorProps } from "./controls";
 import { DecisionModel } from "./decision-model";
+import { FailoverControls } from "./failover-controls";
 import { RoutingOptions } from "./routing-options";
 import { ScoreWeights } from "./score-weights";
 import { strategyDescription } from "./strategies";
@@ -102,6 +103,7 @@ export function AliasRouting({
           />
         </Label>
       </section>
+      <FailoverControls alias={alias} change={change} />
       {strategy === "intent" && (
         <DecisionModel
           alias={alias}

@@ -18,6 +18,7 @@ import searxng
 import workspace_jobs
 from async_work import compute
 from auth import Login, auth_routes
+from circuits import Health
 from connection_usage import ProviderUsage, Quota, get_usage
 from costs import api as costs_api
 from endpoints import validate_destination
@@ -31,6 +32,7 @@ from settings import (
     FEATURE_DEFAULTS,
     AccountDefaults,
     Alias,
+    CircuitBreaker,
     FeatureFlags,
     FeaturePolicy,
     Name,
@@ -62,6 +64,7 @@ class ProviderCredentials(Strict):
 
 
 class ProviderInput(ProviderCredentials):
+    circuit_breaker: CircuitBreaker | None = None
     projects: list[Name] | None = None
     revision: int | None = None
     defaults: FeatureFlags | None = None
@@ -137,6 +140,7 @@ class AliasChange(Strict):
 
 
 class WorkspaceInfo(Strict):
+    circuits: dict[str, list[Health]] = Field(default_factory=dict)
     searxng_configured: bool = False
     aliases: dict[str, Alias]
     feature_defaults: FeatureFlags
@@ -223,6 +227,7 @@ class TokenLabel(Strict):
 
 
 class ConnectionUpdate(Strict):
+    circuit_breaker: CircuitBreaker | None = None
     name: Name
     revision: int
     subscription: bool
@@ -647,6 +652,7 @@ def workspace_app(
             projects=body.projects,
             revision=body.revision,
             defaults=body.defaults,
+            circuit_breaker=body.circuit_breaker,
             video_generation=body.video_generation,
         )
 
@@ -656,7 +662,11 @@ def workspace_app(
         response_model=Revision,
     )
     async def update_connection(name: Name, body: ConnectionUpdate, user=session):
-        changes = {"defaults": body.defaults, "video_generation": body.video_generation}
+        changes = {
+            "defaults": body.defaults,
+            "video_generation": body.video_generation,
+            "circuit_breaker": body.circuit_breaker,
+        }
         if body.settings is not None:
             if body.subscription:
                 raise HTTPException(422, "Subscriptions use device login.")

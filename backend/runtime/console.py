@@ -141,6 +141,17 @@ def annotate(**fields):
                 saved.pop("provider_status", None)
 
 
+def recovered():
+    """A handled provider failure belongs on its attempt, not the final response."""
+    context = _context.get()
+    if context:
+        clock, saved, _ = context
+        clock.error = clock.cost_reason = None
+        clock.provider_status = clock.provider_error = None
+        for key in ("error", "provider_status", "cost_reason"):
+            saved.pop(key, None)
+
+
 @contextmanager
 def phase(name):
     context = _context.get()

@@ -47,8 +47,21 @@ CONTROLLED = (
     .exists()
 )
 ACTIVITY = (
-    select(db.ApiToken.activity, db.ConnectionUsage.activity, CONTROLLED)
-    .outerjoin(
+    select(
+        db.ApiToken.activity,
+        db.ConnectionUsage.activity,
+        CONTROLLED,
+        db.ProviderCircuit,
+    )
+    .outerjoin_from(
+        db.ApiToken,
+        db.ProviderCircuit,
+        (db.ProviderCircuit.owner == db.ApiToken.owner)
+        & (db.ProviderCircuit.connection == bindparam("provider"))
+        & (db.ProviderCircuit.model == bindparam("circuit_model")),
+    )
+    .outerjoin_from(
+        db.ApiToken,
         db.ConnectionUsage,
         (db.ConnectionUsage.owner == db.ApiToken.owner)
         & (db.ConnectionUsage.name == bindparam("provider")),
@@ -74,7 +87,20 @@ def _admission():
     rpm = func.count().filter(local, recent)
     used = func.count().filter(local, active)
     # Comparisons with a NULL limit never match (no configured limit).
+    circuit = db.ProviderCircuit
+    needs_probe = (
+        select(circuit.model)
+        .where(
+            circuit.owner == bindparam("owner_id"),
+            circuit.connection == bindparam("provider"),
+            circuit.model == bindparam("circuit_model"),
+            circuit.revision == bindparam("revision"),
+            circuit.retry_at > 0,
+        )
+        .exists()
+    )
     error = case(
+        (needs_probe, "check_circuit"),
         (busy >= bindparam("provider_limit"), "provider_busy"),
         (rpm >= bindparam("rpm_limit"), "project_rpm"),
         (used >= bindparam("project_limit"), "project_limit"),
@@ -220,6 +246,8 @@ def token_values(meter, activity):
 async def reserve(session, meter, now, activity):
     # Meter.begin holds the workspace and token row locks. No network work
     # occurs inside this transaction. Hold project capacity through delivery.
+    import circuits
+
     run = meter.run
     trace = run.report["trace_id"]
     table = db.AdmissionLease
@@ -252,26 +280,35 @@ async def reserve(session, meter, now, activity):
             "provider": meter.connection,
             "target": alias,
         }
-        error, oldest, controlled = (
-            await session.exec(
-                REGISTER,
-                params={
-                    **keys,
-                    "since": now - 60,
-                    "provider_limit": meter.capacity,
-                    "rpm_limit": project.requests_per_minute,
-                    "project_limit": project.concurrency,
-                    "alias_path": run.alias_path,
-                    **token_values(meter, activity),
-                    "journal_trace": trace,
-                    "lease_end": now + run.lease_seconds,
-                    "job_scope": scope(meter),
-                    "key_digest": run.dedupe,
-                    "summary": run.summary(),
-                    "monitoring": run.timeline.snapshot(),
-                },
-            )
-        ).one()
+        params = {
+            **keys,
+            "since": now - 60,
+            "provider_limit": meter.capacity,
+            "rpm_limit": project.requests_per_minute,
+            "project_limit": project.concurrency,
+            "alias_path": run.alias_path,
+            **token_values(meter, activity),
+            "journal_trace": trace,
+            "lease_end": now + run.lease_seconds,
+            "job_scope": scope(meter),
+            "key_digest": run.dedupe,
+            "summary": run.summary(),
+            "monitoring": run.timeline.snapshot(),
+            "revision": meter.revision,
+            "circuit_model": meter.circuit_key[2]
+            if meter.breaker and meter.breaker.enabled
+            else None,
+        }
+        error, oldest, controlled = (await session.exec(REGISTER, params=params)).one()
+        if error == "check_circuit":
+            # No reservation was written. Only a recovering target needs
+            # another read and a probe lease under the same workspace lock.
+            if error := await circuits.admit(session, meter, now):
+                return error
+            params["circuit_model"] = None
+            error, oldest, controlled = (
+                await session.exec(REGISTER, params=params)
+            ).one()
         if error == "project_rpm":
             meter.retry_after = max(1, int(oldest + 61 - now))
             return "project_limit"
@@ -291,6 +328,8 @@ async def reserve(session, meter, now, activity):
                 )
             )
     else:
+        if error := await circuits.admit(session, meter, now):
+            return error
         if meter.capacity is not None:
             busy = await session.scalar(
                 db.select(func.count())
@@ -330,6 +369,7 @@ async def reserve(session, meter, now, activity):
     ):
         await session.rollback()
         return denial
+    circuits.claim(meter, now)
     return None
 
 
@@ -411,11 +451,16 @@ async def write(
         sample=bool(sample),
         receipt=bool(receipt),
     )
+    summary = run.outcome() if final else run.summary()
+    if final and run.pin_key:
+        import affinity
+
+        await affinity.save(session, run)
     await session.exec(
         statement,
         params={
             "journal_trace": run.report["trace_id"],
-            "summary": run.outcome() if final else run.summary(),
+            "summary": summary,
             "monitoring": run.timeline.snapshot(),
             **(counters or {}),
             **(sample or {}),
@@ -435,6 +480,13 @@ async def close(run):
 async def cleanup(engine, now):
     """Retire leases and distinguish interrupted work from calls in progress."""
     async with db.AsyncSession(engine) as s, s.begin():
+        await s.exec(delete(db.SessionPin).where(db.SessionPin.expires <= now))
+        await s.exec(
+            delete(db.ProviderCircuit).where(
+                db.ProviderCircuit.updated < now - 7 * 86400,
+                db.ProviderCircuit.retry_at < now,
+            )
+        )
         await s.exec(
             delete(db.OAuthRefresh).where(
                 db.OAuthRefresh.expires <= func.clock_timestamp()

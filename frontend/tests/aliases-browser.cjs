@@ -95,6 +95,50 @@ async function run({ origin, workspace, cookies }) {
     );
     await button("Move Primary down").click();
     await snap("nested-failover");
+    const mode = () =>
+      get("combobox", "Failover policy").getAttribute("data-value");
+    const rates = p.getByLabel("Rate limits (429)", { exact: true });
+    const outages = p.getByLabel("Server errors (5xx)", { exact: true });
+    const failover = p.locator(".alias-card").filter({ has: rates });
+    async function checkPolicy(expected, checked) {
+      assert.equal(await mode(), expected);
+      const choices = failover.getByRole("checkbox");
+      assert.equal(await choices.count(), 8);
+      assert.equal(await choices.filter({ visible: true }).count(), 8);
+      assert.equal(await rates.isChecked(), checked);
+      assert(await outages.isChecked());
+      if (process.env.BROWSER_ARTIFACTS) {
+        await failover.evaluate((node) =>
+          node.scrollIntoView({ block: "center", behavior: "instant" }),
+        );
+        await failover.screenshot({
+          path:
+            process.env.BROWSER_ARTIFACTS + "/failover-" + expected + ".png",
+        });
+      }
+    }
+    await checkPolicy("automatic", true);
+    await rates.uncheck();
+    await checkPolicy("custom", false);
+    await rates.check();
+    assert.equal(await mode(), "custom");
+    assert((await outages.isVisible()) && (await outages.isChecked()));
+    await outages.uncheck();
+    await rates.uncheck();
+    await rates.check();
+    assert.equal(await outages.isChecked(), false);
+    await pick("Failover policy", "automatic");
+    assert((await rates.isChecked()) && (await outages.isChecked()));
+    await outages.uncheck();
+    assert.equal(await mode(), "custom");
+    await outages.check();
+    await pick("Maximum provider attempts", "2");
+    await rates.uncheck();
+    await p
+      .getByLabel("Retry timeouts and interrupted requests", { exact: true })
+      .check();
+    await snap("custom-failover-mobile", 390);
+    await p.setViewportSize({ width: 1440, height: 900 });
     await save("answer");
     await button("Evaluate").waitFor();
     await snap("alias-overview");
@@ -114,6 +158,17 @@ async function run({ origin, workspace, cookies }) {
     await get("textbox", "Prompt").fill("Browser alias check");
     await button("Send message").click();
     await p.getByText("A reply 🦊", { exact: true }).first().waitFor();
+    await get("textbox", "Prompt").fill("Keep chatting");
+    await button("Send message").click();
+    await p.getByText("A reply 🦊", { exact: true }).nth(1).waitFor();
+    await p.goto(base + "/aliases/answer");
+    await button("Activity").click();
+    await p.getByText("Successful failovers", { exact: true }).waitFor();
+    await p.getByText("Server error", { exact: true }).first().waitFor();
+    await p.getByText("Kept on fallback", { exact: true }).waitFor();
+    await snap("alias-failover-activity");
+    await snap("alias-failover-activity-mobile", 390);
+    await p.setViewportSize({ width: 1440, height: 900 });
     // Hold the model catalog until the editor is visible, as on slower endpoints.
     let resume;
     const catalogReady = new Promise((resolve) => {
@@ -129,6 +184,26 @@ async function run({ origin, workspace, cookies }) {
     );
     await p.goto(base + "/aliases/answer/edit");
     await p.locator('.alias-target [data-value="blocked"]').first().waitFor();
+    assert.equal(
+      await get("combobox", "Failover policy").getAttribute("data-value"),
+      "custom",
+    );
+    assert.equal(
+      await get("combobox", "Maximum provider attempts").getAttribute(
+        "data-value",
+      ),
+      "2",
+    );
+    assert.equal(
+      await p.getByLabel("Rate limits (429)", { exact: true }).isChecked(),
+      false,
+    );
+    assert.equal(
+      await p
+        .getByLabel("Retry timeouts and interrupted requests", { exact: true })
+        .isChecked(),
+      true,
+    );
     await p
       .getByLabel("Description", { exact: true })
       .fill("Updated in browser");
@@ -204,6 +279,29 @@ async function run({ origin, workspace, cookies }) {
     await link("answer").waitFor();
     assert.equal(await link("temporary").count(), 0);
     await snap("aliases-real");
+    const connection = base + "/providers/connections/provider-first";
+    await p.goto(connection + "/edit");
+    await pick("Recovery policy", "custom");
+    await pick("Pause requests to", "connection");
+    await p.getByLabel("Failures before cooldown").fill("4");
+    await p.getByLabel("Initial cooldown (seconds)").fill("15");
+    await p.getByLabel("Maximum cooldown (seconds)").fill("120");
+    await p.getByLabel("Slow call threshold (ms)").fill("15000");
+    await snap("custom-circuit");
+    await snap("custom-circuit-mobile", 390);
+    await button("Save changes").click();
+    await p.waitForURL(connection);
+    await p.getByText("Per connection", { exact: true }).waitFor();
+    await p.goto(connection + "/edit");
+    await p.getByLabel("Failures before cooldown").waitFor();
+    assert.equal(
+      await p.getByLabel("Slow call threshold (ms)").inputValue(),
+      "15000",
+    );
+    assert.equal(
+      await p.getByLabel("Failures before cooldown").inputValue(),
+      "4",
+    );
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error(errors, p.url(), await p.locator("body").innerText());

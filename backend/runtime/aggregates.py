@@ -7,7 +7,22 @@ from settings import Strict
 from timeline import recorded_steps
 
 
+class FailoverMetrics(Strict):
+    requests: int
+    primary_calls: int
+    primary_failures: int
+    fallback_requests: int
+    switched: int
+    recovered: int
+    session_hits: int
+    extra_ms: int
+    extra_usd: float | None
+    unknown_costs: int
+    reasons: dict[str, int]
+
+
 class Metrics(Strict):
+    failover: FailoverMetrics | None = None
     requests: int
     completed: int
     retries: int
@@ -115,6 +130,19 @@ class Aggregate:
         c["requests"] += 1
         c["timed_out"] += int(row.get("status") == 504)
         c["retries"] += row.get("retries", 0)
+        if info := row.get("failover"):
+            c["fo_requests"] += 1
+            c["fo_primary_calls"] += int(info["primary_attempted"])
+            c["fo_primary_failures"] += int(info["primary_failed"])
+            c["fo_fallback_requests"] += int(info["used_fallback"])
+            c["fo_session_hits"] += int(info["session_hit"])
+            if info["switches"]:
+                c["fo_switched"] += 1
+                c["fo_recovered"] += int(outcome == "completed")
+                c["fo_extra_ms"] += info["extra_ms"]
+                c["fo_unknown_costs"] += int(info["extra_usd"] is None)
+                c["fo_extra_usd"] += info["extra_usd"] or 0
+            c.update("reason." + reason for reason in info["reasons"])
         c["decision_hits"] += int(row.get("decision_cache") == "hit")
         c["lookup_count"] += int(row.get("decision_cache") in ("hit", "miss"))
         c["unknown_usage"] += int(row.get("total_tokens") is None)
@@ -221,6 +249,15 @@ class Aggregate:
         return MonitoringTotals.model_validate(
             {
                 **{k: c[k] for k in MonitoringTotals.model_fields},
+                "failover": {
+                    **{k: c["fo_" + k] for k in FailoverMetrics.model_fields},
+                    "extra_usd": None if c["fo_unknown_costs"] else c["fo_extra_usd"],
+                    "reasons": {
+                        k[7:]: v for k, v in c.items() if k.startswith("reason.")
+                    },
+                }
+                if c["fo_requests"]
+                else None,
                 "p50_ms": quantile(q["latency"], 0.50),
                 "p95_ms": quantile(q["latency"], 0.95),
                 "p99_ms": quantile(q["latency"], 0.99),

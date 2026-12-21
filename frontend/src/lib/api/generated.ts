@@ -24,6 +24,40 @@ import type {
 } from '@tanstack/react-query';
 
 import { request } from './request';
+export type CircuitBreakerScope = typeof CircuitBreakerScope[keyof typeof CircuitBreakerScope];
+
+
+export const CircuitBreakerScope = {
+  model: 'model',
+  connection: 'connection',
+} as const;
+
+export interface CircuitBreaker {
+  /**
+     * @minimum 1
+     * @maximum 3600
+     */
+  cooldown_seconds?: number;
+  enabled?: boolean;
+  /**
+     * @minimum 1
+     * @maximum 100
+     */
+  failure_threshold?: number;
+  /**
+     * @minimum 1
+     * @maximum 86400
+     */
+  max_cooldown_seconds?: number;
+  /**
+     * @minimum 1
+     * @maximum 10
+     */
+  recovery_probes?: number;
+  scope?: CircuitBreakerScope;
+  slow_call_ms?: number | null;
+}
+
 export interface FeatureFlags {
   image_editing?: boolean | null;
   image_generation?: boolean | null;
@@ -36,6 +70,7 @@ export interface FeatureFlags {
 }
 
 export interface AccountDefaults {
+  circuit_breaker?: CircuitBreaker | null;
   flags: FeatureFlags;
   revision: number;
   video_generation?: boolean | null;
@@ -457,6 +492,12 @@ export interface Alias {
   enabled?: boolean;
   escalate_on?: ('empty_output' | 'incomplete_output' | 'invalid_json_object' | 'schema_mismatch' | 'search_missing' | 'check_failed' | 'evaluation_failed')[] | null;
   evaluator?: Evaluator | null;
+  /**
+     * @minimum 1
+     * @maximum 7
+     */
+  failover_attempts?: number;
+  failover_enabled?: boolean;
   fallback_model?: string | null;
   image_editing?: boolean;
   image_generation?: boolean;
@@ -490,10 +531,13 @@ export interface Alias {
   require_primary?: boolean;
   require_search?: boolean;
   require_search_query?: boolean;
+  retry_ambiguous?: boolean;
+  retry_on?: ('connection_error' | 'server_error' | 'model_unavailable' | 'upstream_failure' | 'empty_response')[] | null;
   retry_rate_limits?: boolean;
   routine_tiebreak?: string | null;
   search_provider?: AliasSearchProvider;
   send_schema?: boolean;
+  session_affinity?: boolean;
   strategy?: AliasStrategy;
   streaming?: boolean;
   strict_limits?: boolean;
@@ -694,11 +738,15 @@ export interface Call {
   alias_path: string[];
   cached_tokens: number | null;
   catalog_revision?: string | null;
+  circuit?: string | null;
   connection: string | null;
+  cooldown_seconds?: number | null;
   dispatched: boolean;
   duration_ms: number | null;
   effort: string | null;
   estimated_usd: number | null;
+  failure?: string | null;
+  fallback?: boolean;
   first_token_ms: number | null;
   generated_images: number | null;
   input_tokens: number | null;
@@ -714,6 +762,8 @@ export interface Call {
   role: string;
   schema_valid: boolean | null;
   searches: number;
+  session_affinity?: boolean;
+  slow?: boolean;
   start_ms: number | null;
   status: number | null;
   success: boolean | null;
@@ -924,6 +974,22 @@ export interface Challenge {
   verification_url: string;
 }
 
+export type FailoverMetricsReasons = {[key: string]: number};
+
+export interface FailoverMetrics {
+  extra_ms: number;
+  extra_usd: number | null;
+  fallback_requests: number;
+  primary_calls: number;
+  primary_failures: number;
+  reasons: FailoverMetricsReasons;
+  recovered: number;
+  requests: number;
+  session_hits: number;
+  switched: number;
+  unknown_costs: number;
+}
+
 export type MonitoringTotalsOutcomes = {[key: string]: number};
 
 export type MonitoringTotalsPhaseP95Ms = {[key: string]: number};
@@ -941,6 +1007,7 @@ export interface MonitoringTotals {
   evaluator_tokens: number;
   evaluators: number;
   failed: number;
+  failover?: FailoverMetrics | null;
   failure_p95_ms: number | null;
   final_checked: number;
   final_unchecked: number;
@@ -1086,6 +1153,7 @@ export interface ConnectionTest {
 }
 
 export interface ConnectionUpdate {
+  circuit_breaker?: CircuitBreaker | null;
   defaults?: FeatureFlags | null;
   /** @pattern ^[a-zA-Z0-9_-]{1,48}$ */
   name: string;
@@ -1200,6 +1268,17 @@ export interface CostReport {
   start: number;
 }
 
+export interface FailoverSummary {
+  extra_ms: number;
+  extra_usd: number | null;
+  primary_attempted: boolean;
+  primary_failed: boolean;
+  reasons: string[];
+  session_hit: boolean;
+  switches: number;
+  used_fallback: boolean;
+}
+
 export type ProviderErrorCode = typeof ProviderErrorCode[keyof typeof ProviderErrorCode] | null;
 
 
@@ -1280,6 +1359,7 @@ export interface Job {
   error: string | null;
   estimated_usd: number | null;
   evaluation: boolean;
+  failover?: FailoverSummary | null;
   http_status: number | null;
   input_tokens: number | null;
   model: string | null;
@@ -1414,6 +1494,7 @@ export interface Facts {
 }
 
 export interface FeatureChange {
+  circuit_breaker?: CircuitBreaker | null;
   flags: FeatureFlags;
   model?: string | null;
   revision: number;
@@ -1423,6 +1504,7 @@ export interface FeatureChange {
 export type FeaturePolicyModels = {[key: string]: FeatureFlags};
 
 export interface FeaturePolicy {
+  circuit_breaker?: CircuitBreaker | null;
   defaults?: FeatureFlags;
   models?: FeaturePolicyModels;
 }
@@ -1447,6 +1529,14 @@ export interface HTTPValidationError {
   detail?: ValidationError[];
 }
 
+export interface Health {
+  failures: number;
+  model: string | null;
+  reason: string;
+  retry_at: number | null;
+  state: string;
+}
+
 export interface LogEntry {
   accepted: boolean | null;
   attempts: number;
@@ -1458,6 +1548,7 @@ export interface LogEntry {
   error: string | null;
   estimated_usd: number | null;
   evaluation: boolean;
+  failover?: FailoverSummary | null;
   http_status: number | null;
   input_tokens: number | null;
   model: string | null;
@@ -1564,6 +1655,7 @@ export interface Metrics {
   completed: number;
   decision_hits: number;
   evaluator_tokens: number;
+  failover?: FailoverMetrics | null;
   invalid: number;
   p50_ms: number | null;
   p95_ms: number | null;
@@ -1847,6 +1939,7 @@ export interface ProviderInput {
   api_key?: string | null;
   /** Local providers accept a custom URL or their configured default. Omit this field for other providers. A different URL is rejected. */
   base_url?: string | null;
+  circuit_breaker?: CircuitBreaker | null;
   /**
      * @minimum 1
      * @maximum 256
@@ -2195,6 +2288,8 @@ export interface WorkspaceEdit {
 
 export type WorkspaceInfoAliases = {[key: string]: Alias};
 
+export type WorkspaceInfoCircuits = {[key: string]: Health[]};
+
 export type WorkspaceInfoConnectionIds = {[key: string]: string};
 
 export type WorkspaceInfoDisabled = {[key: string]: string[]};
@@ -2211,6 +2306,7 @@ export type WorkspaceInfoRules = {[key: string]: {[key: string]: boolean}};
 
 export interface WorkspaceInfo {
   aliases: WorkspaceInfoAliases;
+  circuits?: WorkspaceInfoCircuits;
   codex: boolean;
   connection_ids: WorkspaceInfoConnectionIds;
   csrf_token: string;
