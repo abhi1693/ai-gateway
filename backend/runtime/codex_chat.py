@@ -5,7 +5,7 @@ import json
 import time
 import uuid
 from collections import deque
-from contextlib import suppress
+from contextlib import aclosing, suppress
 
 import content_files
 import failover
@@ -561,6 +561,67 @@ class _TurnEvents:
             )
 
 
+async def _item_fragment(method, params, text, images, searches, meter):
+    if method in ("item/started", "item/completed"):
+        item = params["item"]
+        completed = method == "item/completed"
+        if item["type"] == "webSearch":
+            _record_web_item(item, completed, searches, meter)
+            return None
+        if item["type"] == "imageGeneration":
+            if meter:
+                meter.operation = "image"
+            if completed:
+                await images.capture(item)
+            else:
+                images.attempted = True
+            return None
+    content = text.fragment(method, params, images.size)
+    if content and meter:
+        meter.observation.fragment(content)
+    return content
+
+
+async def _turn_output(events, account, usage, searches, meter, image_block):
+    turn_error = None
+    text = _TurnText()
+    images = TurnImages(account.home, events.thread_id)
+    try:
+        await events.wait_for_start(meter)
+        while True:
+            method, params = await events.next_event(account)
+            if method == "turn/completed":
+                await _finish_turn(
+                    params["turn"], turn_error, text.size, images, image_block, meter
+                )
+                for url in images.urls:
+                    yield {"type": "image_url", "image_url": {"url": url}}
+                return
+            if method == "error" and not params.get("willRetry"):
+                turn_error = params.get("error")
+            elif method == "thread/tokenUsage/updated":
+                _record_usage(params["tokenUsage"]["total"], usage, meter)
+            elif content := await _item_fragment(
+                method, params, text, images, searches, meter
+            ):
+                yield content
+    except ConnectionClosed as exc:
+        # Only attribute an oversized WebSocket message to an observed image turn.
+        if (
+            images.attempted
+            and exc.sent is not None
+            and exc.sent.code == CloseCode.MESSAGE_TOO_BIG
+        ):
+            raise Rejection(502, "codex_image_unavailable") from None
+        raise
+    finally:
+        try:
+            if images.files:
+                await file_io(images.cleanup)
+        finally:
+            await events.interrupt_if_active()
+
+
 async def generate(
     pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
 ):
@@ -596,64 +657,10 @@ async def generate(
                 )
             )
             events = _TurnEvents(ws, tid, deadline)
-            turn_error = None
-            text = _TurnText()
-            images = TurnImages(account.home, tid)
-            try:
-                await events.wait_for_start(meter)
-                while True:
-                    method, params = await events.next_event(account)
-                    if method == "turn/completed":
-                        await _finish_turn(
-                            params["turn"],
-                            turn_error,
-                            text.size,
-                            images,
-                            image_block,
-                            meter,
-                        )
-                        for url in images.urls:
-                            yield {"type": "image_url", "image_url": {"url": url}}
-                        return
-                    if method == "error" and not params.get("willRetry"):
-                        turn_error = params.get("error")
-                    if method == "thread/tokenUsage/updated":
-                        _record_usage(params["tokenUsage"]["total"], usage, meter)
-                    elif (
-                        method in ("item/started", "item/completed")
-                        and params["item"]["type"] == "webSearch"
-                    ):
-                        _record_web_item(
-                            params["item"], method == "item/completed", searches, meter
-                        )
-                    elif (
-                        method in ("item/started", "item/completed")
-                        and params["item"]["type"] == "imageGeneration"
-                    ):
-                        if meter:
-                            meter.operation = "image"
-                        if method == "item/completed":
-                            await images.capture(params["item"])
-                        else:
-                            images.attempted = True
-                    elif content := text.fragment(method, params, images.size):
-                        if meter:
-                            meter.observation.fragment(content)
-                        yield content
-            except ConnectionClosed as exc:
-                # A single oversized message is rejected before its contents
-                # can be decoded. Only attribute it to an observed image turn.
-                if (
-                    images.attempted
-                    and exc.sent is not None
-                    and exc.sent.code == CloseCode.MESSAGE_TOO_BIG
-                ):
-                    raise Rejection(502, "codex_image_unavailable") from None
-                raise
-            finally:
-                if images.files:
-                    await file_io(images.cleanup)
-                await events.interrupt_if_active()
+            output = _turn_output(events, account, usage, searches, meter, image_block)
+            async with aclosing(output):
+                async for fragment in output:
+                    yield fragment
     finally:
         if selected is None:
             account.active -= 1

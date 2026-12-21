@@ -52,13 +52,38 @@ async def test_invalid_start_does_not_interrupt_an_unidentified_turn(messages):
     ws.send.assert_not_awaited()
 
 
-async def test_cancelled_stream_interrupts_only_the_active_turn(monkeypatch):
+@pytest.mark.parametrize("outcome", ["cancel", "close", "cleanup_error", "complete"])
+async def test_stream_releases_account_and_interrupts_only_active_turns(
+    monkeypatch, outcome
+):
     socket = MagicMock()
     ws = socket.__aenter__.return_value
     ws.send = AsyncMock()
     waiting = asyncio.Event()
     messages = asyncio.Queue()
     messages.put_nowait(started())
+    if outcome != "cancel":
+        messages.put_nowait(
+            event(
+                "item/completed",
+                item={
+                    "type": "agentMessage",
+                    "id": "answer",
+                    "text": "hello",
+                },
+            )
+        )
+    if outcome == "complete":
+        messages.put_nowait(
+            event("turn/completed", turn={"id": "u", "status": "completed"})
+        )
+    if outcome == "cleanup_error":
+        images = codex_chat.TurnImages(None, "t")
+        images.files.add("image.png")
+        monkeypatch.setattr(codex_chat, "TurnImages", lambda *_: images)
+        monkeypatch.setattr(
+            codex_chat, "file_io", AsyncMock(side_effect=OSError("cleanup failed"))
+        )
 
     async def receive():
         if messages.empty():
@@ -75,14 +100,30 @@ async def test_cancelled_stream_interrupts_only_the_active_turn(monkeypatch):
         acquire=AsyncMock(return_value=account), before_turn=AsyncMock()
     )
     stream = codex_chat.generate(pool, "a", {"model": "m"}, {}, {}, set())
-    task = asyncio.create_task(anext(stream))
-    try:
-        await asyncio.wait_for(waiting.wait(), 2)
-    finally:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    sent = [json.loads(call.args[0]) for call in ws.send.await_args_list]
-    assert [msg["method"] for msg in sent] == ["turn/start", "turn/interrupt"]
-    assert sent[-1]["params"] == {"threadId": "t", "turnId": "u"}
+    if outcome == "cancel":
+        task = asyncio.create_task(anext(stream))
+        try:
+            await asyncio.wait_for(waiting.wait(), 2)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    else:
+        assert await anext(stream) == "hello"
+        assert account.active == 1
+        if outcome == "complete":
+            with pytest.raises(StopAsyncIteration):
+                await anext(stream)
+        elif outcome == "cleanup_error":
+            with pytest.raises(OSError, match="cleanup failed"):
+                await stream.aclose()
+        else:
+            await stream.aclose()
     assert account.active == 0
+    socket.__aexit__.assert_awaited_once()
+    sent = [json.loads(call.args[0]) for call in ws.send.await_args_list]
+    if outcome == "complete":
+        assert [msg["method"] for msg in sent] == ["turn/start"]
+    else:
+        assert [msg["method"] for msg in sent] == ["turn/start", "turn/interrupt"]
+        assert sent[-1]["params"] == {"threadId": "t", "turnId": "u"}
