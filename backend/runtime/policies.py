@@ -14,6 +14,14 @@ from settings import RequestLimits
 LIMIT_FIELDS = set(RequestLimits.model_fields)
 
 
+def request_project(cfg, name, scope):
+    project = cfg.projects[name]
+    policy = scope.get("token_policy")
+    if policy:
+        project = policy.narrow(project, cfg.accounts)
+    return project, policy
+
+
 def requires_text(alias):
     return bool(
         alias

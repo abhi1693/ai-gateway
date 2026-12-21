@@ -435,10 +435,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
-        project = cfg.projects[name]
-        policy = request.scope.get("token_policy")
-        if policy:
-            project = policy.narrow(project, cfg.accounts)
+        project, policy = policies.request_project(cfg, name, request.scope)
         contract = {
             "required": ["model", "messages"],
             "models": "/v1/models",
@@ -630,10 +627,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
-        project = cfg.projects[name]
-        policy = request.scope.get("token_policy")
-        if policy:
-            project = policy.narrow(project, cfg.accounts)
+        project, policy = policies.request_project(cfg, name, request.scope)
         if len(request.query_params.getlist("purpose")) > 1:
             return failure(400, "invalid_model_purpose")
         purpose = request.query_params.get("purpose", "chat")

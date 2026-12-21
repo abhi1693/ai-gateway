@@ -709,10 +709,7 @@ def install(
         name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
-        project = cfg.projects[name]
-        policy = request.scope.get("token_policy")
-        if policy:
-            project = policy.narrow(project, cfg.accounts)
+        project, policy = policies.request_project(cfg, name, request.scope)
         if (
             request.headers.get("content-type", "").split(";")[0].strip().lower()
             != "application/json"
