@@ -111,6 +111,21 @@ def approved_hosts(base_url, config):
     return hosts
 
 
+async def _checked_address(url, hosts):
+    async with asyncio.timeout(5):
+        records = await asyncio.get_running_loop().getaddrinfo(
+            url.host,
+            url.port or (443 if url.scheme == "https" else 80),
+            type=socket.SOCK_STREAM,
+        )
+    if not records:
+        raise ValueError
+    addresses = [r[4][0] for r in records]
+    for address in addresses:
+        check_address(url, address, hosts)
+    return addresses[0]
+
+
 async def validate_destination(value):
     config = Destinations()
     url = validate_url(value, config)
@@ -121,16 +136,7 @@ async def validate_destination(value):
         if approved_host(url, approved):
             # Explicitly configured servers may be offline during setup.
             return
-        async with asyncio.timeout(5):
-            records = await asyncio.get_running_loop().getaddrinfo(
-                url.host,
-                url.port or (443 if url.scheme == "https" else 80),
-                type=socket.SOCK_STREAM,
-            )
-        if not records:
-            raise ValueError
-        for record in records:
-            check_address(url, record[4][0], approved)
+        await _checked_address(url, approved)
     else:
         check_address(url, ip, approved_hosts(value, config))
 
@@ -145,17 +151,7 @@ class CheckedTransport(httpx.AsyncHTTPTransport):
             config = Destinations()
             url = validate_url(self.base, config)
             hosts = approved_hosts(self.base, config)
-            async with asyncio.timeout(5):
-                records = await asyncio.get_running_loop().getaddrinfo(
-                    url.host,
-                    url.port or (443 if url.scheme == "https" else 80),
-                    type=socket.SOCK_STREAM,
-                )
-            if not records:
-                raise ValueError
-            addresses = [r[4][0] for r in records]
-            for address in addresses:
-                check_address(url, address, hosts)
+            address = await _checked_address(url, hosts)
         except (OSError, ValueError, httpx.InvalidURL) as exc:
             raise httpx.ConnectError(
                 "Provider destination unavailable", request=request
@@ -163,7 +159,7 @@ class CheckedTransport(httpx.AsyncHTTPTransport):
         # Keep the original Host header and TLS server name. Never resolve the name a second time.
         pinned = httpx.Request(
             request.method,
-            request.url.copy_with(host=addresses[0]),
+            request.url.copy_with(host=address),
             headers=request.headers,
             stream=request.stream,
             extensions={**request.extensions, "sni_hostname": url.host},
