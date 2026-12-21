@@ -44,6 +44,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 
 class Workspace(SQLModel, table=True):
+    cache_revision: int = 1
+    cache_config: dict = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False)
+    )
     id: str = Field(primary_key=True)
     identity: str | None = None
     name: str = "Default workspace"
@@ -184,6 +188,10 @@ class ApiToken(SQLModel, table=True):
 
 
 class AccountProfile(SQLModel, table=True):
+    cache_revision: int = 1
+    cache_config: dict = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False)
+    )
     identity: str = Field(primary_key=True)
     # An explicit reset overrides any old label still in a browser session.
     label: str | None = Field(max_length=50)
@@ -678,6 +686,14 @@ async def mutate(
                             revision=row.revision,
                             data=aliases[name],
                         )
+                    )
+                connection = alias.cache.response.connection_id
+                if connection not in (
+                    None,
+                    "local",
+                ) and connection not in row.cache_config.get("connections", {}):
+                    raise ConnectionConflict(
+                        "Cache unavailable. Choose another cache before saving."
                     )
                 aliases[name] = alias.model_dump()
                 s.add(

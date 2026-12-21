@@ -129,7 +129,7 @@ async def summary(s, row):
     )
 
 
-def install(api, session, engine, subscriptions):
+def install(api, session, engine, subscriptions, cache):
     @api.get("/api/account", operation_id="getAccount", response_model=AccountInfo)
     async def account(response: Response, user=session):
         response.headers["Cache-Control"] = "no-store"
@@ -276,3 +276,4 @@ def install(api, session, engine, subscriptions):
                     "Wait for active requests to finish and cancel or finish pending jobs first.",
                 )
             await s.delete(row)
+        await cache.purge(workspace_id)

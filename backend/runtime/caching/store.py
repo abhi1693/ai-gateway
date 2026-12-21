@@ -125,7 +125,7 @@ async def vector_candidates(
 
 
 @dataclass(slots=True)
-class Usage:
+class CacheUsage:
     size: int = 0
     entries: int = 0
     evictions: int = 0
@@ -154,12 +154,12 @@ class MemoryStore:
         self.size = 0
         self.entries: OrderedDict[str, _Entry] = OrderedDict()
         self.buckets: dict[str, OrderedDict[str, None]] = {}
-        self.stats: OrderedDict[str, Usage] = OrderedDict()
+        self.stats: OrderedDict[str, CacheUsage] = OrderedDict()
         self.traces: dict[str, str] = {}
         self.closed = False
 
-    def usage(self, bucket: str) -> Usage:
-        return self.stats.get(bucket, Usage())
+    def usage(self, bucket: str) -> CacheUsage:
+        return self.stats.get(bucket, CacheUsage())
 
     def _remove(self, key: str, *, evict=False, expired=False):
         value = self.entries.pop(key)
@@ -235,7 +235,7 @@ class MemoryStore:
         bucket = limits.bucket
         self.entries[key] = _Entry(record, self.clock() + ttl, frozenset(tags), bucket)
         self.buckets.setdefault(bucket, OrderedDict())[key] = None
-        usage = self.stats.setdefault(bucket, Usage())
+        usage = self.stats.setdefault(bucket, CacheUsage())
         usage.entries += 1
         usage.size += size
         self.size += size

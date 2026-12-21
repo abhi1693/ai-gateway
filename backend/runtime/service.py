@@ -11,6 +11,7 @@ import httpx
 import intent
 import timeline
 from async_work import compute, decode
+from caching.config import Cache
 from chat_protocol import ProviderRejection, failure
 from completions import Admission
 from costs import messages as cost_messages
@@ -155,6 +156,7 @@ class Router:
         self.pools = pools if pools is not None else {}
         self.transport = transport
         self.connections = Connections()
+        self.cache = Cache()
         self.apps = OrderedDict()
         self.build_locks = WeakValueDictionary()
         self.jobs = JobRunner(

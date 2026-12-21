@@ -44,10 +44,10 @@
 
 **Interfaces:** `/api/account/caching` and `/api/workspace/caching` return versioned settings, capabilities and limits. Workspace connections support save, test, clear and delete. `Router.cache` supplies the service to requests and management.
 
-- [ ] Exercise a blank workspace, an explicit custom connection, foreign and stale identifiers, in-use deletion, capacity changes and account-wide disable in `test_cache_admin.py`.
-- [ ] Run `UV_NO_SYNC=1 bash scripts/test-postgres.sh -q -k cache_admin` to confirm missing endpoints.
-- [ ] Persist settings separately from routing revisions. Validate references under workspace locks. Implement real disposable probe, revision conflicts, cleanup and router lifecycle.
-- [ ] Rerun the isolated tests and verify persistence across routers and empty caches after restart. Checkpoint.
+- [x] Exercise a blank workspace, an explicit custom connection, foreign and stale identifiers, in-use deletion, capacity changes and account-wide disable in `test_cache_admin.py`.
+- [x] Run `UV_NO_SYNC=1 bash scripts/test-postgres.sh -q -k cache_admin` to confirm missing endpoints.
+- [x] Persist settings separately from routing revisions. Validate references under workspace locks. Implement real disposable probe, revision conflicts, cleanup and router lifecycle.
+- [x] Rerun the isolated tests and verify persistence across routers and empty caches after restart. Checkpoint.
 
 ### Task 3: Exact reuse, delivery and admission
 

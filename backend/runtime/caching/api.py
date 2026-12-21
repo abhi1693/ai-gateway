@@ -1,0 +1,304 @@
+"""Signed-in account and workspace cache management."""
+
+import secrets
+import time
+
+import database as db
+from fastapi import HTTPException, Response
+from pydantic import Field
+from settings import CacheID, Name, Strict
+from sqlalchemy.dialects.postgresql import insert
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from .config import Activity, Cache, Configuration, Connection
+from .policy import CacheSettings, Defaults
+from .store import CacheUsage, MemoryStore
+
+ACCOUNT = "/api/account/caching"
+WORKSPACE = "/api/workspace/caching"
+CONNECTIONS = WORKSPACE + "/connections"
+
+
+class CacheRevision(Strict):
+    revision: int = Field(ge=1)
+
+
+class DefaultChange(CacheRevision):
+    defaults: Defaults
+
+
+class AccountCaching(DefaultChange):
+    gateway: CacheSettings
+
+
+class WorkspaceChange(DefaultChange):
+    account_revision: int = Field(ge=1)
+    connection_id: CacheID
+
+
+class SaveConnection(Connection, CacheRevision):
+    make_default: bool = False
+
+
+class ConnectionID(Strict):
+    id: CacheID
+
+
+class ConnectionInfo(Connection, ConnectionID):
+    available: bool
+    aliases: list[str]
+    usage: CacheUsage
+    activity: Activity
+    capacity_bytes: int
+    entry_bytes: int
+
+
+class DriverInfo(Strict):
+    key: str
+    label: str
+    capabilities: list[str]
+    fields: list[str]
+
+
+class WorkspaceCaching(WorkspaceChange):
+    account: Defaults
+    gateway: CacheSettings
+    connections: list[ConnectionInfo]
+    drivers: list[DriverInfo]
+
+
+class TestResult(Strict):
+    ok: bool
+    duration_ms: int
+
+
+class Purged(Strict):
+    removed: int
+
+
+def check_revision(actual, expected):
+    if actual != expected:
+        raise HTTPException(409, "Cache settings changed. Reload before saving.")
+
+
+def references(row, cid):
+    return sorted(
+        name
+        for name, alias in row.config.get("aliases", {}).items()
+        if alias.get("cache", {}).get("response", {}).get("connection_id") == cid
+    )
+
+
+def saved(row, revision):
+    check_revision(row.cache_revision, revision)
+    return Configuration.model_validate(row.cache_config)
+
+
+def update(row, config):
+    row.cache_config = config.model_dump()
+    row.cache_revision += 1
+
+
+def install(api, session, account_session, engine, cache: Cache):
+    @api.get(ACCOUNT, operation_id="getAccountCaching")
+    async def account(response: Response, user=account_session) -> AccountCaching:
+        response.headers["Cache-Control"] = "no-store"
+        async with AsyncSession(engine) as s:
+            row = await s.get(db.AccountProfile, user["identity"])
+            return AccountCaching(
+                revision=row.cache_revision if row else 1,
+                defaults=Defaults.model_validate(row.cache_config if row else {}),
+                gateway=cache.settings,
+            )
+
+    @api.put(ACCOUNT, operation_id="saveAccountCaching")
+    async def account_save(body: DefaultChange, user=account_session) -> CacheRevision:
+        who = user["identity"]
+        async with AsyncSession(engine) as s, s.begin():
+            await db.lock_account(s, who)
+            await s.exec(
+                insert(db.AccountProfile)
+                .values(identity=who, label=None)
+                .on_conflict_do_nothing()
+            )
+            row = await s.get(db.AccountProfile, who, with_for_update=True)
+            check_revision(row.cache_revision, body.revision)
+            update(row, body.defaults)
+            owners = (await s.exec(db.owned_workspaces(who))).all()
+        for owner in owners:
+            await cache.purge(owner)
+        return CacheRevision(revision=body.revision + 1)
+
+    @api.get(WORKSPACE, operation_id="getWorkspaceCaching")
+    async def workspace(response: Response, user=session) -> WorkspaceCaching:
+        response.headers["Cache-Control"] = "no-store"
+        async with AsyncSession(engine) as s:
+            row = await db.require_workspace(s, user["owner"])
+            profile = await s.get(db.AccountProfile, user["identity"])
+            cfg = Configuration.model_validate(row.cache_config)
+            items = []
+            cache.expire()
+            for cid, connection in {"local": cache.local(), **cfg.connections}.items():
+                store = cache.stores.get(connection.driver)
+                limits = cache.limits(row.id, cid, connection)
+                try:
+                    available = bool(store and await store.health())
+                except (OSError, RuntimeError, ValueError):
+                    available = False
+                usage = (
+                    store.usage(limits.bucket)
+                    if isinstance(store, MemoryStore)
+                    else CacheUsage()
+                )
+                items.append(
+                    ConnectionInfo(
+                        **connection.model_dump(),
+                        id=cid,
+                        available=available,
+                        usage=usage,
+                        aliases=references(row, cid),
+                        capacity_bytes=limits.capacity,
+                        entry_bytes=limits.entry,
+                        activity=cache.activity.get(limits.bucket, Activity()),
+                    )
+                )
+            return WorkspaceCaching(
+                revision=row.cache_revision,
+                gateway=cache.settings,
+                account_revision=profile.cache_revision if profile else 1,
+                account=Defaults.model_validate(
+                    profile.cache_config if profile else {}
+                ),
+                defaults=cfg.defaults,
+                connection_id=cfg.connection_id,
+                connections=items,
+                drivers=[
+                    DriverInfo(
+                        key=d.key,
+                        label=d.label,
+                        capabilities=sorted(d.capabilities),
+                        fields=list(d.options.model_fields),
+                    )
+                    for d in cache.drivers.installed.values()
+                ],
+            )
+
+    @api.put(WORKSPACE, operation_id="saveWorkspaceCaching")
+    async def workspace_save(body: WorkspaceChange, user=session) -> CacheRevision:
+        async with AsyncSession(engine) as s, s.begin():
+            await db.lock_account(s, user["identity"])
+            row = await db.require_workspace(s, user["owner"], lock=True)
+            profile = await s.get(db.AccountProfile, user["identity"])
+            check_revision(
+                profile.cache_revision if profile else 1, body.account_revision
+            )
+            cfg = saved(row, body.revision)
+            if not cache.connection(cfg, body.connection_id):
+                raise HTTPException(422, "Choose a cache in this workspace.")
+            changed = cfg.defaults != body.defaults
+            if changed:
+                cfg.epoch += 1
+            if cfg.connection_id != body.connection_id:
+                cfg.default_epoch += 1
+            cfg.connection_id = body.connection_id
+            cfg.defaults = body.defaults
+            update(row, cfg)
+        if changed:
+            await cache.purge(user["owner"])
+        return CacheRevision(revision=body.revision + 1)
+
+    def validate(connection):
+        if not cache.valid(connection):
+            raise HTTPException(
+                422, "Choose an installed driver and limits within the router maximum."
+            )
+
+    @api.post(WORKSPACE + "/test", operation_id="testCache")
+    async def test(body: Connection, user=session) -> TestResult:
+        validate(body)
+        start = time.monotonic()
+        try:
+            ok = await cache.probe(body)
+        except (OSError, RuntimeError, ValueError):
+            ok = False
+        return TestResult(ok=ok, duration_ms=round((time.monotonic() - start) * 1000))
+
+    async def save(owner, body, cid=None):
+        validate(body)
+        async with AsyncSession(engine) as s, s.begin():
+            row = await db.require_workspace(s, owner, lock=True)
+            cfg = saved(row, body.revision)
+            if cid == "local":
+                raise HTTPException(409, "The router manages the Local cache.")
+            if cid and cid not in cfg.connections:
+                raise HTTPException(404, "Cache not found.")
+            if body.name.casefold() == "local" or any(
+                key != cid and value.name.casefold() == body.name.casefold()
+                for key, value in cfg.connections.items()
+            ):
+                raise HTTPException(409, "A cache with this name already exists.")
+            if cid is None and len(cfg.connections) >= 32:
+                raise HTTPException(409, "This workspace already has 32 custom caches.")
+            cid = cid or secrets.token_hex(16)
+            previous = cfg.connections.get(cid)
+            if previous and previous.driver != body.driver:
+                raise HTTPException(
+                    409, "Create a new connection to change the driver."
+                )
+            conn = Connection.model_validate(
+                body.model_dump(exclude={"revision", "make_default"})
+            )
+            cfg.connections[cid] = conn
+            if body.make_default and cfg.connection_id != cid:
+                cfg.default_epoch += 1
+                cfg.connection_id = cid
+            update(row, cfg)
+        store = cache.stores[conn.driver]
+        if isinstance(store, MemoryStore):
+            store.resize(cache.limits(owner, cid, conn))
+        return ConnectionID(id=cid)
+
+    @api.post(CONNECTIONS, operation_id="connectCache", status_code=201)
+    async def create(body: SaveConnection, user=session) -> ConnectionID:
+        return await save(user["owner"], body)
+
+    @api.put(CONNECTIONS + "/{cid}", operation_id="editCache")
+    async def edit(cid: CacheID, body: SaveConnection, user=session) -> ConnectionID:
+        return await save(user["owner"], body, cid)
+
+    @api.delete(CONNECTIONS + "/{cid}", operation_id="disconnectCache", status_code=204)
+    async def remove(cid: CacheID, revision: int, user=session):
+        async with AsyncSession(engine) as s, s.begin():
+            row = await db.require_workspace(s, user["owner"], lock=True)
+            cfg = saved(row, revision)
+            if cid == "local" or cfg.connection_id == cid or references(row, cid):
+                raise HTTPException(
+                    409,
+                    "Reassign the default and all alias references before disconnecting.",
+                )
+            if not cfg.connections.pop(cid, None):
+                raise HTTPException(404, "Cache not found.")
+            update(row, cfg)
+        await cache.purge(user["owner"], "connection", cid)
+
+    @api.post(CONNECTIONS + "/{cid}/clear", operation_id="clearCache")
+    async def clear(cid: CacheID, body: CacheRevision, user=session) -> Purged:
+        async with AsyncSession(engine) as s, s.begin():
+            row = await db.require_workspace(s, user["owner"], lock=True)
+            if not cache.connection(saved(row, body.revision), cid):
+                raise HTTPException(404, "Cache not found.")
+        return Purged(removed=await cache.purge(user["owner"], "connection", cid))
+
+    @api.post(WORKSPACE + "/clear", operation_id="clearWorkspaceCache")
+    async def clear_all(body: CacheRevision, user=session) -> Purged:
+        async with AsyncSession(engine) as s:
+            saved(await db.require_workspace(s, user["owner"]), body.revision)
+        return Purged(removed=await cache.purge(user["owner"]))
+
+    @api.post(WORKSPACE + "/aliases/{name}/clear", operation_id="clearAliasCache")
+    async def clear_alias(name: Name, user=session) -> Purged:
+        async with AsyncSession(engine) as s:
+            row = await db.require_workspace(s, user["owner"])
+            if name not in row.config.get("aliases", {}):
+                raise HTTPException(404, "Alias not found.")
+        return Purged(removed=await cache.purge(user["owner"], "alias", name))

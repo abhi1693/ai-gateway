@@ -18,6 +18,8 @@ import searxng
 import workspace_jobs
 from async_work import compute
 from auth import Login, auth_routes
+from caching import api as cache_api
+from caching.config import Cache
 from circuits import Health
 from connection_usage import ProviderUsage, Quota, get_usage
 from costs import api as costs_api
@@ -252,9 +254,11 @@ def workspace_app(
         engine, background_engine=router.jobs.engine if router is not None else None
     )
 
+    cache = router.cache if router is not None else Cache()
+
     @asynccontextmanager
     async def lifespan(app):
-        async with observer.lifespan(app):
+        async with observer.lifespan(app), cache.lifespan():
             if router is not None and engine is not None:
                 async with router.jobs.lifespan(observer):
                     yield
@@ -344,9 +348,14 @@ def workspace_app(
             raise HTTPException(400, "Invalid operation") from None
         except (ValueError, OSError):
             raise HTTPException(400, "Invalid operation") from None
+        if action == "revoke":
+            await cache.purge(user["owner"], "token", kw["name"])
+        if action in ("delete_alias", "update_alias"):
+            await cache.purge(user["owner"], "alias", kw["name"])
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
-    accounts.install(api, account_session, engine, subscriptions)
+    accounts.install(api, account_session, engine, subscriptions, cache)
+    cache_api.install(api, session, account_session, engine, cache)
     registry_api.install(api, engine, account_session, session, choices)
     mount_pages(api, account, require)
     monitoring.install(api, session, account_session, engine, pools)
