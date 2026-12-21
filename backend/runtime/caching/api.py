@@ -143,10 +143,7 @@ def install(api, session, account_session, engine, cache: Cache):
             for cid, connection in cache.connections(cfg):
                 store = cache.stores.get(connection.driver)
                 limits = cache.limits(row.id, cid, connection)
-                try:
-                    available = bool(store and await store.health())
-                except (OSError, RuntimeError, ValueError):
-                    available = False
+                available = await cache.available(connection)
                 usage = (
                     store.usage(limits.bucket)
                     if isinstance(store, MemoryStore)
@@ -197,8 +194,12 @@ def install(api, session, account_session, engine, cache: Cache):
                 profile.cache_revision if profile else 1, body.account_revision
             )
             cfg = saved(row, body.revision)
-            if not cache.connection(cfg, body.connection_id):
-                raise HTTPException(422, "Choose a cache in this workspace.")
+            selected = cache.connection(cfg, body.connection_id)
+            if not selected or (
+                body.connection_id != cfg.connection_id
+                and not await cache.available(selected)
+            ):
+                raise HTTPException(422, "Choose an available cache in this workspace.")
             changed = cfg.defaults != body.defaults
             if changed:
                 cfg.epoch += 1
@@ -254,6 +255,10 @@ def install(api, session, account_session, engine, cache: Cache):
             )
             cfg.connections[cid] = conn
             if body.make_default and cfg.connection_id != cid:
+                if not await cache.available(conn):
+                    raise HTTPException(
+                        422, "Choose an available cache in this workspace."
+                    )
                 cfg.default_epoch += 1
                 cfg.connection_id = cid
             update(row, cfg)
@@ -291,7 +296,7 @@ def install(api, session, account_session, engine, cache: Cache):
                 if (
                     replacement_id == cid
                     or not replacement
-                    or replacement.driver not in cache.stores
+                    or not await cache.available(replacement)
                 ):
                     raise HTTPException(
                         409,

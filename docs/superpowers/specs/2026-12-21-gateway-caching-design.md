@@ -52,19 +52,17 @@ The **Local** connection initially uses the effective router ceilings. Additiona
 
 ## Controls and inheritance
 
-Configure each layer independently. Keep the existing intent classification cache and its TTL separate.
+Configure each layer independently in the UI. Use the saved settings and built-in defaults without environment overrides. Keep the existing intent classification cache and its TTL separate.
 
 | Scope | Settings | Default |
 | --- | --- | --- |
-| Gateway operator | Optional `RESPONSE_CACHE_POLICY`, `PROMPT_CACHE_POLICY` each accept `off`, `opt_in`, `on` | Both `opt_in` |
-| Gateway response defaults | Optional `RESPONSE_CACHE_MODE`, `RESPONSE_CACHE_TTL_SECONDS` | `exact`, 300 seconds |
-| Gateway limits | `RESPONSE_CACHE_MAX_BYTES`, `RESPONSE_CACHE_MAX_ENTRY_BYTES` | 256 MiB across memory stores per router process, 512 KiB per entry for all stores |
-| Account UI | Both policies, default mode and TTL across owned workspaces | Gateway defaults |
+| Built-in limits | Shared router memory budget and maximum encoded entry size | 256 MiB across workspaces per router process, 512 KiB per entry |
+| Account UI | Both policies, default mode and TTL across owned workspaces | Both `opt_in`, `exact`, 300 seconds |
 | Workspace UI | Each layer accepts `inherit`, `off`, `opt_in`, `on`. Set response mode, connection and TTL defaults | Inherit policies, mode and TTL. Use Local initially |
 | Entry alias | Each layer accepts `inherit`, `off`, `on`. Optional response mode, connection ID and TTL | Inherit |
 | Nested alias | Inherit, veto a layer, narrow reuse or shorten the lifetime on that path | Inherit |
 
-An operator, account or workspace **Off** is absolute for its layer. Otherwise use the closest explicit default. Under **Selected aliases** (`opt_in`) only an explicitly enabled entry alias participates. Under **On by default** (`on`) eligible aliases and direct models participate unless disabled. A child cannot enable a disabled parent. Apply the shortest explicit child TTL on the chosen path. Sibling branches are independent. Operator, account and workspace TTLs are defaults that the entry alias can replace. Accept integer lifetimes of 1–86,400 seconds. Never extend expiry on reads.
+An account or workspace **Off** is absolute for its layer. Otherwise use the closest explicit default. Under **Selected aliases** (`opt_in`) only an explicitly enabled entry alias participates. Under **On by default** (`on`) eligible aliases and direct models participate unless disabled. A child cannot enable a disabled parent. Apply the shortest explicit child TTL on the chosen path. Sibling branches are independent. Account and workspace TTLs are defaults that the entry alias can replace. Accept integer lifetimes of 1–86,400 seconds. Never extend expiry on reads.
 
 | Effective response setting | Simultaneous identical requests | Later identical request |
 | --- | --- | --- |
@@ -74,7 +72,7 @@ An operator, account or workspace **Off** is absolute for its layer. Otherwise u
 
 An entry can override default mode and connection independently. On a nested path, `deduplicate` caps `exact` at live sharing. An explicit child connection different from the entry's effective connection vetoes response reuse on that path. Never redirect an answer to a different store through a child. Resolve restrictions before sharing any answer. Retain saved TTL and connection settings when persistence is disabled.
 
-For example, with the gateway set to `opt_in`, a `summarize` alias can enable exact responses for an hour and leave the rest of the workspace unchanged. If it routes through `private` with caching off, that branch cannot populate the cache. A path through `short` with a 90-second cap can retain the answer for at most 90 seconds. Setting the global response policy to `off` stops reuse on both paths while preserving the saved settings.
+For example, with the initial `opt_in` policy, a `summarize` alias can enable exact responses for an hour and leave the rest of the workspace unchanged. If it routes through `private` with caching off, that branch cannot populate the cache. A path through `short` with a 90-second cap can retain the answer for at most 90 seconds. Setting the account response policy to `off` stops reuse on both paths while preserving the saved settings.
 
 The summarizer's API representation and export would include this policy.
 
@@ -194,7 +192,7 @@ For models requiring explicit writes, offer a separate alias option `cache.promp
 
 ## Acceptance checks
 
-1. Validate operator, account, workspace, alias and nested policy combinations, direct models, version restore, TTL bounds, stale edits, bypasses and disabled defaults in API and browser tests. Prove account policy changes reach existing and new workspaces and never change another account.
+1. Validate default, account, workspace, alias and nested policy combinations, direct models, version restore, TTL bounds, stale edits, bypasses and disabled defaults in API and browser tests. Prove account policy changes reach existing and new workspaces and never change another account.
 2. Prove same-token replay, isolation across keys, sessions, workspaces and grants, invalidation on policy edits and purge, and distinct results for changed page, schema order, limits, streaming or sampling. Verify one request cannot obtain another caller's trace or echoed input.
 3. Race identical requests with different idempotency keys and provider concurrency one. Expect one inference, one charge, separate traces and zero replay usage. Test same-key duplicates, revoked waiters, cancellation, leader failure, timeout, cache saturation and purge during generation.
 4. Exercise JSON and SSE with delayed first output, interrupted streams, failed accounting, oversize replies, refusals, rejected schemas, live search, failover and recovery. Verify no result is published prematurely and no reservations leak. Verify Playground Send and Repeat turn reuse identical steps, including an earlier saved step. Confirm that changed context or parameters miss, Regenerate calls the provider and failed history writes never populate the cache.

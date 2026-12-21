@@ -85,6 +85,9 @@ export const CacheSettingsResponseCachePolicy = {
   on: 'on',
 } as const;
 
+/**
+ * Built-in defaults and limits. Saved UI policies control each account.
+ */
 export interface CacheSettings {
   prompt_cache_policy?: CacheSettingsPromptCachePolicy;
   /**

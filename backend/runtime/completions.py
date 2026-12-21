@@ -813,10 +813,15 @@ def install(
                 return await job.decorate(response)
             return response
 
-    def protocol(choice, data):
-        if choice.connection in cfg.accounts:
-            return "codex"
-        return support_for(choice.connection, choice.model).for_request(data).protocol
+    def cache_destination(choice, data):
+        name = choice.connection
+        binding = registered.get(name)
+        protocol = (
+            "codex"
+            if name in cfg.accounts
+            else support_for(name, choice.model).for_request(data).protocol
+        )
+        return (binding.connection_id if binding else None, protocol)
 
     async def reuse_response(run, data, policy, stack, direct=None):
         """Validate just the stored path. A replay never selects or rotates a route."""
@@ -895,7 +900,7 @@ def install(
                 run,
                 flow.key,
                 choice,
-                protocol(choice, outgoing),
+                cache_destination(choice, outgoing),
                 effective,
                 outgoing,
             )
@@ -908,7 +913,7 @@ def install(
             )
             return choice, effective
 
-        return await flow.lookup(run, data, stack, validate)
+        return await flow.lookup(run, data, stack, validate, cfg)
 
     async def process(
         request, decision, preview, project, policy, admission, stack, data, alias
@@ -1173,7 +1178,9 @@ def install(
                     return await run.decorate(response)
             run.attempt(choice, run.meter)
             if run.reuse:
-                await run.reuse.selected(cfg, choice, data, protocol(choice, data))
+                await run.reuse.selected(
+                    cfg, choice, data, cache_destination(choice, data)
+                )
         response = await execute(
             request,
             project,
@@ -1255,7 +1262,7 @@ def install(
                 outgoing.pop("stream", None)
             if run.reuse:
                 await run.reuse.selected(
-                    cfg, choice, outgoing, protocol(choice, outgoing)
+                    cfg, choice, outgoing, cache_destination(choice, outgoing)
                 )
             async with AsyncExitStack() as attempt_stack:
                 response = await execute(*args, attempt_stack, run=run)

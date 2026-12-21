@@ -93,6 +93,7 @@ def plan(adapter, provider, meter, info, original):
         session = None
     if not session and not any(m["content"].strip() for m in instructions):
         return Hint("none", reason="no_stable_prefix")
+    binding = meter.registry.get(meter.connection)
     key = digest(
         meter.digest,
         "prompt-session" if session else "prompt-prefix",
@@ -107,6 +108,7 @@ def plan(adapter, provider, meter, info, original):
         run.report.get("variant"),
         run.alias_path,
         meter.connection,
+        binding.connection_id if binding else None,
         original["model"],
         session or instructions,
     )

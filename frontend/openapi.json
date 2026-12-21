@@ -1616,6 +1616,8 @@
         "type": "object"
       },
       "CacheSettings": {
+        "additionalProperties": false,
+        "description": "Built-in defaults and limits. Saved UI policies control each account.",
         "properties": {
           "prompt_cache_policy": {
             "default": "opt_in",

@@ -180,8 +180,7 @@ async def test_response_cache_schema_order_and_nested_limits(storage):
         assert len(calls) == 2
 
 
-async def test_response_cache_explicit_bypasses_and_direct_models(storage, monkeypatch):
-    monkeypatch.setenv("RESPONSE_CACHE_POLICY", "on")
+async def test_response_cache_explicit_bypasses_and_direct_models(storage):
     await setup(
         storage,
         {
@@ -189,6 +188,9 @@ async def test_response_cache_explicit_bypasses_and_direct_models(storage, monke
             "workers": {"targets": [A], "cache": {"response": {"policy": "off"}}},
         },
     )
+    async with AsyncSession(storage) as session, session.begin():
+        workspace = await session.get(db.Workspace, "local")
+        workspace.cache_config = {"defaults": {"response": "on"}}
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         post(c, "BYPASS")
@@ -197,6 +199,13 @@ async def test_response_cache_explicit_bypasses_and_direct_models(storage, monke
         post(c, "MISS", data={**DATA, "model": "a/m"})
         post(c, "HIT", data={**DATA, "model": "a/m"})
         assert len(calls) == 4
+
+        # The provider override is outside the JSON. Each account owns its key.
+        data = {**DATA, "model": "m"}
+        post(c, "MISS", data=data, **{"X-AI-Provider": "a"})
+        post(c, "MISS", data=data, **{"X-AI-Provider": "b"})
+        post(c, "HIT", data=data, **{"X-AI-Provider": "a"})
+        assert len(calls) == 6
 
 
 def stream_reply(done=True):
@@ -365,12 +374,26 @@ async def test_response_cache_waiter_failures(storage, ending):
         assert not router.cache.stores["memory"].entries
 
 
+def enable_workspace(client):
+    from test_cache_admin import WORKSPACE
+
+    state = client.get(WORKSPACE).json()
+    client.put(
+        WORKSPACE,
+        json={
+            "revision": state["revision"],
+            "account_revision": state["account_revision"],
+            "defaults": {"response": "on"},
+            "connection_id": state["connection_id"],
+        },
+    ).raise_for_status()
+
+
 @pytest.mark.parametrize("stream", [True, False])
 async def test_response_cache_playground(storage, monkeypatch, stream):
     import playground_store
     from test_playground import CHATS, SEND, respond, signed_in, submission
 
-    monkeypatch.setenv("RESPONSE_CACHE_POLICY", "on")
     calls = []
 
     def handler(request):
@@ -379,6 +402,7 @@ async def test_response_cache_playground(storage, monkeypatch, stream):
         return respond(request)
 
     with signed_in(storage, handler=handler) as (client, token):
+        enable_workspace(client)
 
         def submit(previous=None, **kwargs):
             if previous:
@@ -429,11 +453,9 @@ async def test_response_cache_playground(storage, monkeypatch, stream):
         assert entries() == 1
 
 
-async def test_response_cache_limit_and_policy_changes(storage, monkeypatch):
+async def test_response_cache_limit_and_policy_changes(storage):
     from test_cache_admin import ACCOUNT, CONNECTIONS, DRAFT, WORKSPACE
     from test_playground import SEND, respond, signed_in, submission
-
-    monkeypatch.setenv("RESPONSE_CACHE_POLICY", "on")
 
     def answer(request):
         response = respond(request)
@@ -448,8 +470,10 @@ async def test_response_cache_limit_and_policy_changes(storage, monkeypatch):
         def read():
             return c.get(WORKSPACE).json()
 
+        enable_workspace(c)
         cache = c.post(
-            CONNECTIONS, json={**DRAFT, "revision": 1, "make_default": True}
+            CONNECTIONS,
+            json={**DRAFT, "revision": read()["revision"], "make_default": True},
         ).json()["id"]
         last = None
 
@@ -594,7 +618,8 @@ async def test_response_cache_reporting_excludes_replays_from_model_samples(stor
     assert not analytics.regression(rows)
 
 
-async def test_response_cache_refresh_race_and_failed_refresh(storage):
+@pytest.mark.parametrize("reject_new", [False, True])
+async def test_response_cache_refresh_race_and_failed_refresh(storage, reject_new):
     await setup(storage, {"test": BRIEF})
     hold, go = asyncio.Event(), asyncio.Event()
     calls = []
@@ -609,6 +634,8 @@ async def test_response_cache_refresh_race_and_failed_refresh(storage):
             return provider([], "old")(request)
         if len(calls) == 2:
             return provider([], "new")(request)
+        if reject_new:
+            return provider([], "after rejection")(request)
         return httpx.Response(502)
 
     app = make(storage, handle)
@@ -621,8 +648,24 @@ async def test_response_cache_refresh_race_and_failed_refresh(storage):
             CHAT, headers={**TRACE, "X-AI-Cache": "refresh"}, json=DATA
         )
         assert fresh.headers[STATUS] == "REFRESH"
+        if reject_new:
+            feedback = await c.post(
+                "/v1/feedback",
+                headers=AUTH,
+                json={"trace_id": fresh.headers["x-ai-trace-id"], "accepted": False},
+            )
+            assert feedback.is_success
         go.set()
         assert (await first).is_success
+        if reject_new:
+            # Removing the newer answer must not resurrect a slower old fill.
+            result = await c.post(CHAT, headers=TRACE, json=DATA)
+            assert result.headers[STATUS] == "MISS"
+            assert (
+                result.json()["choices"][0]["message"]["content"] == "after rejection"
+            )
+            assert len(calls) == 3
+            return
         bad = await c.post(CHAT, headers={**TRACE, "X-AI-Cache": "refresh"}, json=DATA)
         assert not bad.is_success
         hit = await c.post(CHAT, headers=TRACE, json=DATA)
@@ -633,8 +676,7 @@ async def test_response_cache_refresh_race_and_failed_refresh(storage):
         assert len(calls) == 3
 
 
-async def test_response_cache_bypasses_bad_output_and_oversize(storage, monkeypatch):
-    monkeypatch.setenv("RESPONSE_CACHE_MAX_ENTRY_BYTES", "1024")
+async def test_response_cache_bypasses_bad_output_and_oversize(storage):
     await setup(storage, {"test": BRIEF})
     calls = []
 
@@ -646,7 +688,9 @@ async def test_response_cache_bypasses_bad_output_and_oversize(storage, monkeypa
     with TestClient(
         make(
             storage,
-            provider(calls, refused, short, "x" * 2000, "ok", "invalid", "invalid"),
+            provider(
+                calls, refused, short, "x" * (512 * 1024), "ok", "invalid", "invalid"
+            ),
         )
     ) as c:
         for _ in range(4):
@@ -915,12 +959,12 @@ async def test_response_cache_sends_bounded_status_metrics(storage):
 
 
 @pytest.mark.parametrize("change", ["rotate", "pause", "revoke"])
-async def test_response_cache_token_changes_clear_entries(storage, monkeypatch, change):
+async def test_response_cache_token_changes_clear_entries(storage, change):
     from test_cache_admin import WORKSPACE
     from test_playground import SEND, signed_in, submission
 
-    monkeypatch.setenv("RESPONSE_CACHE_POLICY", "on")
     with signed_in(storage) as (client, token):
+        enable_workspace(client)
         assert client.post(SEND, json=submission(token)).headers[STATUS] == "MISS"
 
         def entries():
@@ -1021,3 +1065,85 @@ async def test_response_cache_waiter_timeout_keeps_owner_and_no_lease(
             assert (await s.exec(select(db.ApiToken))).one().activity["requests"] == 1
         assert (await c.post(CHAT, headers=AUTH, json=DATA)).headers[STATUS] == "HIT"
         assert len(calls) == 1
+
+
+async def test_response_cache_purge_before_nested_selection(storage, monkeypatch):
+    from caching.runtime import Exchange
+
+    await setup(storage, {"test": {**ROOT, "cache": ON}, "workers": {"targets": [A]}})
+    calls = []
+    selected = Exchange.selected
+
+    async def purge_before_select(flow, *args):
+        if not calls:
+            await flow.cache.purge("local", "alias", "workers")
+        return await selected(flow, *args)
+
+    monkeypatch.setattr(Exchange, "selected", purge_before_select)
+    with TestClient(make(storage, provider(calls))) as c:
+        post(c, "MISS")
+        post(c, "MISS")
+        post(c, "HIT")
+        assert len(calls) == 2
+
+
+async def test_response_cache_failed_store_recheck(storage, monkeypatch):
+    await setup(storage, {"test": BRIEF})
+    calls = []
+    with TestClient(make(storage, provider(calls))) as c:
+        post(c, "MISS")
+        store = c.app.routes[-1].app.cache.stores["memory"]
+        read = store.read
+        reads = 0
+
+        async def fail_on_recheck(key):
+            nonlocal reads
+            reads += 1
+            if reads > 1:
+                raise OSError("private store failure")
+            return await read(key)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "read", fail_on_recheck)
+            response = c.post(CHAT, headers=TRACE, json=DATA)
+            assert response.status_code == 409
+            assert response.json()["error"]["code"] == "cache_fill_invalidated"
+            assert "private" not in response.text
+            assert len(calls) == 1
+            post(c, "BYPASS")
+        post(c, "HIT")
+        assert len(calls) == 2
+
+
+async def test_response_cache_cold_warm(storage):
+    """Display timing without assuming a wall-clock threshold on shared CI."""
+    from statistics import median
+    from time import perf_counter
+
+    await setup(storage, {"test": BRIEF})
+    calls = []
+    upstream = provider(calls)
+
+    async def answer(request):
+        if request.method == "POST":
+            await asyncio.sleep(0.05)
+        return upstream(request)
+
+    cold, warm = [], []
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make(storage, answer)),
+        base_url="http://gateway",
+    ) as c:
+        for i in range(5):
+            data = {**DATA, "messages": [{"role": "user", "content": f"Page {i}"}]}
+            for sample, status in ((cold, "MISS"), (warm, "HIT")):
+                start = perf_counter()
+                result = await c.post(CHAT, headers=AUTH, json=data)
+                sample.append((perf_counter() - start) * 1000)
+                assert result.headers[STATUS] == status
+                assert len(calls) == i + 1
+            assert result.json()["usage"] == ZERO
+    print(
+        f"Mock provider with 50 ms delay. Cold median {median(cold):.1f} ms "
+        f"({len(calls)} calls), warm median {median(warm):.1f} ms (0 calls)."
+    )

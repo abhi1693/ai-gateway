@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import Field, model_validator
-from settings import CacheMode, CachePolicy, CacheTTL, Environment, Strict
+from settings import CacheMode, CachePolicy, CacheTTL, Strict
 
 KiB = 1024
 MiB = 1024 * KiB
@@ -13,7 +13,9 @@ Policy = Literal["off", "opt_in", "on"]
 Override = Literal["inherit", "off", "opt_in", "on"]
 
 
-class CacheSettings(Environment):
+class CacheSettings(Strict):
+    """Built-in defaults and limits. Saved UI policies control each account."""
+
     response_cache_policy: Policy = "opt_in"
     prompt_cache_policy: Policy = "opt_in"
     response_cache_mode: CacheMode = "exact"

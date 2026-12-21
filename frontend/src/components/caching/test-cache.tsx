@@ -25,19 +25,13 @@ export function TestCache({
         <small role="alert">
           The cache test failed. Check the storage limits and try again.
         </small>
-      ) : (
+      ) : test.data?.ok ? (
         <small role="status">
-          {test.data?.ok ? (
-            <>
-              <CircleCheck />
-              Test passed · Write, read and delete in{" "}
-              {test.data.duration_ms || "<1"} ms
-            </>
-          ) : (
-            "Uses a temporary entry. No model call."
-          )}
+          <CircleCheck />
+          Test passed · Write, read and delete in{" "}
+          {test.data.duration_ms || "<1"} ms
         </small>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -31,9 +31,9 @@
 
 **Files:** Create `backend/runtime/caching/{__init__,policy,store,coordinator}.py`, modify `backend/runtime/settings.py`, test `backend/tests/test_cache_store.py`.
 
-**Interfaces:** `CachePolicy` on `Alias.cache`, `CacheSettings` with deployment limits, `resolve(...)` returning effective policy. `ResponseStore`, `MemoryStore`, `MatchStrategy`, `EmbeddingProvider`, `VectorIndex`, `InFlightCoordinator`, `LocalCoordinator` and trusted driver factories.
+**Interfaces:** `CachePolicy` on `Alias.cache`, `CacheSettings` with built-in limits, `resolve(...)` returning effective policy. `ResponseStore`, `MemoryStore`, `MatchStrategy`, `EmbeddingProvider`, `VectorIndex`, `InFlightCoordinator`, `LocalCoordinator` and trusted driver factories.
 
-- [x] Test `test_cache_policy` for operator, account, workspace, mode and path inheritance, `test_cache_store_contract` for conditional publish, read, expiry and purge against memory and a serializing substitute, and `test_cache_coordinator` for ownership and cancellation.
+- [x] Test `test_cache_policy` for built-in, account, workspace, mode and path inheritance, `test_cache_store_contract` for conditional publish, read, expiry and purge against memory and a serializing substitute, and `test_cache_coordinator` for ownership and cancellation.
 - [x] Run `backend/.venv/bin/pytest backend/tests/test_cache_store.py -q` and verify missing interfaces.
 - [x] Implement typed contracts, limits, byte accounting, expiration, generation checks, scoped invalidation, trace references, owner and follower limits and bounded in-flight buffers.
 - [x] Rerun the tests, check generation replacement, shared budget and fake vector isolation, and checkpoint the verified files.
@@ -82,9 +82,9 @@
 - [x] Implement the approved controls and metrics using server capabilities and statuses. Preserve draft data after conflicts and validate settings in the browser and server.
 - [x] Run frontend build, typecheck, workspace flows and `UV_NO_SYNC=1 bash scripts/test-postgres.sh --browser -q`. Verify the generated contract is reproducible. Checkpoint.
 
-### Task 6: Operator reference and end-to-end checks
+### Task 6: Caching reference and end-to-end checks
 
-**Files:** `README.md`, `.env.example`, `compose.yaml`, `deploy/router.yaml` and cache tests.
+**Files:** `README.md`, `docs/api-v1.md` and cache tests. Configure policies through the UI and verify the existing deployment renders unchanged.
 
 - [ ] Document setup, headers, isolation, memory bounds, metrics, limits, API and storage extensions. Include a warm versus cold provider count and latency test.
 - [ ] Run Ruff check and format check, registry checks, all PostgreSQL and browser tests, client generation, build, typecheck, workspace checks and deployment rendering.

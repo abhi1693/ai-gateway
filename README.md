@@ -292,6 +292,36 @@ On tied scores, confirmed and allowed reasoning, web search or structured output
 
 **Usage and privacy.** Both calls can incur charges. The alias cost limit includes estimates for decision, answer and evaluation calls. The router counts one client request, records reported token usage for each call separately and rechecks authorization and budget before answering. Chat Completions usage describes the answer. The decision provider may retain the user message under its own policies.
 
+### Response and prompt caching
+
+To cache summaries for a single alias, open **Caching** in its workspace. **Local** is ready to use. Choose **Edit** next to the alias, turn on **Use for this alias**, choose **Exact responses** and save. Send a text prompt in Playground and use **Repeat turn**. An eligible first call shows `MISS`. A repeat within the lifetime shows `HIT` and zero tokens. The [HTTP contract](docs/api-v1.md#response-and-prompt-caching) includes an equivalent API check.
+
+| Control | Effect |
+| --- | --- |
+| **Account → Caching** | Set defaults for this account's current and future workspaces. |
+| **Workspace → Caching → Edit defaults** | Choose the default connection, lifetime, reuse mode and policies for this workspace. |
+| **Aliases → Edit → Caching** | Override response reuse, connection, mode and lifetime. Control provider prompt caching separately. |
+| **Add cache** | Name an in-memory cache and set its limits. **Test cache** writes, reads and deletes a temporary entry in isolation. It makes no model call. |
+| **Make default** | Move inheriting aliases to the selected connection. Explicit assignments stay in place. |
+| **Clear cache** | Drop saved answers and invalidate pending writes. Keep settings and saved chats. |
+| **Delete cache** | Remove the connection and its entries. A default can be replaced in the same confirmation, including **Switch to Local and delete**. Reassign explicit references first, even on internal and disabled aliases. Add a replacement if only one cache remains. |
+
+**Selected aliases** is the initial policy for both layers. **On by default** covers eligible aliases and direct models. **Off** at the account or workspace level blocks lower-level overrides for that layer. On nested routes, a child can veto reuse, require live sharing only or shorten the lifetime. A child pinned to a different connection prevents response reuse on that branch.
+
+**Exact responses** stores the answer for each eligible step. Matching requests on the same router can join one live generation. **Deduplicate only** shares a live generation and discards its response after delivery. Storage is isolated by workspace, token, session, request and routing policy. Sensitive text may be present in memory. Use **Off** for workflows that must generate each answer independently.
+
+**Provider prompt caching** lets a provider reuse processing of a shared prefix while generating a new answer. Put stable instructions before changing text. The gateway adds scoped hints on supported OpenAI and OpenRouter chat endpoints. Paid prompt writes require explicit alias permission and a verifiable price for the supported Claude route through OpenRouter. A hint cannot guarantee a discount. Provider cache reads and writes are tracked separately from response hits. See [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) and [OpenRouter prompt caching](https://openrouter.ai/docs/guides/best-practices/prompt-caching).
+
+**Response activity** reports completed requests on this router since startup. Hit rate is hits divided by hits plus misses. Shared requests are counted separately. Estimated savings use known charges or complete estimates only. Pricing coverage shows how many avoided calls have that information. Bypass reasons, provider prompt usage, classifier hits, evictions and expiry appear under **Costs, bypasses and provider reuse**.
+
+#### Defaults and storage
+
+Manage cache policies in the UI. The initial policy is **Selected aliases**, with exact response reuse for 300 seconds when enabled. Set the lifetime from 1 second to 24 hours. A hit keeps the original expiry. Account, workspace and alias edits take effect on subsequent requests and persist in PostgreSQL.
+
+The router caps stored payloads at 256 MiB across workspaces and accepts entries up to 512 KiB. Local uses the router ceilings. Each additional connection defaults to at most 64 MiB. Limits do not reserve memory. The router evicts least recently used entries to enforce connection and process limits. Allow separate headroom for metadata and concurrent requests. Restarting a router, including a development Watch rebuild, clears its answers and counters. Each replica has its own entries, in-flight requests and manual purges. Route repeats to the same replica when testing.
+
+Only the in-memory driver ships. [Storage contracts](backend/runtime/caching/store.py) separate `ResponseStore` from `MatchStrategy`. A future Redis driver can implement conditional writes, expiry, generation-specific deletion and scoped invalidation. A future similarity strategy can use `EmbeddingProvider` and `VectorIndex` to find references, then verify the authoritative record and access policy. Sharing in-flight calls across routers requires a distributed [coordinator](backend/runtime/caching/coordinator.py) and invalidation. No external cache or embedding service is required.
+
 ### Predictable tasks and classification caching
 
 Choose **Failover** for a known workflow. Add models in priority order. The first eligible model wins without a decision call. Grants, quotas, request features and alias limits still apply. A minimum intelligence index excludes missing or stale quality scores. Benchmark scores cannot guarantee correct answers.
@@ -300,7 +330,7 @@ Use an optional `task_id` of 1–96 letters, digits, underscores, hyphens or dot
 
 For mixed workloads, open **Task rules** on an **Intent** alias and choose **Add task rule**. For example, map `Extract product fields` to two approved model IDs in priority order. A matching `routing_task` skips classification and uses only those models. A different spelling takes the usual classification path. Intent aliases still require access to the configured classifier. Keep sensitive data out of rule names.
 
-Set the classification cache duration to 1–86400 seconds to reuse decisions for identical explicit task strings. Zero disables caching. The cache stores only the classification, keyed by token, policy, workspace revision, alias and exact task. Each workspace gateway holds up to 512 entries in memory. Restarts and gateway eviction clear them. Send `X-AI-Cache: bypass` to classify afresh without replacing an entry. A hit still checks authorization, ranks current candidates and generates a fresh answer.
+Set the classification cache duration to 1–86400 seconds to reuse decisions for identical explicit task strings. Zero disables classification caching. This cache stores only the classification, keyed by token, policy, workspace revision, alias and exact task. Each workspace gateway holds up to 512 entries in memory. Restarts and gateway eviction clear them. Send `X-AI-Cache: bypass` to classify afresh without replacing an entry. A hit still checks authorization, ranks current candidates and generates a fresh answer.
 
 ### Validate answers before delivery
 
@@ -333,6 +363,7 @@ Open **Playground** in a workspace or start from a provider account, model or al
 - Send with Enter or the arrow button. Use Shift+Enter for a new line. Stream text as it arrives when the target allows it. **Stop** interrupts the request. Keep the page open while a reply is running. For unattended work, use the [jobs API](#background-inference).
 - Open **Settings** to adjust generation and routing parameters. **Messages** lets you add system or developer instructions, edit roles or reorder the context for the next turn.
 - **Request** previews the outgoing Chat Completions body. **Edit JSON** accepts a complete body for the selected target. **Validate** checks compatibility without generating an answer or saving a turn. **Response** shows the sent request, reply, usage, timing and trace link. Copying JSON includes inline file data.
+- The cache result appears alongside the turn’s token count while its trace is available. **Repeat turn** resends the displayed step with its original context and settings. Typing the identical text on an unchanged eligible turn also repeats it. For a request like “continue”, choose **Send as follow-up** to include the latest reply. After a different turn, earlier wording alone cannot replay the old step. Reopen that saved turn to repeat it. **Regenerate** and **Retry** bypass response caching.
 - **History** lets you reopen, rename and delete conversations. Step back to an earlier turn to try a different prompt or target. Later turns remain accessible. Regenerating and retrying send new requests and can incur charges.
 
 The gateway automatically saves submitted turns in the workspace until you delete the chat or workspace. Titles, messages (including any system instructions you enter), attachments and responses are encrypted in PostgreSQL with `CREDENTIAL_ENCRYPTION_KEY`. Chat history is independent of job expiry and token rotation. Deleting a chat leaves usage records and traces intact. Keep prompts and secrets out of logs and protect database backups.

@@ -196,6 +196,19 @@ async def test_cache_admin_unavailable_and_probe_isolation(storage):
         state = c.get(WORKSPACE).json()
         assert not state["connections"][1]["available"]
         assert (
+            c.put(
+                WORKSPACE,
+                headers=headers(c),
+                json={
+                    "revision": state["revision"],
+                    "account_revision": state["account_revision"],
+                    "defaults": {},
+                    "connection_id": "f" * 32,
+                },
+            ).status_code
+            == 422
+        )
+        assert (
             c.post(
                 WORKSPACE + "/test",
                 headers=headers(c),

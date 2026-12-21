@@ -233,6 +233,19 @@ async def test_prompt_cache_write_requires_covered_price_and_consent(
         assert stats.prompt_reads == 30 and stats.prompt_writes == 20
 
 
+@pytest.mark.parametrize("priced", [True, False])
+async def test_prompt_cache_partial_costs_never_count_as_savings(storage, priced):
+    await install(storage, hints={**HINTS, "response": {"policy": "on"}}, price=priced)
+    calls = []
+    with TestClient(make(storage, upstream(calls))) as c:
+        assert request(c).headers["x-ai-cache-status"] == "MISS"
+        assert request(c).headers["x-ai-cache-status"] == "HIT"
+        stats = next(iter(c.app.routes[-1].app.cache.activity.values()))
+        assert stats.unpriced == int(not priced)
+        assert stats.avoided_usd == (Decimal("0.000264") if priced else 0)
+        assert len(calls) == 1
+
+
 async def test_prompt_cache_fallback_does_not_inherit_breakpoint_or_headers(storage):
     await install(storage, price=True, fallback=True)
     calls = []
@@ -268,3 +281,20 @@ async def test_prompt_cache_no_unsupported_hints(storage, case):
     assert "x-session-id" not in headers and "prompt_cache_key" not in body
     assert "cache_control" not in json.dumps(body)
     assert ("x-openrouter-cache" in headers) == (case in {"off", "disabled_affinity"})
+
+
+async def test_prompt_cache_binds_provider_identity_after_router_rebuild(storage):
+    await install(storage, hints={**HINTS, "response": {"policy": "on"}}, price=True)
+    calls = []
+    with TestClient(make(storage, upstream(calls))) as c:
+        assert request(c).headers["x-ai-cache-status"] == "MISS"
+        router = c.app.routes[-1].app
+        router.apps.clear()
+        assert request(c).headers["x-ai-cache-status"] == "HIT"
+        # Reusing a display name cannot carry either layer to a different account.
+        async with AsyncSession(storage) as session, session.begin():
+            row = await session.get(db.Workspace, "local")
+            row.connection_ids = {**row.connection_ids, "a": "8" * 32}
+        router.apps.clear()
+        assert request(c).headers["x-ai-cache-status"] == "MISS"
+        assert calls[0][1]["prompt_cache_key"] != calls[1][1]["prompt_cache_key"]

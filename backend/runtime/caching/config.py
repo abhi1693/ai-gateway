@@ -172,6 +172,14 @@ class Cache:
             <= min(conn.memory_mib * MiB, self.settings.response_cache_max_entry_bytes)
         )
 
+    async def available(self, connection: Connection):
+        store = self.stores.get(connection.driver)
+        try:
+            async with asyncio.timeout(0.5):
+                return bool(store and await store.health())
+        except (OSError, RuntimeError, ValueError):
+            return False
+
     async def probe(self, conn: Connection):
         # A disposable store cannot evict a customer entry or perturb LRU order.
         driver = self.drivers.get(conn.driver)

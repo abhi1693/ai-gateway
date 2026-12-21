@@ -10,6 +10,7 @@ import execution
 import policies
 from async_work import compute
 from chat_protocol import failure
+from costs.pricing import COMPLETE
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import delivery, keys
@@ -158,7 +159,19 @@ class Exchange:
         tags.update(tag(meter.owner, "alias", name) for name in path)
         return tags
 
-    async def lookup(self, run, data, stack, validate):
+    def pending_tags(self, cfg):
+        # Until selection completes a clear on any reachable child must
+        # invalidate this fill. Afterwards only the chosen path owns it.
+        nodes = set(self.run.alias_path)
+        pending = [self.run.alias] if self.run.alias else []
+        while pending:
+            for target in pending.pop().targets:
+                if target.enabled and target.alias and target.alias not in nodes:
+                    nodes.add(target.alias)
+                    pending.append(cfg.aliases[target.alias])
+        return self.tags(nodes)
+
+    async def lookup(self, run, data, stack, validate, cfg):
         self.run = run
         self.set_status("BYPASS", "ineligible")
         if not self.eligible or run.report.get("benchmark") or not keys.text_only(data):
@@ -169,11 +182,11 @@ class Exchange:
                 "BYPASS", "evaluation" if run.alias.evaluator else "classification"
             )
             return None
-        if self.options.bypass:
-            self.set_status("BYPASS", "request")
-            return None
         if not self.policy.response:
             self.set_status("BYPASS", "disabled")
+            return None
+        if self.options.bypass:
+            self.set_status("BYPASS", "request")
             return None
         exact = self.policy.mode == "exact"
         if self.options.refresh and not exact:
@@ -197,8 +210,9 @@ class Exchange:
             if result is not None or self.reason == "store_error":
                 return result
         group_key = self.key + (":refresh" if self.options.refresh else ":fill")
+        tags = self.pending_tags(cfg)
         while True:
-            claim = self.coordinator.acquire(group_key, self.tags(run.alias_path))
+            claim = self.coordinator.acquire(group_key, tags)
             if not claim:
                 self.set_status("BYPASS", "capacity")
                 return None
@@ -252,7 +266,8 @@ class Exchange:
         )
         if response is None:
             try:
-                await self.store.delete(self.key, result.record.generation)
+                async with asyncio.timeout(0.5):
+                    await self.store.delete(self.key, result.record.generation)
             except STORE_ERRORS:
                 self.activity.errors += 1
         return response
@@ -350,10 +365,17 @@ class Exchange:
             return False
         if self.status == "COALESCED" and self.effective.mode == "deduplicate":
             return True
-        result = await self.store.read(self.key)
+        try:
+            async with asyncio.timeout(0.5):
+                result = await self.store.read(self.key)
+        except STORE_ERRORS:
+            # The caller is already in replay admission. Never retry a paid
+            # call because ownership of the record can no longer be proved.
+            self.activity.errors += 1
+            return False
         return bool(result and result.record.generation == self.record.generation)
 
-    async def selected(self, cfg, choice, data, protocol):
+    async def selected(self, cfg, choice, data, destination):
         self.effective = self.policy_for(cfg, choice.alias_path)
         if not self.claim:
             return
@@ -371,7 +393,7 @@ class Exchange:
             self.set_status("BYPASS", "deduplicate_only")
         self.claim.group.tags = self.tags(choice.alias_path)
         self.binding = await compute(
-            keys.binding, run, self.key, choice, protocol, self.effective, data
+            keys.binding, run, self.key, choice, destination, self.effective, data
         )
         self.route = choice.model_dump(
             include={
@@ -479,16 +501,13 @@ class Exchange:
             or not await compute(self.capture.valid, run, self.schema)
         ):
             return Outcome("independent")
-        call = run.report["attempts"][-1]
-        estimated = call.get("usage_estimate_usd")
+        bill = run.report["attempts"][-1].get("cost", {})
         answer = {
             "version": 1,
             "route": self.route,
             "binding": self.binding,
             "frames": self.capture.frames,
-            "estimated_usd": estimated
-            if estimated is not None
-            else call.get("estimated_usd"),
+            "estimated_usd": bill.get("usd") if bill.get("state") in COMPLETE else None,
         }
         record = await compute(
             delivery.pack, answer, self.key, group.generation, run.meter.digest
@@ -514,6 +533,8 @@ class Exchange:
                 )
             if not published:
                 return Outcome("invalidated")
+            sibling = ":fill" if self.options.refresh else ":refresh"
+            self.coordinator.supersede(self.key + sibling, group.generation)
             for trace in group.traces:
                 if not await self.track(trace, group.generation):
                     return Outcome("invalidated")

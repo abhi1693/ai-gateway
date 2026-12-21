@@ -22,6 +22,16 @@ from pydantic import ValidationError
 from settings import CachePolicy
 
 
+def test_cache_settings_ignore_environment(monkeypatch):
+    # Policies come from the saved account, workspace and alias settings.
+    for field in CacheSettings.model_fields:
+        monkeypatch.setenv(field.upper(), "unexpected")
+    defaults = CacheSettings()
+    assert defaults.response_cache_policy == defaults.prompt_cache_policy == "opt_in"
+    assert defaults.response_cache_ttl_seconds == 300
+    assert defaults.response_cache_mode == "exact"
+
+
 def test_cache_policy():
     operator = CacheSettings()
     assert not resolve(operator).response

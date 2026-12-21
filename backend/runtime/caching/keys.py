@@ -119,7 +119,7 @@ def lookup_key(run, options, snapshot, connection, effective, catalog_revision, 
     )
 
 
-def binding(run, key, choice, protocol, effective, data):
+def binding(run, key, choice, destination, effective, data):
     return digest(
         run.meter.digest,
         "binding",
@@ -127,7 +127,7 @@ def binding(run, key, choice, protocol, effective, data):
         choice.alias_path,
         choice.positions,
         choice.connection,
-        protocol,
+        destination,
         choice.model,
         choice.reasoning_effort,
         asdict(effective),
