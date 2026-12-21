@@ -6,6 +6,7 @@ import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from functools import partial
 
 import affinity
 import alias_graph
@@ -44,7 +45,7 @@ from chat_protocol import (
     qualified_model,
     rejection,
 )
-from costs import budgets, ledger
+from costs import auxiliary, budgets, ledger
 from costs import messages as cost_messages
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -525,46 +526,6 @@ def install(
         rules = await budgets.restrictions(meter) if meter.enforced else []
         denials = []
 
-        def remaining(include_decision):
-            alias = run.alias
-            if alias.max_cost_usd is None and not rules:
-                return alias, []
-            additional = []
-            if include_decision and decision:
-                _, payload = intent.prepare(cfg, decision, prompt)
-                additional.append((decision, payload))
-            if reviewer := alias.evaluator:
-                # The answer length is unknown. Check the minimum review envelope
-                # here, then quote the full request again before dispatch.
-                payload = intent.review(reviewer, run.messages, {"choices": []})
-                additional.append((reviewer, payload))
-            costs = [
-                (
-                    registered.get(aux.connection),
-                    aux.model,
-                    quote_for(
-                        aux.connection,
-                        aux.model,
-                        {**payload, "model": aux.model},
-                        project,
-                        details,
-                        decision="questions" in payload,
-                    )[0],
-                    "classifier" if aux is decision else "evaluator",
-                )
-                for aux, payload in additional
-            ]
-            if alias.max_cost_usd is None:
-                return alias, costs
-            budget = alias.max_cost_usd - run.cost()
-            for _, _, quote, _ in costs:
-                if quote is None:
-                    raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
-                budget -= float(quote)
-            if budget < 0:
-                raise HTTPException(400, "auxiliary_cost_unavailable_or_exceeded")
-            return alias.model_copy(update={"max_cost_usd": budget}), costs
-
         cooling = {}
 
         async def ranked(assessment=None):
@@ -599,7 +560,15 @@ def install(
             return result
 
         def score(assessment, checks):
-            alias, additional = remaining(assessment is None)
+            alias, additional = auxiliary.answer_budget(
+                run,
+                cfg=cfg,
+                decision=decision if assessment is None else None,
+                prompt=prompt,
+                registered=registered,
+                rules=rules,
+                quote_for=partial(quote_for, project=project, details=details),
+            )
 
             def financial(c, quote, issue):
                 reason = ledger.check_rules(

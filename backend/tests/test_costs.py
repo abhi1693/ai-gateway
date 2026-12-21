@@ -1037,3 +1037,45 @@ async def test_multimonth_budget_uses_retained_days_and_current_balance(storage)
             call(now, provider="openai"),
             D("0.04"),
         )
+
+
+def test_answer_budget_counts_classifier_once_and_keeps_review_reserved():
+    from costs.auxiliary import answer_budget
+    from test_routing import config
+
+    cfg = config(
+        strategy="intent",
+        decision={"connection": "a", "model": "classify"},
+        evaluator={"connection": "b", "model": "review", "criteria": "Be brief"},
+        max_cost_usd=1,
+    )
+    alias = cfg.aliases["test"]
+    run = SimpleNamespace(
+        alias=alias, messages=[{"role": "user", "content": "hello"}], cost=lambda: 0
+    )
+
+    def quote_for(name, model, payload, *, decision):
+        assert payload["model"] == model
+        assert not decision  # Both providers use chat completions.
+        return (D("0.25") if name == "a" else D("0.125")), None
+
+    def rank_budget(decision):
+        return answer_budget(
+            run,
+            cfg=cfg,
+            decision=decision,
+            prompt="hello",
+            registered={},
+            rules=[],
+            quote_for=quote_for,
+        )
+
+    before, pending = rank_budget(alias.decision)
+    assert [call[3] for call in pending] == ["classifier", "evaluator"]
+    assert before.max_cost_usd == 0.625
+
+    run.cost = lambda: 0.125
+    after, pending = rank_budget(None)
+    assert [call[3] for call in pending] == ["evaluator"]
+    assert after.max_cost_usd == 0.75
+    assert alias.max_cost_usd == 1
