@@ -87,6 +87,9 @@ INCREMENT = _increment()
 
 
 def sample(meter):
+    # Batch queue time must not influence live model rankings.
+    if getattr(getattr(meter, "run", None), "batch", False):
+        return
     obs = meter.observation
     if not obs.model or obs.dispatched is None:
         return

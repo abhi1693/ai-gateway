@@ -35,6 +35,7 @@ Status = Literal[
 
 
 class WorkspaceJob(Strict):
+    batch: bool = False
     id: str
     target: str | None
     token_id: str
@@ -62,6 +63,7 @@ class WorkspaceJobs(Strict):
 
 
 class RestartJob(Strict):
+    batch: bool | None = None
     revision: int
     token_id: str = Field(min_length=1, max_length=80)
     idempotency_key: str = Field(pattern=r"^[a-f0-9]{32}$")
@@ -77,6 +79,7 @@ def summary(job, token_name, input_available, now):
     return WorkspaceJob(
         id=job.id,
         target=job.target,
+        batch=job.batch,
         token_id=job.token_id,
         token_name=token_name,
         input_available=input_available,
@@ -235,6 +238,7 @@ def install(api, session, engine, router, require):
             body.revision,
             idempotency_key=body.idempotency_key,
             restart_of=job_id,
+            batch=body.batch,
         )
         return SubmittedJob(id=job["id"])
 

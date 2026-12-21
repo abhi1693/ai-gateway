@@ -166,7 +166,10 @@ export function JobList({ ctx }: { ctx: Context }) {
           render: (j) => (
             <Link href={"/jobs/" + j.id} className="job-target">
               {j.target ?? "Unknown target"}
-              <small title={j.id}>{j.id.slice(0, 8)}</small>
+              <small title={j.id}>
+                {j.id.slice(0, 8)}
+                {j.batch && " · Batch"}
+              </small>
             </Link>
           ),
         },

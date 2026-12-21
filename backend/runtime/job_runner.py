@@ -40,6 +40,7 @@ class JobRunner:
         self.wake = asyncio.Event()
         self.stopping = False
         self.active = {}
+        self.batch_active = set()
 
     def record(self, event):
         if self.observer:
@@ -65,7 +66,7 @@ class JobRunner:
         self.stopping = False
         if observer:
             observer.signals.queue_slots.labels("limit").set(
-                self.settings.jobs_concurrency
+                self.settings.jobs_concurrency + self.settings.jobs_batch_concurrency
             )
             observer.signals.queue_slots.labels("in_use").set(0)
         consumer = asyncio.create_task(self.consume(), name="inference-queue")
@@ -85,11 +86,19 @@ class JobRunner:
                     if time.monotonic() >= cleanup_at:
                         await store.cleanup(self.engine)
                         cleanup_at = time.monotonic() + 10
-                    while (
-                        not self.stopping
-                        and len(self.active) < self.settings.jobs_concurrency
-                    ):
-                        job = await store.claim(self.engine)
+                    while not self.stopping:
+                        standard = len(self.active) - len(self.batch_active)
+                        can_standard = standard < self.settings.jobs_concurrency
+                        can_batch = (
+                            len(self.batch_active)
+                            < self.settings.jobs_batch_concurrency
+                        )
+                        if not (can_standard or can_batch):
+                            break
+                        job = await store.claim(
+                            self.engine,
+                            batch=None if can_standard and can_batch else can_batch,
+                        )
                         if job is None:
                             break
                         stop = asyncio.Event()
@@ -97,6 +106,8 @@ class JobRunner:
                             self.work(job, stop), name="inference-job"
                         )
                         self.active[job.id] = task, stop
+                        if job.batch:
+                            self.batch_active.add(job.id)
                         self.record("started")
                         if self.observer:
                             self.observer.signals.queue_slots.labels("in_use").set(
@@ -184,6 +195,7 @@ class JobRunner:
                 )
             finally:
                 self.active.pop(job.id, None)
+                self.batch_active.discard(job.id)
                 self.record("requeued" if state == "queued" else state or "claim_lost")
                 if self.observer:
                     self.observer.signals.queue_slots.labels("in_use").set(
@@ -225,6 +237,9 @@ class JobRunner:
                 self.engine, job, status="failed", error="workspace_changed", code=409
             )
         headers, body = await compute(store.unpack, job)
+        # Never downgrade a Batch request if the queue metadata disagrees.
+        if (headers.pop("x-ai-processing", None) == "batch") != job.batch:
+            raise LostClaim
         state = None
 
         async def invoke(scope, receive, send):
@@ -233,6 +248,7 @@ class JobRunner:
                 0, round((job.started - job.created) * 1000)
             )
             scope["job_claim"] = claim
+            scope["batch_job"] = job.batch
             scope["job_dedupe"] = job.dedupe
             status = 500
             delay = 1

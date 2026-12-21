@@ -368,11 +368,14 @@ Choose **Restart job** in the list or on the detail page to run a finished job a
 
 Submit a non-streaming Chat Completions body to `POST /v1/jobs` with a stable `Idempotency-Key`. Poll the returned location or subscribe to its `/events` stream, then fetch `/result`. Use `DELETE` to cancel or erase a saved answer. To run the saved request again, send `POST /v1/jobs/{id}/restart` with a new idempotency key and an empty body. [See the API contract and an async example](docs/api-v1.md#background-inference).
 
+For eligible OpenAI text jobs, add `X-AI-Processing: batch` or choose **OpenAI Batch** when restarting a job. [OpenAI Batch](https://developers.openai.com/api/docs/guides/batch) offers discounted processing with a 24-hour window. Standard processing remains the default for new jobs.
+
 Each router runs bounded async consumers. PostgreSQL [row claims](https://www.postgresql.org/docs/current/sql-select.html) coordinate the queue. Live and queued calls share account ownership, project slots, rate limits, budgets, schema validation, traces and feedback. The existing metadata worker also cleans expired records. No additional service is required.
 
 | Setting in `.env` | Default | Meaning |
 | --- | ---: | --- |
-| `JOBS_CONCURRENCY` | 2 | Concurrent background calls per router process, from 1 to 32 |
+| `JOBS_CONCURRENCY` | 2 | Concurrent standard jobs per router process, from 1 to 32 |
+| `JOBS_BATCH_CONCURRENCY` | 2 | Concurrent OpenAI Batch jobs per router process, from 1 to 32 |
 | `JOBS_MAX_PENDING` | 100 | Maximum waiting, running and cancelling jobs combined per workspace |
 | `JOBS_QUEUE_TTL_SECONDS` | 900 | Latest allowed start, measured from submission |
 | `JOBS_RESULT_TTL_SECONDS` | 3600 | How long a successful result can be retrieved after completion |

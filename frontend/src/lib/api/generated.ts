@@ -1917,6 +1917,7 @@ export interface Report {
 }
 
 export interface RestartJob {
+  batch?: boolean | null;
   /** @pattern ^[a-f0-9]{32}$ */
   idempotency_key: string;
   revision: number;
@@ -2242,6 +2243,7 @@ export const WorkspaceJobStatus = {
 
 export interface WorkspaceJob {
   as_of: number;
+  batch?: boolean;
   created_at: number;
   error_code: string | null;
   expires_at: number | null;

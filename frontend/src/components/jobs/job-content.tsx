@@ -112,6 +112,7 @@ export function JobContent({ ctx, id }: { ctx: Context; id: string }) {
         <DetailList
           className="facts"
           items={[
+            ["Processing", job.batch ? "OpenAI Batch" : "Standard"],
             ["Status", <JobStatus status={job.status} />],
             ["API token", <TokenName job={job} />],
             ["Elapsed", elapsed(job.created_at, job.finished_at ?? job.as_of)],

@@ -241,6 +241,17 @@ def install(
             )
         return capabilities[name].get(model, Capabilities())
 
+    def batch_supported(name, model, data):
+        if name not in cfg.providers or not cfg.providers[name].openai_api:
+            return False
+        contract = registered[name].resolve(model) if name in registered else None
+        return (
+            not (contract and contract.batch is False)
+            and "web_search_options" not in data
+            and not set(data.get("modalities", ())) - {"text"}
+            and all(isinstance(m["content"], str) for m in data["messages"])
+        )
+
     def quote_for(name, model, data, project, details, *, inputs=None, decision=False):
         item = details[name]
         info = item.get("insights", {}).get(model, {})
@@ -427,6 +438,12 @@ def install(
             alias, additional = remaining(assessment is None)
 
             def blocked(name, model, options, effective):
+                if run.batch and (
+                    not batch_supported(name, model, options)
+                    or effective.evaluator
+                    or effective.decision
+                ):
+                    return "Batch unsupported"
                 caps = support_for(name, model).for_request(options)
                 unsupported = caps.unsupported(
                     options,
@@ -507,7 +524,11 @@ def install(
                 assessment=assessment,
                 capabilities=blocked,
                 registered=registered,
-                protocol_for=lambda n, m, d: support_for(n, m).for_request(d).protocol,
+                protocol_for=lambda n, m, d: (
+                    "openai_batch"
+                    if run.batch
+                    else support_for(n, m).for_request(d).protocol
+                ),
                 financial=financial,
                 next_step=run.next_step,
                 attempted=run.attempted,
@@ -648,6 +669,8 @@ def install(
         return await inference(request, decision=True)
 
     async def inference(request, *, decision, preview=False):
+        if "x-ai-processing" in request.headers:
+            return failure(400, "processing_requires_job")
         name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
@@ -713,6 +736,8 @@ def install(
                 except HTTPException as exc:
                     return failure(400, exc.detail)
             budget = cfg_alias.deadline_ms if cfg_alias else None
+            if request.scope.get("batch_job") and not budget:
+                budget = execution.BATCH_TIMEOUT * 1000
             request.scope["execution_deadline"] = now + (
                 (budget or 3600000) / 1000 if not preview else 30
             )
@@ -833,6 +858,8 @@ def install(
 
                 run = await compute(prepare)
                 await run.assign(data)
+                if run.batch and (run.alias.decision or run.alias.evaluator):
+                    return failure(400, "batch_unsupported")
                 run.plan(decision_cache)
                 if preview:
                     rows = await choose(
@@ -1211,6 +1238,13 @@ def install(
     ):
         model = data["model"]
         routed = bool(run and run.alias)
+        if request.scope.get("batch_job") and (
+            not run
+            or not run.batch
+            or decision
+            or not batch_supported(member, model, data)
+        ):
+            return failure(400, "batch_unsupported")
         # A chat or Codex turn can emit an image even in Automatic mode.
         # Keep vision-to-text working, but enforce output policy on delivery.
         implicit_images = (
@@ -1298,7 +1332,11 @@ def install(
                         model,
                         info,
                         original,
-                        "codex" if source_name == "codex" else support.protocol,
+                        "codex"
+                        if source_name == "codex"
+                        else "openai_batch"
+                        if job.batch
+                        else support.protocol,
                         project,
                     )
                     if role != "answer" or not routed:
@@ -1439,7 +1477,7 @@ def install(
         try:
             # Request-scoped clients never share cookies or credentials.
             sockets = request.scope.get("connections")
-            if meter:
+            if meter and not (run and run.batch):
                 stack.callback(admission.observe, source_name, meter)
             if sockets and meter and transport is None:
                 outbound = sockets.borrow(

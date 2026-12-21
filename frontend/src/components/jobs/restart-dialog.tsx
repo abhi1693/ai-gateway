@@ -11,6 +11,7 @@ export function RestartDialog({ job, ctx, compact }: JobProps) {
   const { revision, tokens } = ctx.data;
   const available = availableTokens(tokens);
   const original = available.find((t) => t.id === job.token_id);
+  const [batch, setBatch] = useState(Boolean(job.batch));
   const [tokenId, setTokenId] = useState(job.token_id);
   const token = available.find((t) => t.id === tokenId);
   const key = useRef("");
@@ -45,6 +46,7 @@ export function RestartDialog({ job, ctx, compact }: JobProps) {
             jobId: job.id,
             data: {
               revision,
+              ...(batch !== Boolean(job.batch) ? { batch } : {}),
               token_id: token.id,
               idempotency_key: key.current,
             },
@@ -56,8 +58,7 @@ export function RestartDialog({ job, ctx, compact }: JobProps) {
       }}
     >
       Run <strong>{job.target ?? job.id}</strong> again with the saved input and
-      current routing rules? The original job stays in your history. Provider
-      charges may apply.
+      current routing rules?
       {available.length === 1 && token ? (
         <>
           {" "}
@@ -87,6 +88,20 @@ export function RestartDialog({ job, ctx, compact }: JobProps) {
           </Select>
         </Label>
       )}
+      <Label className="job-restart-token">
+        Processing
+        <Select
+          value={batch ? "batch" : "standard"}
+          disabled={busy}
+          onChange={(e) => {
+            key.current = "";
+            setBatch(e.target.value === "batch");
+          }}
+        >
+          <option value="standard">Standard</option>
+          <option value="batch">OpenAI Batch · up to 24 hours</option>
+        </Select>
+      </Label>
     </Confirm>
   );
 }

@@ -154,6 +154,8 @@ def proposal(row, reason, evidence, overrides):
         "overrides": override,
     }
     replacements = price_book(None, info, row.created)
+    if old.get("options", {}).get("tier") == "batch":
+        replacements = [r for r in replacements if r.get("tier") == "batch"]
     if not replacements:
         raise HTTPException(409, "Set a private rate first.")
     rates = [

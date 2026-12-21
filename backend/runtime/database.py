@@ -1023,6 +1023,7 @@ class InferenceJob(SQLModel, table=True):
     # the credential cancels pending work and leaves workspace history intact.
     token_id: str
     target: str | None = None
+    batch: bool = False
     # The original can age out of history before an explicitly restarted job.
     restart_of: str | None = None
     scope: str

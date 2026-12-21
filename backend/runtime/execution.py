@@ -158,10 +158,14 @@ def dedupe_key(meter, headers):
     return hmac.digest(meter.digest.encode(), keys[0].encode(), "sha256").hex()
 
 
+BATCH_TIMEOUT = 25 * 3600  # Provider window plus upload and result retrieval.
+
+
 class Execution:
     def __init__(
         self, request, alias, data, task, schema, *, project=None, task_id=None
     ):
+        self.batch = bool(request.scope.get("batch_job"))
         self.start = request.scope.get("execution_start", time.monotonic())
         self.timeline = request.scope.get("timeline") or Timeline()
         self.timeline.streaming = data.get("stream") is True
@@ -222,7 +226,11 @@ class Execution:
         self.next_step = 0
         self.assessment = None
         self.lease_seconds = 60 + (
-            (alias.deadline_ms + 999) // 1000 if alias and alias.deadline_ms else 3600
+            (alias.deadline_ms + 999) // 1000
+            if alias and alias.deadline_ms
+            else BATCH_TIMEOUT
+            if self.batch
+            else 3600
         )
         self.status = 0
         self.abort = None
@@ -245,6 +253,8 @@ class Execution:
             or request.headers.get("x-ai-evaluation", "").lower() == "true"
         ):
             self.report["benchmark"] = True
+        if self.batch:
+            self.report["processing"] = "batch"
         if self.task:
             self.report["task_id"] = hmac.digest(
                 self.meter.digest.encode(), (task_id or self.task).encode(), "sha256"
@@ -594,7 +604,10 @@ async def buffered(result, include_usage):
 def select_deadline(scope, alias):
     # Keep the original clock across attempts. An unused fallback must not
     # shorten the primary's lifetime, including a stream after its first byte.
-    deadline = scope["execution_start"] + (alias.deadline_ms or 3600000) / 1000
+    default = BATCH_TIMEOUT if scope.get("batch_job") else 3600
+    deadline = scope["execution_start"] + (
+        alias.deadline_ms / 1000 if alias.deadline_ms else default
+    )
     if deadline == scope["execution_deadline"]:
         return
     timer = scope["execution_timer"]

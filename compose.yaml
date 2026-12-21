@@ -87,6 +87,7 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *metadata_environment
+      JOBS_BATCH_CONCURRENCY: ${JOBS_BATCH_CONCURRENCY:-2}
       JOBS_CONCURRENCY: ${JOBS_CONCURRENCY:-2}
       JOBS_MAX_PENDING: ${JOBS_MAX_PENDING:-100}
       JOBS_QUEUE_TTL_SECONDS: ${JOBS_QUEUE_TTL_SECONDS:-900}

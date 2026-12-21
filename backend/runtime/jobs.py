@@ -6,6 +6,7 @@ import re
 import time
 from functools import wraps
 
+import alias_graph
 import content_files
 import intent
 import job_store as store
@@ -124,6 +125,11 @@ def install(api, cfg, selection, disabled):
                 "object": "inference.job.capabilities",
                 "input": "/v1/chat/completions",
                 "stream": False,
+                "processing": {
+                    "header": "X-AI-Processing",
+                    "default": "standard",
+                    "batch": {"provider": "openai", "completion_window": "24h"},
+                },
                 "events": "status",
                 "restart": True,
                 **content_files.contract(),
@@ -250,11 +256,40 @@ def install(api, cfg, selection, disabled):
         if body.get("stream"):
             return failure(400, "job_stream_unsupported")
         requested = target(request, headers, body, cfg, selection, disabled)
+        saved = forwarded(headers)
+        # Continuations and restarts inherit the source mode unless explicitly changed.
+        modes = request.headers.getlist("x-ai-processing")
+        if len(modes) > 1 or (modes and modes[0] not in ("batch", "standard")):
+            return failure(400, "invalid_job_processing")
+        if (modes[0] if modes else headers.get("x-ai-processing")) == "batch":
+            if "web_search_options" in body or set(body.get("modalities", ())) - {
+                "text"
+            }:
+                return failure(400, "batch_unsupported")
+            if is_alias(cfg, body["model"], headers, body):
+                alias = cfg.published(body["model"]).for_task(
+                    body.get("task_id") or body.get("routing_task")
+                )
+                names = {leaf.connection for leaf in alias_graph.leaves(cfg, alias)}
+                if (
+                    alias.decision
+                    or alias.evaluator
+                    or alias.require_search
+                    or alias.web_search == "enable"
+                ):
+                    return failure(400, "batch_unsupported")
+            else:
+                names = {requested.split("/", 1)[0]}
+            if not any(
+                n in cfg.providers and cfg.providers[n].openai_api for n in names
+            ):
+                return failure(400, "batch_unsupported")
+            saved["x-ai-processing"] = "batch"
         job = await compute(
             store.prepare,
             meter,
             body,
-            forwarded(headers),
+            saved,
             dedupe_key(meter, request.headers),
             queue.settings.jobs_queue_ttl_seconds,
             requested,

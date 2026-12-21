@@ -397,22 +397,34 @@ def combine(
         not sub
         and (pid := price_id(provider, model))
         and (not entry or entry.operation in ("chat", "decision", "image"))
-        and not all(
+    ):
+        native_rates = all(
             sources.get(k) in ("Provider", "OpenRouter") and sources[k] not in stale
             for k in ("input_usd", "output_usd")
         )
-    ):
         # Decision listings and variable prices may have no flat registry
         # hints, so check the review date even when "add" emitted no fields.
         reviewed = entry.prices if entry and entry.checked + REVIEW_TTL > now else ()
-        public = select_prices(
-            feeds,
-            pid,
-            now,
-            settings.metadata_price_seconds,
-            reviewed or (),
-            operation=entry.operation if entry else "chat",
-        )
+        if not native_rates:
+            public = select_prices(
+                feeds,
+                pid,
+                now,
+                settings.metadata_price_seconds,
+                reviewed or (),
+                operation=entry.operation if entry else "chat",
+            )
+        # Reviewed or native standard prices do not cover asynchronous Batch.
+        if (
+            not public
+            and provider == "openai"
+            and (not entry or entry.operation == "chat")
+        ):
+            table = select_prices(feeds, pid, now, settings.metadata_price_seconds)
+            if table and (
+                rates := [r for r in table["rates"] if r.get("tier") == "batch"]
+            ):
+                public = {**table, "rates": rates}
         if public:
             source = public["source"]
             times[source] = feeds[source].checked

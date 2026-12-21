@@ -36,6 +36,7 @@ async def authorized_call(
     *,
     idempotency_key=None,
     restart_of=None,
+    batch=None,
     target=None,
     video=False,
     image=False,
@@ -73,7 +74,14 @@ async def authorized_call(
         else:
             response = await client.post(
                 f"/v1/jobs/{restart_of}/restart",
-                headers={"Idempotency-Key": "workspace-" + idempotency_key},
+                headers={
+                    "Idempotency-Key": "workspace-" + idempotency_key,
+                    **(
+                        {"X-AI-Processing": "batch" if batch else "standard"}
+                        if batch is not None
+                        else {}
+                    ),
+                },
             )
     data = await decode(response.content)
     if not response.is_success:
@@ -81,6 +89,7 @@ async def authorized_call(
         detail = {
             **content_files.FILE_ERRORS,
             "job_not_found": "Job not found",
+            "batch_unsupported": "Choose a direct OpenAI API chat model or a compatible alias.",
             "job_active": "Wait for the job to finish before restarting.",
             "job_input_unavailable": "The original request is unavailable. Re-enter the input in Playground.",
             "job_queue_full": "The workspace queue is full. Wait for a job to finish.",

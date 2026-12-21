@@ -22,11 +22,16 @@ def calculator(binding, model, info, operation, data, protocol, at):
         if binding and binding.local
         else "api"
     )
+    rates = [
+        r
+        for r in price_book(contract, info, at)
+        if (r.get("tier") == "batch") == (protocol == "openai_batch")
+    ]
     return Pricing(
         channel,
         binding.provider if binding else None,
         operation,
-        price_book(contract, info, at),
+        rates,
         conditions(data, protocol),
         day_at(at),
     )

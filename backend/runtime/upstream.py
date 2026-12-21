@@ -11,6 +11,7 @@ import codex_chat
 import content_files
 import grok_responses
 import httpx
+import openai_batch
 import openai_images
 import openai_video
 import openrouter_audio
@@ -192,6 +193,29 @@ class ProviderCall:
                     timeout=httpx.Timeout(300 if image else 90, connect=5),
                 )
             )
+            if self.run and self.run.batch:
+                if (
+                    not openai
+                    or decision
+                    or image
+                    or video
+                    or responses
+                    or data.get("stream")
+                ):
+                    return failure(400, "batch_unsupported")
+                try:
+                    body = await openai_batch.generate(client, headers, meter, data)
+                except openai_batch.BatchError as exc:
+                    code = str(exc)
+                    meter.observation.status = {
+                        "workspace_changed": 409,
+                        "execution_expired": 409,
+                        "invalid_api_key": 401,
+                    }.get(code, 502)
+                    return failure(meter.observation.status, code)
+                usage = capture_usage(body, meter)
+                answer = public_result(body, self.model, usage=usage)
+                return await self.result(answer, len(await compute(json.dumps, body)))
             if video:
                 usage = {}
                 try:

@@ -211,7 +211,7 @@ def conditions(data, protocol):
     for key, value in (
         ("resolution", image.get("size") or video.get("resolution")),
         ("quality", image.get("quality")),
-        ("tier", data.get("service_tier")),
+        ("tier", "batch" if protocol == "openai_batch" else data.get("service_tier")),
     ):
         if isinstance(value, str) and re.fullmatch(r"[a-z0-9_.-]{1,48}", value):
             options[key] = value
@@ -276,7 +276,7 @@ class Pricing:
             ref = body.get("id")
             if isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref):
                 self.reference = ref
-        tier = body.get("service_tier")
+        tier = None if self.options.get("tier") == "batch" else body.get("service_tier")
         if self.provider in (
             "openai",
             "openrouter",

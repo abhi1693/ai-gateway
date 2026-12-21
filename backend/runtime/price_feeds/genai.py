@@ -115,10 +115,19 @@ def tables(provider, model, registry):
     if not all(complete(provider, b["rates"]) for b in blocks):
         raise ValueError("Incomplete rate table")
     for item in model.get("price_variants", []):
-        # Batch processing and route-specific variants never apply to chat.
         when = item["when"]
+        if provider == "openai" and when == {"processing": "batch"}:
+            # Invalid optional Batch rates must not suppress the standard table.
+            try:
+                variant = block(item, registry)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if complete(provider, variant["rates"]):
+                blocks.append({**variant, "tier": "batch"})
         if when.keys() == {"service_tier"} and item["prices"]:
             tier = when["service_tier"]
+            if tier == "batch":
+                continue
             if not re.fullmatch("[a-z0-9][a-z0-9_.-]{0,47}", tier):
                 raise ValueError("Invalid service tier")
             blocks.append({**block(item, registry), "tier": tier})

@@ -122,6 +122,7 @@ def prepare(meter, body, headers, dedupe, ttl, target, restart_of=None):
         owner=meter.owner,
         token_id=meter.identifier,
         target=target,
+        batch=headers.get("x-ai-processing") == "batch",
         restart_of=restart_of,
         scope=journal.scope(meter),
         dedupe=dedupe or secrets.token_hex(32),
@@ -158,6 +159,8 @@ def describe(job, *, now=None):
         )
     if job.status == "succeeded" and job.expires <= now:
         view["status"] = "expired"
+    if job.batch:
+        view["processing"] = "batch"
     if job.trace_id:
         view["trace_id"] = job.trace_id
     if job.error_code:
@@ -387,7 +390,7 @@ def budget_available(now):
     )
 
 
-async def claim(engine):
+async def claim(engine, *, batch=None):
     async with AsyncSession(engine, expire_on_commit=False) as session, session.begin():
         now = time.time()
         job = (
@@ -401,6 +404,7 @@ async def claim(engine):
                     Job.finished.is_(None),
                     Job.status == "queued",
                     Job.available <= now,
+                    True if batch is None else Job.batch == batch,
                     Job.deadline > now,
                     budget_available(now),
                 )

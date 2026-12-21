@@ -623,6 +623,7 @@ class RuntimeSettings(Environment):
 
 
 class JobSettings(Environment):
+    jobs_batch_concurrency: int = Field(default=2, ge=1, le=32)
     jobs_concurrency: int = Field(default=2, ge=1, le=32)
     jobs_max_pending: int = Field(default=100, ge=1, le=10000)
     jobs_queue_ttl_seconds: int = Field(default=900, ge=5, le=86400)

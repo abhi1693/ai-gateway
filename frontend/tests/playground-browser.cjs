@@ -281,6 +281,14 @@ async function run({ origin, workspace, cookies, job }) {
     await p.getByText("A job created by a client.", { exact: true }).waitFor();
     await p.getByText("A reply 🦊", { exact: true }).waitFor();
     await capture("playground-job");
+    await button("Restart job " + job.slice(0, 8) + "?").click();
+    const processing = get("combobox", "Processing");
+    await pickOption(processing, "batch");
+    await button("Restart job").click();
+    await p
+      .getByText("Choose a direct OpenAI API chat model or a compatible alias.")
+      .waitFor();
+    await button("Cancel").click();
     await link("Reuse prompt").click();
     await prompt.waitFor();
     assert.equal(await prompt.inputValue(), "A job created by a client.");

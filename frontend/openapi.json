@@ -7447,6 +7447,17 @@
       "RestartJob": {
         "additionalProperties": false,
         "properties": {
+          "batch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch"
+          },
           "idempotency_key": {
             "pattern": "^[a-f0-9]{32}$",
             "title": "Idempotency Key",
@@ -9408,6 +9419,11 @@
           "as_of": {
             "title": "As Of",
             "type": "number"
+          },
+          "batch": {
+            "default": false,
+            "title": "Batch",
+            "type": "boolean"
           },
           "created_at": {
             "title": "Created At",

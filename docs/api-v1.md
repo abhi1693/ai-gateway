@@ -206,6 +206,24 @@ In the signed-in workspace, **Continue in Playground** copies the visible user a
 
 Use `POST /v1/jobs` for work that must continue after the submitting connection closes. Send the same JSON as Chat Completions, with streaming omitted or false. The router checks the request shape, target and grants at submission. Model discovery, capability checks, budgets, validation and provider calls run at execution time. A 202 acknowledges a durable submission. The eventual answer can still fail validation.
 
+**Discounted processing.** Add `X-AI-Processing: batch` to a new job to opt in. New submissions default to `standard`. Batch job metadata includes `"processing": "batch"`. Restarts and follow-ups inherit the mode. Set the header to `standard` or `batch` to change it on the new job. Use a fresh idempotency key when changing mode.
+
+```http
+POST /v1/jobs HTTP/1.1
+Authorization: Bearer <token>
+Content-Type: application/json
+Idempotency-Key: summary-2026-12-21
+X-AI-Processing: batch
+
+{"model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"Summarize these meeting notes..."}]}
+```
+
+Replace `openai` with your OpenAI API connection name. Choose a Batch-capable Chat Completions model or an alias with an eligible target. Only text requests without search, classifiers or evaluators qualify. Ineligible targets cannot fall back to standard processing. The provider validates model support at submission. Cost estimates use explicit Batch rates from pricing snapshots. Missing rates can prevent cost-based routing or admission under a budget.
+
+Each provider attempt uploads a separate JSONL file to [OpenAI Batch](https://developers.openai.com/api/docs/guides/batch). Allow up to 24 hours after provider submission, plus local queue and transfer time. Explicit deadlines still apply. Batch jobs have separate worker slots but hold shared project, provider and token reservations. With a usage-limited token, subsequent jobs can reach their queue deadline while waiting.
+
+The gateway sets a 25-hour expiry for provider input and output files, requests file deletion after processing and attempts cancellation on interruption. If the router stops or loses the submission response, a remote job or file can remain. The router cannot resume that remote job after a crash. Check the provider before restarting because completed work can still be billed.
+
 | Operation | Result |
 | --- | --- |
 | `OPTIONS /v1/jobs` | Input and file limits, restart and follow-up support, queue lifetime, result lifetime and retention in seconds |
@@ -254,7 +272,7 @@ async def run_job(payload, saved_key):
 
 Every job belongs to the authenticated workspace. The signed-in owner can use **Jobs** to read retained results, cancel pending work and erase results across all tokens in that workspace. The detail page displays successful results automatically. The jobs list fetches metadata only. The owner can restart a finished job using an active workspace token. The original token is selected by default when available. Revoking a token cancels outstanding work under that credential. Previously completed results remain available to the workspace until expiry or erasure.
 
-**Manual restart.** Send an empty POST to the job’s `/restart` path. Use a new `Idempotency-Key` for each intentional run and reuse it to recover a lost response. The saved request includes the target, messages and supported router headers. The endpoint rejects a body or overrides to those headers. A new job has a fresh queue deadline and uses the current routing configuration, access rules, budgets and rate limits. Its execution can incur another charge. The original job, result and trace remain unchanged.
+**Manual restart.** Send an empty POST to the job’s `/restart` path. Use a new `Idempotency-Key` for each intentional run and reuse it to recover a lost response. The saved request includes the target, messages and supported router headers. The endpoint rejects a body or overrides to those headers except for `X-AI-Processing`. A new job has a fresh queue deadline and uses the current routing configuration, access rules, budgets and rate limits. Its execution can incur another charge. The original job, result and trace remain unchanged.
 
 Restart is available for `succeeded`, `failed`, `cancelled`, `interrupted` and `expired` jobs within history. A `queued`, `running` or `cancelling` job returns 409 `job_active`. Wait for the worker to finish stopping before restarting. If the previous worker discarded the input before migration 018, restart returns 410 `job_input_unavailable`. Submit the request again through `POST /v1/jobs`. A missing or inaccessible job returns 404 `job_not_found`.
 
