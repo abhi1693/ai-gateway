@@ -134,11 +134,12 @@ def install(api, session, engine, subscriptions):
     async def account(response: Response, user=session):
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s:
+            browser = await user["browser"].choices(s)
             rows = (await s.exec(summaries(user["identity"]))).mappings().all()
         return {
             "name": user.get("name"),
             "email": user.get("email"),
-            **user["browser"].model_dump(),
+            **browser.model_dump(),
             "workspaces": rows,
         }
 

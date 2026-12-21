@@ -1,8 +1,9 @@
 "use client";
 
-import { Button, IconButton } from "@/ui/atoms";
-import { useId, useRef, useState, type ReactNode } from "react";
-import { Trash2, X } from "lucide-react";
+import { Dialog } from "@/ui/organisms/dialog";
+import { Button } from "@/ui/atoms";
+import { useId, useState, type ReactNode } from "react";
+import { Trash2 } from "lucide-react";
 export function Confirm({
   label,
   title,
@@ -24,7 +25,8 @@ export function Confirm({
   danger?: boolean;
   dismiss?: string;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   const id = useId();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -32,67 +34,51 @@ export function Confirm({
     <>
       <Button
         type="button"
-        className={(danger ? "danger " : "") + (compact ? "square" : "")}
+        variant={danger ? "danger" : "secondary"}
+        className={compact ? "square" : undefined}
+        aria-haspopup="dialog"
         disabled={busy}
         aria-label={title}
         title={title}
         onClick={() => {
           setError("");
-          dialog.current?.showModal();
+          setOpen(true);
         }}
       >
         {icon}
         {!compact && label}
       </Button>
-      <dialog
-        onCancel={(e) => {
-          if (pending) e.preventDefault();
-        }}
-        ref={dialog}
-        aria-labelledby={id}
-        aria-describedby={id + "-desc"}
-      >
-        <div className="dialog-heading">
-          <h2 id={id}>{title}</h2>
-          <IconButton
-            label="Close"
-            disabled={pending}
-            icon={X}
-            onClick={() => dialog.current?.close()}
-          />
-        </div>
-        <p id={id + "-desc"}>{children}</p>
-        <div role="alert">{error}</div>
-        <div className="actions">
-          <Button
-            type="button"
-            disabled={pending}
-            onClick={() => dialog.current?.close()}
-          >
-            {dismiss}
-          </Button>
-          <Button
-            type="button"
-            className={danger ? "destructive" : "primary"}
-            disabled={busy || pending}
-            aria-busy={pending}
-            onClick={async () => {
-              setPending(true);
-              try {
-                const message = await action();
-                if (message) setError(message);
-                else dialog.current?.close();
-              } catch {
-                setError("The request failed. Please try again.");
-              } finally {
-                setPending(false);
-              }
-            }}
-          >
-            {pending ? "Working…" : label}
-          </Button>
-        </div>
-      </dialog>
+      {open && (
+        <Dialog title={title} busy={pending} onDismiss={close} describedBy={id}>
+          <p id={id}>{children}</p>
+          <div role="alert">{error}</div>
+          <div className="actions">
+            <Button type="button" disabled={pending} onClick={close}>
+              {dismiss}
+            </Button>
+            <Button
+              type="button"
+              variant={danger ? "destructive" : "primary"}
+              disabled={busy || pending}
+              aria-busy={pending}
+              onClick={async () => {
+                setPending(true);
+                try {
+                  const message = await action();
+                  if (message) setError(message);
+                  else close();
+                } catch {
+                  setError("The request failed. Please try again.");
+                } finally {
+                  setPending(false);
+                }
+              }}
+            >
+              {pending ? "Working…" : label}
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }

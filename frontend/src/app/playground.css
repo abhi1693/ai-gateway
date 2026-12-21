@@ -21,7 +21,6 @@
 .pg-turns,
 .pg-metrics,
 .pg-metrics a,
-.pg-plan,
 .pg-tabs,
 .pg-settings-heading,
 .pg-editor-tools,
@@ -43,7 +42,6 @@
 }
 .pg-top,
 .pg-foot,
-.pg-plan,
 .pg-settings-heading,
 .pg-json > div,
 .pg-pages,
@@ -231,6 +229,7 @@
 }
 .pg-bottom {
   position: relative;
+  padding-bottom: var(--space-3);
   flex-shrink: 0;
 }
 .pg-composer {
@@ -298,12 +297,6 @@
   width: 20px;
   height: 20px;
   stroke-width: 2.2;
-}
-.pg-save-note {
-  text-align: center;
-  color: var(--muted);
-  font-size: 0.765rem;
-  padding: 10px 12px 12px;
 }
 .pg-scroll {
   position: absolute;
@@ -507,24 +500,6 @@
 .pg-code-title + pre,
 .pg-json pre {
   border-radius: 0 0 var(--radius) var(--radius);
-}
-.pg-table {
-  max-width: 100%;
-  overflow: auto;
-}
-.pg-markdown table {
-  table-layout: auto;
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.94rem;
-}
-.pg-markdown :is(th, td) {
-  padding: 6px 10px;
-  text-align: left;
-  vertical-align: top;
-  border: 1px solid var(--line);
-  white-space: normal;
-  min-width: 90px;
 }
 .pg-markdown > :first-child {
   margin-top: 0;
@@ -896,10 +871,6 @@
   .shell .pg-compose-box textarea.pg-input {
     min-height: 36px;
     margin-bottom: 4px;
-  }
-  .pg-save-note {
-    font-size: 0.7rem;
-    padding: 8px;
   }
   .pg-pair {
     grid-template-columns: minmax(0, 1fr);

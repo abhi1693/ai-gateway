@@ -1,0 +1,117 @@
+"use client";
+
+import { useEffect } from "react";
+import {
+  useGetAccountLocalModels,
+  useGetModelRegistry,
+  useGetWorkspaceCatalog,
+  type WorkspaceInfo,
+} from "@/lib/api/generated";
+import { poll } from "@/lib/api/polling";
+import { Missing } from "@/components/resources/missing";
+import { page, shortDate, type CatalogContext } from "./format";
+import { ModelTable } from "./model-table";
+import { ModelProfile } from "./model-profile";
+import { ProviderList } from "./provider-list";
+import { ProviderProfile } from "./provider-profile";
+import type { View } from "./catalog";
+
+export function CatalogContent({
+  workspace,
+  view,
+}: {
+  workspace?: WorkspaceInfo;
+  view: View;
+}) {
+  const registry = useGetModelRegistry({ query: poll(300000) });
+  const id =
+    typeof window !== "undefined"
+      ? location.pathname.split("/").at(-1)
+      : undefined;
+  const provider = registry.data?.providers.find((p) => p.id === id);
+  const includeLocal =
+    !workspace &&
+    (view === "models" ||
+      view === "providers" ||
+      (view === "provider" && provider?.kind === "local"));
+  const local = useGetAccountLocalModels({
+    query: { enabled: includeLocal, ...poll(60000) },
+  });
+  const inventory = useGetWorkspaceCatalog({
+    query: { enabled: !!workspace, ...poll(60000) },
+  });
+  const mismatch =
+    !!workspace &&
+    !!registry.data &&
+    !!inventory.data &&
+    registry.data.revision !== inventory.data.revision;
+  const { refetch: reloadRegistry } = registry;
+  const { refetch: reloadInventory } = inventory;
+  useEffect(() => {
+    if (mismatch) {
+      void reloadRegistry();
+      void reloadInventory();
+    }
+  }, [mismatch, reloadRegistry, reloadInventory]);
+  if (!registry.data)
+    return registry.isError ? (
+      <p role="alert">
+        The model catalog couldn’t be loaded. Try again in a moment.
+      </p>
+    ) : (
+      <p role="status">Loading catalog…</p>
+    );
+  const ctx: CatalogContext = {
+    registry: registry.data,
+    workspace,
+    inventory: workspace && !mismatch ? inventory.data : undefined,
+    localModels: workspace
+      ? inventory.data?.local_models
+      : includeLocal
+        ? local.data
+        : undefined,
+  };
+  const model = ctx.registry.models.find((m) => m.id === id);
+  const list = view === "model" ? "models" : "providers";
+  return (
+    <div className="catalog-view">
+      {includeLocal && local.isPending && (
+        <p role="status">Checking self-hosted models…</p>
+      )}
+      {includeLocal && local.isError && (
+        <p role="alert">
+          Couldn’t refresh self-hosted models from your workspaces.
+        </p>
+      )}
+      {workspace && (mismatch || inventory.isError || !inventory.data) && (
+        <p role="status">
+          {inventory.isError
+            ? "Workspace availability couldn’t be checked."
+            : "Checking workspace availability…"}
+        </p>
+      )}
+      {registry.isError && (
+        <p role="alert">
+          Showing the last loaded catalog. The latest update failed.
+        </p>
+      )}
+      {view === "providers" && <ProviderList ctx={ctx} />}
+      {view === "models" && <ModelTable ctx={ctx} />}
+      {view === "provider" &&
+        (provider ? (
+          <ProviderProfile ctx={ctx} provider={provider} />
+        ) : (
+          <Missing href={page(ctx, list)} />
+        ))}
+      {view === "model" &&
+        (model ? (
+          <ModelProfile ctx={ctx} model={model} />
+        ) : (
+          <Missing href={page(ctx, list)} />
+        ))}
+      <footer className="catalog-meta">
+        Catalog updated {shortDate(ctx.registry.published)}
+      </footer>
+    </div>
+  );
+}

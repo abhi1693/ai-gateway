@@ -1,0 +1,126 @@
+import { useState } from "react";
+import {
+  compatible,
+  mode,
+  outputSettings,
+  readFile,
+} from "@/components/media/formats";
+import {
+  imageConflict,
+  imageRequest,
+  orderedImages,
+  type ImageInputs,
+  type Photo,
+} from "@/components/media/image-inputs";
+import type { Options, Part } from "@/components/playground/model";
+import type { Targets } from "@/components/playground/targets";
+
+export type UpdateOptions = (patch: Partial<Options>) => void;
+
+export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
+  const [files, setFiles] = useState<File[]>([]);
+  const [parts, setParts] = useState<Part[]>([]);
+  const [photos, setPhotos] = useState<ImageInputs>({
+    source: initial,
+    references: [],
+  });
+  const [reading, setReading] = useState(false);
+  const [error, report] = useState("");
+  const { output, search, video, voice } = opts;
+  const isImage = output === "image";
+  const isVideo = output === "video";
+  const variants = targets.variants;
+  const images = variants.filter((v) => v.output_modalities?.includes("image"));
+  const videos = variants.filter((v) => v.output_modalities?.includes("video"));
+  const picture = isImage ? imageRequest(photos, opts.image) : undefined;
+  const ordered = orderedImages(photos);
+  const inputs = isImage ? ordered.map((photo) => photo.file) : files;
+  const videoMode = isVideo ? video : undefined;
+  const hasSearch = variants.some((v) => v.web_search);
+  const supports = (format: string) =>
+    !targets.ready ||
+    (format === "image"
+      ? !!images.length
+      : compatible(variants, [], format, false));
+  const requiresPrompt =
+    (isImage && (!!ordered.length || images.every((v) => !!v.image_backend))) ||
+    (isVideo && videos.every((v) => !!v.video_backend));
+  const conflict = !targets.ready
+    ? ""
+    : search && !hasSearch
+      ? "Web search is unavailable for this target. Turn it off or choose another target."
+      : isImage && files.length
+        ? "Remove other attachments before working with images."
+        : !isImage && (ordered.length || photos.mask)
+          ? "Remove your image inputs or switch back to Image."
+          : mode(output) === "audio" && !voice.trim()
+            ? "Enter a voice for audio output."
+            : !compatible(
+                  variants,
+                  inputs,
+                  output,
+                  search,
+                  videoMode,
+                  picture,
+                  ordered,
+                )
+              ? isImage && images.length
+                ? imageConflict(images, photos)
+                : !supports(output)
+                  ? "This target cannot return the selected format. Choose another output or target."
+                  : "These files and options are unavailable together. Change the settings or target."
+              : "";
+  function reset(source?: Photo) {
+    report("");
+    setFiles([]);
+    setParts([]);
+    setPhotos({ references: [], source });
+  }
+  async function attach(next: File[]) {
+    report("");
+    setReading(true);
+    try {
+      const data = await Promise.all(next.map(readFile));
+      setParts(data);
+      setFiles(next);
+    } catch (e) {
+      report((e as Error).message);
+    } finally {
+      setReading(false);
+    }
+  }
+  return {
+    files,
+    attach,
+    error,
+    report,
+    photos,
+    setPhotos,
+    reset,
+    reading,
+    setReading,
+    images,
+    videos,
+    picture,
+    hasSearch,
+    supports,
+    requiresPrompt,
+    conflict,
+    ready: !reading && !error && !conflict,
+    settings: outputSettings(output, voice, videoMode, picture),
+    parts: isImage
+      ? ordered.map((p) => ({
+          type: "file",
+          file: { filename: p.file.name, file_data: p.url },
+        }))
+      : parts,
+  };
+}
+
+export type MediaProps = {
+  inputs: ReturnType<typeof useInputs>;
+  opts: Options;
+  update: UpdateOptions;
+  busy: boolean;
+  targets: Targets;
+};

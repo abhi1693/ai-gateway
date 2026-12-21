@@ -8,7 +8,7 @@ import {
 } from "@/lib/api/generated";
 import { scopedHref } from "@/lib/navigation";
 import { newKey } from "../inference";
-import type { Context } from "../workspace";
+import type { Context } from "@/components/workspace/context";
 import { chatURL, line, str, toLines, type Line, type Payload } from "./model";
 import { send } from "./transport";
 

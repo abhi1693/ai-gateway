@@ -342,9 +342,6 @@
 .catalog-view .catalog-rates dd {
   text-align: right;
 }
-.catalog-results .data-table {
-  container: results / inline-size;
-}
 .catalog-view .catalog-meta {
   display: block;
 }
@@ -435,16 +432,6 @@
   }
   .catalog-view .catalog-io {
     max-width: 100%;
-  }
-  .catalog-view .grid-frame .pager {
-    gap: var(--space-1);
-  }
-  .catalog-view .grid-frame .pager .ui-select {
-    width: 8.2rem;
-  }
-  .catalog-view .grid-frame .pager .combo-input {
-    padding-left: var(--space-1);
-    padding-right: 1.4rem;
   }
 }
 

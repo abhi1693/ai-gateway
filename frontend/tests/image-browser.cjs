@@ -74,16 +74,6 @@ async function run({
   };
   try {
     await p.goto(site + "/aliases/art");
-    await p.getByLabel("Simulate image output").check();
-    await p.getByLabel("Edit a source image").check();
-    await p.getByLabel("Use an edit mask").check();
-    const protect = get("checkbox", "Keep unmasked pixels unchanged");
-    assert(await protect.isDisabled());
-    await p.getByLabel("Reference images", { exact: true }).fill("2");
-    await select("Image size", "1536x864");
-    await select("Image quality", "low");
-    await protect.check();
-    await button("Simulate").click();
     const waitForTarget = async (name) => {
       const target = get("combobox", "Target");
       await p
@@ -93,12 +83,13 @@ async function run({
         .waitFor();
       assert.equal(await target.inputValue(), name);
     };
-    const open = get("link", "Create image with this alias");
-    await open.waitFor();
-    await capture("simulation", 1366);
-    await open.click();
-    await get("button", "Add source image").waitFor();
+    await get("link", "Open Playground").click();
     await waitForTarget("art");
+    await select("Output format", "image");
+    await button("Add source image").waitFor();
+    await select("Image size", "1536x864");
+    await select("Image quality", "low");
+    const protect = get("checkbox", "Keep unmasked pixels unchanged");
     assert.equal(
       await get("combobox", "Output format").getAttribute("data-value"),
       "image",
@@ -112,10 +103,7 @@ async function run({
       "low",
     );
     await get("textbox", "Prompt").fill("Replace the badge with reference 1.");
-    await p
-      .getByText(/Source image · 2 references · PNG mask · Pixel protection/)
-      .waitFor();
-    assert(await button("Send message").isDisabled());
+    assert(await button("Send message").isEnabled());
     const poster = file("poster.png", source),
       logofile = file("logo.webp", logo),
       palette = file("palette.jpg", style);
@@ -151,9 +139,8 @@ async function run({
     assert(await button("Send message").isDisabled());
     await upload("edit mask", alpha);
     await preview("Edit mask").waitFor();
-    assert(await protect.isChecked());
+    assert(!(await protect.isChecked()));
     assert(await button("Send message").isEnabled());
-    await protect.uncheck();
     await select("Image size", "1024x1024");
     await protect.check();
     assert(await get("combobox", "Image size").isDisabled());
@@ -167,8 +154,6 @@ async function run({
       "1024x1024",
     );
     await button("Remove edit mask").click();
-    assert(await button("Send message").isDisabled());
-    await button("Use different inputs").click();
     assert(await button("Send message").isEnabled());
     await upload("edit mask", alpha);
     await preview("Edit mask").waitFor();

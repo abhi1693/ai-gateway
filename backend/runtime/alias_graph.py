@@ -187,7 +187,7 @@ def smooth(node, available, previous):
     return selected, {str(i): v for i, v in scores.items()}
 
 
-async def rotate(engine, owner, name, root, cfg, rows, *, advance):
+async def rotate(engine, owner, name, root, cfg, rows):
     """Select only on the winning path. Workers share and serialize each cursor.
 
     A single workspace advisory lock avoids lock-order inversions between DAG
@@ -204,11 +204,10 @@ async def rotate(engine, owner, name, root, cfg, rows, *, advance):
     ):
         return
     async with db.AsyncSession(engine) as s, s.begin():
-        if advance:
-            await s.exec(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:owner, 94501))"),
-                params={"owner": owner},
-            )
+        await s.exec(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:owner, 94501))"),
+            params={"owner": owner},
+        )
         current, key = root, name
         for depth in range(MAX_DEPTH):
             groups = defaultdict(list)
@@ -223,12 +222,11 @@ async def rotate(engine, owner, name, root, cfg, rows, *, advance):
                 cursor = await s.get(db.AliasRotation, (owner, key))
                 prior = cursor.scores if cursor and cursor.fingerprint == marker else {}
                 index, scores = smooth(current, groups, prior)
-                if advance:
-                    if not cursor:
-                        cursor = db.AliasRotation(owner=owner, name=key)
-                        s.add(cursor)
-                    cursor.fingerprint = marker
-                    cursor.scores = scores
+                if not cursor:
+                    cursor = db.AliasRotation(owner=owner, name=key)
+                    s.add(cursor)
+                cursor.fingerprint = marker
+                cursor.scores = scores
             eligible = groups[index]
             child = current.targets[index].alias
             if not child:

@@ -1,5 +1,6 @@
 const { choose: pickOption } = require("./combobox.cjs");
 const { chromium } = require("playwright");
+const checkTables = require("./table.cjs");
 const checkPageSpacing = require("./page-spacing.cjs");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -86,6 +87,7 @@ async function run({ origin, cookies, first }) {
     };
     const shot = async (name) => {
       await checkPageSpacing(p, name);
+      await checkTables(p, name);
       assert(
         await p.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -163,6 +165,13 @@ async function run({ origin, cookies, first }) {
     await p.getByRole("heading", { name: /^[0-9]+ models?$/ }).waitFor();
     await link("GPT Image 2").click();
     await link("OpenRouter").waitFor();
+    const workspaceAccess = link("Open a workspace to check access");
+    assert.equal(await workspaceAccess.count(), 1);
+    assert.equal(
+      await workspaceAccess.getAttribute("href"),
+      "/account/workspaces",
+    );
+    assert.equal(await p.locator(".catalog-path-foot").count(), 0);
     await link("Scheduled shutdown · Feb 10, 2027").waitFor();
     assert.equal(await p.locator(".catalog-retirement").count(), 1);
     await shot("catalog-image");
@@ -425,6 +434,10 @@ async function run({ origin, cookies, first }) {
     await p.getByText("gpt-5-mini", { exact: true }).first().waitFor();
     await link("Logs").click();
     await p.getByRole("table", { name: "requests" }).waitFor();
+    assert.equal(
+      (await p.locator(".log-filters > summary").textContent()).trim(),
+      "Filters",
+    );
     await p.getByRole("figure", { name: "Finished requests" }).waitFor();
     await automatic();
     await shot("account-logs");
@@ -457,6 +470,10 @@ async function run({ origin, cookies, first }) {
       .click();
     await modal.getByText("Provider calls", { exact: true }).first().waitFor();
     await shot("account-trace");
+    const timeline = modal.getByRole("table", { name: "Request timeline" });
+    await timeline.waitFor();
+    assert.equal(await timeline.locator("thead button").count(), 0);
+    assert.equal(await modal.locator(".pager").count(), 0);
     const trace = modal.getByLabel("Trace ID", { exact: true });
     const id = await trace.inputValue();
     await button("Next request").click();
@@ -697,9 +714,7 @@ async function run({ origin, cookies, first }) {
     await button("Switch workspace").click();
     await link("Design studio").click();
     await p.waitForURL(origin + second.replace("/overview", "/budgets"));
-    await p
-      .getByText("No budgets set. All usage is tracked automatically.")
-      .waitFor();
+    await p.getByText("No budgets set.", { exact: true }).waitFor();
     assert.equal(await p.getByRole("progressbar").count(), 0);
     await button("Switch workspace").click();
     await p.getByRole("link", { name: /^Default workspace/ }).click();

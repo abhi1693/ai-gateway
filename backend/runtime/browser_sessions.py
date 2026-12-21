@@ -8,6 +8,8 @@ import database as db
 from fastapi import HTTPException, Request, Response
 from pydantic import Field, field_validator
 from settings import Strict
+from sqlalchemy.dialects.postgresql import insert
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 COOKIE = "__Host-router-session"
@@ -66,24 +68,46 @@ def available(row: db.Browser):
     }
 
 
-def choices(row: db.Browser):
-    # Handles are local to one browser. Neither the OIDC subject nor the
-    # persistent database identity is an account selector.
-    profiles = available(row)
-    active = row.data["active"]
-    return BrowserAccounts(
-        accounts=[
-            SignedInAccount(
-                id=key,
-                label=profile.get("label"),
-                name=profile.get("name"),
-                email=profile.get("email"),
-                expires=profile["expires"],
-            )
-            for key, profile in profiles.items()
-        ],
-        active_account=active if active in profiles else None,
-        csrf_token=row.data["csrf"],
+class SignIns:
+    """Resolve display names only when rendering the account list."""
+
+    def __init__(self, row: db.Browser):
+        self.profiles = available(row)
+        active = row.data["active"]
+        self.active = active if active in self.profiles else None
+        self.csrf = row.data["csrf"]
+
+    async def choices(self, s: AsyncSession) -> BrowserAccounts:
+        identities = [p["identity"] for p in self.profiles.values()]
+        query = select(db.AccountProfile.identity, db.AccountProfile.label).where(
+            db.AccountProfile.identity.in_(identities)
+        )
+        labels = dict((await s.exec(query)).all())
+        # Only browser-local handles leave the server. Legacy labels stay local
+        # to their original sign-in until a name is explicitly saved or reset.
+        return BrowserAccounts(
+            accounts=[
+                SignedInAccount(
+                    id=key,
+                    label=labels.get(profile["identity"], profile.get("label")),
+                    name=profile.get("name"),
+                    email=profile.get("email"),
+                    expires=profile["expires"],
+                )
+                for key, profile in self.profiles.items()
+            ],
+            active_account=self.active,
+            csrf_token=self.csrf,
+        )
+
+
+async def save_label(s: AsyncSession, identity: str, label: str):
+    stmt = insert(db.AccountProfile).values(identity=identity, label=label or None)
+    await s.exec(
+        stmt.on_conflict_do_update(
+            index_elements=[db.AccountProfile.identity],
+            set_={"label": stmt.excluded.label},
+        )
     )
 
 

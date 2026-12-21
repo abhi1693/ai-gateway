@@ -1,6 +1,6 @@
 import { buildRequest, type Line, type Options, type Payload } from "./model";
 import type { Targets } from "./targets";
-import type { useInputs } from "./files";
+import type { useInputs } from "./files/inputs";
 
 export function canStream(opts: Options, targets: Targets) {
   return (

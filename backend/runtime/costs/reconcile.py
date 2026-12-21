@@ -186,6 +186,7 @@ async def update_journal(s, owner, by_trace):
             continue
         data = log.data
         for item in items:
+            # Historical standalone classifiers were recorded as attempts.
             group = (
                 "attempts"
                 if item.role == "answer" or item.source == "simulation"

@@ -194,12 +194,16 @@ async def test_browser_account_expiry_and_restart(storage):
         )
         assert c.get(BASE).json() == chooser
         assert change(c, a, headers=proof).status_code == 404
+        assert (
+            c.put(BASE + "/" + a, headers=proof, json={"label": "Expired"}).status_code
+            == 404
+        )
         assert change(c, b, headers=proof).status_code == 204
         assert account(c)["active_account"] == b
         assert change(c, a).status_code == 404
 
 
-def test_browser_label_only_applies_to_one_session(storage):
+def test_label_follows_the_verified_account_across_sign_ins(storage):
     idp = IdP()
     with app(storage, idp) as c, app(storage, idp) as other:
         idp.login(c, "first", register=True)
@@ -222,14 +226,60 @@ def test_browser_label_only_applies_to_one_session(storage):
             == 204
         )
         assert account(c)["accounts"][0]["label"] == "Research"
-        assert account(other)["accounts"][0]["label"] is None
+        assert c.put(path, headers=headers(c), json={"label": "Lab"}).status_code == 204
+        assert account(c)["accounts"][0]["label"] == "Lab"
         assert account(c)["name"] == initial["name"]
+        assert c.post("/auth/logout", headers=headers(c)).status_code == 303
+        idp.login(c, "first")
+        fresh = account(c)
+        assert fresh["active_account"] != key
+        assert fresh["accounts"][0]["label"] == "Lab"
+        assert account(other)["accounts"][0]["label"] == "Lab"
+        assert other.get(BASE).json()["accounts"][0]["label"] == "Lab"
         assert (
-            connect(c, idp, "first", register=False)["accounts"][0]["label"]
-            == "Research"
+            c.put(path, headers=headers(c), json={"label": "stale"}).status_code == 404
         )
+        path = BASE + "/" + fresh["active_account"]
+        assert connect(c, idp, "first", register=False)["accounts"][0]["label"] == "Lab"
         assert c.put(path, headers=headers(c), json={"label": ""}).status_code == 204
         assert account(c)["accounts"][0]["label"] is None
+        assert account(other)["accounts"][0]["label"] is None
+
+
+async def test_account_label_replaces_only_the_selected_sign_ins_legacy_name(storage):
+    idp = IdP()
+    with app(storage, idp) as c, app(storage, idp) as other:
+        idp.login(c, "first", register=True)
+        first = account(c)["active_account"]
+        idp.login(other, "first")
+        second = connect(c, idp, "second")["active_account"]
+        # Simulate a label saved under the old, explicitly browser-only policy.
+        async with AsyncSession(storage) as s, s.begin():
+            row = await s.get(db.Browser, db.digest(c.cookies[COOKIE]))
+            profiles = row.data["accounts"]
+            row.data = {
+                **row.data,
+                "accounts": {
+                    **profiles,
+                    first: {**profiles[first], "label": "Old local label"},
+                },
+            }
+
+        def names():
+            return {a["id"]: a["label"] for a in c.get(BASE).json()["accounts"]}
+
+        assert names() == {first: "Old local label", second: None}
+        assert account(other)["accounts"][0]["label"] is None
+        path = BASE + "/" + first
+        assert (
+            c.put(path, headers=headers(c), json={"label": "Work"}).status_code == 204
+        )
+        assert names() == {first: "Work", second: None}
+        assert account(c)["active_account"] == second
+        assert account(other)["accounts"][0]["label"] == "Work"
+        assert c.put(path, headers=headers(c), json={"label": "   "}).status_code == 204
+        assert names() == {first: None, second: None}
+        assert account(other)["accounts"][0]["label"] is None
 
 
 async def test_upgrade_keeps_existing_browser_and_its_expiry(empty_database):

@@ -1,0 +1,37 @@
+"use client";
+
+import { terms } from "@/components/costs/rates/pricing";
+import { format, units, usd, type Offer } from "./format";
+
+export function Rates({ offer }: { offer: Offer }) {
+  if (offer.channel === "subscription")
+    return (
+      <p>Subscription quota applies. Check usage on the provider account.</p>
+    );
+  const prices = offer.facts.prices ?? [];
+  if (!prices.length)
+    return (
+      <p className="catalog-muted">
+        No verified price. Check the provider’s documentation.
+      </p>
+    );
+  return (
+    <dl className="catalog-rates">
+      {prices.map((p, i) => (
+        <div key={i}>
+          <dt>
+            {format(p.medium ?? "text")} {p.direction.replace("_", " ")}
+          </dt>
+          <dd>
+            {usd(p.usd)}{" "}
+            <small>
+              / {units(p)}
+              {p.variable ? " · variable" : ""}
+              {terms(p) && " · " + terms(p)}
+            </small>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

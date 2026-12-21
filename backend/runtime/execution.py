@@ -182,8 +182,6 @@ class Execution:
             if self.chat_id
             else "job"
             if getattr(self.meter, "claim", None)
-            else "simulation"
-            if request.scope.get("intent_decision")
             else "api"
         )
         self.dedupe = request.scope.get("job_dedupe") or dedupe_key(

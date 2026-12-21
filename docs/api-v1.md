@@ -129,7 +129,7 @@ Read the inline result at `choices[0].message.images[0].image_url.url`. Assistan
 
 To edit the result, start a new job with its inline image as the first input, or choose **Edit image** beside the download. Add any references and mask again. A text-only `/continue` request after a reference or source edit returns `image_edit_requires_new_job` to avoid resending the previous source.
 
-Alias simulation checks requested capabilities and counts without uploading files. To simulate pixel protection set `source`, `mask` and `preserve_unmasked` to true and select the source size. Use preflight to check real files. Live evaluation checks image delivery, and visual correctness needs separate review. A failed call or a restart can incur charges. Reported tokens alone do not establish the total price. Inspect the trace before retrying.
+Use `POST /v1/chat/completions/validate` to check the image request with its files before sending it for inference. Live evaluation checks image delivery, and visual correctness needs separate review. A failed call or a restart can incur charges. Reported tokens alone do not establish the total price. Inspect the trace before retrying.
 
 ### Video generation
 

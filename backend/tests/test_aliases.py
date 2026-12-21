@@ -8,7 +8,6 @@ import analytics
 import database as db
 import httpx
 import pytest
-import routing
 from alembic import command
 from costs.models import CostCall
 from fastapi.testclient import TestClient
@@ -167,7 +166,7 @@ async def test_nested_rotation_uses_shared_postgres_cursor(storage, weights):
         "published": False,
         "targets": [{**A, "weight": weights[0]}, {**B, "weight": weights[1]}],
     }
-    rev = await setup(storage, {"workers": child, "test": ROOT})
+    await setup(storage, {"workers": child, "test": ROOT})
     calls = []
     handler = recorder(calls)
     with (
@@ -175,15 +174,15 @@ async def test_nested_rotation_uses_shared_postgres_cursor(storage, weights):
         TestClient(make(storage, handler)) as two,
     ):
         for i in range(sum(weights) * 2):
-            sim = await routing.simulate(
-                storage, "local", "test", routing.Simulation(revision=rev), None
-            )
-            assert sim[0].status == "selected"
             assert one.get("/v1/models", headers=AUTH).is_success
             assert two.options(CHAT, params={"model": "test"}, headers=AUTH).is_success
             assert one.post(PREVIEW, headers=AUTH, json=DATA).json()["valid"]
+            if i == 0:
+                async with AsyncSession(storage) as s:
+                    assert await s.get(db.AliasRotation, ("local", "workers")) is None
             result = chat((one, two)[i % 2])
-            assert result["model"] == "test" and calls[-1] == (sim[0].connection, "m")
+            assert result["model"] == "test"
+            assert len(calls) == i + 1
     assert Counter(calls) == {("a", "m"): 2 * weights[0], ("b", "m"): 2 * weights[1]}
     if weights == (1, 1):
         assert calls == [("a", "m"), ("b", "m")] * 2

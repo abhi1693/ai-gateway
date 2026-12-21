@@ -1,8 +1,11 @@
 import type { ChatDetail } from "@/lib/api/generated";
 import { newKey } from "../inference";
 import { artifacts } from "../media/result";
-import { fileSize } from "../media/attachments";
-import type { ImageSettings, VideoSettings } from "../media/attachments";
+import {
+  fileSize,
+  type ImageSettings,
+  type VideoSettings,
+} from "../media/formats";
 
 export type Role = "user" | "assistant" | "system" | "developer";
 export type Part = {
@@ -64,7 +67,7 @@ export function record(value: unknown): Payload {
     : {};
 }
 export const str = (value: unknown) => (typeof value === "string" ? value : "");
-export function toWire(m: Line) {
+function toWire(m: Line) {
   return {
     role: m.role,
     ...(m.name ? { name: m.name } : {}),
@@ -227,7 +230,7 @@ const optional = new Set([
   "max_web_operations",
   "include_input",
 ]);
-export function advanced(value: string): Payload {
+function advanced(value: string): Payload {
   if (!value.trim()) return {};
   let obj;
   try {

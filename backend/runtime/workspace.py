@@ -14,7 +14,6 @@ import insights as model_insights
 import monitoring
 import playground
 import provider_oauth
-import routing
 import workspace_jobs
 from async_work import compute
 from auth import Login, auth_routes
@@ -487,19 +486,6 @@ def workspace_app(
     ):
         response.headers["Cache-Control"] = "no-store"
         return await evaluation.trial(engine, router, user, name, body, request)
-
-    @api.post(
-        "/api/workspace/aliases/{name}/simulate",
-        operation_id="simulateAlias",
-        response_model=list[routing.Candidate],
-    )
-    async def simulate(
-        name: Name, body: routing.Simulation, response: Response, user=session
-    ):
-        response.headers["Cache-Control"] = "no-store"
-        return await routing.simulate(
-            engine, user["owner"], name, body, (pools or {}).get(user["owner"]), router
-        )
 
     @api.put(
         "/api/workspace/features/{name}",

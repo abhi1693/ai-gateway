@@ -2,6 +2,8 @@ const { choose: pickOption } = require("./combobox.cjs");
 // Run against the static Next export. All browser requests are answered in memory.
 const monitoring = require("./monitoring.cjs");
 const { chromium } = require("playwright");
+const checkTables = require("./table.cjs");
+const checkAliasEditor = require("./alias-editor.cjs");
 const checkPageSpacing = require("./page-spacing.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -467,108 +469,6 @@ async function capture(browser, width, height) {
         },
       });
     }
-    if (
-      s === "/api/workspace/aliases/studio/simulate" &&
-      req.method() === "POST"
-    ) {
-      assert.equal(req.headers()["x-csrf-token"], "synthetic");
-      if (data.aliases.studio.strategy === "intent") {
-        if (req.postDataJSON().routing_task) {
-          assert.equal(
-            req.postDataJSON().routing_task,
-            "Extract product fields",
-          );
-          assert.equal(req.postDataJSON().prompt, null);
-          assert.equal(req.postDataJSON().reasoning_effort, "none");
-          return r.fulfill({
-            json: [
-              {
-                model: id,
-                connection: "personal",
-                target: "personal",
-                alias_path: ["studio", "openai"],
-                status: "excluded",
-                reason: "Unsupported reasoning effort",
-              },
-            ],
-          });
-        }
-        assert.equal(req.postDataJSON().prompt, "write an email for me");
-        assert.equal(req.postDataJSON().token_id, "notebook");
-        return r.fulfill({
-          json: [
-            {
-              model: id,
-              connection: "personal",
-              target: "personal",
-              alias_path: ["studio", "openai"],
-              status: "selected",
-              score: 45,
-              metrics: { cost: 0, quality: 64 },
-              subscription: true,
-              assessment: {
-                model: "jev-v1",
-                task: "routine",
-                confidence: 0.5,
-                explanation:
-                  "Routine led by 40 percentage points, clearing the 20-point threshold.",
-                probabilities: {
-                  routine: 0.5,
-                  reasoning: 0.1,
-                  research: 0.09,
-                  extraction: 0.06,
-                },
-                weights: {
-                  cost: 45,
-                  quality: 0,
-                  latency: 30,
-                  reliability: 10,
-                  throughput: 15,
-                },
-              },
-            },
-          ],
-        });
-      }
-      assert.equal(req.postDataJSON().input_tokens, 512);
-      if (req.postDataJSON().unavailable_models?.length) {
-        assert.deepEqual(req.postDataJSON().unavailable_models, [id]);
-        return r.fulfill({
-          json: [
-            {
-              model: id,
-              connection: "personal",
-              target: "personal",
-              alias_path: ["studio", "openai"],
-              status: "excluded",
-              reason: "Simulated unavailable",
-            },
-          ],
-        });
-      }
-      return r.fulfill({
-        json: [
-          {
-            model: id,
-            connection: "personal",
-            target: "personal",
-            alias_path: ["studio", "openai"],
-            score: 95,
-            subscription: true,
-            status: "selected",
-            reason: "Meets limits",
-          },
-          {
-            model: id,
-            connection: "research",
-            target: "personal",
-            alias_path: ["studio", "openai"],
-            status: "excluded",
-            reason: "Model disabled",
-          },
-        ],
-      });
-    }
     if (s === "/api/workspace/aliases/studio" && data) {
       assert.equal(req.headers()["x-csrf-token"], "synthetic");
       if (req.method() === "DELETE") delete data.aliases.studio;
@@ -703,6 +603,7 @@ async function capture(browser, width, height) {
     });
     const route = new URL(p.url()).pathname.replace(prefix, "");
     if (route !== "/") await checkPageSpacing(p, name);
+    await checkTables(p, name);
     if (route === "/overview") {
       assert.equal(
         await p.getByText(/^(Add connection|View connection)$/).count(),
@@ -765,10 +666,7 @@ async function capture(browser, width, height) {
   await snap("01-empty", text("Connect your first provider"));
   if (width <= 900) await button("Open menu").click();
   await link("Budgets").click();
-  await snap(
-    "01-budgets",
-    text("No budgets set. All usage is tracked automatically."),
-  );
+  await snap("01-budgets", text("No budgets set."));
   if (width <= 900) await button("Open menu").click();
   await link("Provider accounts").click();
   await snap("02-add", link("Manage OpenAI accounts"));
@@ -878,6 +776,14 @@ async function capture(browser, width, height) {
   await p
     .getByRole("cell", { name: /136,000.*2 requests missing token counts/ })
     .waitFor();
+  const usageTable = p.getByRole("table", {
+    name: "Requests through this gateway",
+  });
+  assert.equal(await usageTable.locator("tbody tr").count(), 2);
+  if (width >= 1440) {
+    await usageTable.getByRole("button", { name: "Requests" }).click();
+    assert.equal(await usageTable.locator("th[aria-sort]").count(), 1);
+  }
   await button("Disconnect personal?").click();
   await modal.getByRole("button", { name: "Cancel" }).click();
   assert.deepEqual(
@@ -899,7 +805,8 @@ async function capture(browser, width, height) {
   await link("Workspace models").click();
   await snap("12-models", link(id));
   if (width >= 1440) {
-    const table = await p.locator(".grid-scroll").boundingBox();
+    // Measure the outside of the shared border against the page gutter.
+    const table = await p.locator(".grid-frame").boundingBox();
     const sidebar = await p.locator("aside").boundingBox();
     assert(
       table.x - sidebar.width <= 24 && width - table.x - table.width <= 24,
@@ -907,7 +814,22 @@ async function capture(browser, width, height) {
     assert(shots.at(-1).firstRowTop <= 190);
   }
   const providerFilter = p.getByLabel("Filter by provider");
-  assert.equal(await p.getByLabel("Sort results").isVisible(), width <= 1050);
+  const mobileSort = p.getByLabel("Sort results");
+  assert.equal(await mobileSort.isVisible(), width <= 1050);
+  if (width <= 1050) {
+    const providers = p
+      .getByRole("table", { name: "models", exact: true })
+      .locator('tbody td[data-label="Provider account"]');
+    const order = await providers.allTextContents();
+    assert(order.length > 1);
+    await pickOption(mobileSort, { label: "Provider account · Descending" });
+    assert.deepEqual(
+      await providers.allTextContents(),
+      [...order].sort().reverse(),
+    );
+    await pickOption(mobileSort, { label: "Original order" });
+    assert.deepEqual(await providers.allTextContents(), order);
+  }
   if (width === 1440) {
     // Exercise the space lost to the sidebar on smaller desktop screens.
     for (const w of [1051, 1200, 1280, 1366, width]) {
@@ -923,7 +845,7 @@ async function capture(browser, width, height) {
         { overflow: 0, splitBadge: false },
         `models ${w}`,
       );
-      assert.equal(await p.getByLabel("Sort results").isVisible(), w < 1280);
+      assert.equal(await mobileSort.isVisible(), w < 1280);
     }
   }
   const box = await providerFilter.boundingBox();
@@ -1018,6 +940,16 @@ async function capture(browser, width, height) {
   ]) {
     await go("/" + url);
     await snap(url.replaceAll("/", "-"), p.locator(ready));
+    if (url === "aliases/openai/edit")
+      await checkAliasEditor(p, { snap, width });
+    if (url === "aliases/add") {
+      assert.equal(await p.locator(".alias-policy .segment-count").count(), 0);
+      assert(
+        await button("Save alias").evaluate(
+          (el) => el.getBoundingClientRect().bottom <= innerHeight,
+        ),
+      );
+    }
     if (url === "models/add") {
       const model = p.locator('.ui-select[data-name="model"] > .combo-input');
       await model.waitFor();
@@ -1140,15 +1072,16 @@ async function capture(browser, width, height) {
   assert.equal(await p.getByLabel("decisions", { exact: true }).count(), 0);
   await snap("alias-add", button("Save alias"));
   await button("Save alias").click();
-  await p.getByLabel("Estimated input tokens").fill("512");
-  await button("Simulate").click();
-  await snap("alias-simulation", text("Selected personal/" + id));
-  await button("Simulate without " + id).click();
-  await text("No eligible model").waitFor();
-  await button("Restore all models").click();
-  await text("Selected personal/" + id).waitFor();
+  await snap("alias-overview", button("Evaluate"));
+  assert.deepEqual(
+    await p
+      .getByRole("navigation", { name: "Alias details" })
+      .getByRole("button")
+      .allTextContents(),
+    ["Overview", "Evaluate", "Activity", "Versions"],
+  );
   await go("/aliases/studio/edit");
-  await text("Candidate filters").click();
+  await button(/^Limits$/).click();
   await p.locator('input[name="min_context"]').fill("32000");
   await button("Save alias").click();
   await text("32000").waitFor();
@@ -1156,7 +1089,9 @@ async function capture(browser, width, height) {
   data.tokens[0].policy.models = null;
   await go("/aliases/studio/edit");
   await pickOption(p.getByLabel("Strategy"), "intent");
-  assert.equal(await button("Save alias").isDisabled(), true);
+  await button("Save alias").click();
+  await p.locator("#decision-account:focus").waitFor();
+  await text("Choose an account to classify tasks.").waitFor();
   await pickOption(p.getByLabel("Decision provider account"), "decisions");
   await pickOption(p.getByLabel("Decision model"), "jev-latest");
   await pickOption(
@@ -1164,22 +1099,8 @@ async function capture(browser, width, height) {
     "gpt-5.4",
   );
   await button("Save alias").click();
-  await pickOption(
-    p.locator('.ui-select[data-name="token"] > .combo-input'),
-    "notebook",
-  );
-  await p.getByLabel("Test prompt").fill("write an email for me");
-  await button("Run decision").click();
-  await snap("intent-result", text("jev-v1"));
-  await p.getByText(/Routine led by 40/).waitFor();
-  await p.getByLabel("Routing task (optional)").fill("Extract product fields");
-  assert.equal(await p.getByLabel("Test prompt").isDisabled(), true);
-  await pickOption(
-    p.locator('.ui-select[data-name="effort"] > .combo-input'),
-    "none",
-  );
-  await button("Run decision").click();
-  await p.getByText(/Choose Model default/).waitFor();
+  await text("decisions/jev-latest").waitFor();
+  await text("Routine tie preference").waitFor();
   await go("/aliases/studio/edit");
   await pickOption(p.getByLabel("Strategy"), "failover");
   await pickOption(
@@ -1194,14 +1115,13 @@ async function capture(browser, width, height) {
     p.getByRole("combobox", { name: "Fallback 1 model filter" }),
     id,
   );
-  await text("Answer validation").click();
+  await button(/^Responses$/).click();
   await p.getByLabel(/Check completion/).check();
   await pickOption(
     p.locator('.ui-select[data-name="attempts"] > .combo-input'),
     "2",
   );
   await button("Save alias").click();
-  await button("Simulate").waitFor();
   await button("Evaluate").click();
   await pickOption(
     p.getByRole("combobox", { name: "Evaluation token", exact: true }),
@@ -1247,7 +1167,7 @@ async function capture(browser, width, height) {
   );
   await snap("alias-rollout", button("Save alias"));
   await button("Save alias").click();
-  await p.getByLabel(/Simulate the candidate/).check();
+  await text("5%").waitFor();
   await go("/tokens/add");
   await p.getByLabel("Limit this token to selected aliases").check();
   assert.equal(await button("Create token").isDisabled(), true);

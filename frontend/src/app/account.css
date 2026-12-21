@@ -32,28 +32,6 @@
 .model-breakdown h2 {
   margin-bottom: var(--space-3);
 }
-@container results (width < 380px) {
-  .model-breakdown .pager {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 7.6rem auto auto;
-    gap: var(--space-1);
-  }
-  .model-breakdown .pager .ui-select {
-    width: 100%;
-  }
-  .model-breakdown .pager .combo-input {
-    padding-left: var(--space-2);
-    font-size: 0.8125rem;
-  }
-}
-@container results (width < 310px) {
-  .model-breakdown .pager > span:first-child {
-    grid-column: 1/-1;
-  }
-  .model-breakdown .pager .ui-select {
-    grid-column: 2;
-  }
-}
 .profile-identity {
   gap: var(--space-3);
 }
@@ -529,11 +507,6 @@
 .log-screen .monitor-updated {
   margin-left: auto;
 }
-.log-screen > .data-table .grid-frame {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
 .log-screen .grid-frame td small {
   font-size: 0.765rem;
   margin-top: 0;
@@ -640,15 +613,6 @@ body:has(.log-drawer[open]) {
   }
 }
 @container results (width < 1000px) {
-  .shell[data-scope] .grid-frame tbody tr {
-    padding-inline: 10px;
-  }
-  .shell[data-scope] .grid-frame tbody tr td {
-    padding: 0;
-  }
-  .shell[data-scope] .grid-frame .pager {
-    padding-inline: 10px;
-  }
   .log-screen .grid-frame td small {
     display: inline;
     margin-left: 6px;
@@ -805,7 +769,6 @@ body:has(.log-drawer[open]) {
   justify-content: space-between;
   gap: var(--space-2);
 }
-.account-dialog form,
 .account-registration {
   display: grid;
   gap: var(--space-2);
@@ -813,8 +776,20 @@ body:has(.log-drawer[open]) {
   padding: var(--space-3);
   border-radius: var(--radius);
 }
-.account-dialog .actions {
-  justify-content: flex-end;
+.account-label-form {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: var(--space-3);
+}
+.account-label-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.account-label-form .actions .ui-button {
+  min-height: 44px;
 }
 .account-dialog input {
   width: 100%;
@@ -846,5 +821,8 @@ body:has(.log-drawer[open]) {
   }
   .account-actions button {
     width: 100%;
+  }
+  .account-label-form .actions .ui-button {
+    flex: 1 1 auto;
   }
 }

@@ -1,15 +1,7 @@
 "use client";
-import { Button, Link, Select, IconButton } from "@/ui/atoms";
 
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
-  Plus,
-} from "lucide-react";
+import { Plus } from "lucide-react";
 import {
   getCoreRowModel,
   getFilteredRowModel,
@@ -19,7 +11,12 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import { SearchField } from "../molecules/fields";
+import { TableFrame } from "../molecules/table-frame";
+import { TableHeader } from "../molecules/table-header";
+import { TableSort } from "../molecules/table-sort";
+import { TableTools } from "../molecules/table-tools";
+import { Pager } from "./pager";
+
 export type Column<T> = {
   label: string;
   /** Keep a compact row action beside the title when columns stack. */
@@ -27,6 +24,7 @@ export type Column<T> = {
   value?: (row: T) => string | number;
   render?: (row: T) => ReactNode;
 };
+
 export function Table<T>({
   label,
   rows,
@@ -50,7 +48,7 @@ export function Table<T>({
   summary?: (total: number, clearSearch?: () => void) => ReactNode;
   /** Omit search and pagination when the whole collection fits on one page. */
   compact?: boolean;
-  /** Cursor-paginated results are searched and ordered on the server. */
+  /** Provide server pagination or pass null to keep all rows in source order. */
   pager?: ReactNode;
   empty: string;
 }) {
@@ -68,7 +66,10 @@ export function Table<T>({
     getRowId: rowId,
     columns: definitions,
     state: { globalFilter: search, sorting },
-    onGlobalFilterChange: setSearch,
+    onGlobalFilterChange: (change) => {
+      setSearch(change);
+      table.setPageIndex(0);
+    },
     onSortingChange: (change) => {
       setSorting(change);
       table.setPageIndex(0);
@@ -88,189 +89,81 @@ export function Table<T>({
     const last = Math.max(0, Math.ceil(total / pageSize) - 1);
     if (pager === undefined && pageIndex > last) table.setPageIndex(last);
   }, [pager, pageIndex, pageSize, total, table]);
+  const showControls =
+    pager === undefined && (!compact || rows.length > 10 || !!search);
   return (
     <section aria-label={label} className="data-table">
-      {summary?.(
-        total,
-        search
-          ? () => {
-              setSearch("");
-              table.setPageIndex(0);
-            }
-          : undefined,
-      )}
-      {pager !== undefined ? (
-        tools
-      ) : compact && rows.length <= 10 && !search ? (
-        tools
-      ) : (
-        <div className="list-tools">
-          <SearchField
-            label={"Search " + label}
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              table.setPageIndex(0);
-            }}
-          />
+      {summary?.(total, search ? () => table.setGlobalFilter("") : undefined)}
+      {showControls ? (
+        <TableTools
+          search={{
+            label: "Search " + label,
+            value: search,
+            onChange: (event) => table.setGlobalFilter(event.target.value),
+          }}
+          action={
+            add && href
+              ? { label: add, icon: Plus, href: href + "/add" }
+              : undefined
+          }
+        >
           {tools}
-          <Select
-            className="mobile-sort"
-            aria-label="Sort results"
-            value={sorting.length ? JSON.stringify(sorting[0]) : ""}
-            onChange={(e) =>
-              table.setSorting(
-                e.target.value ? [JSON.parse(e.target.value)] : [],
-              )
-            }
-          >
-            <option value="">Original order</option>
-            {columns
-              .filter((c) => c.value)
-              .flatMap((c) =>
-                [false, true].map((desc) => (
-                  <option
-                    key={c.label + desc}
-                    value={JSON.stringify({ id: c.label, desc })}
-                  >
-                    {c.label} · {desc ? "Descending" : "Ascending"}
-                  </option>
-                )),
-              )}
-          </Select>
-          {add && href && (
-            <Link className="button primary add-record" href={href + "/add"}>
-              <Plus />
-              {add}
-            </Link>
-          )}
-        </div>
+          <TableSort table={table} />
+        </TableTools>
+      ) : (
+        tools
       )}
-      <div className="grid-frame">
-        <div className="grid-scroll">
-          <table aria-label={label}>
-            <thead>
-              {table.getHeaderGroups().map((group) => (
-                <tr key={group.id}>
-                  {group.headers.map((h) => {
-                    const direction = h.column.getIsSorted();
-                    return (
-                      <th
-                        key={h.id}
-                        data-row-action={columns[h.index].rowAction}
-                        scope="col"
-                        aria-sort={
-                          direction === "asc"
-                            ? "ascending"
-                            : direction === "desc"
-                              ? "descending"
-                              : undefined
-                        }
-                      >
-                        {h.column.getCanSort() ? (
-                          <Button onClick={h.column.getToggleSortingHandler()}>
-                            {h.id}
-                            {direction === "asc" ? (
-                              <ArrowUp />
-                            ) : direction === "desc" ? (
-                              <ArrowDown />
-                            ) : (
-                              <ArrowUpDown />
-                            )}
-                          </Button>
-                        ) : (
-                          h.id
-                        )}
-                      </th>
-                    );
-                  })}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.map((r) => (
-                <tr key={r.id}>
-                  {r.getVisibleCells().map((c, i) => (
-                    <td
-                      key={c.id}
-                      data-label={columns[i].label}
-                      data-row-action={columns[i].rowAction}
-                    >
-                      {columns[i].render?.(r.original) ??
-                        String(c.getValue() ?? "")}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!total && (
-          <p className="empty">{search ? "No matching results." : empty}</p>
-        )}
-        {pager ??
-          (compact && rows.length <= 10 && !search ? null : (
-            <Pager
-              pageIndex={pageIndex}
-              pageSize={pageSize}
-              total={total}
-              setPage={table.setPageIndex}
-              setPageSize={table.setPageSize}
-            />
-          ))}
-      </div>
-    </section>
-  );
-}
-
-export function Pager({
-  pageIndex,
-  pageSize,
-  total,
-  setPage,
-  setPageSize,
-}: {
-  pageIndex: number;
-  pageSize: number;
-  total: number;
-  setPage: (value: number) => void;
-  setPageSize: (value: number) => void;
-}) {
-  return (
-    <div className="pager">
-      <span>
-        {total
-          ? pageIndex * pageSize +
-            1 +
-            "–" +
-            Math.min((pageIndex + 1) * pageSize, total) +
-            " of " +
-            total
-          : "0 results"}
-      </span>
-      <Select
-        aria-label="Rows per page"
-        value={pageSize}
-        onChange={(e) => setPageSize(Number(e.target.value))}
+      <TableFrame
+        label={label}
+        footer={
+          <>
+            {!total && (
+              <p className="empty">{search ? "No matching results." : empty}</p>
+            )}
+            {showControls ? (
+              <Pager
+                pageIndex={pageIndex}
+                pageSize={pageSize}
+                total={total}
+                setPage={table.setPageIndex}
+                setPageSize={table.setPageSize}
+              />
+            ) : (
+              pager
+            )}
+          </>
+        }
       >
-        {[10, 25, 50, 100].map((n) => (
-          <option key={n} value={n}>
-            {n} per page
-          </option>
-        ))}
-      </Select>
-      <IconButton
-        label="Previous page"
-        icon={ChevronLeft}
-        onClick={() => setPage(pageIndex - 1)}
-        disabled={pageIndex === 0}
-      />
-      <IconButton
-        label="Next page"
-        icon={ChevronRight}
-        onClick={() => setPage(pageIndex + 1)}
-        disabled={(pageIndex + 1) * pageSize >= total}
-      />
-    </div>
+        <thead>
+          {table.getHeaderGroups().map((group) => (
+            <tr key={group.id}>
+              {group.headers.map((header) => (
+                <TableHeader
+                  key={header.id}
+                  header={header}
+                  rowAction={columns[header.index].rowAction}
+                />
+              ))}
+            </tr>
+          ))}
+        </thead>
+        <tbody>
+          {table.getRowModel().rows.map((r) => (
+            <tr key={r.id}>
+              {r.getVisibleCells().map((c, i) => (
+                <td
+                  key={c.id}
+                  data-label={columns[i].label}
+                  data-row-action={columns[i].rowAction}
+                >
+                  {columns[i].render?.(r.original) ??
+                    String(c.getValue() ?? "")}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </TableFrame>
+    </section>
   );
 }

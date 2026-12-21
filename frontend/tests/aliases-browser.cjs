@@ -53,16 +53,18 @@ async function run({ origin, workspace, cookies }) {
     await link("Add alias").click();
     await p.getByLabel("Alias name").fill(name);
     await pick("Strategy", strategy);
-    assert(await button("Save alias").isDisabled());
+    await button("Save alias").click();
+    await p.locator("#alias-error").waitFor();
+    await p.locator("#account-0:focus").waitFor();
   }
   async function save(id) {
     await button("Save alias").click();
     await p.waitForURL(base + "/aliases/" + id);
-    await button("Simulate").waitFor();
+    await button("Overview").waitFor();
   }
   try {
     await add("workers", "weighted_round_robin");
-    await p.getByLabel("Allow clients to call this alias").uncheck();
+    await pick("Access", "Internal");
     await pick("Target 1 account or alias", "account:first");
     await pick("Target 1 model", "m");
     await pick("Target 2 account or alias", "account:second");
@@ -70,10 +72,15 @@ async function run({ origin, workspace, cookies }) {
     await p.getByLabel("Weight", { exact: true }).first().fill("3");
     await p.getByText("75%", { exact: true }).first().waitFor();
     await p.getByText("25%", { exact: true }).first().waitFor();
+    await pick("Strategy", "round_robin");
+    assert.equal(await p.getByText("50%", { exact: true }).count(), 2);
+    await pick("Strategy", "weighted_round_robin");
+    await p.getByText("75%", { exact: true }).waitFor();
     await snap("weighted-alias");
     await snap("weighted-alias-mobile", 390);
     await p.setViewportSize({ width: 1440, height: 900 });
     await save("workers");
+    assert.equal(await button("Evaluate").count(), 0);
     assert.equal(await link("Open Playground").count(), 0);
     await add("answer", "failover");
     await pick("Primary account or alias", "alias:workers");
@@ -89,9 +96,14 @@ async function run({ origin, workspace, cookies }) {
     await button("Move Primary down").click();
     await snap("nested-failover");
     await save("answer");
-    await button("Simulate").click();
-    await p.getByText("Selected first/m", { exact: true }).waitFor();
-    await snap("alias-decision");
+    await button("Evaluate").waitFor();
+    await snap("alias-overview");
+    await button("Evaluate").click();
+    await pick("Evaluation token", { label: "Testing" });
+    await button("Check requests").click();
+    await p.getByText("Compatible", { exact: true }).waitFor();
+    await snap("alias-evaluate");
+    await button("Overview").click();
     await link("Open Playground").click();
     await p.locator('.pg-model [data-value="answer"]').first().waitFor();
     await get("combobox", "Target").click();
@@ -136,6 +148,53 @@ async function run({ origin, workspace, cookies }) {
     await pick("Target account or alias", "account:first");
     await pick("Target model", "m");
     await save("temporary");
+    await p.goto(base + "/aliases/temporary/edit");
+    await pick("Access", "Internal");
+    await pick("Access", "Disabled");
+    await button("Responses").click();
+    await pick("Structured output", "require");
+    await pick("Maximum answer attempts", "2");
+    await button("Task rules").click();
+    await button("Add task rule").click();
+    await p.getByLabel("Exact task ID or routing task").fill("summarize");
+    await pick("Add model in priority order", "m");
+    await button("Limits").click();
+    await p.getByLabel("Web searches", { exact: true }).fill("0");
+    await button("Routing").click();
+    await button("Save alias").click();
+    await p.waitForURL(base + "/aliases/temporary");
+    assert.equal(await link("Open Playground").count(), 0);
+    const saved = (
+      await (
+        await context.request.get(origin + "/api/workspace", {
+          headers: { "X-Workspace-ID": workspace },
+        })
+      ).json()
+    ).aliases.temporary;
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.published, false);
+    assert.equal(saved.max_searches, 0);
+    assert.equal(saved.structured_output, "require");
+    assert.equal(saved.max_attempts, 2);
+    assert.deepEqual(saved.task_rules, { summarize: ["m"] });
+    await p.goto(base + "/aliases/temporary/edit");
+    assert.equal(
+      await get("combobox", "Access").getAttribute("data-value"),
+      "Disabled",
+    );
+    assert.equal(
+      await button("Responses").locator(".segment-count").innerText(),
+      "2",
+    );
+    assert.equal(
+      await button("Task rules").locator(".segment-count").innerText(),
+      "1",
+    );
+    assert.equal(
+      await button("Limits").locator(".segment-count").innerText(),
+      "1",
+    );
+    await link("Cancel").click();
     await button("Delete alias temporary?").click();
     await p
       .getByRole("dialog")

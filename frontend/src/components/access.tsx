@@ -1,9 +1,11 @@
 "use client";
+import { Link, Button } from "@/ui/atoms";
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { useGetBrowserAccounts, useRegisterAccount } from "@/lib/api/generated";
 import { ApiError } from "@/lib/api/request";
-import { ChooseAccount, useSessionChanges } from "./account/sign-ins";
+import { ChooseAccount } from "./account/sign-ins/choose-account";
+import { useSessionChanges } from "./account/sign-ins/browser-session";
 import { Brand } from "./brand";
 
 export function Access() {
@@ -99,12 +101,12 @@ export function Access() {
               <h1>Welcome to AI Gateway</h1>
               <p>Sign in to your account or create one.</p>
               <p role="alert">{message}</p>
-              <a className="button primary" href="/auth/login">
+              <Link variant="primary" href="/auth/login">
                 Sign in <ArrowRight />
-              </a>
-              <button type="button" disabled={busy} onClick={begin}>
+              </Link>
+              <Button type="button" disabled={busy} onClick={begin}>
                 {busy ? "Opening registration…" : "Create account"}
-              </button>
+              </Button>
             </>
           )}
         </div>

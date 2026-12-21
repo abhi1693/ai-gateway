@@ -216,7 +216,7 @@ def auth_routes(api, engine, cfg, transport=None):
             elif not await s.scalar(owned.where(db.Workspace.is_default)):
                 raise HTTPException(401, "Sign in required")
             else:
-                user["browser"] = sessions.choices(row)
+                user["browser"] = sessions.SignIns(row)
             return user
 
     async def require(request: Request):
@@ -300,7 +300,7 @@ def auth_routes(api, engine, cfg, transport=None):
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s, s.begin():
             row = await browser(s, request)
-            result = sessions.choices(row)
+            result = await sessions.SignIns(row).choices(s)
             if result.active_account:
                 identity = row.data["accounts"][result.active_account]["identity"]
                 if not await s.scalar(
@@ -513,7 +513,7 @@ def auth_routes(api, engine, cfg, transport=None):
     def return_path(row: db.Browser, event: str) -> str:
         # An expired or removed active account leaves the public chooser as
         # the only page that can show the result of an add-account attempt.
-        path = "/account/workspaces" if sessions.choices(row).active_account else "/"
+        path = "/account/workspaces" if sessions.SignIns(row).active else "/"
         return f"{path}?account={event}"
 
     def redirect(origin, path):
@@ -564,8 +564,7 @@ def auth_routes(api, engine, cfg, transport=None):
             profiles = sessions.available(current)
             if account_id not in profiles:
                 raise HTTPException(404, "This account is no longer signed in.")
-            profiles[account_id] = {**profiles[account_id], "label": body.label or None}
-            current.data = {**current.data, "accounts": profiles}
+            await sessions.save_label(s, profiles[account_id]["identity"], body.label)
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     @api.post("/auth/accounts/switch", operation_id="switchAccount", status_code=204)

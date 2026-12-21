@@ -504,7 +504,6 @@ def install(
                 data.get(
                     "max_tokens", data.get("max_completion_tokens", project.max_tokens)
                 ),
-                live=True,
                 assessment=assessment,
                 capabilities=blocked,
                 registered=registered,
@@ -521,6 +520,7 @@ def install(
 
         rows = await ranked()
         if preview and rows and rows[0].status == "selected":
+            # Preflight checks eligibility without classifying or taking a turn.
             return rows
         if alias.decision and rows and rows[0].status == "selected":
             first_decision = run.assessment is None
@@ -542,7 +542,6 @@ def install(
                 alias,
                 cfg,
                 rows,
-                advance=not preview,
             )
             c = rows[0]
             run.answer_info = (
@@ -666,7 +665,7 @@ def install(
         recent = (admission.previews if preview else admission.calls)[name]
         while recent and recent[0] <= now - 60:
             recent.popleft()
-        nested = request.scope.get("nested_decision", False)
+        nested = request.scope.get("parent_execution") is not None
         if not nested and (
             len(recent) >= project.requests_per_minute
             or admission.projects[name] >= project.concurrency
@@ -697,7 +696,7 @@ def install(
             if (
                 policy
                 and policy.aliases is not None
-                and not request.scope.get("intent_decision")
+                and not nested
                 and (not routed or decision or not policy.allows_alias(data["model"]))
             ):
                 return failure(403, "alias_required")
@@ -1335,7 +1334,7 @@ def install(
                         error,
                         meter.retry_after if code == 429 else None,
                     )
-                meter.routed = routed or request.scope.get("intent_decision", False)
+                meter.routed = routed or parent is not None
                 meter.observation.model = model
                 meter.observation.structured = isinstance(
                     original.get("response_format"), dict

@@ -1,6 +1,7 @@
 const { choose: pickOption } = require("./combobox.cjs");
 // Run via scripts/test-postgres.sh --browser against the production export.
 const { chromium } = require("playwright");
+const checkTables = require("./table.cjs");
 const checkPageSpacing = require("./page-spacing.cjs");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -75,6 +76,11 @@ async function run({ origin, workspace, cookies, job }) {
       ),
     );
     await p.goto(base + "/jobs");
+    await get("table", "jobs")
+      .getByRole("link", { name: "Open job " + job.slice(0, 8) })
+      .waitFor();
+    await checkTables(p, "Jobs");
+    assert.equal(await get("combobox", "Rows per page").count(), 1);
     await link("Open Playground").click();
     await get("heading", "Playground").waitFor();
     await choose();
@@ -104,6 +110,7 @@ async function run({ origin, workspace, cookies, job }) {
     await button("Copy code").waitFor();
     await p.getByText("Turn 2 of 2").waitFor();
     assert.equal(await p.locator(".pg-markdown table").count(), 1);
+    await checkTables(p, "Playground message");
     assert.equal(
       await p.locator(".pg-markdown img,.pg-markdown script").count(),
       0,
@@ -181,6 +188,7 @@ async function run({ origin, workspace, cookies, job }) {
       buffer: Buffer.from("Project checkpoint 4298"),
     });
     await button("Remove notes.txt").waitFor();
+    assert.equal(await upload.inputValue(), "");
     await pickOption(get("combobox", "Output format"), "txt");
     await waitReady();
     await button("Inspect request").click();
@@ -268,6 +276,7 @@ async function run({ origin, workspace, cookies, job }) {
     assert.equal(p.url(), base + "/playground?chat=" + turn);
     await p.goto(base + "/jobs/" + job);
     await link("Continue in Playground").waitFor();
+    await p.getByRole("heading", { name: "Result", exact: true }).waitFor();
     assert.equal(await get("textbox", "Follow-up").count(), 0);
     await p.getByText("A job created by a client.", { exact: true }).waitFor();
     await p.getByText("A reply 🦊", { exact: true }).waitFor();

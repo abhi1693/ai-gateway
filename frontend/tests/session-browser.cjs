@@ -46,11 +46,54 @@ async function run({ origin }) {
           animations: "disabled",
         });
     };
-    const label = async (value) => {
-      await p.getByRole("button", { name: /^Label Account / }).click();
-      await p.getByLabel("Account label", { exact: true }).fill(value);
+    const editor = p.getByRole("dialog", { name: "Rename account" });
+    const input = editor.getByRole("textbox", {
+      name: "Account label",
+      exact: true,
+    });
+    const unnamed = p.getByRole("button", { name: /^Rename Account / });
+    const focused = (target) =>
+      target.evaluate((el) => document.activeElement === el);
+    const checkEditor = async (size, expectedHint) => {
+      await input.waitFor();
+      assert(await focused(input));
+      assert.equal(await action("Add account").count(), 0);
+      assert.equal(
+        await editor.getByRole("button", { name: /Sign out/ }).count(),
+        0,
+      );
+      const layout = await input.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const description = el.getAttribute("aria-describedby");
+        const hint = description && document.getElementById(description);
+        const help = hint?.getBoundingClientRect();
+        const actions = el.form
+          .querySelector(".actions")
+          .getBoundingClientRect();
+        return {
+          fullWidth:
+            Math.abs(box.width - el.form.getBoundingClientRect().width) < 1,
+          hint: hint?.textContent ?? null,
+          stacked: help
+            ? help.top >= box.bottom && actions.top >= help.bottom
+            : actions.top >= box.bottom,
+          contained: el.form.scrollWidth <= el.form.clientWidth + 1,
+        };
+      });
+      assert.deepEqual(layout, {
+        fullWidth: true,
+        hint: expectedHint,
+        stacked: true,
+        contained: true,
+      });
+      await shot("account-rename-" + size);
+    };
+    const saveLabel = async (value) => {
+      await input.fill(value);
       await action("Save label").click();
-      await action("Label " + value).waitFor();
+      const renamed = value ? action("Rename " + value) : unnamed;
+      await renamed.waitFor();
+      assert(await focused(renamed));
     };
     const dialog = p.getByRole("dialog", { name: "Switch account" });
     p.on("pageerror", (e) => errors.push(e.message));
@@ -67,7 +110,43 @@ async function run({ origin }) {
       .getByRole("heading", { name: "Overview", exact: true })
       .waitFor();
     await selection();
-    await label("Personal");
+    assert.equal(
+      await dialog.getByRole("button", { name: /Sign out/ }).count(),
+      1,
+    );
+    await unnamed.click();
+    await checkEditor("desktop", null);
+    await saveLabel("Home");
+    await action("Rename Home").click();
+    // A zero-width space can arrive via paste. Keep the rejected draft editable.
+    const invalid = "Per\u200bsonal";
+    await input.fill(invalid);
+    await input.press("Enter");
+    await editor
+      .getByRole("alert")
+      .filter({ hasText: "hidden characters" })
+      .waitFor();
+    assert.equal(await input.inputValue(), invalid);
+    assert.equal(await input.getAttribute("aria-invalid"), "true");
+    assert(await focused(input));
+    await saveLabel("Personal");
+    await secondTab
+      .getByRole("button", { name: "Switch account", exact: true })
+      .getByText("Personal", { exact: true })
+      .waitFor();
+    assert.equal(secondTab.url(), origin + initial);
+    await action("Close accounts").click();
+    await p.getByRole("link", { name: "Profile" }).click();
+    const profileName = p.getByRole("heading", {
+      name: "Personal",
+      exact: true,
+    });
+    await profileName.waitFor();
+    await p.reload();
+    await profileName.waitFor();
+    await p.getByRole("link", { name: "Workspaces", exact: true }).click();
+    await workspace(p).waitFor();
+    await selection();
     person = "cancel";
     await action("Add account").click();
     await p.getByText(/Sign-in cancelled/).waitFor();
@@ -85,7 +164,8 @@ async function run({ origin }) {
     assert.equal(await workspace(secondTab).getAttribute("href"), second);
     await secondTab.close();
     await selection();
-    await label("Research");
+    await unnamed.click();
+    await saveLabel("Research");
     await shot("account-switcher");
     await action("Switch to Personal").click();
     await p.waitForFunction(
@@ -101,6 +181,18 @@ async function run({ origin }) {
     await selection();
     await action("Switch to Research").waitFor();
     await shot("account-switcher-mobile");
+    const renameResearch = action("Rename Research");
+    await renameResearch.click();
+    await checkEditor("mobile", "Leave blank to reset.");
+    await input.fill("Discarded");
+    await p.keyboard.press("Escape");
+    await renameResearch.waitFor();
+    assert(await focused(renameResearch));
+    await renameResearch.click();
+    assert.equal(await input.inputValue(), "Research");
+    await action("Cancel").click();
+    await renameResearch.waitFor();
+    assert(await focused(renameResearch));
     await p.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     await selection();
@@ -119,6 +211,14 @@ async function run({ origin }) {
     assert.equal(await action("Switch to Personal").count(), 0);
     await action("Sign out").click();
     await p.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+    person = "first";
+    await p.getByRole("link", { name: "Sign in", exact: true }).click();
+    await workspace(p).waitFor();
+    assert.equal(await workspace(p).getAttribute("href"), initial);
+    await action("Open menu").click();
+    await selection();
+    await action("Rename Personal").click();
+    await saveLabel("");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

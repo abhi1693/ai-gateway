@@ -117,7 +117,9 @@ def test_constraints_and_missing_values():
     )
     assert scores(cfg, disabled={"b": ["m"]})[0].connection == "a"
     assert (
-        scores(cfg, blocked=lambda n, _: "busy" if n == "b" else None)[0].connection
+        scores(cfg, capabilities=lambda n, *_: "Connection busy" if n == "b" else None)[
+            0
+        ].connection
         == "a"
     )
     with pytest.raises(ValidationError):
@@ -172,7 +174,7 @@ async def seed(storage, policy):
     return row.revision
 
 
-async def test_token_alias_and_simulation(storage):
+async def test_alias_honors_token_grants_and_rate_limit(storage):
     calls = []
 
     def send(req):
@@ -189,25 +191,15 @@ async def test_token_alias_and_simulation(storage):
             },
         )
 
-    rev = await seed(storage, Policy(connections=["provider/b"], models=["m"], rpm=1))
-    sim = routing.Simulation(revision=rev, token_id="test")
-    rows = await routing.simulate(storage, "local", "test", sim, None)
-    assert rows[0].connection == "b" and rows[1].reason == "Connection not granted"
-    sim.unavailable_models = ["m"]
-    rows = await routing.simulate(storage, "local", "test", sim, None)
-    assert all(c.status == "excluded" for c in rows)
-    assert {c.reason for c in rows} == {
-        "Connection not granted",
-        "Simulated unavailable",
-    }
-    async with AsyncSession(storage) as s:
-        assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
+    await seed(storage, Policy(connections=["provider/b"], models=["m"], rpm=1))
     app = FastAPI()
     app.mount("/", Router(storage, transport=httpx.MockTransport(send)))
     with TestClient(app) as client:
         path = "/v1/chat/completions"
         ids = {m["id"] for m in client.get("/v1/models", headers=AUTH).json()["data"]}
         assert ids == {"b/m", "test"}
+        preflight = client.post(path + "/validate", headers=AUTH, json=DATA).json()
+        assert preflight["valid"] and preflight["eligible_candidates"] == 1
 
         def ask(**fields):
             return client.post(path, headers=AUTH, json={**DATA, **fields})
@@ -476,26 +468,6 @@ async def test_intent_fails_closed(storage, case, status):
     assert calls == ([] if case == "grant" else ["api.typesafe.ai"])
 
 
-async def test_intent_preview(storage):
-    calls = []
-    rev = await seed_intent(storage, Policy())
-    sim = routing.Simulation(revision=rev, token_id="test", prompt="hi")
-    rows = await routing.simulate(
-        storage,
-        "local",
-        "test",
-        sim,
-        None,
-        Router(storage, transport=classifier(calls)),
-    )
-    assert calls == ["api.typesafe.ai"]
-    assert (
-        rows[0].assessment.task == "routine" and rows[0].assessment.confidence == 0.94
-    )
-    assert rows[0].assessment.model == "jev-v1"
-    assert rows[0].connection == "a"
-
-
 def test_intent_changes_winner():
     import intent
 
@@ -555,30 +527,6 @@ def test_intent_prefers_confirmed_capability_on_tie():
     info["sources"]["structured_outputs"] = "Provider"
     assert scores(cfg, details=details, assessment=assessment)[0].connection == "b"
     assert scores(cfg, details=details)[0].connection == "a"
-
-
-async def test_intent_simulation_needs_authorized_token_and_prompt(storage):
-    from fastapi import HTTPException
-
-    calls = []
-    rev = await seed_intent(storage, Policy(connections=["provider/a"]))
-    router = Router(storage, transport=classifier(calls))
-    for args, code in [
-        ({"prompt": "hi"}, 400),
-        ({"token_id": "test"}, 400),
-        ({"token_id": "test", "prompt": "hi"}, 403),
-    ]:
-        with pytest.raises(HTTPException) as error:
-            await routing.simulate(
-                storage,
-                "local",
-                "test",
-                routing.Simulation(revision=rev, **args),
-                None,
-                router,
-            )
-        assert error.value.status_code == code
-    assert not calls
 
 
 @pytest.mark.parametrize(
@@ -730,39 +678,6 @@ async def test_task_description_isolated_and_effort_checked_before_decision(
         )
         assert response.status_code == 200, response.text
         assert calls == ["api.typesafe.ai" if jev else "judge.example", "b.example"]
-
-
-async def test_preview_efforts_and_task(storage):
-    rev = await seed_intent(storage, Policy())
-    async with AsyncSession(storage) as s:
-        row = await s.get(db.Workspace, "local")
-    await insights.persist(
-        storage,
-        row,
-        [
-            {"source": "provider/" + n, "models": {"m": "listed"}, "defaults": []}
-            for n in ("a", "b")
-        ],
-        {
-            n: {"m": {"reasoning_efforts": [v], "reasoning": True}}
-            for n, v in (("a", "low"), ("b", "high"))
-        },
-        int(time.time()),
-    )
-    calls = []
-    router = Router(storage, transport=classifier(calls))
-    sim = routing.Simulation(
-        revision=rev,
-        token_id="test",
-        prompt="private history",
-        routing_task="hi",
-        reasoning_effort="none",
-    )
-    rows = await routing.simulate(storage, "local", "test", sim, None, router)
-    assert not calls and all(c.reason == "Unsupported reasoning effort" for c in rows)
-    sim.reasoning_effort = "high"
-    rows = await routing.simulate(storage, "local", "test", sim, None, router)
-    assert calls == ["api.typesafe.ai"] and rows[0].connection == "b"
 
 
 async def test_capability_contract_is_authenticated_and_local(storage):

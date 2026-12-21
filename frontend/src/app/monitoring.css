@@ -125,7 +125,6 @@
 }
 .monitor .data-table {
   margin-top: var(--space-2);
-  container: results / inline-size;
 }
 .monitor-values {
   font-size: var(--support);
@@ -147,38 +146,17 @@
   font-weight: 600;
   text-align: right;
 }
-.monitor details table,
-.monitor-timeline {
-  border-collapse: collapse;
-  width: 100%;
-  max-width: 68rem;
-  text-align: right;
-  font-size: var(--support);
-}
-.monitor :is(details table, .monitor-timeline) :is(td, th) {
-  padding: 6px;
-  border-block-end: 1px solid var(--line);
-  font-weight: 400;
-}
-.monitor :is(details table, .monitor-timeline) th:first-child {
-  text-align: left;
-  padding-inline-start: 0;
-}
-.monitor :is(details table, .monitor-timeline) thead th {
-  color: var(--muted);
-  font-weight: 600;
-}
-.monitor-timeline th:last-child {
+.grid-frame td:where(:has(.timeline-track)) {
   width: 50%;
 }
-.monitor-timeline td div {
+.timeline-track {
   position: relative;
   height: 10px;
   background: var(--rail);
   border-radius: 2px;
   overflow: hidden;
 }
-.monitor-timeline td span {
+.timeline-track span {
   position: absolute;
   display: block;
   min-width: 2px;
@@ -186,7 +164,7 @@
   background: var(--action);
   border-radius: 2px;
 }
-.monitor-timeline .provider-step td span {
+.timeline-track .provider-step {
   background: var(--warning);
 }
 .monitor .monitor-calls {
@@ -217,9 +195,6 @@
   .monitor-call {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .monitor-timeline th:last-child {
-    width: 28%;
-  }
   .monitor .monitor-bar form {
     flex: 1 1 100%;
     gap: var(--space-2);
@@ -232,10 +207,6 @@
   }
 }
 @container monitor (width < 430px) {
-  .monitor :is(details table, .monitor-timeline) :is(td, th) {
-    padding-inline: 3px;
-    font-size: 0.75rem;
-  }
   .monitor-lookup form label {
     flex: 1 1 8rem;
   }

@@ -1,4 +1,4 @@
-import { Providers } from "@/components/providers";
+import { Providers } from "@/components/providers/providers";
 export default function Page() {
   return <Providers view="add" />;
 }

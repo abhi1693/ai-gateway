@@ -1,0 +1,44 @@
+import { CodeXml, FileText, MessageSquarePlus, Waypoints } from "lucide-react";
+import { Button, Icon } from "@/ui/atoms";
+import type { Tab } from "./inspector/options";
+
+export function Welcome({
+  prompt,
+  open,
+}: {
+  prompt: (s: string) => void;
+  open: (tab: Tab) => void;
+}) {
+  return (
+    <div className="pg-welcome">
+      <span className="pg-brand">
+        <Icon icon={Waypoints} />
+      </span>
+      <h2>What would you like to try?</h2>
+      <div className="pg-starters">
+        <Button
+          variant="quiet"
+          onClick={() =>
+            prompt("Summarize the following in three bullet points:\n\n")
+          }
+        >
+          <Icon icon={FileText} />
+          Summarize text
+        </Button>
+        <Button
+          variant="quiet"
+          onClick={() =>
+            prompt("Explain this code and suggest improvements:\n\n")
+          }
+        >
+          <Icon icon={CodeXml} />
+          Review code
+        </Button>
+        <Button variant="quiet" onClick={() => open("Messages")}>
+          <Icon icon={MessageSquarePlus} />
+          Add context
+        </Button>
+      </div>
+    </div>
+  );
+}

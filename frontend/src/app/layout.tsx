@@ -4,6 +4,7 @@ import "./globals.css";
 import "@/ui/controls.css";
 import "@/app/features.css";
 import "@/ui/workspace.css";
+import "@/ui/table.css";
 import "./monitoring.css";
 import "./jobs.css";
 import "./playground.css";

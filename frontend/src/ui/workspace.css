@@ -191,21 +191,6 @@
   font-size: 1.08rem;
   margin-top: var(--space-2);
 }
-.grid-frame .actions {
-  gap: 4px;
-}
-.grid-frame td[data-row-action] {
-  min-width: auto;
-}
-.grid-frame td:has(dialog[open]) {
-  background: none;
-}
-.grid-frame dialog .actions {
-  flex-wrap: wrap;
-}
-.grid-frame dialog {
-  overflow-wrap: anywhere;
-}
 @media (max-width: 900px) {
   .shell {
     display: block;
@@ -246,96 +231,7 @@
     gap: 0;
   }
 }
-/* Wide tables can run out of room while the rest of the page still fits. */
-.data-table:has(th:nth-child(8)) {
-  container: results / inline-size;
-}
-@media (max-width: 1050px) {
-  .data-table {
-    container: results / inline-size;
-  }
-}
-@container results (min-width: 1000px) {
-  .grid-frame th button {
-    white-space: normal;
-    overflow-wrap: normal;
-    text-align: start;
-    text-wrap: balance;
-  }
-  .grid-frame td:first-child {
-    min-width: 150px;
-  }
-  .grid-frame td:not(:first-child, [data-row-action]) {
-    min-width: 105px;
-  }
-}
-@container results (width < 1000px) {
-  .grid-frame table,
-  .grid-frame tbody {
-    display: block;
-  }
-  .grid-frame thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    visibility: hidden;
-  }
-  .list-tools .ui-select:has(.mobile-sort) {
-    display: block;
-    max-width: 100%;
-    width: 10rem;
-  }
-  .grid-frame tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-2);
-    align-items: center;
-    border-top: 1px solid var(--border);
-    padding-block: var(--space-2);
-  }
-  .grid-frame tbody tr td {
-    display: block;
-    grid-column: 1/-1;
-    max-width: none;
-    min-width: 0;
-    width: auto;
-    white-space: normal;
-    border: 0;
-    padding: 0;
-    height: auto;
-  }
-  .grid-frame tbody tr td:first-child {
-    font-size: 1rem;
-  }
-  .grid-frame tbody tr:has(td[data-row-action]) td:first-child {
-    grid-area: 1/1;
-  }
-  .grid-frame tbody tr td[data-row-action] {
-    width: auto;
-    justify-self: end;
-    grid-area: 1/2;
-  }
-  .grid-frame td:not(:first-child, [data-row-action])::before {
-    content: attr(data-label) " · ";
-    color: var(--muted);
-    font-size: var(--support);
-  }
-  .grid-frame tbody tr td:first-child a {
-    display: block;
-  }
-  .grid-frame tbody tr td:first-child .identity {
-    display: flex;
-  }
-  .grid-frame .pager {
-    padding-inline: 0;
-  }
-}
 @media (max-width: 700px) {
-  .list-tools .ui-select:not(:has(.mobile-sort)) {
-    flex: 1 1 9rem;
-  }
   .page-header {
     gap: var(--space-2);
   }
@@ -467,17 +363,6 @@
 }
 .shell[data-scope="account"] .page-header + p {
   font-size: 0.92rem;
-}
-.shell[data-scope="account"] .grid-frame {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: var(--radius);
-}
-.shell[data-scope="account"] .grid-frame tbody tr:last-child td {
-  border-bottom: none;
-}
-.shell[data-scope="account"] .grid-frame:has(.pager) .grid-scroll {
-  border-bottom: 1px solid var(--line);
 }
 .workspace-name,
 .workspace-count {

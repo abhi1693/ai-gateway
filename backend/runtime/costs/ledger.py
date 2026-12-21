@@ -113,13 +113,12 @@ def intention(meter, now):
     quote = price.quote(
         meter.input_bound, meter.output_bound, unbounded=meter.unbounded
     )
-    role = meter.role if run.source != "simulation" else "classifier"
     report = run.report
     item = CostCall(
         owner=meter.owner,
         trace_id=report["trace_id"],
         ordinal=meter.link["index"],
-        role=role,
+        role=meter.role,
         created=now,
         token_id=meter.identifier,
         provider=binding.service if binding else None,

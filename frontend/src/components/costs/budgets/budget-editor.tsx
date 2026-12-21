@@ -1,0 +1,301 @@
+"use client";
+
+import { AmountField } from "@/components/costs/amount-field";
+import { Dialog } from "@/ui/organisms/dialog";
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { CalendarClock } from "lucide-react";
+import {
+  createAccountBudget,
+  createWorkspaceBudget,
+  updateAccountBudget,
+  updateWorkspaceBudget,
+  type BudgetPolicy,
+  type BudgetStatus,
+  type CostControls,
+} from "@/lib/api/generated";
+import { Form, Button, Icon, Input, Select } from "@/ui/atoms";
+import { Field } from "@/ui/molecules/fields";
+import { useRefreshCosts, type Scope } from "@/components/costs/shared";
+import { Warning } from "@/components/costs/warning";
+import {
+  type Kind,
+  kinds,
+  modes,
+  tidy,
+  label,
+  type Unit,
+  unitName,
+  resetDate,
+} from "./policy";
+
+const maxCount = { hour: 840, day: 365, month: 12 };
+
+function nextReset(unit: Unit, count: number) {
+  if (!Number.isInteger(count) || count < 1 || count > maxCount[unit])
+    return "Choose 1 to " + maxCount[unit] + " " + unit + "s.";
+  const now = new Date();
+  let next;
+  if (unit === "month") {
+    const month = (now.getUTCFullYear() - 1970) * 12 + now.getUTCMonth();
+    next = Date.UTC(1970, month - (month % count) + count, 1);
+  } else {
+    // Fixed UTC intervals aligned with the server, Monday for whole weeks.
+    const span = count * (unit === "day" ? 86400 : 3600) * 1000;
+    const origin = 4 * 86400000;
+    next = origin + (Math.floor((now.getTime() - origin) / span) + 1) * span;
+  }
+  return "Next reset " + resetDate(next / 1000);
+}
+
+export function BudgetEditor({
+  ctx,
+  existing,
+  controls,
+  close,
+}: {
+  ctx: Scope;
+  existing?: BudgetStatus;
+  controls: CostControls;
+  close: () => void;
+}) {
+  const scoped = "owner" in ctx.data;
+  const [scope, setScope] = useState<Kind>(
+    existing?.scope ?? (scoped ? "workspace" : "account"),
+  );
+  const [mode, setMode] = useState<BudgetPolicy["mode"]>(
+    existing?.mode ?? "track",
+  );
+  const [period, setPeriod] = useState<Unit>(existing?.period ?? "month");
+  const [countText, setCount] = useState(String(existing?.period_count ?? 1));
+  const count = Number(countText);
+  const [provider, setProvider] = useState(existing?.provider ?? "");
+  const refresh = useRefreshCosts();
+  const save = useMutation({
+    mutationFn: async (body: BudgetPolicy) => {
+      if (existing)
+        return (scoped ? updateWorkspaceBudget : updateAccountBudget)(
+          existing.id,
+          { ...body, revision: existing.revision },
+          ctx.options,
+        );
+      return (scoped ? createWorkspaceBudget : createAccountBudget)(
+        body,
+        ctx.options,
+      );
+    },
+    onSuccess: async () => {
+      await refresh();
+      close();
+    },
+  });
+  const choices =
+    scope === "model" && provider
+      ? (controls.models_by_provider?.[provider] ?? []).map((m) => [m, m])
+      : Object.entries(controls.subjects[scope] ?? {});
+  const hidden = scope === "account" || (scoped && scope === "workspace");
+  const unavailable = !existing && !hidden && choices.length === 0;
+  return (
+    <Dialog
+      className="workspace-form budget-form"
+      title={existing ? "Edit budget" : "New budget"}
+      busy={save.isPending}
+      onDismiss={close}
+    >
+      <Form
+        onSubmit={(values) => {
+          if (unavailable) return;
+
+          save.mutate({
+            scope,
+            subject:
+              existing?.subject ??
+              (hidden ? choices[0][0] : String(values.get("subject")).trim()),
+            mode,
+            period,
+            period_count: count,
+            provider: scope === "model" && provider ? provider : null,
+            limit_usd: String(values.get("amount")).trim(),
+          });
+        }}
+      >
+        <Field
+          label="Applies to"
+          hint={
+            scope === "workspace"
+              ? "Covers all metered requests in the selected workspace."
+              : undefined
+          }
+        >
+          {(props) => (
+            <Select
+              {...props}
+              value={scope}
+              onChange={(e) => {
+                setScope(e.target.value as Kind);
+                setProvider("");
+              }}
+              disabled={!!existing}
+            >
+              {(Object.keys(kinds) as Kind[])
+                .filter((k) => controls.subjects[k])
+                .map((k) => (
+                  <option
+                    key={k}
+                    value={k}
+                    disabled={
+                      k !== "model" && !Object.keys(controls.subjects[k]).length
+                    }
+                  >
+                    {kinds[k]}
+                  </option>
+                ))}
+            </Select>
+          )}
+        </Field>
+        {scope === "model" && (
+          <Field label="Provider">
+            {(props) => (
+              <Select
+                {...props}
+                value={provider}
+                disabled={!!existing}
+                onChange={(e) => setProvider(e.target.value)}
+              >
+                <option value="">All providers</option>
+                {Object.entries(controls.subjects.provider ?? {}).map(
+                  ([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ),
+                )}
+              </Select>
+            )}
+          </Field>
+        )}
+        {!hidden && (
+          <Field
+            label={kinds[scope]}
+            hint={
+              unavailable && scope === "model"
+                ? "No models available. Refresh your provider catalog in Models or choose another provider."
+                : undefined
+            }
+          >
+            {(props) =>
+              existing ? (
+                <Input {...props} readOnly value={label(controls, existing)} />
+              ) : (
+                <Select
+                  {...props}
+                  key={scope + provider}
+                  name="subject"
+                  disabled={unavailable}
+                  required
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    {unavailable
+                      ? "No choices available"
+                      : scope === "model"
+                        ? "Choose a model"
+                        : "Choose a target"}
+                  </option>
+                  {choices.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                      {scope === "token" ? " · " + id.slice(0, 8) : ""}
+                    </option>
+                  ))}
+                </Select>
+              )
+            }
+          </Field>
+        )}
+        <div className="budget-amount">
+          <div className="cost-pair">
+            <AmountField
+              label="Limit in USD"
+              placeholder="50.00"
+              defaultValue={existing ? tidy(existing.limit_usd) : ""}
+            />
+            <Field label="Reset every">
+              {(props) => (
+                <div className="budget-interval">
+                  <Input
+                    {...props}
+                    type="number"
+                    min="1"
+                    max={maxCount[period]}
+                    aria-describedby="budget-next-reset"
+                    step="1"
+                    required
+                    inputMode="numeric"
+                    value={countText}
+                    onChange={(e) => setCount(e.target.value)}
+                  />
+                  <Select
+                    aria-label="Reset unit"
+                    aria-describedby="budget-next-reset"
+                    value={period}
+                    onChange={(e) => setPeriod(e.target.value as Unit)}
+                  >
+                    {(["hour", "day", "month"] as const).map((u) => (
+                      <option key={u} value={u}>
+                        {unitName(u, count)}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+            </Field>
+          </div>
+          <small id="budget-next-reset" aria-live="polite">
+            <Icon icon={CalendarClock} />
+            {nextReset(period, count)}
+          </small>
+        </div>
+        <Field
+          label="When the limit is reached"
+          hint={
+            mode === "enforce"
+              ? "Block requests whose maximum cost is unknown or exceeds the remaining budget."
+              : "Keep serving requests after the limit is reached."
+          }
+        >
+          {(props) => (
+            <Select
+              {...props}
+              value={mode}
+              onChange={(e) => setMode(e.target.value as BudgetPolicy["mode"])}
+            >
+              {Object.entries(modes).map(([id, text]) => (
+                <option key={id} value={id}>
+                  {text}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Warning error={save.error} />
+        <div className="actions">
+          <Button type="button" disabled={save.isPending} onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={save.isPending || unavailable}
+          >
+            {save.isPending
+              ? "Saving…"
+              : existing
+                ? "Save changes"
+                : "Create budget"}
+          </Button>
+        </div>
+      </Form>
+    </Dialog>
+  );
+}

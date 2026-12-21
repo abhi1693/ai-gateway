@@ -163,6 +163,12 @@ class ApiToken(SQLModel, table=True):
     created: int = Field(default_factory=lambda: int(time.time()))
 
 
+class AccountProfile(SQLModel, table=True):
+    identity: str = Field(primary_key=True)
+    # An explicit reset overrides any old label still in a browser session.
+    label: str | None = Field(max_length=50)
+
+
 class Browser(SQLModel, table=True):
     digest: str = Field(primary_key=True)
     expires: int

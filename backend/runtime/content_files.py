@@ -551,7 +551,7 @@ async def prepare(data, scope):
         data.pop("include_input", True)
         and not data.get("stream")
         and "job_claim" not in scope
-        and not scope.get("intent_decision")
+        and scope.get("parent_execution") is None
     )
     messages = data["messages"]
     preserve = None

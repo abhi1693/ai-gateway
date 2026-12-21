@@ -90,9 +90,7 @@ def recommendations(rows, alias):
                 "The router held back candidate traffic after a drop in acceptance. Inspect both groups before increasing traffic."
             )
         if not alias.trial_percent:
-            notes.append(
-                "Candidate traffic is paused. Simulate both paths before raising the percentage."
-            )
+            notes.append("Candidate traffic is paused.")
     rated = [
         r["feedback"]["accepted"]
         for r in rows

@@ -4,10 +4,10 @@ import { useState } from "react";
 import { SlidersHorizontal, ArrowRight } from "lucide-react";
 import { workspaceHref } from "@/lib/navigation";
 import type { LocalModel } from "@/lib/api/generated";
-import { Button, Badge, Link, Select, Label } from "@/ui/atoms";
+import { Button, Link, Select, Label } from "@/ui/atoms";
 import { Table } from "@/ui/organisms/table";
-import { ProviderIcon } from "../connections";
-import { modelKey } from "../model-link";
+import { ProviderIcon } from "@/components/providers/provider-icon";
+import { modelKey } from "@/components/model-link";
 import {
   blank,
   features,
@@ -15,7 +15,6 @@ import {
   match,
   matchLocal,
   paths,
-  type Path,
   type MatchingOffer,
   type Filter,
 } from "./filters";
@@ -28,24 +27,11 @@ import {
   page,
   providerName,
   shortDate,
-  textRate,
-  usd,
-  units,
   type CatalogContext,
 } from "./format";
-
-type Row = {
-  id: string;
-  name: string;
-  href: string;
-  subtitle: string;
-  family?: string | null;
-  providers: string[];
-  paths: Path[];
-  context: number;
-  offerings: MatchingOffer[];
-  local?: LocalModel;
-};
+import { type Row, availability } from "./model-row";
+import { PricePair } from "./price-pair";
+import { OfferingState } from "./offering-state";
 
 function localRow(ctx: CatalogContext, local: LocalModel): Row {
   const key = modelKey(local.account, local.model);
@@ -63,70 +49,7 @@ function localRow(ctx: CatalogContext, local: LocalModel): Row {
     local,
   };
 }
-function rate(o: MatchingOffer) {
-  if (!o.matches.some((p) => p.operation === o.facts.operation)) return;
-  const { operation, prices = [] } = o.facts;
-  if (!prices.length) return;
-  if (
-    operation === "chat" ||
-    operation === "embedding" ||
-    operation === "decision"
-  ) {
-    const input = textRate(o, "input"),
-      output = textRate(o, "output");
-    if (input)
-      return {
-        amount:
-          usd(input.usd) +
-          (output ? " / " + usd(output.usd) : "") +
-          (input.variable || output?.variable ? "*" : ""),
-        unit: output ? "in / out per 1M tokens" : "per 1M input tokens",
-      };
-  }
-  const primary =
-    prices.find(
-      (p) =>
-        (operation === "audio" || operation === "realtime") &&
-        p.medium === "audio" &&
-        p.direction === "output",
-    ) ??
-    prices.find((p) => p.medium === "audio" && operation === "transcription") ??
-    prices.find((p) => p.direction === "output") ??
-    prices[0];
-  const unit = units(primary);
-  const amount = usd(primary.usd) + (primary.variable ? "*" : "");
-  return {
-    amount,
-    unit:
-      unit === "1M tokens"
-        ? "per 1M " +
-          (primary.medium ?? "text") +
-          " " +
-          primary.direction +
-          " tokens"
-        : "per " + unit,
-  };
-}
-function PricePair({ offers }: { offers: MatchingOffer[] }) {
-  const api = offers.filter((o) => o.channel === "api");
-  if (!api.length) return <>Subscription</>;
-  const known = api.flatMap((o) => {
-    const v = rate(o);
-    return v ? [v] : [];
-  });
-  if (!known.length) return <>—</>;
-  const prices = distinct(known.map((v) => v.amount + v.unit));
-  if (prices.length > 1) return <>Varies by listing</>;
-  return (
-    <span className="catalog-rate">
-      {known[0].amount}
-      <small>
-        {known[0].unit}
-        {known.length !== api.length ? " · partial" : ""}
-      </small>
-    </span>
-  );
-}
+
 function cap(offers: MatchingOffer[]) {
   return Math.max(
     ...offers.map((o) =>
@@ -136,27 +59,7 @@ function cap(offers: MatchingOffer[]) {
     ),
   );
 }
-function availability(ctx: CatalogContext, row: Row) {
-  if (row.local) return row.local.enabled ? "Enabled" : "Disabled";
-  if (ctx.workspace && !ctx.inventory) return "Checking";
-  const enabled = row.offerings
-    .flatMap((o) => o.listed)
-    .filter((a) => a.enabled).length;
-  if (enabled) return enabled + " enabled";
-  if (row.offerings.some((o) => o.listed.length)) return "Disabled";
-  if (!row.offerings.some((o) => o.implemented)) return "Reference only";
-  return ctx.workspace ? "Not listed" : "Supported";
-}
-function OfferingState({ ctx, row }: { ctx: CatalogContext; row: Row }) {
-  const state = availability(ctx, row);
-  if (state === "Supported" || state === "Not listed" || state === "Checking")
-    return <span className="catalog-muted">{state}</span>;
-  return (
-    <Badge muted={state === "Reference only" || state === "Disabled"}>
-      {state}
-    </Badge>
-  );
-}
+
 export function ModelTable({
   ctx,
   provider,
@@ -434,11 +337,12 @@ export function ModelTable({
           },
         ]}
       />
-      <small className="catalog-note">
-        {scope === "local" || (local.length > 0 && !all.length)
-          ? "Each row shows a model from a provider account’s last successful check. Select a model to open it in its workspace."
-          : "Context shows the largest matching window. Prices show standard USD rates. An asterisk marks variable pricing. Open a model for all rates and limits."}
-      </small>
+      {scope !== "local" && all.length > 0 && (
+        <small className="catalog-note">
+          Context shows the largest matching window. An asterisk marks variable
+          pricing. Select a model for all rates and limits.
+        </small>
+      )}
     </div>
   );
 }

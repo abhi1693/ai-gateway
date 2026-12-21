@@ -69,7 +69,7 @@ After editing Compose or `.env`, stop the old Watch process and start `docker co
 
 ## Account and workspaces
 
-Use **Switch account** at the bottom of the sidebar to manage sign-ins on this browser. Choose **Add account** and authenticate with your identity provider. If the identity is new, choose **Create account** to register it explicitly. Use the pencil to label each sign-in, especially when the issuer omits names or email addresses. The label lasts for that sign-in on this browser.
+Use **Switch account** at the bottom of the sidebar to manage sign-ins on this browser. Choose **Add account** and authenticate with your identity provider. If the identity is new, choose **Create account** to register it explicitly. Use the pencil to change the name shown in **Switch account** and **Profile**. Leave the field blank to reset it.
 
 Choose a signed-in account to switch all AI Gateway tabs on the same origin. Each sign-in keeps its own expiry. Switching rotates the session cookie and CSRF token, clears cached views and opens the selected account’s workspaces. Signing out of the active account opens the chooser if other sign-ins remain. **Sign out of all accounts** ends all AI Gateway sign-ins on this browser. Provider credentials, API tokens and workspaces stay separate.
 
@@ -133,7 +133,7 @@ This is a capability check. It does not reserve capacity, test a prompt, classif
 
 ### Aliases
 
-Open **Aliases → Add alias**. Choose a name, a strategy and targets. A target can be a provider account with a model from its catalog or another alias. Pin a model on a nested alias to narrow its choices. Strategies that support a whole catalog can include new models as they become available.
+Open **Aliases → Add alias**. Enter a name and choose the access level. In **Routing**, choose a strategy and targets. A target can be a provider account with a model from its catalog or another alias. Pin a model on a nested alias to narrow its choices. Strategies that support a whole catalog can include new models as they become available.
 
 For example, create an internal round-robin alias for two accounts. Create a published `research` alias with that alias as its primary and a third account as its fallback. A client needs only the published name.
 
@@ -143,10 +143,10 @@ curl -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
   -d '{"model":"research","messages":[{"role":"user","content":"Summarize this incident report."}]}'
 ```
 
-Copy the ID from the detail page or simulate a request before using it. Send the name alone, without an account selector. JSON and streaming responses keep the alias as `model`. Send `X-AI-Trace: true` on a non-streaming request to inspect the actual models in `routing.attempts`. Direct calls return the upstream model ID.
+Copy the model ID from the published alias. Send the name alone, without an account selector. JSON and streaming responses keep the alias as `model`. Send `X-AI-Trace: true` on a non-streaming request to inspect the actual models in `routing.attempts`. Direct calls return the upstream model ID.
 
 * Failover starts with the primary. An unavailable target can be skipped before dispatch. Requiring the primary prevents skipping a required step. Weighted fallbacks share traffic **only when the primary cannot serve it**.
-* Round-robin distributes turns across eligible targets. Weighted round-robin uses relative weights, so weights 3 and 1 mean three turns out of four for the first target when both stay eligible. PostgreSQL coordinates selections across workers. Discovery, preflight and simulation consume no turns.
+* Round-robin distributes turns across eligible targets. Weighted round-robin uses relative weights, so weights 3 and 1 mean three turns out of four for the first target when both stay eligible. PostgreSQL coordinates selections across workers. Discovery and preflight consume no turns.
 * By default a new alias can try another eligible target after an explicit upstream rate limit before any output. It does not replay ambiguous provider failures or partial streams. Configure output validation and the attempt limit separately to escalate rejected answers.
 * An alias graph can have up to four levels and 512 expanded targets. Cycles are rejected even on disabled targets. Keep classifiers, evaluators, exact task rules and controlled rollouts on the entry alias. Each selected branch must fit all applicable permissions and budgets.
 * Changing a child affects every parent. Remove references before deleting a child or disconnecting an account. Direct calls never use the fallback list.
@@ -172,7 +172,7 @@ Fastest and Highest throughput start without local measurements. By default, the
 
 Limits are admission filters. Unknown or expired metadata cannot satisfy a configured limit. The cost estimate uses serialized request bytes plus framing as a conservative input proxy and the requested output limit or project maximum for output. A priced media request can satisfy a spending limit when its maximum charge is known. Paid Codex and hosted web search with unpredictable fees cannot satisfy an enforced USD budget. Estimates cannot enforce an actual invoice ceiling or guarantee a response deadline. Leave explicit output limits unset to allow Codex, which does not accept Chat Completions token-limit parameters.
 
-The simulator uses the saved inventory, supplied token counts, feature requirements and optional token grants. Except for Intent, simulation is local and consumes no credits. Open **Models → Workspace models** to refresh missing inventory. Current capacity, provider catalog changes, actual request shape and final admission checks can change the live result. The simulator displays candidates, exclusion counts and relative scores. Use **Simulate without** to exclude the winning model ID across all connections, then repeat to see further alternatives. Scores are recalculated for the remaining candidates. **Restore all models** clears these temporary exclusions. Neither action changes the saved alias. Edit or delete aliases from the list. Connection renames follow aliases automatically. Remove references before deleting a connection.
+To check a published alias, open **Evaluate**, choose a token, enter test cases and select **Check requests**. Preflight checks compatibility without running inference. Use **Open Playground** to send a prompt and inspect the answer.
 
 ### One alias per workload
 
@@ -216,7 +216,7 @@ Read the `valid` flag even for HTTP 200. Preflight returns eligible candidate co
 
 ### Execution budgets
 
-Set these in **Aliases → Edit → Execution budgets**. On aliases a client can also supply `deadline_ms`, `max_calls`, `max_tokens_per_call`, `max_total_tokens`, `max_searches` and `max_web_operations` at the top level. The smaller value applies. Router limits never go to upstream models.
+Open the alias and choose **Edit → Limits** to set request limits and model requirements. Set **Maximum answer attempts** under **Responses**. On aliases a client can also supply `deadline_ms`, `max_calls`, `max_tokens_per_call`, `max_total_tokens`, `max_searches` and `max_web_operations` at the top level. The smaller value applies. Router limits never go to upstream models.
 
 | Control | Behavior |
 | --- | --- |
@@ -245,13 +245,13 @@ docker compose exec -T router router-admin --workspace "$WORKSPACE" apply-alias 
 docker compose exec -T router router-admin --workspace "$WORKSPACE" apply-alias extract --revision "$REVISION" --apply < extract.json
 ```
 
-**Controlled rollout** uses step one as the control and step two as the candidate. Additional steps are shared fallbacks. Set candidate traffic from 0% (paused) to 50%. A token-specific hash of the alias name, task and messages keeps identical requests on the same path. The percentage describes the expected share of distinct inputs. Actual traffic varies with repeated inputs. The router sends no duplicate shadow calls. The control cannot implicitly select the candidate as a fallback. An ineligible candidate can fall back to the control. The simulator can inspect either path locally.
+**Controlled rollout** uses step one as the control and step two as the candidate. Additional steps are shared fallbacks. Set candidate traffic from 0% (paused) to 50%. A token-specific hash of the alias name, task and messages keeps identical requests on the same path. The percentage describes the expected share of distinct inputs. Actual traffic varies with repeated inputs. The router sends no duplicate shadow calls. The control cannot implicitly select the candidate as a fallback. An ineligible candidate can fall back to the control.
 
 The router can hold candidate traffic back for a token when the candidate's upper 95% Wilson bound is below the control's lower bound. This uses the latest 20 eligible first attempts per arm among 500 recent executions within 30 days, scoped to the same token, grants, workspace revision and policy. A failed or retried first step counts as a rejection. Successful first steps need application feedback. Evaluation traffic is excluded. The hold is recalculated as the evidence changes. Check **Activity** for assignment and actual model results before promotion. To pause persistently, set the candidate percentage to zero. Promotion requires an explicit policy edit.
 
 ### Intent routing
 
-Choose **Aliases → Add alias → Intent**, then select a decision connection and a model from its catalog. Choose the answer connections separately. Grant the calling API token access to both the decision model and at least one answer model, including their connections. Send the usual Chat Completions request with `"model": "<name>"`.
+Choose **Aliases → Add alias**. In **Routing**, set **Strategy** to **Intent** and select a decision provider account and model. Choose the answer connections separately. Grant the calling API token access to both the decision model and at least one answer model, including their connections. Send the usual Chat Completions request with `"model": "<name>"`.
 
 When the latest user message contains evidence rather than a task, supply a top-level `routing_task` string (1–2048 characters, nonblank) on an Intent alias. The classifier receives this text in place of the user message, plus classification instructions. The answer model receives the original messages without the routing field. Keep answer instructions in the messages. Other aliases and direct targets reject this field.
 
@@ -275,27 +275,25 @@ Without a routing task, the decision provider receives only the latest user mess
 | Extraction | 15% | 20% | 10% | 45% | 10% |
 | Routine | 0% | 45% | 30% | 10% | 15% |
 
-For routine tasks you can choose a preferred model to break ties after scoring and data coverage. When identical subscription costs and missing measurements leave multiple models tied, the simulator reports how the tie was resolved. Without a matching preference, standard alphabetical order applies.
+For routine tasks you can choose a preferred model to break ties after scoring and data coverage. Without a matching preference, standard alphabetical order applies.
 
 On tied scores, confirmed and allowed reasoning, web search or structured output support breaks ties for the corresponding profile before data coverage. Clients must still explicitly request these features. A classifier cannot enable them, change grants or supply a destination. The selected answer model receives the original conversation.
 
 **Usage and privacy.** Both calls can incur charges. The alias cost limit includes estimates for decision, answer and evaluation calls. The router counts one client request, records reported token usage for each call separately and rechecks authorization and budget before answering. Chat Completions usage describes the answer. The decision provider may retain the user message under its own policies.
 
-**Preview.** Select a token and enter a routing task or test prompt on the alias detail page. **Run decision** and each rerun can make a billable classifier call. The answer remains simulated using the supplied token estimates. Results show the classifier, probabilities, applied weights and candidate ranking. Simulated exclusions apply to answer candidates.
-
 ### Predictable tasks and classification caching
 
 Choose **Failover** for a known workflow. Add models in priority order. The first eligible model wins without a decision call. Grants, quotas, request features and alias limits still apply. A minimum intelligence index excludes missing or stale quality scores. Benchmark scores cannot guarantee correct answers.
 
-Use an optional `task_id` of 1–96 letters, digits, underscores, hyphens or dots to select an exact rule. The ID takes precedence over `routing_task` for matching. A matching rule skips classification and uses its own model order. Unmatched requests follow the alias strategy. The ID and task hint are stripped from the answering model's request. For Intent, enable **Require an explicit task** to prevent sending the latest user message to a classifier. If both fields are present, the classifier sees `routing_task`.
+Use an optional `task_id` of 1–96 letters, digits, underscores, hyphens or dots to select an exact rule. The ID takes precedence over `routing_task` for matching. A matching rule skips classification and uses its own model order. Unmatched requests follow the alias strategy. The ID and task hint are stripped from the answering model's request. For Intent, enable **Require a task ID or routing task** in **Routing** to keep the latest user message out of classification. If both fields are present, the classifier sees `routing_task`.
 
-For mixed workloads, add an exact task rule to an **Intent** alias. For example, map `Extract product fields` to two approved model IDs in priority order. A matching `routing_task` skips classification and uses only those models. A different spelling takes the usual classification path. Intent aliases still require access to the configured classifier. Keep sensitive data out of rule names.
+For mixed workloads, open **Task rules** on an **Intent** alias and choose **Add task rule**. For example, map `Extract product fields` to two approved model IDs in priority order. A matching `routing_task` skips classification and uses only those models. A different spelling takes the usual classification path. Intent aliases still require access to the configured classifier. Keep sensitive data out of rule names.
 
-Set the classification cache duration to 1–86400 seconds to reuse decisions for identical explicit task strings. Zero disables caching. The cache stores only the classification, keyed by token, policy, workspace revision, alias and exact task. Each workspace gateway holds up to 512 entries in memory. Restarts and gateway eviction clear them. Send `X-AI-Cache: bypass` to classify afresh without replacing an entry. A hit still checks authorization, ranks current candidates and generates a fresh answer. Simulations do not populate the cache.
+Set the classification cache duration to 1–86400 seconds to reuse decisions for identical explicit task strings. Zero disables caching. The cache stores only the classification, keyed by token, policy, workspace revision, alias and exact task. Each workspace gateway holds up to 512 entries in memory. Restarts and gateway eviction clear them. Send `X-AI-Cache: bypass` to classify afresh without replacing an entry. A hit still checks authorization, ranks current candidates and generates a fresh answer.
 
 ### Validate answers before delivery
 
-**Check completion and structured output** requires a completed, nonempty answer and checks requested JSON objects or JSON schemas. **Require a completed web search** requires `web_search_options: {}` and a completed Codex search event. It cannot establish whether a cited source supports a claim.
+In **Responses**, **Check completion and structured output before delivery** requires a completed, nonempty answer and checks requested JSON objects or JSON schemas. **Require a completed web search** requires `web_search_options: {}` and a completed Codex search event. It cannot establish whether a cited source supports a claim.
 
 On any alias, add a top-level `validation_schema` to check JSON locally, independently of the provider's generation schema. This field never leaves the router. For example, use a provider-compatible schema in `response_format` and add this stricter local constraint.
 
@@ -346,7 +344,7 @@ Start in **Playground** or use **Open Playground** on a provider account or alia
 
 Use still PNG, JPEG or WebP files. The source, references and mask share a six-file, 5 MiB limit. Some models accept fewer images. Send your instruction, then preview and download the result in the conversation. Choose **Edit image** beside the download to use that result as the source for a new instruction. **Reuse prompt** copies text only. Add any references and mask again before submitting a new edit. Each submission or restart can incur charges.
 
-Connection, model and alias settings control image output, source editing, references and masks. The alias simulator checks eligible models using counts and options. Choose the source size to simulate pixel protection. **Create image with this alias** carries the image settings and expected inputs into Playground. Upload the files there or select **Use different inputs** to change the plan. See the [request examples and provider support](docs/api-v1.md#image-generation).
+Connection, model and alias settings control image output, source editing, references and masks. On a published alias, choose **Open Playground**, set **Output format** to **Image**, then select the size, quality and any input files. See the [request examples and provider support](docs/api-v1.md#image-generation).
 
 #### Generate video or audio
 
@@ -416,7 +414,7 @@ The dry run validates the suite without sending requests. Set `--base-url` to an
 
 ### Reasoning compatibility and errors
 
-Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models → Workspace models** shows provider-advertised levels and **Simulate** accepts a specific level. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. For an alias, inspect the common and variant-specific levels with `OPTIONS`. A missing list means unknown support.
+Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models → Workspace models** shows provider-advertised levels. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. For an alias, inspect the common and variant-specific levels with `OPTIONS`. A missing list means unknown support.
 
 Chat routing filters incompatible connections before inference. An effort rejection returns HTTP 400 with `unsupported_reasoning_effort`. The router never substitutes a different effort. If no level list is published, the adapter may still reject the request. Codex schema and context errors use `unsupported_output_schema` and `context_length_exceeded` (400). Quota and rate limits use `codex_rate_limited` (429). Unclassified failures use `codex_turn_failed` (502). After streaming starts, check the SSE error object. Raw provider diagnostics stay private.
 

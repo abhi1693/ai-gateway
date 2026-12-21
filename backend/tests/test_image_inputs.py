@@ -9,7 +9,6 @@ import codex_chat
 import content_files
 import database as db
 import httpx
-import insights
 import job_store
 import pytest
 import replay_checks
@@ -17,16 +16,12 @@ import routing
 from evaluation import Trial
 from fastapi.testclient import TestClient
 from PIL import Image
-from providers import OPENAI_IMAGE
-from pydantic import ValidationError
 from service import Router
 from settings import OPENAI_BASE, Settings
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_completions import AUTH, CHAT, gateway
 from test_openai_images import ASTRA, FLARE, TARGET, client, png, request
 from token_policy import Policy
-
-import catalog
 
 
 def fixture_image(color, fmt="PNG", size=(20, 12), *, animated=False):
@@ -581,23 +576,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
             assert account.active == 0
 
 
-@pytest.mark.parametrize(
-    "options",
-    [
-        {"mask": True},
-        {"source": True, "mask": True, "preserve_unmasked": True},
-        {"source": True, "size": "1536x864", "preserve_unmasked": True},
-        {"references": 7},
-        {"source": True, "references": 5, "mask": True},
-        {"references": -1},
-    ],
-)
-def test_simulation_input_limits(options):
-    with pytest.raises(ValidationError):
-        routing.Simulation(revision=1, image=options)
-
-
-async def test_reference_jobs_and_simulation_match_permissions(storage):
+async def test_reference_jobs_match_alias_permissions(storage):
     """Permissions must hold on direct, nested, named and queued paths."""
     names = ["studio", "second"]
     pair = {"targets": [{"alias": "pair"}]}
@@ -649,44 +628,6 @@ async def test_reference_jobs_and_simulation_match_permissions(storage):
                 policy=Policy().model_dump(),
             )
         )
-    async with AsyncSession(storage) as s:
-        row = await s.get(db.Workspace, "local")
-    info = {}
-    catalog.image_facts(info, OPENAI_IMAGE)
-    await insights.persist(
-        storage,
-        row,
-        [
-            {
-                "source": "provider/" + n,
-                "models": {FLARE: "listed", "chat": "listed"},
-                "defaults": [],
-            }
-            for n in names
-        ],
-        {n: {FLARE: info, "chat": {}} for n in names},
-        int(time.time()),
-    )
-    sim = routing.Simulation(
-        revision=row.revision,
-        token_id="test",
-        image={
-            "source": True,
-            "mask": True,
-            "references": 2,
-            "preserve_unmasked": True,
-            **SETTINGS,
-        },
-    )
-    rows = await routing.simulate(storage, "local", "art", sim, None)
-    assert rows[0].status == "selected" and rows[0].connection == "second"
-    assert rows[1].reason == "Image mask blocked"
-    team = await routing.simulate(storage, "local", "team", sim, None)
-    assert all(c.status == "excluded" for c in team)
-    no_image = await routing.simulate(
-        storage, "local", "art", routing.Simulation(revision=row.revision), None
-    )
-    assert all(c.status == "excluded" for c in no_image)
     output = png()
     calls = []
 

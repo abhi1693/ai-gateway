@@ -9,25 +9,18 @@ from weakref import WeakValueDictionary
 
 import alias_graph
 import codex_chat
-import content_files
 import database as db
 import image_inputs
 import insights
-import intent
 import policies
-from async_work import compute
-from costs import budgets, ledger
-from costs import messages as cost_messages
+from costs import ledger
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
-from model_registry.resolve import bindings
 from pool import matches
-from providers import Capabilities
-from pydantic import Field, model_validator
+from pydantic import Field
 from settings import ROTATING, SEQUENTIAL, FeaturePolicy, Strict
 from sqlalchemy import bindparam
 from sqlalchemy.orm import load_only
-from token_policy import Policy
 
 BALANCED = {
     "quality": 30,
@@ -45,7 +38,6 @@ METRIC = {
 
 
 class Candidate(Strict):
-    assessment: intent.Assessment | None = None
     step: int | None = None
     positions: list[int] = Field(default_factory=list)
     alias_path: list[str] = Field(default_factory=list)
@@ -58,73 +50,6 @@ class Candidate(Strict):
     score: float | None = None
     subscription: bool = False
     metrics: dict[str, float] = Field(default_factory=dict)
-
-
-class SimulationImage(Strict):
-    source: bool = False
-    aspect_ratio: str | None = Field(default=None, pattern=image_inputs.RATIO)
-    references: int = Field(default=0, ge=0, le=content_files.MAX_FILES)
-    mask: bool = False
-    preserve_unmasked: bool = False
-    size: str | None = Field(
-        default=None, pattern=r"^(auto|[1-9][0-9]{1,3}x[1-9][0-9]{1,3})$"
-    )
-    quality: Literal["auto", "low", "medium", "high", "xhigh", "max"] | None = None
-
-    @model_validator(mode="after")
-    def validate_images(self):
-        if self.aspect_ratio and self.size:
-            raise ValueError("Choose image size or aspect ratio")
-        if self.mask and not self.source:
-            raise ValueError("A mask requires a source image")
-        if self.preserve_unmasked and (not self.mask or self.size in (None, "auto")):
-            raise ValueError(
-                "Simulating pixel protection requires a mask and the source size"
-            )
-        if self.source + self.references + self.mask > content_files.MAX_FILES:
-            raise ValueError("Too many image inputs")
-        return self
-
-    def apply(self, data):
-        # Only the shape is needed for capability checks. The classifier sees
-        # the separately supplied text, never images or these placeholders.
-        data["modalities"] = ["image"]
-        data["image"] = {
-            "action": "edit" if self.source else "generate",
-            **self.model_dump(
-                include={"size", "quality", "aspect_ratio"}, exclude_none=True
-            ),
-        }
-        if self.mask:
-            data["image"]["mask"] = ""
-        if count := int(self.source) + self.references:
-            data["messages"][0]["content"] = [
-                {"type": "text", "text": "Simulation"},
-                *(
-                    {"type": "image_url", "image_url": {"url": ""}}
-                    for _ in range(count)
-                ),
-            ]
-
-
-class Simulation(Strict):
-    image: SimulationImage | None = None
-    simulate_candidate: bool = False
-    prompt: str | None = Field(default=None, max_length=16000)
-    revision: int
-    token_id: str | None = None
-    unavailable_models: list[str] = Field(default_factory=list, max_length=512)
-    input_tokens: int = Field(default=256, gt=0, le=10**7)
-    output_tokens: int | None = Field(default=None, gt=0, le=131072)
-    streaming: bool = False
-    web_search: bool = False
-    structured: bool = False
-    reasoning: bool = False
-    reasoning_effort: str | None = Field(
-        default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$"
-    )
-    task_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,96}$")
-    routing_task: str | None = Field(default=None, min_length=1, max_length=2048)
 
 
 def requested(data):
@@ -321,7 +246,6 @@ def evaluate(
     inputs,
     outputs,
     assessment,
-    live,
     binding=None,
     financial=None,
     protocol=None,
@@ -338,13 +262,12 @@ def evaluate(
     ):
         return "Web operations unobservable"
     flags = cfg.features.get(c.connection, FeaturePolicy()).effective(model)
-    stale = info.get("stale", [])
     values = current_values(info)
     for feature, used in requested(data).items():
         if not used:
             continue
         if not flags[feature]:
-            if live and feature in image_inputs.FEATURES:
+            if feature in image_inputs.FEATURES:
                 return feature + "_disabled"
             return feature.replace("_", " ").capitalize() + " blocked"
         key = {
@@ -353,15 +276,6 @@ def evaluate(
         }.get(feature, feature)
         if values.get(key) is False:
             return key.replace("_", " ").capitalize() + " unsupported"
-    levels = info.get("reasoning_efforts")
-    if (
-        not live
-        and "reasoning_effort" in data
-        and levels is not None
-        and "Provider" not in stale
-        and data["reasoning_effort"] not in levels
-    ):
-        return "Unsupported reasoning effort"
     codex = c.connection in cfg.accounts
     if alias.require_search and (not codex or "web_search_options" not in data):
         return "Requires a verifiable web search"
@@ -446,8 +360,6 @@ def rank(
     outputs,
     *,
     assessment=None,
-    live=False,
-    blocked=None,
     disabled=None,
     policy=None,
     next_step=0,
@@ -564,7 +476,7 @@ def rank(
             ):
                 reason = "Unsupported Codex request options"
             else:
-                reason = (blocked(name, model) if blocked else None) or evaluate(
+                reason = evaluate(
                     c,
                     effective,
                     cfg,
@@ -574,7 +486,6 @@ def rank(
                     inputs,
                     out,
                     assessment,
-                    live,
                     (registered or {}).get(name),
                     financial,
                     protocol_for(name, model, options_data) if protocol_for else None,
@@ -585,8 +496,6 @@ def rank(
     ordered = order(alias, cfg, rows, assessment, capacity)
     if ordered and ordered[0].status == "eligible":
         ordered[0].status = "selected"
-    if ordered and assessment:
-        ordered[0].assessment = assessment
     return ordered
 
 
@@ -723,197 +632,6 @@ def reports(pool):
         if pool
         else {}
     )
-
-
-async def simulate(engine, owner, name, body, pool, router=None):
-    async def load():
-        async with db.AsyncSession(engine) as s:
-            row = await db.require_workspace(s, owner)
-            cfg = db.configuration(row)
-            if name not in cfg.aliases:
-                raise HTTPException(404, "Unknown alias")
-            project = cfg.projects["_personal"]
-            policy = None
-            token = None
-            if body.token_id:
-                token = (
-                    await s.exec(
-                        db.select(db.ApiToken).where(
-                            db.ApiToken.owner == owner, db.ApiToken.id == body.token_id
-                        )
-                    )
-                ).first()
-                if (
-                    not token
-                    or token.issued_to != row.identity
-                    or token.project not in cfg.projects
-                ):
-                    raise HTTPException(404, "Unknown token")
-                policy = Policy.model_validate(token.policy)
-                if not policy.active():
-                    raise HTTPException(400, "Token is inactive")
-                if not policy.allows_alias(name):
-                    raise HTTPException(403, "Alias not granted")
-                project = policy.narrow(cfg.projects[token.project], cfg.accounts)
-            registered = await bindings(s, row)
-            rules = await budgets.current(s, row.identity, owner, time.time())
-            return cfg, row, token, policy, project, registered, rules
-
-    cfg, row, token, policy, project, registered, rules = await load()
-    disabled = row.disabled
-    original = cfg.aliases[name]
-    if body.routing_task is not None and (
-        not original.decision or not body.routing_task.strip()
-    ):
-        raise HTTPException(400, "Invalid routing task")
-    alias = original.for_task(body.task_id or body.routing_task).rollout(
-        body.simulate_candidate
-    )
-    if alias.decision and (
-        not token
-        or not router
-        or not (body.routing_task or body.task_id or body.prompt or "").strip()
-    ):
-        raise HTTPException(
-            400, "A token and prompt are required for intent simulation"
-        )
-    if not intent.permitted(original, grants(cfg, project), policy, disabled):
-        raise HTTPException(403, "Decision model not granted")
-    names = {t.connection for t in alias_graph.leaves(cfg, alias, name)} & grants(
-        cfg, project
-    )
-    details = await snapshot(engine, owner, body.revision, names, reports(pool))
-    catalogs = {
-        n: set(item["insights"]) if "insights" in item else None
-        for n, item in details.items()
-    }
-    data = {
-        "messages": [{"role": "user", "content": "Simulation"}],
-        "stream": body.streaming,
-    }
-    if body.image:
-        if body.streaming:
-            raise HTTPException(400, "file_stream_unsupported")
-        body.image.apply(data)
-    if body.web_search:
-        data["web_search_options"] = {}
-    if body.structured and not alias.send_schema:
-        data["response_format"] = {
-            "type": "json_schema",
-            "json_schema": {"schema": {"type": "object"}},
-        }
-    if body.reasoning or body.reasoning_effort:
-        data["reasoning_effort"] = body.reasoning_effort or "high"
-    if body.output_tokens is not None:
-        data["max_tokens"] = body.output_tokens
-    if body.output_tokens and body.output_tokens > project.max_tokens:
-        raise HTTPException(400, "Output limit exceeds project maximum")
-    await compute(
-        policies.apply,
-        alias,
-        data,
-        project,
-        task=body.routing_task or body.task_id,
-        supply_limit=False,
-    )
-    unavailable = set(body.unavailable_models)
-
-    def supported(connection, model, options, effective):
-        info = details[connection]["insights"][model]
-        profile = info.get("image_profile") or {}
-        backend = profile.get("image_backend")
-        if not body.image:
-            if backend in ("openai_images", "openrouter_images") and not info.get(
-                "values", {}
-            ).get("output_text"):
-                return content_files.FILE_ERRORS["image_request_required"]
-            return None
-        if "Provider" in info.get("stale", []):
-            return "Refresh the connection’s model catalog"
-        if not profile:
-            return "Image output unavailable or unconfirmed"
-        if body.image.preserve_unmasked and not profile.get("image_preserve_unmasked"):
-            return (
-                "Pixel protection unavailable. Check the model and refresh its catalog."
-            )
-        if policies.requires_text(effective) or body.structured:
-            return content_files.FILE_ERRORS["image_requires_unstructured_alias"]
-        caps = Capabilities(
-            protocol=backend or "chat",
-            inputs=("text", "image") if profile["image_editing"] else ("text",),
-            outputs=("image",),
-            image_sizes=tuple(profile["image_sizes"]),
-            image_ratios=tuple(profile.get("image_aspect_ratios", ())),
-            image_min_inputs=profile.get("image_min_inputs", 0),
-            image_max_inputs=profile.get("image_max_inputs", content_files.MAX_FILES),
-            image_qualities=tuple(profile["image_qualities"]),
-            usage=False if backend == "openrouter_images" else None,
-        )
-        if issue := caps.unsupported(
-            options,
-            bool(
-                (policy and policy.budget)
-                or effective.max_tokens_per_call
-                or effective.max_total_tokens
-            ),
-            max_tokens=project.max_tokens,
-        ):
-            return content_files.FILE_ERRORS.get(issue, issue.replace("_", " "))
-        return None
-
-    def financial(c, quote, issue):
-        from types import SimpleNamespace
-
-        reason = ledger.check_rules(
-            rules,
-            SimpleNamespace(owner=owner, identifier=token.id if token else None),
-            registered.get(c.connection),
-            c.model,
-            name,
-            c.alias_path,
-            quote,
-            issue,
-        )
-        return (
-            cost_messages.explanation(reason.detail, reason.cost_reason)["message"]
-            if reason
-            else None
-        )
-
-    def ranked(assessment=None):
-        return rank(
-            alias,
-            cfg,
-            catalogs,
-            details,
-            data,
-            body.input_tokens,
-            data.get("max_tokens", project.max_tokens),
-            assessment=assessment,
-            project=project,
-            alias_name=name,
-            capabilities=supported,
-            registered=registered,
-            financial=financial,
-            blocked=lambda _, model: (
-                "Simulated unavailable" if model in unavailable else None
-            ),
-            disabled=disabled,
-            policy=policy,
-        )
-
-    if alias.decision:
-        prompt = body.routing_task or body.task_id or body.prompt
-        rows = await compute(ranked)
-        if not rows or rows[0].status != "selected":
-            return rows
-        rows = await compute(
-            ranked, await router.assess(token, row, cfg, alias.decision, prompt)
-        )
-    else:
-        rows = await compute(ranked)
-    await alias_graph.rotate(engine, owner, name, alias, cfg, rows, advance=False)
-    return rows
 
 
 def input_estimate(data):

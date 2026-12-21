@@ -182,22 +182,8 @@ class Router:
             return await deny(scope, receive, send, 401, "invalid_api_key")
         await self.dispatch(scope, receive, send, *result)
 
-    async def assess(
-        self, token, row, cfg, decision, prompt, *, nested=False, parent=None
-    ):
-        path, payload = intent.prepare(cfg, decision, prompt)
-
-        result = await self.auxiliary(
-            token, row, path, payload, nested, parent, "classifier"
-        )
-        return intent.parse(path, result)
-
-    async def auxiliary(self, token, row, path, payload, nested, parent, role):
+    async def auxiliary(self, token, row, path, payload, parent, role):
         async def direct(scope, receive, send):
-            # Both previews and nested decisions use a direct, fully qualified
-            # model. Only nested decisions already hold a project slot.
-            scope["intent_decision"] = True
-            scope["nested_decision"] = nested
             scope["parent_execution"] = parent
             scope["auxiliary_role"] = role
             await self.dispatch(scope, receive, send, token, row)
@@ -245,7 +231,6 @@ class Router:
         return await decode(response.content)
 
     async def application(self, token, row):
-        # Simulations use a workspace token loaded via the ORM.
         catalog_revision = getattr(token, "catalog_revision", None)
         if not catalog_revision:
             async with self.engine.connect() as conn:
@@ -291,15 +276,11 @@ class Router:
             headers = Headers(scope=scope)
 
             async def assess(cfg, decision, prompt):
-                return await self.assess(
-                    token,
-                    row,
-                    cfg,
-                    decision,
-                    prompt,
-                    nested=True,
-                    parent=scope.get("execution"),
+                path, payload = intent.prepare(cfg, decision, prompt)
+                result = await self.auxiliary(
+                    token, row, path, payload, scope["execution"], "classifier"
                 )
+                return intent.parse(path, result)
 
             async def review(evaluator, messages, answer, parent):
                 payload = await compute(intent.review, evaluator, messages, answer)
@@ -308,7 +289,6 @@ class Router:
                     row,
                     "/v1/chat/completions",
                     payload,
-                    True,
                     parent,
                     "evaluator",
                 )

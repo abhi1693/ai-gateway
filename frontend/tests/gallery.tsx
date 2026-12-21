@@ -4,6 +4,7 @@ import { Box, Database, Plus, Plug, Layers, KeyRound } from "lucide-react";
 import { Brand } from "@/components/brand";
 import {
   Badge,
+  Combobox,
   Button,
   Icon,
   Input,
@@ -11,15 +12,17 @@ import {
   Progress,
   Select,
 } from "@/ui/atoms";
-import { Combobox, CopyField, Field } from "@/ui/molecules/fields";
+import { Checkbox, CopyField, Field } from "@/ui/molecules/fields";
 import { Table } from "@/ui/organisms/table";
 import { Confirm } from "@/ui/organisms/confirm";
-import { WorkspaceLayout, PageHeader } from "@/ui/templates/workspace-layout";
+import { WorkspaceLayout } from "@/ui/templates/workspace-layout";
+import { PageHeader } from "@/ui/templates/page-header";
 import "@/ui/tokens.css";
 import "@/app/globals.css";
 import "@/ui/controls.css";
 import "@/app/features.css";
 import "@/ui/workspace.css";
+import "@/ui/table.css";
 const links = [
   ["Controls", "#controls", Database],
   ["Provider accounts", "#connections", Plug],
@@ -61,14 +64,12 @@ function Gallery() {
             >
               Applications using this provider account will lose access.
             </Confirm>
-            <Label className="check">
-              <Input
-                type="checkbox"
-                checked={fail}
-                onChange={(e) => setFail(e.target.checked)}
-              />
+            <Checkbox
+              checked={fail}
+              onChange={(e) => setFail(e.target.checked)}
+            >
               Simulate failure
-            </Label>
+            </Checkbox>
           </div>
           <div role="status">{notice}</div>
         </section>

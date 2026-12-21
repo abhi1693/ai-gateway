@@ -511,20 +511,6 @@ export interface AliasChange {
   revision: number;
 }
 
-export type AssessmentProbabilities = {[key: string]: number};
-
-export type AssessmentUsage = {[key: string]: number} | null;
-
-export interface Assessment {
-  confidence: number;
-  explanation: string;
-  model: string;
-  probabilities: AssessmentProbabilities;
-  task: string;
-  usage?: AssessmentUsage;
-  weights: Weights;
-}
-
 export interface Authorization {
   url: string;
 }
@@ -772,33 +758,6 @@ export interface CallCost {
   turn_id: string | null;
   usd: string | null;
   version: string | null;
-}
-
-export type CandidateMetrics = {[key: string]: number};
-
-export type CandidateStatus = typeof CandidateStatus[keyof typeof CandidateStatus];
-
-
-export const CandidateStatus = {
-  eligible: 'eligible',
-  excluded: 'excluded',
-  selected: 'selected',
-} as const;
-
-export interface Candidate {
-  alias_path?: string[];
-  assessment?: Assessment | null;
-  connection: string;
-  metrics?: CandidateMetrics;
-  model: string;
-  positions?: number[];
-  reason?: string;
-  reasoning_effort?: string | null;
-  score?: number | null;
-  status?: CandidateStatus;
-  step?: number | null;
-  subscription?: boolean;
-  target: string;
 }
 
 export type QuotaSource = typeof QuotaSource[keyof typeof QuotaSource];
@@ -2009,55 +1968,6 @@ export interface SendChat {
   /** @pattern ^[a-f0-9]{32}$ */
   turn_id: string;
   validate_only?: boolean;
-}
-
-export type SimulationImageQuality = typeof SimulationImageQuality[keyof typeof SimulationImageQuality] | null;
-
-
-export const SimulationImageQuality = {
-  auto: 'auto',
-  low: 'low',
-  medium: 'medium',
-  high: 'high',
-  xhigh: 'xhigh',
-  max: 'max',
-} as const;
-
-export interface SimulationImage {
-  aspect_ratio?: string | null;
-  mask?: boolean;
-  preserve_unmasked?: boolean;
-  quality?: SimulationImageQuality;
-  /**
-     * @minimum 0
-     * @maximum 6
-     */
-  references?: number;
-  size?: string | null;
-  source?: boolean;
-}
-
-export interface Simulation {
-  image?: SimulationImage | null;
-  /**
-     * @maximum 10000000
-     * @exclusiveMinimum 0
-     */
-  input_tokens?: number;
-  output_tokens?: number | null;
-  prompt?: string | null;
-  reasoning?: boolean;
-  reasoning_effort?: string | null;
-  revision: number;
-  routing_task?: string | null;
-  simulate_candidate?: boolean;
-  streaming?: boolean;
-  structured?: boolean;
-  task_id?: string | null;
-  token_id?: string | null;
-  /** @maxItems 512 */
-  unavailable_models?: string[];
-  web_search?: boolean;
 }
 
 export interface Statement {
@@ -5716,79 +5626,6 @@ export function useGetAliasReport<TData = Awaited<ReturnType<typeof getAliasRepo
 
 
 
-
-export const getSimulateAliasUrl = (name: string,) => {
-
-
-
-
-  return `/api/workspace/aliases/${name}/simulate`
-}
-
-/**
- * @summary Simulate
- */
-export const simulateAlias = async (name: string,
-    simulation: Simulation, options?: Parameters<typeof request>[1]): Promise<Candidate[]> => {
-
-  return request<Candidate[]>(getSimulateAliasUrl(name),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(simulation)
-  }
-);}
-
-
-
-
-
-export const getSimulateAliasMutationKey = () => ['simulateAlias'] as const;
-
-export const getSimulateAliasMutationOptions = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateAlias>>, TError,SimulateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
-): UseMutationOptions<Awaited<ReturnType<typeof simulateAlias>>, TError,SimulateAliasMutationVariables, TContext> => {
-
-const mutationKey = getSimulateAliasMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof simulateAlias>>, SimulateAliasMutationVariables> = (props) => {
-          const {name,data} = props ?? {};
-
-          return  simulateAlias(name,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type SimulateAliasMutationResult = NonNullable<Awaited<ReturnType<typeof simulateAlias>>>
-    export type SimulateAliasMutationBody = Simulation
-    export type SimulateAliasMutationError = HTTPValidationError
-    export type SimulateAliasMutationVariables = {name: string;data: Simulation}
-
-    /** @summary Simulate */
-export const useSimulateAlias = <TError = HTTPValidationError,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof simulateAlias>>, TError,SimulateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof simulateAlias>>,
-        TError,
-        SimulateAliasMutationVariables,
-        TContext
-      > => {
-      return useMutation(getSimulateAliasMutationOptions(options), queryClient);
-    }
 
 export const getGetWorkspaceCatalogUrl = () => {
 

@@ -1,7 +1,7 @@
 import type { ImageProfile } from "@/lib/api/generated";
 import { Select } from "@/ui/atoms";
 import { Field } from "@/ui/molecules/fields";
-import type { ImageSettings } from "./attachments";
+import type { ImageSettings } from "./formats";
 
 function dimensions(value: string) {
   if (value.includes(":")) return "Aspect ratio · " + value;
@@ -105,7 +105,7 @@ export function ImageOptions({
               value={value.quality ?? ""}
               disabled={disabled}
               onChange={(event) => {
-                const quality = event.target.value as ImageSettings["quality"];
+                const quality = event.target.value;
                 onChange({
                   ...(value.size ? { size: value.size } : {}),
                   ...(value.aspect_ratio

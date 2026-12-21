@@ -2499,12 +2499,6 @@ def test_alias_crud_and_workspace_isolation(storage):
         assert client.put(url, headers=headers, json=body).status_code == 409
         assert client.delete(provider, headers=headers).status_code == 409
         rev = config()["revision"]
-        assert (
-            client.post(
-                url + "/simulate", headers=headers, json={"revision": rev}
-            ).json()[0]["reason"]
-            == "Catalog unavailable"
-        )
         cyclic = client.put(
             url,
             headers=headers,

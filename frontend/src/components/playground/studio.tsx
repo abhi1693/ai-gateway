@@ -1,20 +1,10 @@
 import { useState, useCallback, useEffect, useMemo } from "react";
-import {
-  Braces,
-  CodeXml,
-  FileText,
-  MessageSquarePlus,
-  PanelRight,
-  Settings2,
-  SquarePen,
-  Waypoints,
-  X,
-} from "lucide-react";
+import { Braces, PanelRight, Settings2, SquarePen, X } from "lucide-react";
 import { Button, Icon, IconButton, Link } from "@/ui/atoms";
 import type { ChatDetail } from "@/lib/api/generated";
-import type { Context } from "../workspace";
-import { savedPhoto } from "../media/image-inputs";
-import { media, suggestedOutput } from "../media/attachments";
+import type { Context } from "@/components/workspace/context";
+import { savedPhoto } from "@/components/media/image-inputs";
+import { media, suggestedOutput } from "@/components/media/formats";
 import {
   chatURL,
   savedOptions,
@@ -25,55 +15,22 @@ import {
   type Line,
   type Options,
 } from "./model";
-import type { Start } from "./index";
-import { History, Turns } from "./history";
-import { Thread } from "./thread";
-import { Inspector, Metrics, type Tab } from "./inspector";
-import { useTargets, TargetBar } from "./targets";
-import { useInputs, FileSettings, OutputControls, Suggestions } from "./files";
+import type { Start } from "./start";
+import { History } from "./history";
+import { Turns } from "./turns";
+import { Thread } from "./thread/thread";
+import { Inspector } from "./inspector/inspector";
+import { Metrics } from "./inspector/metrics";
+import type { Tab } from "./inspector/options";
+import { useTargets } from "./targets";
+import { TargetBar } from "./target-bar";
+import { useInputs } from "./files/inputs";
+import { FileSettings } from "./files/file-settings";
+import { OutputControls } from "./files/output-controls";
+import { Suggestions } from "./files/suggestions";
 import { outgoing } from "./request";
 import { useConversation } from "./conversation";
-
-function Welcome({
-  prompt,
-  open,
-}: {
-  prompt: (s: string) => void;
-  open: (tab: Tab) => void;
-}) {
-  return (
-    <div className="pg-welcome">
-      <span className="pg-brand">
-        <Icon icon={Waypoints} />
-      </span>
-      <h2>What would you like to try?</h2>
-      <div className="pg-starters">
-        <Button
-          variant="quiet"
-          onClick={() =>
-            prompt("Summarize the following in three bullet points:\n\n")
-          }
-        >
-          <Icon icon={FileText} />
-          Summarize text
-        </Button>
-        <Button
-          variant="quiet"
-          onClick={() =>
-            prompt("Explain this code and suggest improvements:\n\n")
-          }
-        >
-          <Icon icon={CodeXml} />
-          Review code
-        </Button>
-        <Button variant="quiet" onClick={() => open("Messages")}>
-          <Icon icon={MessageSquarePlus} />
-          Add context
-        </Button>
-      </div>
-    </div>
-  );
-}
+import { Welcome } from "./welcome";
 
 export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
   const [lines, setLines] = useState<Line[]>(() =>
@@ -99,7 +56,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
   const [settingsChanged, setSettingsChanged] = useState(false);
   const [showSettings, expand] = useState(!initial.chat);
   const targets = useTargets(ctx, opts.output, initial);
-  const inputs = useInputs(targets, opts, initial.source, initial.inputs);
+  const inputs = useInputs(targets, opts, initial.source);
   function open(section: Tab) {
     select(section);
     setPanel(true);
@@ -459,9 +416,6 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
               </>
             }
           />
-          <div className="pg-save-note">
-            Saved in workspace · Charges may apply
-          </div>
         </section>
         {panel && (
           <Inspector

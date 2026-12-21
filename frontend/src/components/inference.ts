@@ -4,7 +4,7 @@ import {
   getListPlaygroundTargetsQueryKey,
   useListPlaygroundTargets,
 } from "@/lib/api/generated";
-import type { Context } from "./workspace";
+import type { Context } from "./workspace/context";
 import { ApiError } from "@/lib/api/request";
 
 export function newKey() {
