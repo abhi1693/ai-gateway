@@ -7,6 +7,7 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
 from itertools import combinations, product
 
 import searxng
+from usage import valid_count
 
 ZERO = Decimal(0)
 UNIT = Decimal("0.000000000001")
@@ -271,10 +272,35 @@ class Pricing:
     issue: str | None = field(default=None, init=False)
 
     def count(self, key, value):
-        if type(value) is int and 0 <= value <= 10**12:
+        if valid_count(value):
             self.counts[key] = max(self.counts.get(key, 0), value)
 
     def capture(self, body):
+        self._capture_metadata(body)
+        usage = body.get("usage")
+        if not isinstance(usage, dict):
+            return
+        self._capture_charge(usage)
+        for side, fields in (
+            ("input", ("prompt_tokens_details", "input_tokens_details")),
+            ("output", ("completion_tokens_details", "output_tokens_details")),
+        ):
+            for key in fields:
+                detail = usage.get(key)
+                if isinstance(detail, dict):
+                    self._capture_tokens(side, detail)
+        tool = usage.get("server_tool_use")
+        if isinstance(tool, dict):
+            self.count("searches", tool.get("web_search_requests"))
+        self.count("searches", usage.get("web_search_calls"))
+        self.count("seconds", usage.get("seconds"))
+        self.count("characters", usage.get("characters"))
+        if self.operation == "decision":
+            self.count(
+                "decision_input", usage.get("input_tokens", usage.get("prompt_tokens"))
+            )
+
+    def _capture_metadata(self, body):
         if self.provider in ("openrouter", "openai", "xai"):
             ref = body.get("id")
             if isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref):
@@ -303,55 +329,37 @@ class Pricing:
                 r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}", host
             ):
                 self.host = host
-        usage = body.get("usage")
-        if not isinstance(usage, dict):
-            return
+
+    def _capture_charge(self, usage):
         if self.provider == "openrouter":
-            charge = decimal(usage.get("cost"))
-            if charge is not None and (
-                self.reported is None or charge >= self.reported
-            ):
-                self.reported = charge
-                self.basis = "OpenRouter credits"
             if usage.get("is_byok") is True:
                 self.options["external_billing"] = True
-        if self.provider == "xai":
+            charge = decimal(usage.get("cost"))
+            basis = "OpenRouter credits"
+        elif self.provider == "xai":
             ticks = usage.get("cost_in_usd_ticks")
-            if (
-                type(ticks) is int
-                and 0 <= ticks <= 10**20
-                and (self.reported is None or Decimal(ticks) / 10**10 >= self.reported)
-            ):
-                self.reported = Decimal(ticks) / 10**10
-                self.basis = "xAI usage"
-        for prefix, alias, side in (
-            ("prompt", "input", "input"),
-            ("completion", "output", "output"),
-        ):
-            for key in (prefix + "_tokens_details", alias + "_tokens_details"):
-                detail = usage.get(key)
-                if isinstance(detail, dict):
-                    for medium in ("image", "audio", "video", "text"):
-                        self.count(medium + "_" + side, detail.get(medium + "_tokens"))
-                    if side == "input":
-                        self.count("cache_write", detail.get("cache_write_tokens"))
-                        self.count("cache_write", detail.get("cache_creation_tokens"))
-                        cached = detail.get("cached_tokens_details")
-                        if isinstance(cached, dict):
-                            for medium in ("audio", "image", "video"):
-                                self.count(
-                                    medium + "_cached", cached.get(medium + "_tokens")
-                                )
-        tool = usage.get("server_tool_use")
-        if isinstance(tool, dict):
-            self.count("searches", tool.get("web_search_requests"))
-        self.count("searches", usage.get("web_search_calls"))
-        self.count("seconds", usage.get("seconds"))
-        self.count("characters", usage.get("characters"))
-        if self.operation == "decision":
-            self.count(
-                "decision_input", usage.get("input_tokens", usage.get("prompt_tokens"))
-            )
+            if type(ticks) is not int or not 0 <= ticks <= 10**20:
+                return
+            charge = Decimal(ticks) / 10**10
+            basis = "xAI usage"
+        else:
+            return
+        # Streaming reports are cumulative and may arrive out of order.
+        if charge is not None and (self.reported is None or charge >= self.reported):
+            self.reported = charge
+            self.basis = basis
+
+    def _capture_tokens(self, side, detail):
+        for medium in ("image", "audio", "video", "text"):
+            self.count(medium + "_" + side, detail.get(medium + "_tokens"))
+        if side != "input":
+            return
+        self.count("cache_write", detail.get("cache_write_tokens"))
+        self.count("cache_write", detail.get("cache_creation_tokens"))
+        cached = detail.get("cached_tokens_details")
+        if isinstance(cached, dict):
+            for medium in ("audio", "image", "video"):
+                self.count(medium + "_cached", cached.get(medium + "_tokens"))
 
     def units(self, usage):
         counts = dict(self.counts)
@@ -367,7 +375,7 @@ class Pricing:
                 (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
             ),
         ):
-            if type(v) is int and 0 <= v <= 10**12:
+            if valid_count(v):
                 counts[name] = v
         return counts
 

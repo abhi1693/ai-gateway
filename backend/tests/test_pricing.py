@@ -386,3 +386,48 @@ def test_quote_checks_cache_coverage_across_the_entire_context_range():
     # The most expensive valid request is just below the threshold.
     assert pricing.quote(1100, 100, require_cache_write=True) == D("0.04147")
     assert pricing.issue is None
+
+
+@pytest.mark.parametrize(
+    ("provider", "field", "amounts", "basis"),
+    [
+        ("openrouter", "cost", ["0.5", "0.3", "bad"], "OpenRouter credits"),
+        (
+            "xai",
+            "cost_in_usd_ticks",
+            [5_000_000_000, 3_000_000_000, 10**21],
+            "xAI usage",
+        ),
+    ],
+)
+def test_capture_keeps_highest_valid_charge_across_stream(
+    provider, field, amounts, basis
+):
+    pricing = calc(provider=provider, tier="batch")
+    for amount in amounts:
+        pricing.capture({"service_tier": "priority", "usage": {field: amount}})
+    assert pricing.reported == D("0.5")
+    assert pricing.basis == basis
+    assert pricing.options["tier"] == "batch"
+
+
+def test_capture_merges_media_and_cache_counters_across_stream_formats():
+    meter = SimpleNamespace(stats=Usage(), pricing=calc())
+    for field, write, count in [
+        ("prompt_tokens_details", "cache_write_tokens", 9),
+        ("input_tokens_details", "cache_creation_tokens", 12),
+        ("prompt_tokens_details", "cache_write_tokens", True),
+        ("input_tokens_details", "cache_creation_tokens", 10**12 + 1),
+    ]:
+        detail = {
+            write: count,
+            "image_tokens": count,
+            "cached_tokens_details": {"image_tokens": count},
+        }
+        capture_usage({"usage": {field: detail}}, meter)
+    assert meter.pricing.counts == {
+        "cache_write": 12,
+        "image_input": 12,
+        "image_cached": 12,
+    }
+    assert meter.stats["prompt_tokens_details"]["cache_write_tokens"] == 12

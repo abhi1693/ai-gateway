@@ -1,6 +1,10 @@
 """Only cumulative integer counters can reach a usage ledger or trace."""
 
 
+def valid_count(value):
+    return type(value) is int and 0 <= value <= 10**12
+
+
 class Usage(dict):
     def chat(self):
         counts = dict(self)
@@ -22,7 +26,7 @@ class Usage(dict):
             "total_tokens",
         ):
             v = raw.get(name)
-            if type(v) is int and 0 <= v <= 10**12:
+            if valid_count(v):
                 self[name] = max(self.get(name, 0), v)
         # A stream can start with chat fields and end with Responses fields.
         # They describe the same cumulative counters, never separate charges.
@@ -45,7 +49,7 @@ class Usage(dict):
                     and isinstance(detail, dict)
                 ):
                     count = detail.get("cache_creation_tokens")
-                if type(count) is int and 0 <= count <= 10**12:
+                if valid_count(count):
                     counters = self.setdefault(field, {})
                     counters[name] = max(count, counters.get(name, 0))
         inputs = self.get("prompt_tokens", self.get("input_tokens"))
