@@ -88,6 +88,45 @@ class Admission:
         stack.callback(release)
 
 
+def _token_limit(data, maximum) -> int | JSONResponse:
+    if "max_tokens" in data and "max_completion_tokens" in data:
+        return failure(400, "conflicting_token_limits")
+    limit = data.get("max_tokens", data.get("max_completion_tokens", maximum))
+    if type(limit) is not int or not 0 < limit <= maximum:
+        return failure(400, "invalid_token_limit")
+    return limit
+
+
+async def _prepare_provider_payload(
+    original, support, url, token_field, budget, *, decision, delivery
+):
+    data = dict(original)
+    data.pop("max_tokens", None)
+    data.pop("max_completion_tokens", None)
+    if not decision:
+        data[token_field] = budget
+    if support.pcm_audio and "audio" in data:
+        # OpenRouter accepts only streamed PCM16. The caller still receives a complete WAV.
+        data.update(
+            stream=True,
+            stream_options={"include_usage": True},
+            audio={**data["audio"], "format": "pcm16"},
+        )
+    if support.protocol == "openrouter_images":
+        url, data = await compute(openrouter_images.translate, original, support)
+    elif support.image_only:
+        url, data = await compute(
+            openai_images.translate,
+            original,
+            budget,
+            responses=support.protocol == "openai_responses_image",
+            opaque=bool(delivery and delivery.opaque),
+        )
+    elif "image" in data.get("modalities", ()):
+        data = image_inputs.chat_request(data)
+    return url, data
+
+
 def _begin_call(cfg, registered, job, meter, role, original, decision):
     model = original["model"]
     meter.registry = registered
@@ -1179,13 +1218,9 @@ def install(
                 return failure(404, "model_not_found")
             members = [target]
         if preview:
-            if "max_tokens" in data and "max_completion_tokens" in data:
-                return failure(400, "conflicting_token_limits")
-            limit = data.get(
-                "max_tokens", data.get("max_completion_tokens", project.max_tokens)
-            )
-            if type(limit) is not int or not 0 < limit <= project.max_tokens:
-                return failure(400, "invalid_token_limit")
+            limit = _token_limit(data, project.max_tokens)
+            if isinstance(limit, JSONResponse):
+                return limit
             eligible = 0
             issue = None
             exclusions = []
@@ -1636,37 +1671,19 @@ def install(
                 thread, turn = await compute(codex_chat.translate, data, model)
             return await call.codex(data, pool, pin, thread, turn, image_blocks)
         url, headers, tls, token_field = bindings[source_name]
-        data = dict(original)
-        if "max_tokens" in data and "max_completion_tokens" in data:
-            return failure(400, "conflicting_token_limits")
-        limit = (
-            "max_completion_tokens" if "max_completion_tokens" in data else "max_tokens"
-        )
-        budget = data.pop(limit, project.max_tokens)
-        if not decision:
-            data[token_field] = budget
-        if type(budget) is not int or not 0 < budget <= project.max_tokens:
-            return failure(400, "invalid_token_limit")
+        budget = _token_limit(original, project.max_tokens)
+        if isinstance(budget, JSONResponse):
+            return budget
         support = support_for(source_name, model).for_request(original)
-        if support.pcm_audio and "audio" in data:
-            # OpenRouter accepts only streamed PCM16. The caller still receives a complete WAV.
-            data.update(
-                stream=True,
-                stream_options={"include_usage": True},
-                audio={**data["audio"], "format": "pcm16"},
-            )
-        if support.protocol == "openrouter_images":
-            url, data = await compute(openrouter_images.translate, original, support)
-        elif support.image_only:
-            url, data = await compute(
-                openai_images.translate,
-                original,
-                budget,
-                responses=support.protocol == "openai_responses_image",
-                opaque=bool(call.delivery and call.delivery.opaque),
-            )
-        elif "image" in data.get("modalities", ()):
-            data = image_inputs.chat_request(data)
+        url, data = await _prepare_provider_payload(
+            original,
+            support,
+            url,
+            token_field,
+            budget,
+            decision=decision,
+            delivery=call.delivery,
+        )
         responses = support.protocol == "responses"
         include_usage = data.get("stream_options") == {"include_usage": True}
         if responses:

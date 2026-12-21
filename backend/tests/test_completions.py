@@ -70,6 +70,26 @@ def build(tmp_path, handler, catalog_handler=None, **options):
     )
 
 
+@pytest.mark.parametrize(
+    ("limits", "code"),
+    [
+        ({"max_tokens": 1, "max_completion_tokens": 1}, "conflicting_token_limits"),
+        ({"max_tokens": True}, "invalid_token_limit"),
+        ({"max_completion_tokens": 0}, "invalid_token_limit"),
+        ({"max_completion_tokens": 4097}, "invalid_token_limit"),
+    ],
+)
+def test_preview_and_execution_reject_same_token_limits(tmp_path, limits, code):
+    def reject(_):
+        pytest.fail("Invalid request reached provider inference")
+
+    with TestClient(build(tmp_path, reject, max_tokens=4096)) as client:
+        for path in (CHAT + "/validate", CHAT):
+            response = client.post(path, headers=AUTH, json={**SERVER, **limits})
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == code
+
+
 def test_access_is_per_project(tmp_path):
     def reject(_):
         pytest.fail("Private request escaped")
