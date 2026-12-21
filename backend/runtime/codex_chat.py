@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections import deque
 from contextlib import suppress
 
 import content_files
@@ -497,6 +498,69 @@ async def _finish_turn(turn, turn_error, text_bytes, images, image_block, meter)
         meter.observation.completed()
 
 
+class _TurnEvents:
+    """Buffer early notifications and deliver only events for the active turn."""
+
+    def __init__(self, ws, thread_id, deadline):
+        self.ws = ws
+        self.thread_id = thread_id
+        self.deadline = deadline
+        self.turn_id = None
+        self.pending = deque()
+        self.complete = False
+
+    async def wait_for_start(self, meter):
+        async with asyncio.timeout_at(self.deadline):
+            while True:
+                msg = await receive(self.ws)
+                if msg.get("id") == 3:
+                    if "error" in msg:
+                        if meter:
+                            meter.sent = False
+                        raise rejection(msg["error"])
+                    self.turn_id = msg["result"]["turn"]["id"]
+                    if not self.turn_id:
+                        raise ValueError
+                    return
+                if len(self.pending) >= 128:
+                    raise ValueError
+                self.pending.append(msg)
+
+    async def next_event(self, account):
+        async with asyncio.timeout_at(self.deadline):
+            while True:
+                msg = self.pending.popleft() if self.pending else await receive(self.ws)
+                method = msg.get("method")
+                params = msg.get("params") or {}
+                # Quota updates apply to the account, even outside this thread.
+                if method == "account/rateLimits/updated":
+                    account.checked = 0
+                    account.usage_until = 0
+                if params.get("threadId") != self.thread_id:
+                    continue
+                if method == "turn/completed":
+                    if params["turn"]["id"] != self.turn_id:
+                        continue
+                    self.complete = True
+                elif params.get("turnId") != self.turn_id:
+                    continue
+                return method, params
+
+    async def interrupt_if_active(self):
+        if not self.turn_id or self.complete:
+            return
+        with suppress(OSError, WebSocketException):
+            await self.ws.send(
+                json.dumps(
+                    {
+                        "id": 4,
+                        "method": "turn/interrupt",
+                        "params": {"threadId": self.thread_id, "turnId": self.turn_id},
+                    }
+                )
+            )
+
+
 async def generate(
     pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
 ):
@@ -531,40 +595,15 @@ async def generate(
                     json.dumps, {"id": 3, "method": "turn/start", "params": turn}
                 )
             )
-            turn_id = None
-            complete = False
-            pending = []
+            events = _TurnEvents(ws, tid, deadline)
             turn_error = None
             text = _TurnText()
             images = TurnImages(account.home, tid)
             try:
+                await events.wait_for_start(meter)
                 while True:
-                    async with asyncio.timeout_at(deadline):
-                        msg = (
-                            pending.pop() if turn_id and pending else await receive(ws)
-                        )
-                    if not turn_id:
-                        if msg.get("id") == 3:
-                            if "error" in msg:
-                                if meter:
-                                    meter.sent = False
-                                raise rejection(msg["error"])
-                            turn_id = msg["result"]["turn"]["id"]
-                            pending.reverse()
-                        else:
-                            if len(pending) >= 128:
-                                raise ValueError
-                            pending.append(msg)
-                        continue
-                    method = msg.get("method")
-                    params = msg.get("params") or {}
-                    if method == "account/rateLimits/updated":
-                        account.checked = 0
-                        account.usage_until = 0
-                    if params.get("threadId") != tid:
-                        continue
-                    if method == "turn/completed" and params["turn"]["id"] == turn_id:
-                        complete = True
+                    method, params = await events.next_event(account)
+                    if method == "turn/completed":
                         await _finish_turn(
                             params["turn"],
                             turn_error,
@@ -576,8 +615,6 @@ async def generate(
                         for url in images.urls:
                             yield {"type": "image_url", "image_url": {"url": url}}
                         return
-                    if params.get("turnId") != turn_id:
-                        continue
                     if method == "error" and not params.get("willRetry"):
                         turn_error = params.get("error")
                     if method == "thread/tokenUsage/updated":
@@ -616,17 +653,7 @@ async def generate(
             finally:
                 if images.files:
                     await file_io(images.cleanup)
-                if turn_id and not complete:
-                    with suppress(OSError, WebSocketException):
-                        await ws.send(
-                            json.dumps(
-                                {
-                                    "id": 4,
-                                    "method": "turn/interrupt",
-                                    "params": {"threadId": tid, "turnId": turn_id},
-                                }
-                            )
-                        )
+                await events.interrupt_if_active()
     finally:
         if selected is None:
             account.active -= 1
