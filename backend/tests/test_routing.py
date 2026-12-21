@@ -1017,3 +1017,39 @@ def test_cooling_precedes_busy_and_uses_earliest_recovery():
     assert error.value.status_code == 503
     assert error.value.detail == "provider_cooling_down"
     assert error.value.headers == {"Retry-After": "3"}
+
+
+@pytest.mark.parametrize(
+    ("batch", "failed", "effort", "cooling", "busy", "reason"),
+    [
+        (True, True, True, True, True, "Batch unsupported"),
+        (False, True, True, True, True, "Already failed"),
+        (False, False, True, True, True, "Unsupported reasoning effort"),
+        (False, False, False, True, True, "Connection cooling down"),
+        (False, False, False, False, True, "Connection busy"),
+        (False, False, False, False, False, "Unsupported request"),
+    ],
+)
+def test_candidate_exclusion_priority(batch, failed, effort, cooling, busy, reason):
+    from eligibility import CandidateChecks
+    from providers import Capabilities
+
+    cfg = config()
+    checks = CandidateChecks(
+        cfg=cfg,
+        active={"a": cfg.providers["a"].concurrency if busy else 0},
+        limits={},
+        cooling={("a", ""): 10} if cooling else {},
+        max_tokens=4096,
+        dimensions=(),
+        budgeted=False,
+        failed_targets={("a", "m")} if failed else set(),
+        has_schema=False,
+        support_for=lambda *_: Capabilities(protocol="responses", efforts=()),
+        batch_supported=(lambda *_: False) if batch else None,
+    )
+    # A stop sequence is unsupported by the Responses translator.
+    options = {**DATA, "stop": ["end"]}
+    if effort:
+        options["reasoning_effort"] = "high"
+    assert checks.blocked("a", "m", options, cfg.aliases["test"]) == reason

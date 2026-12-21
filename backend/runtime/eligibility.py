@@ -1,0 +1,92 @@
+"""Alias candidate checks using the availability snapshot taken before ranking."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+import content_files
+import grok_responses
+import policies
+from pool import Limits
+from providers import Capabilities
+from settings import Settings
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateChecks:
+    cfg: Settings
+    active: dict[str, int]
+    limits: dict[str, Limits | None]
+    cooling: dict[tuple[str, str], int]
+    max_tokens: int
+    dimensions: Sequence[tuple[int, int]]
+    budgeted: bool
+    failed_targets: set[tuple[str, str]]
+    has_schema: bool
+    support_for: Callable[[str, str], Capabilities]
+    batch_supported: Callable[[str, str, dict], bool] | None = None
+
+    def blocked(self, name, model, options, effective):
+        if self.batch_supported is not None and (
+            not self.batch_supported(name, model, options)
+            or effective.evaluator
+            or effective.decision
+        ):
+            return "Batch unsupported"
+        caps = self.support_for(name, model).for_request(options)
+        unsupported = caps.unsupported(
+            options,
+            bool(
+                self.budgeted
+                or effective.max_total_tokens
+                or effective.max_tokens_per_call
+            ),
+            max_tokens=self.max_tokens,
+            dimensions=self.dimensions,
+        )
+        if (name, model) in self.failed_targets:
+            return "Already failed"
+        if issue := self._output_issue(caps, options, effective, unsupported):
+            return issue
+        if issue := self._availability(name, model):
+            return issue
+        if name in self.cfg.accounts:
+            return None
+        if unsupported:
+            return "Unsupported request"
+        if caps.protocol == "responses":
+            try:
+                grok_responses.translate(
+                    {**options, "model": model, "max_tokens": self.max_tokens},
+                    "max_tokens",
+                )
+            except (TypeError, KeyError, AttributeError, ValueError):
+                return "Unsupported request"
+        return None
+
+    def _availability(self, name, model):
+        if (name, model) in self.cooling or (name, "") in self.cooling:
+            return "Connection cooling down"
+        if name in self.cfg.accounts:
+            limits = self.limits.get(name)
+            if not limits:
+                return "Subscription unavailable"
+            return "Quota exhausted" if limits.exhausted else None
+        if self.active[name] >= self.cfg.providers[name].concurrency:
+            return "Connection busy"
+        return None
+
+    def _output_issue(self, caps, options, effective, unsupported):
+        if unsupported == "unsupported_reasoning_effort":
+            return "Unsupported reasoning effort"
+        if "image" in options.get("modalities", ()) and (
+            policies.requires_text(effective) or self.has_schema
+        ):
+            return "image_requires_unstructured_alias"
+        if caps.video_only and (
+            policies.requires_text(effective)
+            or (effective.validate_output and self.has_schema)
+        ):
+            return "unsupported_video_request"
+        if unsupported in content_files.FILE_ERRORS:
+            return unsupported
+        return None

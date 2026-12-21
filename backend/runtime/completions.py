@@ -14,6 +14,7 @@ import codex_chat
 import console
 import content_files
 import discovery
+import eligibility
 import execution
 import failover
 import grok_responses
@@ -580,71 +581,25 @@ def install(
             cooling = {} if run.batch else circuits.cooling(cfg, details)
             rank_start = time.monotonic()
             denials.clear()
-            result = await compute(score, assessment, active, limits, cooling)
+            checks = eligibility.CandidateChecks(
+                cfg=cfg,
+                active=active,
+                limits=limits,
+                cooling=cooling,
+                max_tokens=project.max_tokens,
+                dimensions=dimensions,
+                budgeted=bool(policy and policy.budget),
+                failed_targets=run.failed_targets,
+                has_schema=bool(run.entry_schemas),
+                support_for=support_for,
+                batch_supported=batch_supported if run.batch else None,
+            )
+            result = await compute(score, assessment, checks)
             run.phase("ranking", rank_start)
             return result
 
-        def score(assessment, active, limits, cooling):
+        def score(assessment, checks):
             alias, additional = remaining(assessment is None)
-
-            def blocked(name, model, options, effective):
-                if run.batch and (
-                    not batch_supported(name, model, options)
-                    or effective.evaluator
-                    or effective.decision
-                ):
-                    return "Batch unsupported"
-                caps = support_for(name, model).for_request(options)
-                unsupported = caps.unsupported(
-                    options,
-                    bool(
-                        (policy and policy.budget)
-                        or effective.max_total_tokens
-                        or effective.max_tokens_per_call
-                    ),
-                    max_tokens=project.max_tokens,
-                    dimensions=dimensions,
-                )
-                if (name, model) in run.failed_targets:
-                    return "Already failed"
-                if unsupported == "unsupported_reasoning_effort":
-                    return "Unsupported reasoning effort"
-                if "image" in options.get("modalities", ()) and (
-                    policies.requires_text(effective) or run.entry_schemas
-                ):
-                    return "image_requires_unstructured_alias"
-                if caps.video_only and (
-                    policies.requires_text(effective)
-                    or (effective.validate_output and run.entry_schemas)
-                ):
-                    return "unsupported_video_request"
-                if unsupported in content_files.FILE_ERRORS:
-                    return unsupported
-                if (name, model) in cooling or (name, "") in cooling:
-                    return "Connection cooling down"
-                if name in cfg.accounts:
-                    if not limits.get(name):
-                        return "Subscription unavailable"
-                    if limits[name].exhausted:
-                        return "Quota exhausted"
-                else:
-                    if active[name] >= cfg.providers[name].concurrency:
-                        return "Connection busy"
-                    if unsupported:
-                        return "Unsupported request"
-                    if caps.protocol == "responses":
-                        try:
-                            grok_responses.translate(
-                                {
-                                    **options,
-                                    "model": model,
-                                    "max_tokens": project.max_tokens,
-                                },
-                                "max_tokens",
-                            )
-                        except (TypeError, KeyError, AttributeError, ValueError):
-                            return "Unsupported request"
-                return None
 
             def financial(c, quote, issue):
                 reason = ledger.check_rules(
@@ -675,7 +630,7 @@ def install(
                 ),
                 assessment=assessment,
                 search_provider=run.search_provider,
-                capabilities=blocked,
+                capabilities=checks.blocked,
                 registered=registered,
                 protocol_for=lambda n, m, d: (
                     "openai_batch"
@@ -687,7 +642,7 @@ def install(
                 attempted=run.attempted,
                 project=project,
                 alias_name=run.report["requested"],
-                capacity=lambda name: active.get(name, 0),
+                capacity=lambda name: checks.active.get(name, 0),
                 policy=policy,
                 disabled=disabled,
             )
