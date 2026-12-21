@@ -267,7 +267,8 @@ async def test_response_cache_sse_replay_and_partial(storage):
 
 
 @pytest.mark.parametrize("mode", ["exact", "deduplicate"])
-async def test_response_cache_one_concurrent_generation(storage, mode):
+@pytest.mark.parametrize("stream", [False, True])
+async def test_response_cache_one_concurrent_generation(storage, mode, stream):
     await setup(
         storage,
         {"test": {**BRIEF, "cache": {"response": {"policy": "on", "mode": mode}}}},
@@ -280,7 +281,14 @@ async def test_response_cache_one_concurrent_generation(storage, mode):
 
         flag_modified(row, "config")
     calls = []
-    live = provider(calls)
+    data = (
+        {**DATA, "stream": True, "stream_options": {"include_usage": True}}
+        if stream
+        else DATA
+    )
+    live = (
+        provider(calls, stream_reply(), stream_reply()) if stream else provider(calls)
+    )
     entered = asyncio.Event()
     release = asyncio.Event()
 
@@ -296,7 +304,7 @@ async def test_response_cache_one_concurrent_generation(storage, mode):
     ) as c:
 
         def call(key):
-            return c.post(CHAT, json=DATA, headers={**TRACE, "Idempotency-Key": key})
+            return c.post(CHAT, json=data, headers={**TRACE, "Idempotency-Key": key})
 
         leader = asyncio.create_task(call("first"))
         await asyncio.wait_for(entered.wait(), 3)
@@ -309,11 +317,37 @@ async def test_response_cache_one_concurrent_generation(storage, mode):
         assert b.headers.get(STATUS) == "COALESCED", b.text
         assert d.status_code == 409 and d.json()["error"]["code"] == "duplicate_request"
         assert a.headers["x-ai-trace-id"] != b.headers["x-ai-trace-id"]
-        assert b.json()["usage"] == ZERO
+        if stream:
+            assert a.text.endswith("data: [DONE]\n\n") and b.text.endswith(
+                "data: [DONE]\n\n"
+            )
+            events = [
+                json.loads(line[6:])
+                for line in b.text.splitlines()
+                if line.startswith("data: {")
+            ]
+            assert (
+                "".join(
+                    item["delta"].get("content", "")
+                    for frame in events
+                    for item in frame["choices"]
+                )
+                == "First line"
+            )
+            assert events[-1]["usage"] == ZERO
+        else:
+            assert b.json()["usage"] == ZERO
         assert len(calls) == 1
+        store = app.routes[-1].app.cache.stores["memory"]
+        assert len(store.entries) == int(mode == "exact")
+        if mode == "exact":
+            (retained,) = store.entries.values()
+            assert retained.hits == 0
         again = await call("third")
         assert again.headers.get(STATUS) == ("HIT" if mode == "exact" else "BYPASS")
         assert len(calls) == (1 if mode == "exact" else 2)
+        if mode == "exact":
+            assert retained.hits == 1
 
 
 @pytest.mark.parametrize("ending", ["purge", "failure", "cancel", "revoked"])
