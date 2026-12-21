@@ -332,3 +332,39 @@ def test_validate_negotiated_rates_rejects_ambiguous_usage():
             price(medium="image", direction="request", unit="request"),
         ]
     )
+
+
+def test_fixed_image_charge_excludes_cached_image_tokens_from_text():
+    pricing = calc(
+        *TEXT,
+        rate("input", 0.02, "image", "image"),
+        rate("cache_read", 0.5),
+        rate("cache_write", 4),
+        rate("output", 15, "reasoning"),
+        images=1,
+    )
+    units = {
+        "input": 1000,
+        "image_input": 200,
+        "cache_read": 300,
+        "image_cached": 100,
+        "cache_write": 50,
+        "output": 100,
+        "reasoning": 20,
+    }
+    # A partial calculation must not leave missing rates or charges on the next receipt.
+    partial = pricing.calculate({**units, "cache_read": 50})
+    assert partial.state == "partial"
+    assert partial.details["reason"] == "Inconsistent token breakdown"
+    bill = pricing.calculate(units)
+    assert bill.state == "estimated"
+    assert bill.amount == D("0.0225")
+    assert bill.savings == D("0.0003")
+    assert [(line["item"], line["quantity"]) for line in bill.details["lines"]] == [
+        ("text input", "550"),
+        ("text cache read", "200"),
+        ("text cache write", "50"),
+        ("reasoning output", "20"),
+        ("text output", "80"),
+        ("image input", "1"),
+    ]
