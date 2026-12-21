@@ -47,7 +47,7 @@ from costs import budgets, ledger
 from costs import messages as cost_messages
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pool import ModelMissing, matches
+from pool import matches
 from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
@@ -1546,7 +1546,6 @@ def install(
                 image_blocks[member] = feature + "_disabled"
                 break
         meter = run.meter if run else request.scope.get("token_meter")
-        pin = member
         if member in cfg.accounts:
             source_name = "codex"
         else:
@@ -1646,29 +1645,14 @@ def install(
                 source_name == "codex" and cfg.accounts[member].auth == "chatgpt"
             )
         if source_name == "codex":
-            try:
-                thread, turn = await compute(codex_chat.translate, data, model)
-            except (TypeError, ValueError, RecursionError):
-                return failure(400, "unsupported_codex_request")
-            if meter:
-                try:
-                    selected = await pool.acquire(pin, model)
-                except ModelMissing:
-                    return failure(503, "codex_model_not_listed")
-                if selected is None:
-                    return failure(503, "codex_unavailable")
-
-                def release_account():
-                    selected.active -= 1
-
-                stack.callback(release_account)
-                meter.selected_account = selected
-                meter.connection = selected.name
+            prepared = await call.prepare_codex(data, pool, member)
+            if isinstance(prepared, JSONResponse):
+                return prepared
             if rejected := await admit_and_prepare():
                 return rejected
-            if external_search:
-                thread, turn = await compute(codex_chat.translate, data, model)
-            return await call.codex(data, pool, pin, thread, turn, image_blocks)
+            return await call.codex(
+                data, pool, member, None if external_search else prepared, image_blocks
+            )
         url, headers, tls, token_field = bindings[source_name]
         budget = _token_limit(original, project.max_tokens)
         if isinstance(budget, JSONResponse):

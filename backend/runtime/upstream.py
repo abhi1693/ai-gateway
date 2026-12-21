@@ -102,7 +102,35 @@ class ProviderCall:
             body, size=size, headers={"Cache-Control": "no-store"}
         )
 
-    async def codex(self, data, pool, pin, thread, turn, image_blocks):
+    async def prepare_codex(self, data, pool, pin):
+        try:
+            prepared = await compute(codex_chat.translate, data, self.model)
+        except (TypeError, ValueError, RecursionError):
+            return failure(400, "unsupported_codex_request")
+        # Metered calls need the account identity before admission. Unmetered
+        # turns acquire and release their own account in codex_chat.generate.
+        if not self.meter:
+            return prepared
+        try:
+            account = await pool.acquire(pin, self.model)
+        except ModelMissing:
+            return failure(503, "codex_model_not_listed")
+        if account is None:
+            return failure(503, "codex_unavailable")
+
+        def release_account():
+            account.active -= 1
+
+        self.stack.callback(release_account)
+        self.meter.selected_account = account
+        self.meter.connection = account.name
+        return prepared
+
+    async def codex(self, data, pool, pin, prepared, image_blocks):
+        # Search evidence is added after admission, invalidating the original turn.
+        if prepared is None:
+            prepared = await compute(codex_chat.translate, data, self.model)
+        thread, turn = prepared
         model, meter, stack = self.model, self.meter, self.stack
         usage = meter.stats if meter else {}
         meta = metadata(model)

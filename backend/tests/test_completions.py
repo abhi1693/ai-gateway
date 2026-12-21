@@ -1390,3 +1390,41 @@ async def test_codex_sanitized_error(detail, expected, status):
         [x async for x in codex_chat.stream("answer", source(), {}, {}, False, set())]
     )
     assert expected in frames and "PRIVATE" not in frames and "[DONE]" not in frames
+
+
+async def test_codex_preparation_releases_reservation_on_admission_failure():
+    from contextlib import AsyncExitStack
+    from types import SimpleNamespace
+
+    from upstream import ProviderCall
+
+    account = SimpleNamespace(name="a", active=2)
+    pool = SimpleNamespace(acquire=AsyncMock(return_value=account))
+    meter = SimpleNamespace()
+    with pytest.raises(RuntimeError, match="admission failed"):
+        async with AsyncExitStack() as stack:
+            call = ProviderCall(DATA["model"], meter, None, stack)
+            prepared = await call.prepare_codex(DATA, pool, "a")
+            assert isinstance(prepared, tuple)
+            pool.acquire.assert_awaited_once_with("a", DATA["model"])
+            assert meter.selected_account is account
+            assert meter.connection == "a"
+            assert account.active == 2
+            raise RuntimeError("admission failed")
+    assert account.active == 1
+
+
+async def test_codex_preparation_validates_before_reserving_and_defers_unmetered():
+    from contextlib import AsyncExitStack
+    from types import SimpleNamespace
+
+    from upstream import ProviderCall
+
+    pool = SimpleNamespace(acquire=AsyncMock())
+    async with AsyncExitStack() as stack:
+        call = ProviderCall(DATA["model"], SimpleNamespace(), None, stack)
+        invalid = await call.prepare_codex({**DATA, "unsupported": True}, pool, "a")
+        assert invalid.status_code == 400
+        call.meter = None
+        assert isinstance(await call.prepare_codex(DATA, pool, "a"), tuple)
+        pool.acquire.assert_not_awaited()
