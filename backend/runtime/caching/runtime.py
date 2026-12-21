@@ -432,6 +432,9 @@ class Exchange:
             activity.prompt_reads += stats.get("prompt_tokens_details", {}).get(
                 "cached_tokens", 0
             )
+            activity.prompt_writes += stats.get("prompt_tokens_details", {}).get(
+                "cache_write_tokens", 0
+            )
             activity.classifier_hits += int(
                 self.run.report.get("decision_cache") == "hit"
             )

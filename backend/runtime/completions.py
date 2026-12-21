@@ -31,6 +31,7 @@ import searxng
 import timeline
 from async_work import compute, json_response, unpack
 from caching import keys as cache_keys
+from caching import prompt as prompt_cache
 from caching import runtime as cache_runtime
 from chat_output import Stream
 from chat_protocol import (
@@ -1469,6 +1470,7 @@ def install(
             return suffix
 
         async def admit():
+            nonlocal data, outgoing_headers
             if meter:
                 parent = request.scope.get("parent_execution")
                 job = parent or run
@@ -1510,11 +1512,22 @@ def install(
                             meter, [name], {}, prices_only=True
                         )
                         info = details[name].get("insights", {}).get(model, {})
+                    priced = original
+                    if source_name != "codex" and not decision:
+                        data, outgoing_headers, priced = await prompt_cache.prepare(
+                            cfg.providers[name],
+                            support.protocol,
+                            meter,
+                            info,
+                            original,
+                            data,
+                            outgoing_headers,
+                        )
                     await ledger.prepare(
                         meter,
                         model,
                         info,
-                        original,
+                        priced,
                         "codex"
                         if source_name == "codex"
                         else "openai_batch"
@@ -1522,7 +1535,7 @@ def install(
                         else support.protocol,
                         project,
                     )
-                    if role != "answer" or not routed:
+                    if role != "answer" or not routed or priced is not original:
                         quote = meter.pricing.quote(
                             meter.input_bound,
                             meter.output_bound,

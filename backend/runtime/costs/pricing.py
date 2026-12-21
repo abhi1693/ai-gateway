@@ -373,7 +373,7 @@ class Pricing:
     def unavailable(self, issue):
         self.issue = issue
 
-    def quote(self, inputs, outputs, *, unbounded=False):
+    def quote(self, inputs, outputs, *, unbounded=False, require_cache_write=False):
         """Upper estimate for bounded operations. Never quote unmeasured tools."""
         self.issue = None
         if self.channel in NON_METERED:
@@ -460,6 +460,17 @@ class Pricing:
         for n, tier in product(points, tiers):
             options = {**o, "tier": tier} if tier else o
             prices = rates_for(self.rates, self.day, n, options)
+            if require_cache_write:
+                # An explicit write needs priced reads and writes in every
+                # applicable tier, even if the ordinary text price is known.
+                for name in ("input", "cache_write", "cache_read"):
+                    rate = prices.get(("text", name))
+                    if (
+                        not rate
+                        or rate.get("source") in (None, "Override")
+                        or rate["unit"] != "token"
+                    ):
+                        return self.unavailable("missing_cache_price")
             total = ZERO
             for direction, quantity in (("input", n), ("output", outputs)):
                 key = ("text", direction)

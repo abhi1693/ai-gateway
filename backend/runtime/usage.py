@@ -35,11 +35,19 @@ class Usage(dict):
         for field, alias, name in (
             ("prompt_tokens_details", "input_tokens_details", "cached_tokens"),
             ("completion_tokens_details", "output_tokens_details", "reasoning_tokens"),
+            ("prompt_tokens_details", "input_tokens_details", "cache_write_tokens"),
         ):
             for detail in (raw.get(field), raw.get(alias)):
                 count = detail.get(name) if isinstance(detail, dict) else None
+                if (
+                    name == "cache_write_tokens"
+                    and count is None
+                    and isinstance(detail, dict)
+                ):
+                    count = detail.get("cache_creation_tokens")
                 if type(count) is int and 0 <= count <= 10**12:
-                    self[field] = {name: max(count, self.get(field, {}).get(name, 0))}
+                    counters = self.setdefault(field, {})
+                    counters[name] = max(count, counters.get(name, 0))
         inputs = self.get("prompt_tokens", self.get("input_tokens"))
         outputs = self.get("completion_tokens", self.get("output_tokens"))
         if inputs is not None and outputs is not None:

@@ -66,10 +66,10 @@
 
 **Interfaces:** `PromptCacheAdapter` produces per-attempt headers and payload. Apply to verified supported destinations only before pricing and reservation.
 
-- [ ] Assert stable prefix or session identifiers across different pages, token isolation, explicit bypass, custom host exclusion, fallback isolation and priced Claude writes.
-- [ ] Confirm missing hints with `UV_NO_SYNC=1 bash scripts/test-postgres.sh -q -k prompt_cache`.
-- [ ] Implement independent prompt policy and adapters. Disable upstream exact reuse on official OpenRouter, recheck capability and write prices per target.
-- [ ] Rerun tests including pricing and policy and checkpoint.
+- [x] Assert stable prefix or session identifiers across different pages, token isolation, explicit bypass, custom host exclusion, fallback isolation and priced Claude writes.
+- [x] Confirm missing hints with `UV_NO_SYNC=1 bash scripts/test-postgres.sh -q -k prompt_cache`.
+- [x] Implement independent prompt policy and adapters. Disable upstream exact reuse on official OpenRouter, recheck capability and write prices per target.
+- [x] Rerun tests including pricing and policy and checkpoint.
 
 ### Task 5: Account, workspace and alias UI
 

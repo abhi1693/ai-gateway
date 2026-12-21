@@ -1,0 +1,185 @@
+"""Opt-in prompt hints. No inference, prefix editing or cache storage happens here."""
+
+import re
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Protocol
+
+from async_work import compute
+from costs import ledger
+from settings import Provider
+
+from .keys import digest, text_only
+
+# Exact official chat endpoints are checked separately. Do not send provider
+# extensions for an unknown model or an endpoint with a similar hostname.
+OPENAI_CHAT = re.compile(
+    r"(?:gpt-(?:4o|4\.1|5|6)(?:\.\d+)?|o[134])(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?"
+)
+CLAUDE = re.compile(
+    r"anthropic/claude-(?:3(?:\.[57])?-(?:haiku|sonnet|opus)|(?:haiku|sonnet|opus)-[45](?:\.\d+)?)(?:-\d{8})?"
+)
+
+
+@dataclass(slots=True)
+class Hint:
+    kind: str
+    headers: dict[str, str] = field(default_factory=dict)
+    payload: dict = field(default_factory=dict)
+    write: bool = False
+    reason: str | None = None
+
+
+class PromptCacheAdapter(Protocol):
+    def supports(self, provider: Provider, model: str) -> bool: ...
+    def apply(self, key: str, session: bool) -> Hint: ...
+
+
+class OpenAI:
+    def supports(self, provider, model):
+        return provider.openai_api and bool(OPENAI_CHAT.fullmatch(model))
+
+    def apply(self, key, session):
+        return Hint(
+            "session" if session else "prefix", payload={"prompt_cache_key": key}
+        )
+
+
+class OpenRouter:
+    def supports(self, provider, model):
+        return provider.openrouter_api
+
+    def apply(self, key, session):
+        if session:
+            return Hint("session", headers={"x-session-id": key})
+        return Hint("prefix", payload={"prompt_cache_key": key})
+
+
+ADAPTERS: tuple[PromptCacheAdapter, ...] = (OpenRouter(), OpenAI())
+
+
+def prefix(messages):
+    instructions = []
+    for message in messages:
+        if message["role"] not in ("system", "developer"):
+            break
+        instructions.append(message)
+    return instructions
+
+
+def write_covered(meter, info, payload):
+    binding = meter.registry.get(meter.connection)
+    pricing = ledger.calculator(
+        binding, payload["model"], info, "chat", payload, "chat", time.time()
+    )
+    return (
+        pricing.provider == "openrouter"
+        and pricing.channel == "api"
+        and pricing.quote(
+            ledger.input_bound(payload),
+            meter.run.project.max_tokens,
+            require_cache_write=True,
+        )
+        is not None
+    )
+
+
+def plan(adapter, provider, meter, info, original):
+    run = meter.run
+    flow = run.reuse
+    instructions = prefix(original["messages"])
+    session = run.chat_id or flow.options.session
+    if run.alias and not run.alias.session_affinity:
+        session = None
+    if not session and not any(m["content"].strip() for m in instructions):
+        return Hint("none", reason="no_stable_prefix")
+    key = digest(
+        meter.digest,
+        "prompt-session" if session else "prompt-prefix",
+        meter.owner,
+        meter.identifier,
+        meter.project,
+        meter.policy,
+        flow.config.version,
+        asdict(flow.effective),
+        run.source,
+        run.report["requested"],
+        run.report.get("variant"),
+        run.alias_path,
+        meter.connection,
+        original["model"],
+        session or instructions,
+    )
+    hint = adapter.apply(key, bool(session))
+    if not flow.effective.writes:
+        return hint
+    if not provider.openrouter_api or not CLAUDE.fullmatch(original["model"]):
+        hint.reason = "unsupported_write"
+        return hint
+    index = next(
+        (
+            i
+            for i in reversed(range(len(instructions)))
+            if instructions[i]["role"] == "system"
+            and instructions[i]["content"].strip()
+        ),
+        None,
+    )
+    if index is None:
+        hint.reason = "no_system_instruction"
+        return hint
+    messages = list(original["messages"])
+    messages[index] = {
+        **messages[index],
+        "content": [
+            {
+                "type": "text",
+                "text": messages[index]["content"],
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+    }
+    if write_covered(meter, info, {**original, **hint.payload, "messages": messages}):
+        hint.payload["messages"] = messages
+        hint.write = True
+    else:
+        hint.reason = "write_price_unavailable"
+    return hint
+
+
+async def prepare(provider, protocol, meter, info, original, data, headers):
+    """Return fresh wire fields and the same augmentation for budget admission."""
+    if provider.openrouter_api:
+        headers = {**headers, "X-OpenRouter-Cache": "false"}
+    run = meter.run
+    flow = run.reuse
+    if (
+        meter.role != "answer"
+        or not flow
+        or not flow.eligible
+        or run.batch
+        or run.report.get("benchmark")
+        or not text_only(original)
+        or protocol != "chat"
+        or not flow.effective.prompt
+        or flow.options.prompt_bypass
+    ):
+        return data, headers, original
+    adapter = next(
+        (a for a in ADAPTERS if a.supports(provider, original["model"])), None
+    )
+    hint = (
+        await compute(plan, adapter, provider, meter, info, original)
+        if adapter
+        else Hint("none", reason="unsupported_target")
+    )
+    run.report["prompt_cache"] = meter.call["prompt_cache"] = {
+        "hint": hint.kind,
+        "explicit_write": hint.write,
+        **({"reason": hint.reason} if hint.reason else {}),
+    }
+    return (
+        {**data, **hint.payload},
+        {**headers, **hint.headers},
+        {**original, **hint.payload} if hint.payload else original,
+    )
