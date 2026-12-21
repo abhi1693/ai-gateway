@@ -9,6 +9,7 @@ from weakref import WeakValueDictionary
 
 import alias_graph
 import codex_chat
+import content_files
 import database as db
 import image_inputs
 import insights
@@ -246,6 +247,69 @@ def available_quota(report, model):
         if exhausted and (w.get("resets_at") or report["checked_at"] + 300) > now:
             return False
     return True
+
+
+_SKIP_REASONS = {
+    "Connection cooling down": "circuit_open",
+    "Connection busy": "provider_busy",
+    "Quota exhausted": "quota_exhausted",
+    "Subscription unavailable": "codex_unavailable",
+    "Model unavailable": "model_unavailable",
+}
+
+
+def skip_reason(rows, selected):
+    if not any(selected.positions):
+        return None
+    for row in rows:
+        if row.status != "excluded" or row.positions >= selected.positions:
+            continue
+        if cause := _SKIP_REASONS.get(row.reason):
+            return cause
+    return None
+
+
+def check_exclusions(rows, cooling, details, accounts, reserve):
+    """Report the highest-priority exclusion before the first dispatch."""
+    if any(c.reason == "Connection cooling down" for c in rows):
+        delay = min(
+            cooling.get((c.connection, c.model)) or cooling[(c.connection, "")]
+            for c in rows
+            if c.reason == "Connection cooling down"
+        )
+        raise HTTPException(
+            503, "provider_cooling_down", headers={"Retry-After": str(delay)}
+        )
+    if any(c.reason == "Connection busy" for c in rows):
+        raise HTTPException(429, "provider_busy")
+    blocked_quota = [
+        c
+        for c in rows
+        if c.reason in {"Quota exhausted", "Quota below reserve or unknown"}
+    ]
+    if blocked_quota:
+        delay = min(
+            quota_retry_after(
+                details[c.connection].get("quota"),
+                c.model,
+                reserve,
+                accounts[c.connection].limits.reset
+                if c.connection in accounts and accounts[c.connection].limits
+                else None,
+            )
+            for c in blocked_quota
+        )
+        raise HTTPException(
+            429, "quota_unavailable", headers={"Retry-After": str(delay)}
+        )
+    if any(c.reason == "Unsupported reasoning effort" for c in rows):
+        raise HTTPException(400, "unsupported_reasoning_effort")
+    for candidate in rows:
+        if candidate.reason == "unsupported_validation_schema":
+            raise HTTPException(400, candidate.reason)
+        if candidate.reason in content_files.FILE_ERRORS:
+            status = 403 if candidate.reason.endswith("_disabled") else 400
+            raise HTTPException(status, candidate.reason)
 
 
 def quota_retry_after(report, model, reserve, reset=None):

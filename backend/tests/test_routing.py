@@ -980,3 +980,40 @@ async def test_escalation_boundaries(storage, case, expected):
         assert r.status_code == expected, r.text
         assert calls == ([] if case == "invalid_schema" else ["small"])
         assert "partial" not in r.text
+
+
+def test_skip_reason_only_considers_earlier_excluded_alias_positions():
+    selected = routing.Candidate(
+        connection="a", target="a", model="m", positions=[1, 1], status="selected"
+    )
+    later = selected.model_copy(
+        update={"positions": [1, 2], "status": "excluded", "reason": "Connection busy"}
+    )
+    earlier = later.model_copy(
+        update={"positions": [1, 0], "reason": "Quota exhausted"}
+    )
+    eligible = earlier.model_copy(update={"status": "eligible"})
+    assert routing.skip_reason([selected, later, eligible], selected) is None
+    assert (
+        routing.skip_reason([selected, later, earlier], selected) == "quota_exhausted"
+    )
+
+
+def test_cooling_precedes_busy_and_uses_earliest_recovery():
+    from fastapi import HTTPException
+
+    rows = [
+        routing.Candidate(
+            connection=name, target=name, model="m", status="excluded", reason=reason
+        )
+        for name, reason in (
+            ("a", "Connection busy"),
+            ("b", "Connection cooling down"),
+            ("c", "Connection cooling down"),
+        )
+    ]
+    with pytest.raises(HTTPException) as error:
+        routing.check_exclusions(rows, {("b", "m"): 12, ("c", ""): 3}, {}, {}, 0)
+    assert error.value.status_code == 503
+    assert error.value.detail == "provider_cooling_down"
+    assert error.value.headers == {"Retry-After": "3"}

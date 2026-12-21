@@ -720,72 +720,24 @@ def install(
                     rows,
                 )
                 c = rows[0]
-            run.skip_reason = None
-            if not run.attempted and any(c.positions) and not run.pinned:
-                for other in rows:
-                    if other.status == "excluded" and other.positions < c.positions:
-                        cause = {
-                            "Connection cooling down": "circuit_open",
-                            "Connection busy": "provider_busy",
-                            "Quota exhausted": "quota_exhausted",
-                            "Subscription unavailable": "codex_unavailable",
-                            "Model unavailable": "model_unavailable",
-                        }.get(other.reason)
-                        if cause:
-                            run.skip_reason = cause
-                            break
+            run.skip_reason = (
+                routing.skip_reason(rows, c)
+                if not run.attempted and not run.pinned
+                else None
+            )
             run.answer_info = (
                 details.get(c.connection, {}).get("insights", {}).get(c.model, {})
             )
             return c
         if denials:
             raise budget_error(denials)
-        if not run.attempted and names and all(catalogs.get(n) is None for n in names):
+        if run.attempted:
+            return None
+        if all(catalogs.get(n) is None for n in names):
             raise HTTPException(503, "model_catalog_unavailable")
-        if not run.attempted and any(
-            c.reason == "Connection cooling down" for c in rows
-        ):
-            delay = min(
-                cooling.get((c.connection, c.model)) or cooling[(c.connection, "")]
-                for c in rows
-                if c.reason == "Connection cooling down"
-            )
-            raise HTTPException(
-                503, "provider_cooling_down", headers={"Retry-After": str(delay)}
-            )
-        if not run.attempted and any(c.reason == "Connection busy" for c in rows):
-            raise HTTPException(429, "provider_busy")
-        blocked_quota = [
-            c
-            for c in rows
-            if c.reason in {"Quota exhausted", "Quota below reserve or unknown"}
-        ]
-        if not run.attempted and blocked_quota:
-            delay = min(
-                routing.quota_retry_after(
-                    details[c.connection].get("quota"),
-                    c.model,
-                    alias.quota_reserve_pct,
-                    accounts[c.connection].limits.reset
-                    if c.connection in accounts and accounts[c.connection].limits
-                    else None,
-                )
-                for c in blocked_quota
-            )
-            raise HTTPException(
-                429, "quota_unavailable", headers={"Retry-After": str(delay)}
-            )
-        if not run.attempted and any(
-            c.reason == "Unsupported reasoning effort" for c in rows
-        ):
-            raise HTTPException(400, "unsupported_reasoning_effort")
-        if not run.attempted:
-            for candidate in rows:
-                if candidate.reason == "unsupported_validation_schema":
-                    raise HTTPException(400, candidate.reason)
-                if candidate.reason in content_files.FILE_ERRORS:
-                    status = 403 if candidate.reason.endswith("_disabled") else 400
-                    raise HTTPException(status, candidate.reason)
+        routing.check_exclusions(
+            rows, cooling, details, accounts, alias.quota_reserve_pct
+        )
         return None
 
     discovery.install(api, cfg, disabled, selection, discover, support_for, snapshots)
