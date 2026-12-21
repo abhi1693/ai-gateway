@@ -391,6 +391,46 @@ def _record_web_item(item, completed, searches, meter):
         searches.add(identifier)
 
 
+async def _start_thread(ws, thread):
+    await rpc(
+        ws,
+        1,
+        "initialize",
+        {
+            "clientInfo": {"name": "ai-gateway", "version": "1"},
+            "capabilities": {"experimentalApi": True},
+        },
+    )
+    await ws.send('{"method":"initialized","params":{}}')
+    result = await rpc(ws, 2, "thread/start", thread)
+    permissions = result["activePermissionProfile"]
+    if (
+        permissions["id"] != thread["permissions"]
+        or permissions.get("extends") is not None
+    ):
+        raise ValueError
+    return result["thread"]["id"]
+
+
+async def _admit_turn(pool, account, pin, meter):
+    # A scorer-selected pin must never implicitly spend reset credits.
+    if not getattr(meter, "routed", False):
+        if meter:
+            await confirm(meter)
+        await pool.before_turn(account, pin, meter=meter)
+    if meter:
+        await confirm(meter)
+    if not account.limits:
+        raise Unavailable
+    if account.limits.exhausted:
+        if meter:
+            meter.retry_after = max(
+                1,
+                (account.limits.reset or int(time.time()) + 20) - int(time.time()),
+            )
+        raise Rejection(429, "codex_rate_limited")
+
+
 async def generate(
     pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
 ):
@@ -415,42 +455,9 @@ async def generate(
             close_timeout=1,
             max_size=OUTPUT_LIMIT,
         ) as ws:
-            await rpc(
-                ws,
-                1,
-                "initialize",
-                {
-                    "clientInfo": {"name": "ai-gateway", "version": "1"},
-                    "capabilities": {"experimentalApi": True},
-                },
-            )
-            await ws.send('{"method":"initialized","params":{}}')
-            result = await rpc(ws, 2, "thread/start", thread)
-            permissions = result["activePermissionProfile"]
-            if (
-                permissions["id"] != thread["permissions"]
-                or permissions.get("extends") is not None
-            ):
-                raise ValueError
-            tid = result["thread"]["id"]
+            tid = await _start_thread(ws, thread)
             turn["threadId"] = tid
-            if meter and not getattr(meter, "routed", False):
-                await confirm(meter)
-            # A scorer-selected pin must never implicitly spend reset credits.
-            if not getattr(meter, "routed", False):
-                await pool.before_turn(account, pin, meter=meter)
-            if meter:
-                await confirm(meter)
-            if not account.limits:
-                raise Unavailable
-            if account.limits.exhausted:
-                if meter:
-                    meter.retry_after = max(
-                        1,
-                        (account.limits.reset or int(time.time()) + 20)
-                        - int(time.time()),
-                    )
-                raise Rejection(429, "codex_rate_limited")
+            await _admit_turn(pool, account, pin, meter)
             if meter:
                 meter.dispatch()
             await ws.send(

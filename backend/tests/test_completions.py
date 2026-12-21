@@ -1484,3 +1484,63 @@ def test_codex_unknown_web_action_reserves_search_until_resolved():
     with pytest.raises(codex_chat.Rejection) as error:
         codex_chat._record_web_item({}, True, searches, meter)
     assert (error.value.status, error.value.code) == (502, "unverified_web_operation")
+
+
+@pytest.mark.parametrize(
+    "profile", [{"id": "other"}, {"id": "requested", "extends": "base"}]
+)
+async def test_codex_rejects_unexpected_permissions_before_turn(monkeypatch, profile):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import codex_chat
+
+    account = SimpleNamespace(name="a", url="ws://local", active=1)
+    pool = SimpleNamespace(
+        acquire=AsyncMock(return_value=account), before_turn=AsyncMock()
+    )
+    socket = MagicMock()
+    ws = socket.__aenter__.return_value
+    ws.send = AsyncMock()
+    ws.recv = AsyncMock(
+        side_effect=[
+            json.dumps({"id": 1, "result": {}}),
+            json.dumps(
+                {
+                    "id": 2,
+                    "result": {
+                        "activePermissionProfile": profile,
+                        "thread": {"id": "t"},
+                    },
+                }
+            ),
+        ]
+    )
+    monkeypatch.setattr(codex_chat, "connect", lambda *args, **kwargs: socket)
+    thread = {"model": "test", "permissions": "requested"}
+    with pytest.raises(ValueError):
+        await anext(codex_chat.generate(pool, "a", thread, {}, {}, set()))
+    assert [json.loads(call.args[0])["method"] for call in ws.send.await_args_list] == [
+        "initialize",
+        "initialized",
+        "thread/start",
+    ]
+    pool.before_turn.assert_not_awaited()
+    assert account.active == 0
+
+
+async def test_codex_routed_turn_rechecks_grant_without_spending_reset_credits():
+    from types import SimpleNamespace
+
+    import codex_chat
+    from pool import Limits
+
+    pool = SimpleNamespace(before_turn=AsyncMock())
+    account = SimpleNamespace(limits=Limits(exhausted=True, reset=1))
+    meter = SimpleNamespace(routed=True, recheck=AsyncMock(return_value=None))
+    with pytest.raises(codex_chat.Rejection) as error:
+        await codex_chat._admit_turn(pool, account, "a", meter)
+    meter.recheck.assert_awaited_once_with()
+    pool.before_turn.assert_not_awaited()
+    assert (error.value.status, error.value.code) == (429, "codex_rate_limited")
+    assert meter.retry_after == 1
