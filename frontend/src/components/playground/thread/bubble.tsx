@@ -1,7 +1,7 @@
 "use client";
 
 import { MessagePrimitive } from "@assistant-ui/react";
-import { FileText, Pencil, RotateCcw, Waypoints } from "lucide-react";
+import { FileText, Pencil, Repeat2, RotateCcw, Waypoints } from "lucide-react";
 import { Button, Icon, IconButton } from "@/ui/atoms";
 import { CopyButton } from "@/ui/molecules/fields";
 import { Files } from "@/components/media/files";
@@ -85,8 +85,22 @@ export function Bubble({
               onClick={() => actions.edit?.(item)}
             />
           )}
+          {actions.repeat && (
+            <Button
+              variant="quiet"
+              onClick={actions.repeat}
+              title="Resend this turn with the same input. A cache miss calls the provider."
+            >
+              <Icon icon={Repeat2} />
+              Repeat turn
+            </Button>
+          )}
           {actions.retry && (
-            <Button variant="quiet" onClick={actions.retry}>
+            <Button
+              variant="quiet"
+              onClick={actions.retry}
+              title="Generate a fresh answer and bypass response caching."
+            >
               <Icon icon={RotateCcw} />
               Regenerate
             </Button>

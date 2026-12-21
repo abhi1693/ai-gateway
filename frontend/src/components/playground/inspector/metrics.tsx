@@ -9,6 +9,15 @@ import { traceLink } from "@/components/monitoring/links";
 import { ms } from "@/components/monitoring/format";
 import { record } from "@/components/playground/model";
 
+function cacheResult(cache: ChatDetail["cache"]) {
+  if (!cache?.reason) return cache?.status;
+  const reason =
+    cache.reason === "request"
+      ? "fresh answer requested"
+      : cache.reason.replaceAll("_", " ");
+  return cache.status + " · " + reason;
+}
+
 export function Metrics({
   value,
   details = false,
@@ -31,6 +40,7 @@ export function Metrics({
       value.first_token_ms !== null ? ms(value.first_token_ms) : null,
     ],
     ["Tokens", usage.total_tokens],
+    ["Cache", cacheResult(value.cache)],
     ...(details
       ? [
           ["Input", usage.prompt_tokens],

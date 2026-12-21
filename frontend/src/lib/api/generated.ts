@@ -1201,6 +1201,22 @@ export const ChatDetailStatus = {
   interrupted: 'interrupted',
 } as const;
 
+export type TurnCacheStatus = typeof TurnCacheStatus[keyof typeof TurnCacheStatus];
+
+
+export const TurnCacheStatus = {
+  HIT: 'HIT',
+  MISS: 'MISS',
+  COALESCED: 'COALESCED',
+  REFRESH: 'REFRESH',
+  BYPASS: 'BYPASS',
+} as const;
+
+export interface TurnCache {
+  reason?: string | null;
+  status: TurnCacheStatus;
+}
+
 export interface ChatSummary {
   head: string;
   id: string;
@@ -1210,6 +1226,7 @@ export interface ChatSummary {
 }
 
 export interface ChatDetail {
+  cache?: TurnCache | null;
   chat: ChatSummary;
   created: number;
   duration_ms: number | null;

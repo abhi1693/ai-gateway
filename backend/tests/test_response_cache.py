@@ -396,11 +396,19 @@ async def test_response_cache_playground(storage, monkeypatch, stream):
 
         one = submit()
         assert one.headers[STATUS] == "MISS"
+        history = CHATS + "/" + one.headers["x-playground-chat"]
+        assert client.get(history).json()["cache"]["status"] == "MISS"
         assert not client.app.routes[-1].app.cache.coordinator.pending
         two = submit(one)
         assert two.headers[STATUS] == "HIT"
+        assert client.get(history).json()["cache"]["status"] == "HIT"
         retry = submit(two, bypass_response_cache=True)
         assert retry.headers[STATUS] == "BYPASS"
+        assert client.get(history).json()["cache"] == {
+            "status": "BYPASS",
+            "reason": "request",
+        }
+        assert client.get(history + "?number=1").json()["cache"]["status"] == "MISS"
         assert submit(retry).headers[STATUS] == "HIT"
         assert submit().headers[STATUS] == "MISS"
         assert len(calls) == 3

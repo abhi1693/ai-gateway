@@ -99,4 +99,6 @@ async def test_caching_controls(storage, monkeypatch):
         catalog, "provider_transport", lambda *_: httpx.MockTransport(upstream)
     )
     await run_browser(storage, monkeypatch, [URL], upstream, check_cache)
-    assert [body["model"] for body in calls] == ["m", "m"]
+    assert [body["model"] for body in calls] == ["m"] * 8
+    assert [len(body["messages"]) for body in calls[2:]] == [1, 3, 5, 5, 3, 5]
+    assert calls[4] == calls[5]

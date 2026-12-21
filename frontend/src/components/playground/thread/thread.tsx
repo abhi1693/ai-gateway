@@ -54,6 +54,7 @@ export function Thread({
               {({ message }) => {
                 const item = lookup.get(message.id);
                 if (!item) return null;
+                const answer = last === item && item.role === "assistant";
                 return (
                   <Bubble
                     item={item}
@@ -67,10 +68,8 @@ export function Thread({
                         ? {}
                         : {
                             ...actions,
-                            retry:
-                              last === item && item.role === "assistant"
-                                ? actions.retry
-                                : undefined,
+                            retry: answer ? actions.retry : undefined,
+                            repeat: answer ? actions.repeat : undefined,
                           }
                     }
                   />

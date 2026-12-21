@@ -14,6 +14,7 @@ export type Actions = {
   jobId?: string;
   edit?: (m: Line) => void;
   retry?: () => void;
+  repeat?: () => void;
   editImage?: (file: NonNullable<Line["files"]>[number]) => void;
 };
 

@@ -189,6 +189,74 @@ async function run({ origin, workspace, cookies, token }) {
     await snap("connection-mobile", 390);
     await confirm("Clear Articles?", "Clear cache");
     await chat("MISS");
+
+    // Each Send still gets its own saved turn. Only identical steps can hit.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + "/aliases/summarize");
+    await link("Open Playground").click();
+    await page.locator('.pg-model [data-value="summarize"]').first().waitFor();
+    const prompt = by("textbox", "Prompt");
+    const metric = (key) =>
+      page.locator('.pg-foot [data-metric="' + key + '"]');
+    const firstPrompt = "Give me a summary";
+    async function turn(number, expected, content, action = "Send message") {
+      if (content) await prompt.fill(content);
+      const sent = page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" &&
+          r.url().endsWith("/api/workspace/playground/chat"),
+      );
+      await button(action).click();
+      const response = await sent;
+      assert.equal(response.headers()["x-ai-cache-status"], expected);
+      if (number !== 1) await text("Turn " + number + " of " + number);
+      await metric("Cache").waitFor();
+      assert((await metric("Cache").innerText()).includes(expected));
+      if (expected === "HIT")
+        assert.match(await metric("Tokens").innerText(), /\b0$/);
+      return response.request().postDataJSON().request;
+    }
+    const first = await turn(1, "MISS", firstPrompt);
+    assert.deepEqual(await turn(2, "HIT", firstPrompt), first);
+    await snap("playground");
+    const next = await turn(3, "MISS", "Use the revised document");
+    assert.equal(next.messages.length, 3);
+    const again = await turn(4, "MISS", firstPrompt);
+    assert.equal(again.messages.length, 5);
+    assert.deepEqual(await turn(5, "HIT", firstPrompt), again);
+    await page.reload();
+    await text("Turn 5 of 5");
+    await button("Repeat turn").waitFor();
+    assert.match(await metric("Cache").innerText(), /HIT/);
+    await snap("playground-mobile", 390);
+    await snap("playground-small", 320);
+    assert.deepEqual(await turn(6, "BYPASS", null, "Regenerate"), again);
+    assert.match(await metric("Cache").innerText(), /fresh/i);
+    assert.deepEqual(await turn(7, "HIT", null, "Repeat turn"), again);
+    for (let i = 6; i >= 2; --i) {
+      await link("Previous turn").click();
+      await text("Turn " + i + " of 7");
+    }
+    assert.deepEqual(await turn(8, "HIT", null, "Repeat turn"), first);
+    await prompt.fill(firstPrompt);
+    await button("Send as follow-up").waitFor();
+    await snap("playground-repeat", 390);
+    const followUp = await turn(9, "MISS", null, "Send as follow-up");
+    assert.equal(followUp.messages.length, 3);
+    assert.equal(followUp.messages.at(-1).content, firstPrompt);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await button("Generation settings").click();
+    await input("Temperature").fill("0.3");
+    await prompt.fill(firstPrompt);
+    assert.equal(await button("Send as follow-up").count(), 0);
+    const edited = await turn(10, "MISS");
+    assert.equal(edited.messages.length, 5);
+    assert.equal(edited.temperature, 0.3);
+    const state = await context.request.get(origin + "/api/workspace/caching", {
+      headers: { "X-Workspace-ID": workspace },
+    });
+    const info = (await state.json()).connections.find((c) => c.id === id);
+    assert.equal(info.usage.entries, 6);
     await page.goto(home);
     await link("Account defaults").click();
     await page.waitForURL(origin + "/account/caching");

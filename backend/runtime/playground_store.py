@@ -40,6 +40,11 @@ class ChatHistory(Strict):
     more: bool
 
 
+class TurnCache(Strict):
+    status: Literal["HIT", "MISS", "COALESCED", "REFRESH", "BYPASS"]
+    reason: str | None = None
+
+
 class ChatDetail(Strict):
     chat: ChatSummary
     number: int
@@ -51,6 +56,7 @@ class ChatDetail(Strict):
     http_status: int | None
     request_id: str | None
     trace_id: str | None
+    cache: TurnCache | None = None
     request: dict
     response: dict | None
 
@@ -278,15 +284,24 @@ async def history(engine, owner, offset, limit):
 async def detail(engine, owner, identifier, number=None):
     async with AsyncSession(engine) as s:
         chat = await get_chat(s, owner, identifier)
-        turn = (
+        # Return only the cache decision for this turn. Old turns and chats
+        # whose traces have expired remain readable without a journal entry.
+        log = db.RequestLog
+        row = (
             await s.exec(
-                select(Turn).where(
-                    Turn.chat == chat.id, Turn.number == (number or chat.turns)
+                select(Turn, log.data["cache"])
+                .outerjoin(
+                    log,
+                    (log.trace_id == Turn.trace_id)
+                    & (log.owner == owner)
+                    & (log.token_id == Turn.token_id),
                 )
+                .where(Turn.chat == chat.id, Turn.number == (number or chat.turns))
             )
         ).first()
-        if not turn:
+        if not row:
             raise HTTPException(404, "Conversation turn not found.")
+        turn, cache = row
         key = [turn.id, turn.token_id]
         request = await compute(
             lambda: unseal(db.cipher(), owner, chat.id, "request", key, turn.request)
@@ -328,6 +343,7 @@ async def detail(engine, owner, identifier, number=None):
                 http_status=turn.http_status,
                 request_id=turn.request_id,
                 trace_id=turn.trace_id,
+                cache=cache,
                 request=request,
                 response=response,
             ).model_dump()

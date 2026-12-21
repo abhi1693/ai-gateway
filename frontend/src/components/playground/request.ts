@@ -1,6 +1,31 @@
+import type { ChatDetail } from "@/lib/api/generated";
 import { buildRequest, type Line, type Options, type Payload } from "./model";
 import type { Targets } from "./targets";
 import type { useInputs } from "./files/inputs";
+
+// A repeated Send can address the step currently on screen. A new follow-up
+// must still include the assistant response, even if an earlier turn used
+// the same words. Compare controls separately to preserve schema key order.
+export function repeatsTurn(value: ChatDetail, next: Payload) {
+  const { messages, ...settings } = value.request;
+  const { messages: outgoing, ...controls } = next;
+  if (
+    !Array.isArray(messages) ||
+    !Array.isArray(outgoing) ||
+    outgoing.length !== messages.length + 2 ||
+    messages.at(-1)?.role !== "user" ||
+    messages.at(-1).name ||
+    messages.at(-1).content !== outgoing.at(-1)?.content ||
+    typeof outgoing.at(-1)?.content !== "string"
+  )
+    return false;
+  return (
+    Object.keys(settings).length === Object.keys(controls).length &&
+    Object.keys(settings).every(
+      (key) => JSON.stringify(settings[key]) === JSON.stringify(controls[key]),
+    )
+  );
+}
 
 export function canStream(opts: Options, targets: Targets) {
   return (

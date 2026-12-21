@@ -29,7 +29,7 @@ import { FileSettings } from "./files/file-settings";
 import { SearchControls } from "./files/search-controls";
 import { OutputControls } from "./files/output-controls";
 import { Suggestions } from "./files/suggestions";
-import { outgoing } from "./request";
+import { outgoing, repeatsTurn } from "./request";
 import { useConversation } from "./conversation";
 import { Welcome } from "./welcome";
 
@@ -153,7 +153,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
       inputs.setReading(false);
     }
   }
-  const { request, issue } = outgoing(
+  const { request: followUp, issue } = outgoing(
     targets,
     context,
     draft,
@@ -161,6 +161,23 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
     inputs,
     raw,
   );
+  const canRepeat =
+    value?.status === "completed" &&
+    value.token_id === token &&
+    value.request.model === targets.target &&
+    (value.cache?.status === "MISS" ||
+      value.cache?.status === "HIT" ||
+      value.cache?.status === "REFRESH" ||
+      value.cache?.reason === "request") &&
+    !advanced &&
+    !modified &&
+    !settingsChanged &&
+    !independent &&
+    !inputs.files.length &&
+    !inputs.reading;
+  const repeating =
+    canRepeat && !!draft && !!followUp && repeatsTurn(value, followUp);
+  const request = repeating ? value.request : followUp;
   const ready =
     !!request && targets.ready && !busy && !issue && (advanced || inputs.ready);
   const hasMessage =
@@ -278,6 +295,10 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
             actions={{
               edit: advanced ? undefined : edit,
               retry: ableToRetry && !failed ? retry : undefined,
+              repeat:
+                canRepeat && ableToRetry
+                  ? () => chat.run(token, value.request)
+                  : undefined,
               editImage: !isDirty && !inputs.reading ? editImage : undefined,
             }}
             empty={empty ? <Welcome prompt={compose} open={open} /> : null}
@@ -352,6 +373,17 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
                 )}
                 {!advanced && !sending && (
                   <>
+                    {repeating && canSend && (
+                      <div className="pg-notice">
+                        <span role="status">
+                          Send repeats turn {value.number} with its original
+                          context.
+                        </span>
+                        <Button onClick={() => chat.run(token, followUp)}>
+                          Send as follow-up
+                        </Button>
+                      </div>
+                    )}
                     {independent && (
                       <small className="pg-guidance">
                         Only the new prompt and its files will be sent for this

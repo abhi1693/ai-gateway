@@ -2686,6 +2686,16 @@
       "ChatDetail": {
         "additionalProperties": false,
         "properties": {
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnCache"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "chat": {
             "$ref": "#/components/schemas/ChatSummary"
           },
@@ -9783,6 +9793,38 @@
           "request"
         ],
         "title": "Trial",
+        "type": "object"
+      },
+      "TurnCache": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "HIT",
+              "MISS",
+              "COALESCED",
+              "REFRESH",
+              "BYPASS"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TurnCache",
         "type": "object"
       },
       "Usage": {
