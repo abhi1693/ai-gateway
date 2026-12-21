@@ -45,7 +45,6 @@ from chat_protocol import (
 )
 from costs import budgets, ledger
 from costs import messages as cost_messages
-from endpoints import provider_transport
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pool import ModelMissing, matches
@@ -1711,46 +1710,17 @@ def install(
                 if external_search
                 else translated
             )
-        hide_usage = False
-        if (
-            not responses
-            and meter
-            and data.get("stream")
-            and (policy.budget or support.usage is True)
-        ):
-            hide_usage = data.get("stream_options") != {"include_usage": True}
-            data["stream_options"] = {"include_usage": True}
-        try:
-            # Request-scoped clients never share cookies or credentials.
-            sockets = request.scope.get("connections")
-            if sockets and meter and transport is None:
-                outbound = sockets.borrow(
-                    stack,
-                    (meter.owner, meter.revision, meter.project, source_name),
-                    cfg.providers[source_name],
-                    tls,
-                )
-            else:
-                outbound = provider_transport(
-                    cfg.providers[source_name], tls, transport
-                )
-            response = await call.http(
-                data,
-                url=url,
-                headers=outgoing_headers,
-                transport=outbound,
-                tls=tls,
-                decision=decision,
-                responses=responses,
-                video=support.protocol if support.video_only else None,
-                image=support.protocol if support.image_only else None,
-                openai=cfg.providers[source_name].openai_api,
-                include_usage=include_usage,
-                hide_usage=hide_usage,
-            )
-            if meter and meter.run and meter.role != "answer":
-                # Auxiliary calls also need the router's status before settlement.
-                meter.call["status"] = response.status_code
-            return response
-        except (httpx.HTTPError, OSError, ValueError):
-            return failure(503, "provider_unavailable")
+        return await call.http(
+            data,
+            url=url,
+            headers=outgoing_headers,
+            tls=tls,
+            source_name=source_name,
+            provider=cfg.providers[source_name],
+            support=support,
+            sockets=request.scope.get("connections"),
+            transport=transport,
+            decision=decision,
+            include_usage=include_usage,
+            policy=policy,
+        )

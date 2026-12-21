@@ -31,6 +31,7 @@ from chat_output import (
 from chat_protocol import decision_result, failure
 from connection_usage import header_quota
 from contracts import unique_object
+from endpoints import provider_transport
 from execution import Execution
 from pool import ModelMissing
 from token_policy import Meter
@@ -187,6 +188,65 @@ class ProviderCall:
             return failure(502, "codex_turn_failed")
 
     async def http(
+        self,
+        data,
+        *,
+        url,
+        headers,
+        tls,
+        source_name,
+        provider,
+        support,
+        sockets,
+        transport,
+        decision,
+        include_usage,
+        policy,
+    ):
+        meter = self.meter
+        responses = support.protocol == "responses"
+        hide_usage = False
+        if (
+            not responses
+            and meter
+            and data.get("stream")
+            and (policy.budget or support.usage is True)
+        ):
+            hide_usage = data.get("stream_options") != {"include_usage": True}
+            data["stream_options"] = {"include_usage": True}
+        try:
+            # Request-scoped clients never share cookies or credentials.
+            if sockets and meter and transport is None:
+                outbound = sockets.borrow(
+                    self.stack,
+                    (meter.owner, meter.revision, meter.project, source_name),
+                    provider,
+                    tls,
+                )
+            else:
+                outbound = provider_transport(provider, tls, transport)
+            response = await self._send_http(
+                data,
+                url=url,
+                headers=headers,
+                transport=outbound,
+                tls=tls,
+                decision=decision,
+                responses=responses,
+                video=support.protocol if support.video_only else None,
+                image=support.protocol if support.image_only else None,
+                openai=provider.openai_api,
+                include_usage=include_usage,
+                hide_usage=hide_usage,
+            )
+            if meter and meter.run and meter.role != "answer":
+                # Auxiliary calls also need the router's status before settlement.
+                meter.call["status"] = response.status_code
+            return response
+        except (httpx.HTTPError, OSError, ValueError):
+            return failure(503, "provider_unavailable")
+
+    async def _send_http(
         self,
         data,
         *,

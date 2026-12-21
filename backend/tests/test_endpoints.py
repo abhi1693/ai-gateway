@@ -84,3 +84,55 @@ async def test_recheck_and_pin_host(monkeypatch):
         with pytest.raises(httpx.ConnectError):
             await client.post(base + "/chat/completions", json={})
         assert len(calls) == 1
+
+
+async def test_dispatch_borrows_only_without_explicit_transport(monkeypatch):
+    from contextlib import AsyncExitStack
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from providers import Capabilities
+    from upstream import ProviderCall
+
+    sockets = Mock()
+    provider = SimpleNamespace(openai_api=False)
+    meter = SimpleNamespace(
+        owner="owner",
+        revision=2,
+        project="project",
+        run=True,
+        role="classifier",
+        call={},
+    )
+    send = AsyncMock(return_value=httpx.Response(200))
+    monkeypatch.setattr(ProviderCall, "_send_http", send)
+    async with AsyncExitStack() as stack:
+        call = ProviderCall("model", meter, None, stack)
+        options = {
+            "url": "https://example.test/v1/chat/completions",
+            "headers": {},
+            "tls": True,
+            "source_name": "hosted",
+            "provider": provider,
+            "support": Capabilities(),
+            "sockets": sockets,
+            "decision": False,
+            "include_usage": False,
+            "policy": None,
+        }
+        explicit = httpx.MockTransport(lambda _: httpx.Response(200))
+        await call.http({}, transport=explicit, **options)
+        sockets.borrow.assert_not_called()
+        assert send.await_args.kwargs["transport"] is explicit
+
+        await call.http({}, transport=None, **options)
+        sockets.borrow.assert_called_once_with(
+            stack, ("owner", 2, "project", "hosted"), provider, True
+        )
+        assert send.await_args.kwargs["transport"] is sockets.borrow.return_value
+        assert meter.call["status"] == 200
+
+        sockets.borrow.side_effect = OSError()
+        response = await call.http({}, transport=None, **options)
+        assert response.status_code == 503
+        assert send.await_count == 2
