@@ -368,3 +368,21 @@ def test_fixed_image_charge_excludes_cached_image_tokens_from_text():
         ("text output", "80"),
         ("image input", "1"),
     ]
+
+
+def test_quote_checks_cache_coverage_across_the_entire_context_range():
+    pricing = calc(
+        *TEXT,
+        rate("cache_read", 0.5),
+        rate("cache_write", 20, min_context=1000),
+        rate("output", 15, "reasoning"),
+        rate("request", 0.01, unit="request"),
+    )
+    # The maximum input has a write price, but smaller requests can lack one.
+    assert pricing.quote(1100, 100, require_cache_write=True) is None
+    assert pricing.issue == "missing_cache_price"
+
+    pricing.rates.append(rate("cache_write", 30, max_context=999))
+    # The most expensive valid request is just below the threshold.
+    assert pricing.quote(1100, 100, require_cache_write=True) == D("0.04147")
+    assert pricing.issue is None

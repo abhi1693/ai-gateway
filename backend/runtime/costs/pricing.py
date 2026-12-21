@@ -11,6 +11,7 @@ import searxng
 ZERO = Decimal(0)
 UNIT = Decimal("0.000000000001")
 DIVISOR = {"token": 1_000_000, "character": 1_000_000, "search": 1000}
+SECONDS_PER_UNIT = {"hour": 3600, "minute": 60, "second": 1}
 PRICE_FIELDS = ("input", "output", "cache_read", "cache_write", "request")
 REVIEW_TTL = 30 * 86400
 COMPLETE = {"reported", "estimated", "free"}
@@ -378,6 +379,24 @@ class Pricing:
         self.issue = None
         if self.channel in NON_METERED:
             return ZERO
+        if issue := self._quote_issue(inputs, outputs, unbounded):
+            return self.unavailable(issue)
+        tiers = self._quote_tiers(inputs)
+        if tiers is None:
+            return None
+        if self.operation == "image" and self.options.get("native_image"):
+            return self._quote_image(inputs)
+        if self.operation == "video":
+            return self._quote_video(inputs)
+        if self.operation in ("audio", "image"):
+            return self.unavailable(self.operation + "_output")
+        if self.options.get("images"):
+            return self.unavailable("image_input")
+        if self.operation not in ("chat", "decision"):
+            return self.unavailable(None)
+        return self._quote_text(inputs, outputs, tiers, require_cache_write)
+
+    def _quote_issue(self, inputs, outputs, unbounded):
         o = self.options
         if (
             type(outputs) is not int
@@ -385,14 +404,16 @@ class Pricing:
             or type(inputs) is not int
             or inputs < 0
         ):
-            return self.unavailable("output_limit")
+            return "output_limit"
         for key in ("search", "audio", "video", "hosted", "external_billing"):
             if o.get(key):
-                return self.unavailable(
-                    "media_input" if key in ("audio", "video") else key
-                )
+                return "media_input" if key in ("audio", "video") else key
         if unbounded:
-            return self.unavailable("codex")
+            return "codex"
+        return None
+
+    def _quote_tiers(self, inputs):
+        o = self.options
         # Synced variants have a standard fallback. Bound every published
         # tier if the provider can choose one. Private selectors and automatic
         # media sizes still need explicit values.
@@ -410,46 +431,48 @@ class Pricing:
                 for key in selectors:
                     if r.get(key) and o.get(key) in (None, "auto"):
                         return self.unavailable(key)
-        if self.operation == "image" and o.get("native_image"):
-            # One output and a known number of inputs. Token-priced images have no bound here.
-            prices = rates_for(self.rates, self.day, inputs, o)
-            rate = prices.get(("image", "output")) or prices.get(("image", "request"))
-            if (
-                not rate
-                or rate["unit"] not in ("image", "request", "megapixel")
-                or any(k[0] == "text" for k in prices)
-            ):
-                return self.unavailable("image_output")
-            price = decimal(rate["usd"])
-            if rate["unit"] == "megapixel":
-                size = o.get("resolution", "")
-                if not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
-                    return self.unavailable("resolution")
-                w, h = map(int, size.split("x"))
-                price *= Decimal(w * h) / 1_000_000
-            if count := o.get("images"):
-                source = prices.get(("image", "input"))
-                if not source or source["unit"] != "image":
-                    return self.unavailable("image_input")
-                price += decimal(source["usd"]) * count
-            return usd(price, upper=True)
-        if self.operation == "video":
-            prices = rates_for(self.rates, self.day, inputs, o)
-            rate = prices.get(("video", "output")) or prices.get(("video", "request"))
-            if not rate or o.get("images") or any(k[0] == "text" for k in prices):
-                return self.unavailable("video_output")
-            scale = {"hour": 3600, "minute": 60, "second": 1}.get(rate["unit"])
-            if scale and o.get("duration"):
-                return usd(decimal(rate["usd"]) * o["duration"] / scale, upper=True)
-            if rate["unit"] == "request":
-                return usd(decimal(rate["usd"]), upper=True)
-            return self.unavailable("duration" if scale else "video_output")
-        if self.operation in ("audio", "image"):
-            return self.unavailable(self.operation + "_output")
-        if o.get("images"):
-            return self.unavailable("image_input")
-        if self.operation not in ("chat", "decision"):
-            return self.unavailable(None)
+        return tiers
+
+    def _quote_image(self, inputs):
+        o = self.options
+        # One output and a known number of inputs. Token-priced images have no bound here.
+        prices = rates_for(self.rates, self.day, inputs, o)
+        rate = prices.get(("image", "output")) or prices.get(("image", "request"))
+        if (
+            not rate
+            or rate["unit"] not in ("image", "request", "megapixel")
+            or any(k[0] == "text" for k in prices)
+        ):
+            return self.unavailable("image_output")
+        price = decimal(rate["usd"])
+        if rate["unit"] == "megapixel":
+            size = o.get("resolution", "")
+            if not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
+                return self.unavailable("resolution")
+            w, h = map(int, size.split("x"))
+            price *= Decimal(w * h) / 1_000_000
+        if count := o.get("images"):
+            source = prices.get(("image", "input"))
+            if not source or source["unit"] != "image":
+                return self.unavailable("image_input")
+            price += decimal(source["usd"]) * count
+        return usd(price, upper=True)
+
+    def _quote_video(self, inputs):
+        o = self.options
+        prices = rates_for(self.rates, self.day, inputs, o)
+        rate = prices.get(("video", "output")) or prices.get(("video", "request"))
+        if not rate or o.get("images") or any(k[0] == "text" for k in prices):
+            return self.unavailable("video_output")
+        scale = SECONDS_PER_UNIT.get(rate["unit"])
+        if scale and o.get("duration"):
+            return usd(decimal(rate["usd"]) * o["duration"] / scale, upper=True)
+        if rate["unit"] == "request":
+            return usd(decimal(rate["usd"]), upper=True)
+        return self.unavailable("duration" if scale else "video_output")
+
+    def _quote_text(self, inputs, outputs, tiers, require_cache_write):
+        o = self.options
         # Any threshold along the input interval can change the cost of all tokens.
         points = {0, inputs}
         for rate in self.rates:
@@ -460,51 +483,63 @@ class Pricing:
         for n, tier in product(points, tiers):
             options = {**o, "tier": tier} if tier else o
             prices = rates_for(self.rates, self.day, n, options)
-            if require_cache_write:
-                # An explicit write needs priced reads and writes in every
-                # applicable tier, even if the ordinary text price is known.
-                for name in ("input", "cache_write", "cache_read"):
-                    rate = prices.get(("text", name))
-                    if (
-                        not rate
-                        or rate.get("source") in (None, "Override")
-                        or rate["unit"] != "token"
-                    ):
-                        return self.unavailable("missing_cache_price")
-            total = ZERO
-            for direction, quantity in (("input", n), ("output", outputs)):
-                key = ("text", direction)
-                if (
-                    direction == "output"
-                    and self.operation == "decision"
-                    and key not in prices
-                ):
-                    continue
-                rate = prices.get(key)
-                if key not in prices:
-                    if not any(("text", k) in prices for k in ("input", "output")):
-                        return self.unavailable("missing_prices")
-                    return self.unavailable(f"missing_{direction}_price")
-                if not rate or rate["unit"] != "token":
-                    return self.unavailable("variable_rate")
-                values = [decimal(rate["usd"])]
-                for extra in (
-                    (("text", "cache_read"), ("text", "cache_write"))
-                    if direction == "input"
-                    else (("reasoning", "output"),)
-                ):
-                    if extra in prices:
-                        if not prices[extra] or prices[extra]["unit"] != "token":
-                            return self.unavailable("variable_rate")
-                        values.append(decimal(prices[extra]["usd"]))
-                total += max(values) * quantity / 1_000_000
-            if ("text", "request") in prices:
-                fixed = prices["text", "request"]
-                if not fixed or fixed["unit"] != "request":
-                    return self.unavailable("variable_rate")
-                total += decimal(fixed["usd"])
+            total = self._text_cost(prices, n, outputs, require_cache_write)
+            if total is None:
+                return None
             upper = max(total, upper)
         return usd(upper, upper=True)
+
+    def _text_cost(self, prices, inputs, outputs, require_cache_write):
+        if require_cache_write:
+            # An explicit write needs priced reads and writes in every
+            # applicable tier, even if the ordinary text price is known.
+            for name in ("input", "cache_write", "cache_read"):
+                rate = prices.get(("text", name))
+                if (
+                    not rate
+                    or rate.get("source") in (None, "Override")
+                    or rate["unit"] != "token"
+                ):
+                    return self.unavailable("missing_cache_price")
+        total = ZERO
+        for direction, quantity in (("input", inputs), ("output", outputs)):
+            if (
+                direction == "output"
+                and self.operation == "decision"
+                and ("text", direction) not in prices
+            ):
+                continue
+            rate = self._max_token_rate(prices, direction)
+            if rate is None:
+                return None
+            total += rate * quantity / DIVISOR["token"]
+        if ("text", "request") in prices:
+            fixed = prices["text", "request"]
+            if not fixed or fixed["unit"] != "request":
+                return self.unavailable("variable_rate")
+            total += decimal(fixed["usd"])
+        return total
+
+    def _max_token_rate(self, prices, direction):
+        key = ("text", direction)
+        rate = prices.get(key)
+        if key not in prices:
+            if not any(("text", k) in prices for k in ("input", "output")):
+                return self.unavailable("missing_prices")
+            return self.unavailable(f"missing_{direction}_price")
+        if not rate or rate["unit"] != "token":
+            return self.unavailable("variable_rate")
+        values = [decimal(rate["usd"])]
+        for extra in (
+            (("text", "cache_read"), ("text", "cache_write"))
+            if direction == "input"
+            else (("reasoning", "output"),)
+        ):
+            if extra in prices:
+                if not prices[extra] or prices[extra]["unit"] != "token":
+                    return self.unavailable("variable_rate")
+                values.append(decimal(prices[extra]["usd"]))
+        return max(values)
 
     def receipt(self, usage, *, interrupted=False):
         return self.calculate(self.units(usage), interrupted=interrupted)
@@ -593,7 +628,7 @@ class _UsageCharges:
     def duration(self, medium, side, seconds):
         rate = self.prices.get((medium, side))
         unit = rate["unit"] if rate else "second"
-        scale = {"hour": 3600, "minute": 60, "second": 1}.get(unit)
+        scale = SECONDS_PER_UNIT.get(unit)
         self.add(
             medium,
             side,
