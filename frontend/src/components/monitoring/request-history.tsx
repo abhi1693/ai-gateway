@@ -102,6 +102,11 @@ export function RequestHistory({ ctx }: { ctx: Scope }) {
         {j.requested}
       </Link>
       <small>{date(j.created)}</small>
+      {(j.cache_status === "HIT" || j.cache_status === "COALESCED") && (
+        <small>
+          {j.cache_status === "HIT" ? "Cached response" : "Shared generation"}
+        </small>
+      )}
     </>
   );
   const pager = (

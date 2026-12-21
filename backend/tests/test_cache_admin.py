@@ -28,6 +28,10 @@ def test_cache_admin_lifecycle(storage):
         assert initial["gateway"]["response_cache_policy"] == "opt_in"
         assert initial["connection_id"] == "local"
         assert [d["key"] for d in initial["drivers"]] == ["memory"]
+        memory = initial["drivers"][0]
+        assert memory["defaults"] == {"memory_mib": 64, "entry_kib": 512}
+        assert memory["maximum"] == {"memory_mib": 256, "entry_kib": 512}
+        assert set(memory["capabilities"]) == {"exact", "deduplicate"}
         assert initial["connections"][0]["name"] == "Local"
         assert client.post(CONNECTIONS, json=DRAFT).status_code == 403
         probe = client.post(WORKSPACE + "/test", headers=h, json=DRAFT)

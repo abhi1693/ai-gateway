@@ -58,6 +58,8 @@ class DriverInfo(Strict):
     label: str
     capabilities: list[str]
     fields: list[str]
+    defaults: dict[str, int]
+    maximum: dict[str, int]
 
 
 class WorkspaceCaching(WorkspaceChange):
@@ -178,6 +180,8 @@ def install(api, session, account_session, engine, cache: Cache):
                         label=d.label,
                         capabilities=sorted(d.capabilities),
                         fields=list(d.options.model_fields),
+                        defaults=d.options.defaults(cache.settings),
+                        maximum=d.options.maximum(cache.settings),
                     )
                     for d in cache.drivers.installed.values()
                 ],

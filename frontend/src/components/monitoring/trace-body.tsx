@@ -119,7 +119,16 @@ export function TraceBody({
                     usd(j.failover.extra_usd)}
               </p>
             )}
-            <ExecutionCost trace={j.trace_id} />
+            {j.cache_status === "HIT" || j.cache_status === "COALESCED" ? (
+              <p className="monitor-help">
+                {j.cache_status === "HIT"
+                  ? "Cached response"
+                  : "Shared generation"}{" "}
+                · No new provider call · $0.00
+              </p>
+            ) : (
+              <ExecutionCost trace={j.trace_id} />
+            )}
             <div className="monitor-ids">
               <CopyField label="Trace ID" value={j.trace_id} />
               {j.request_id && (
@@ -181,6 +190,13 @@ export function TraceBody({
                     ["Workspace revision", j.revision ?? "—"],
                     ["Variant", j.variant ?? "—"],
                     ["Task rule", data.task_rule ? "Matched" : "—"],
+                    [
+                      "Response cache",
+                      j.cache_status
+                        ? j.cache_status +
+                          (j.cache_reason ? " · " + label(j.cache_reason) : "")
+                        : "—",
+                    ],
                     ["Decision cache", data.decision_cache ?? "—"],
                     [
                       "Reset decisions",

@@ -144,7 +144,7 @@ export function useConversation(
     retry: false,
     gcTime: 0,
   });
-  function run(token: string, request: Payload, validate = false) {
+  function run(token: string, request: Payload, action?: "validate" | "retry") {
     if (controller.current || watching || execute.isPending || ctx.busy) return;
     execute.mutate({
       token_id: token,
@@ -153,7 +153,8 @@ export function useConversation(
       turn_id: newKey(),
       chat_id: chatId,
       head: value?.chat.head,
-      validate_only: validate,
+      validate_only: action === "validate",
+      ...(action === "retry" && { bypass_response_cache: true }),
     });
   }
   return {

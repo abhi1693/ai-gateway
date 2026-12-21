@@ -1,0 +1,83 @@
+"use client";
+
+import { Database, Plus } from "lucide-react";
+import { Missing } from "@/components/resources/missing";
+import { recordId, type View } from "@/components/resources/records";
+import { Workspace } from "@/components/workspace/workspace";
+import type { Context } from "@/components/workspace/context";
+import { useGetWorkspaceCaching } from "@/lib/api/generated";
+import { poll } from "@/lib/api/polling";
+import { Link } from "@/ui/atoms";
+import { DetailHeader } from "@/ui/templates/detail";
+import { PageHeader } from "@/ui/templates/page-header";
+import { DefaultsForm } from "./defaults-form";
+import { ConnectionForm } from "./connection-form";
+import { ConnectionDetail } from "./connection-detail";
+import { Overview } from "./overview";
+import { LoadState } from "./load-state";
+import { cacheHref } from "./policy";
+
+type Page = View | "defaults";
+export function Caching({ view }: { view: Page }) {
+  return (
+    <Workspace
+      title="Caching"
+      customHeader
+      pollWorkspace={view === "list" || view === "detail"}
+    >
+      {(ctx) => <Content ctx={ctx} view={view} />}
+    </Workspace>
+  );
+}
+
+function Content({ ctx, view }: { ctx: Context; view: Page }) {
+  const live = view === "list" || view === "detail";
+  const query = useGetWorkspaceCaching({
+    query: live ? poll(15000) : { refetchOnReconnect: false },
+  });
+  const config = query.data;
+  if (!config) return <LoadState query={query} />;
+  const row = config.connections.find((c) => c.id === recordId());
+  if ((view === "detail" || view === "edit") && !row)
+    return <Missing href="/caching" />;
+  const back = { href: "/caching", label: "Caching" };
+  return (
+    <>
+      {query.isError && (
+        <div role="alert">
+          Could not refresh cache settings. Showing the last available data.
+        </div>
+      )}
+      {view === "list" ? (
+        <>
+          <PageHeader
+            title="Caching"
+            action={
+              <Link href="/caching/add" variant="primary">
+                <Plus />
+                Add cache
+              </Link>
+            }
+          />
+          <Overview ctx={ctx} config={config} />
+        </>
+      ) : view === "defaults" ? (
+        <>
+          <DetailHeader back={back} title="Workspace defaults" />
+          <DefaultsForm ctx={ctx} config={config} />
+        </>
+      ) : row && (view === "detail" || row.id === "local") ? (
+        <ConnectionDetail ctx={ctx} config={config} row={row} />
+      ) : (
+        <>
+          <DetailHeader
+            back={row ? { href: cacheHref(row.id), label: row.name } : back}
+            icon={<Database />}
+            title={row ? "Edit cache" : "Add cache"}
+          />
+          <ConnectionForm ctx={ctx} config={config} row={row} />
+        </>
+      )}
+    </>
+  );
+}

@@ -182,7 +182,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
     if (canSend && request) chat.run(token, request);
   }
   function validate() {
-    if (ready && request) chat.run(token, request, true);
+    if (ready && request) chat.run(token, request, "validate");
   }
   const budgetBlocked = ["cost_unbounded", "cost_budget_exhausted"].includes(
     String(record(value?.response?.error).code),
@@ -200,7 +200,11 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
     !inputs.error;
   function retry() {
     if (!ableToRetry || !request || !value) return;
-    chat.run(token, regenerate(value.request, request, settingsChanged));
+    chat.run(
+      token,
+      regenerate(value.request, request, settingsChanged),
+      "retry",
+    );
   }
   const failed =
     value && value.status !== "completed" && value.status !== "running";

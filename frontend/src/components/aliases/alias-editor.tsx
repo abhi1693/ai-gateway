@@ -12,6 +12,7 @@ import { Button, Form, Link } from "@/ui/atoms";
 import { Segments } from "@/ui/molecules/segments";
 import { Panel } from "@/components/workspace/panel";
 import type { Context } from "@/components/workspace/context";
+import { AliasCache } from "@/components/caching/alias-cache";
 import { AliasResponses } from "./alias-responses";
 import { AliasRouting } from "./alias-routing";
 import { settingCounts } from "./controls";
@@ -25,6 +26,7 @@ import { TaskRules } from "./task-rules";
 const sections = {
   routing: "Routing",
   responses: "Responses",
+  caching: "Caching",
   rules: "Task rules",
   limits: "Limits",
 };
@@ -43,7 +45,10 @@ export function AliasEditor({
   const create = useCreateAlias({ request: options });
   const update = useUpdateAlias({ request: options });
   const catalog = useListModels();
-  const [section, setSection] = useState<Section>("routing");
+  const [section, setSection] = useState<Section>(() =>
+    location.hash === "#caching" ? "caching" : "routing",
+  );
+  const [loadCache, setLoadCache] = useState(section === "caching");
   const [problem, setProblem] = useState<EditorProblem>();
   const [aliasName, setName] = useState(current ? name : "");
   const [alias, setAlias] = useState<Alias>(
@@ -76,6 +81,7 @@ export function AliasEditor({
     const form = document.querySelector(".alias-policy");
     if (form && form.getBoundingClientRect().top < 0)
       form.scrollIntoView({ block: "start" });
+    if (page === "caching") setLoadCache(true);
     setSection(page);
     setProblem(undefined);
   }
@@ -200,6 +206,11 @@ export function AliasEditor({
             setSchema={setSchema}
             {...sources}
           />
+        </div>
+        <div data-section="caching" hidden={section !== "caching"}>
+          {loadCache && (
+            <AliasCache alias={alias} change={change} graph={data.aliases} />
+          )}
         </div>
         <div data-section="rules" hidden={section !== "rules"}>
           <TaskRules

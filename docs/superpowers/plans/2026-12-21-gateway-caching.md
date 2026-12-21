@@ -77,10 +77,10 @@
 
 **Interfaces:** Use the generated caching operations, existing scoped links, confirmation dialog, table, select and form controls. Use the typed Playground bypass flag.
 
-- [ ] Test navigation, connection lifecycle, test cache, changing defaults, alias assignment and mobile fit with the actual static export.
-- [ ] Verify missing pages. Export `backend/runtime/export_openapi.py` and run `npm --prefix frontend run generate`.
-- [ ] Implement the approved controls and metrics using server capabilities and statuses. Preserve draft data after conflicts and validate settings in the browser and server.
-- [ ] Run frontend build, typecheck, workspace flows and `UV_NO_SYNC=1 bash scripts/test-postgres.sh --browser -q`. Verify the generated contract is reproducible. Checkpoint.
+- [x] Test navigation, connection lifecycle, test cache, changing defaults, alias assignment and mobile fit with the actual static export.
+- [x] Verify missing pages. Export `backend/runtime/export_openapi.py` and run `npm --prefix frontend run generate`.
+- [x] Implement the approved controls and metrics using server capabilities and statuses. Preserve draft data after conflicts and validate settings in the browser and server.
+- [x] Run frontend build, typecheck, workspace flows and `UV_NO_SYNC=1 bash scripts/test-postgres.sh --browser -q`. Verify the generated contract is reproducible. Checkpoint.
 
 ### Task 6: Operator reference and end-to-end checks
 

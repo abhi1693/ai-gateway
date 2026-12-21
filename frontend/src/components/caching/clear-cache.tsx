@@ -1,0 +1,58 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Eraser } from "lucide-react";
+import type { Context } from "@/components/workspace/context";
+import {
+  clearAliasCache,
+  clearCache,
+  clearWorkspaceCache,
+  getGetWorkspaceCachingQueryKey,
+  type ConnectionInfo,
+} from "@/lib/api/generated";
+import { Confirm } from "@/ui/organisms/confirm";
+
+export function ClearCache({
+  ctx,
+  revision,
+  row,
+  alias,
+  compact = false,
+}: {
+  ctx: Context;
+  revision: number;
+  row?: ConnectionInfo;
+  alias?: string;
+  compact?: boolean;
+}) {
+  const client = useQueryClient();
+  const title = row
+    ? "Clear " + row.name + "?"
+    : alias
+      ? "Clear responses for " + alias + "?"
+      : "Clear all workspace caches?";
+  return (
+    <Confirm
+      label={row ? "Clear cache" : alias ? "Clear responses" : "Clear all"}
+      title={title}
+      compact={compact}
+      busy={ctx.busy}
+      icon={<Eraser />}
+      action={() =>
+        ctx.run(async () => {
+          if (row) await clearCache(row.id, { revision }, ctx.options);
+          else if (alias) await clearAliasCache(alias, ctx.options);
+          else await clearWorkspaceCache({ revision }, ctx.options);
+          await client.invalidateQueries({
+            queryKey: getGetWorkspaceCachingQueryKey(),
+          });
+        }, "Cached responses cleared.")
+      }
+    >
+      {row
+        ? "Remove every response stored in " + row.name + "."
+        : alias
+          ? "Remove responses routed through " + alias + " in this workspace."
+          : "Remove all saved responses from every cache in this workspace."}{" "}
+      Connections, settings and chat history stay intact.
+    </Confirm>
+  );
+}

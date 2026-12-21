@@ -12,6 +12,7 @@ import "./account.css";
 import "./registry.css";
 import "./costs.css";
 import "@/ui/detail.css";
+import "./caching.css";
 export const metadata = {
   title: "AI Gateway",
   description: "Manage your AI providers, model access and API tokens.",

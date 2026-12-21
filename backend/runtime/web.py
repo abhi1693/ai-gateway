@@ -77,6 +77,7 @@ def mount_pages(api, account, require):
         "activity",
         "logs",
         "budgets",
+        "caching",
         "providers",
         "models",
     ):
@@ -99,13 +100,14 @@ def mount_pages(api, account, require):
         ("/logs", "logs"),
         ("/jobs", "jobs"),
         ("/budgets", "budgets"),
+        ("/caching/defaults", "caching/defaults"),
         ("/jobs/{job_id}", "jobs/record"),
         ("/logs/{trace_id}", "logs/record"),
     ):
         api.add_api_route(
             prefix + url, page(template), methods=["GET"], include_in_schema=False
         )
-    for section in ("providers/connections", "aliases", "models", "tokens"):
+    for section in ("providers/connections", "aliases", "models", "tokens", "caching"):
         for route, template in (
             ("", ""),
             ("/add", "/add"),

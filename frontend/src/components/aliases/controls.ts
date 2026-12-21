@@ -74,7 +74,16 @@ export function settingCounts(
       key === "quota_reserve_pct" ? !!alias[key] : alias[key] != null,
     ).length +
     (alias.strict_limits ? 1 : 0);
-  return { responses, rules: rules.length, limits };
+  const { response = {}, prompt = {} } = alias.cache ?? {};
+  const caching = [
+    response.policy && response.policy !== "inherit",
+    response.mode,
+    response.connection_id,
+    response.ttl_seconds,
+    prompt.policy && prompt.policy !== "inherit",
+    prompt.allow_explicit_writes != null,
+  ].filter(Boolean).length;
+  return { responses, rules: rules.length, limits, caching };
 }
 
 // Keep settings in the draft while switching strategies. Submit only the

@@ -331,6 +331,27 @@ dialog h2,
     flex-basis: 100%;
   }
 }
+@media (max-width: 500px) {
+  .alias-policy .section-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .alias-policy .section-tabs .ui-button {
+    flex: 0 0 auto;
+    position: relative;
+    white-space: nowrap;
+    font-size: clamp(0.75rem, 3.4vw, var(--support));
+    padding: 4px 3px 22px;
+  }
+  .alias-policy .section-tabs .segment-count {
+    position: absolute;
+    bottom: 3px;
+    min-width: 1rem;
+    line-height: 1rem;
+    font-size: 0.6875rem;
+  }
+}
 @media (max-width: 374px) {
   .alias-policy .section-tabs .ui-button {
     padding-inline: 1px;

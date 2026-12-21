@@ -142,7 +142,16 @@ async function run({ origin, workspace, cookies, job }) {
     await p.reload();
     await button("Copy code").waitFor();
     await p.getByLabel("Temperature", { exact: true }).fill("0.3");
+    const regeneration = p.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        request.url().endsWith("/api/workspace/playground/chat"),
+    );
     await button("Regenerate").click();
+    assert.equal(
+      (await regeneration).postDataJSON().bypass_response_cache,
+      true,
+    );
     await p.getByText("Turn 3 of 3").waitFor();
     await link("Previous turn").click();
     await p.getByText("Turn 2 of 3").waitFor();

@@ -1,6 +1,29 @@
 {
   "components": {
     "schemas": {
+      "AccountCaching": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/Defaults"
+          },
+          "gateway": {
+            "$ref": "#/components/schemas/CacheSettings"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "defaults",
+          "gateway"
+        ],
+        "title": "AccountCaching",
+        "type": "object"
+      },
       "AccountDefaults": {
         "additionalProperties": false,
         "properties": {
@@ -318,62 +341,6 @@
         "title": "AccountToken",
         "type": "object"
       },
-      "Activity": {
-        "additionalProperties": false,
-        "properties": {
-          "average_ms": {
-            "title": "Average Ms",
-            "type": "integer"
-          },
-          "calls": {
-            "title": "Calls",
-            "type": "integer"
-          },
-          "offering_id": {
-            "title": "Offering Id",
-            "type": "string"
-          },
-          "operation": {
-            "title": "Operation",
-            "type": "string"
-          },
-          "p95_upper_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "P95 Upper Ms"
-          },
-          "role": {
-            "title": "Role",
-            "type": "string"
-          },
-          "successes": {
-            "title": "Successes",
-            "type": "integer"
-          },
-          "through": {
-            "title": "Through",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "offering_id",
-          "operation",
-          "role",
-          "calls",
-          "successes",
-          "average_ms",
-          "p95_upper_ms",
-          "through"
-        ],
-        "title": "Activity",
-        "type": "object"
-      },
       "ActivityGroup": {
         "additionalProperties": false,
         "properties": {
@@ -633,6 +600,9 @@
             "default": true,
             "title": "Allow Reasoning",
             "type": "boolean"
+          },
+          "cache": {
+            "$ref": "#/components/schemas/CachePolicy"
           },
           "checks": {
             "items": {
@@ -1615,6 +1585,116 @@
           "unresolved"
         ],
         "title": "BudgetStatus",
+        "type": "object"
+      },
+      "CachePolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "$ref": "#/components/schemas/PromptPolicy"
+          },
+          "response": {
+            "$ref": "#/components/schemas/ResponsePolicy"
+          }
+        },
+        "title": "CachePolicy",
+        "type": "object"
+      },
+      "CacheRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "CacheRevision",
+        "type": "object"
+      },
+      "CacheSettings": {
+        "properties": {
+          "prompt_cache_policy": {
+            "default": "opt_in",
+            "enum": [
+              "off",
+              "opt_in",
+              "on"
+            ],
+            "title": "Prompt Cache Policy",
+            "type": "string"
+          },
+          "response_cache_max_bytes": {
+            "default": 268435456,
+            "maximum": 1099511627776.0,
+            "minimum": 1.0,
+            "title": "Response Cache Max Bytes",
+            "type": "integer"
+          },
+          "response_cache_max_entry_bytes": {
+            "default": 524288,
+            "minimum": 1.0,
+            "title": "Response Cache Max Entry Bytes",
+            "type": "integer"
+          },
+          "response_cache_mode": {
+            "default": "exact",
+            "enum": [
+              "exact",
+              "deduplicate"
+            ],
+            "title": "Response Cache Mode",
+            "type": "string"
+          },
+          "response_cache_policy": {
+            "default": "opt_in",
+            "enum": [
+              "off",
+              "opt_in",
+              "on"
+            ],
+            "title": "Response Cache Policy",
+            "type": "string"
+          },
+          "response_cache_ttl_seconds": {
+            "default": 300,
+            "maximum": 86400.0,
+            "minimum": 1.0,
+            "title": "Response Cache Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "CacheSettings",
+        "type": "object"
+      },
+      "CacheUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "default": 0,
+            "title": "Entries",
+            "type": "integer"
+          },
+          "evictions": {
+            "default": 0,
+            "title": "Evictions",
+            "type": "integer"
+          },
+          "expirations": {
+            "default": 0,
+            "title": "Expirations",
+            "type": "integer"
+          },
+          "size": {
+            "default": 0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "title": "CacheUsage",
         "type": "object"
       },
       "Call": {
@@ -2979,6 +3059,124 @@
         "title": "Comparison",
         "type": "object"
       },
+      "Connection": {
+        "additionalProperties": false,
+        "properties": {
+          "driver": {
+            "default": "memory",
+            "title": "Driver",
+            "type": "string"
+          },
+          "entry_kib": {
+            "minimum": 1.0,
+            "title": "Entry Kib",
+            "type": "integer"
+          },
+          "memory_mib": {
+            "minimum": 1.0,
+            "title": "Memory Mib",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_mib",
+          "entry_kib",
+          "name"
+        ],
+        "title": "Connection",
+        "type": "object"
+      },
+      "ConnectionID": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^(local|[a-f0-9]{32})$",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ConnectionID",
+        "type": "object"
+      },
+      "ConnectionInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/caching__config__Activity"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "capacity_bytes": {
+            "title": "Capacity Bytes",
+            "type": "integer"
+          },
+          "driver": {
+            "default": "memory",
+            "title": "Driver",
+            "type": "string"
+          },
+          "entry_bytes": {
+            "title": "Entry Bytes",
+            "type": "integer"
+          },
+          "entry_kib": {
+            "minimum": 1.0,
+            "title": "Entry Kib",
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^(local|[a-f0-9]{32})$",
+            "title": "Id",
+            "type": "string"
+          },
+          "memory_mib": {
+            "minimum": 1.0,
+            "title": "Memory Mib",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/CacheUsage"
+          }
+        },
+        "required": [
+          "id",
+          "memory_mib",
+          "entry_kib",
+          "name",
+          "available",
+          "aliases",
+          "usage",
+          "activity",
+          "capacity_bytes",
+          "entry_bytes"
+        ],
+        "title": "ConnectionInfo",
+        "type": "object"
+      },
       "ConnectionReport": {
         "additionalProperties": false,
         "properties": {
@@ -3330,6 +3528,82 @@
         "title": "DecisionModel",
         "type": "object"
       },
+      "DefaultChange": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/Defaults"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "defaults"
+        ],
+        "title": "DefaultChange",
+        "type": "object"
+      },
+      "Defaults": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "deduplicate"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "prompt": {
+            "default": "inherit",
+            "enum": [
+              "inherit",
+              "off",
+              "opt_in",
+              "on"
+            ],
+            "title": "Prompt",
+            "type": "string"
+          },
+          "response": {
+            "default": "inherit",
+            "enum": [
+              "inherit",
+              "off",
+              "opt_in",
+              "on"
+            ],
+            "title": "Response",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Seconds"
+          }
+        },
+        "title": "Defaults",
+        "type": "object"
+      },
       "Detail": {
         "additionalProperties": false,
         "properties": {
@@ -3411,6 +3685,57 @@
           "reset_decisions"
         ],
         "title": "Detail",
+        "type": "object"
+      },
+      "DriverInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "defaults": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Defaults",
+            "type": "object"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "maximum": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Maximum",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "capabilities",
+          "fields",
+          "defaults",
+          "maximum"
+        ],
+        "title": "DriverInfo",
         "type": "object"
       },
       "Evaluator": {
@@ -4497,6 +4822,28 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "cache_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Reason"
+          },
+          "cache_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Status"
+          },
           "connection": {
             "anyOf": [
               {
@@ -5072,6 +5419,28 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "cache_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Reason"
+          },
+          "cache_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Status"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/Call"
@@ -5581,6 +5950,31 @@
           },
           "requests": {
             "title": "Requests",
+            "type": "integer"
+          },
+          "response_bypasses": {
+            "default": 0,
+            "title": "Response Bypasses",
+            "type": "integer"
+          },
+          "response_coalesced": {
+            "default": 0,
+            "title": "Response Coalesced",
+            "type": "integer"
+          },
+          "response_hits": {
+            "default": 0,
+            "title": "Response Hits",
+            "type": "integer"
+          },
+          "response_misses": {
+            "default": 0,
+            "title": "Response Misses",
+            "type": "integer"
+          },
+          "response_refreshes": {
+            "default": 0,
+            "title": "Response Refreshes",
             "type": "integer"
           },
           "retries": {
@@ -6141,6 +6535,31 @@
           },
           "requests": {
             "title": "Requests",
+            "type": "integer"
+          },
+          "response_bypasses": {
+            "default": 0,
+            "title": "Response Bypasses",
+            "type": "integer"
+          },
+          "response_coalesced": {
+            "default": 0,
+            "title": "Response Coalesced",
+            "type": "integer"
+          },
+          "response_hits": {
+            "default": 0,
+            "title": "Response Hits",
+            "type": "integer"
+          },
+          "response_misses": {
+            "default": 0,
+            "title": "Response Misses",
+            "type": "integer"
+          },
+          "response_refreshes": {
+            "default": 0,
+            "title": "Response Refreshes",
             "type": "integer"
           },
           "retries": {
@@ -6919,6 +7338,34 @@
         "title": "Progress",
         "type": "object"
       },
+      "PromptPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_explicit_writes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Explicit Writes"
+          },
+          "policy": {
+            "default": "inherit",
+            "enum": [
+              "inherit",
+              "on",
+              "off"
+            ],
+            "title": "Policy",
+            "type": "string"
+          }
+        },
+        "title": "PromptPolicy",
+        "type": "object"
+      },
       "Proposal": {
         "additionalProperties": false,
         "properties": {
@@ -7533,6 +7980,20 @@
         "title": "PublishedOffering",
         "type": "object"
       },
+      "Purged": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "Purged",
+        "type": "object"
+      },
       "QueueStatus": {
         "additionalProperties": false,
         "properties": {
@@ -7889,6 +8350,63 @@
         "title": "Reset",
         "type": "object"
       },
+      "ResponsePolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "pattern": "^(local|[a-f0-9]{32})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "deduplicate"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "policy": {
+            "default": "inherit",
+            "enum": [
+              "inherit",
+              "on",
+              "off"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Seconds"
+          }
+        },
+        "title": "ResponsePolicy",
+        "type": "object"
+      },
       "RestartJob": {
         "additionalProperties": false,
         "properties": {
@@ -8234,9 +8752,58 @@
         "title": "Sample",
         "type": "object"
       },
+      "SaveConnection": {
+        "additionalProperties": false,
+        "properties": {
+          "driver": {
+            "default": "memory",
+            "title": "Driver",
+            "type": "string"
+          },
+          "entry_kib": {
+            "minimum": 1.0,
+            "title": "Entry Kib",
+            "type": "integer"
+          },
+          "make_default": {
+            "default": false,
+            "title": "Make Default",
+            "type": "boolean"
+          },
+          "memory_mib": {
+            "minimum": 1.0,
+            "title": "Memory Mib",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "memory_mib",
+          "entry_kib",
+          "name"
+        ],
+        "title": "SaveConnection",
+        "type": "object"
+      },
       "SendChat": {
         "additionalProperties": false,
         "properties": {
+          "bypass_response_cache": {
+            "default": false,
+            "title": "Bypass Response Cache",
+            "type": "boolean"
+          },
           "chat_id": {
             "anyOf": [
               {
@@ -8930,6 +9497,25 @@
         "title": "TargetVariant",
         "type": "object"
       },
+      "TestResult": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "duration_ms"
+        ],
+        "title": "TestResult",
+        "type": "object"
+      },
       "Token": {
         "additionalProperties": false,
         "properties": {
@@ -9613,6 +10199,61 @@
         "title": "Weights",
         "type": "object"
       },
+      "WorkspaceCaching": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Defaults"
+          },
+          "account_revision": {
+            "minimum": 1.0,
+            "title": "Account Revision",
+            "type": "integer"
+          },
+          "connection_id": {
+            "pattern": "^(local|[a-f0-9]{32})$",
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionInfo"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/Defaults"
+          },
+          "drivers": {
+            "items": {
+              "$ref": "#/components/schemas/DriverInfo"
+            },
+            "title": "Drivers",
+            "type": "array"
+          },
+          "gateway": {
+            "$ref": "#/components/schemas/CacheSettings"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "defaults",
+          "account_revision",
+          "connection_id",
+          "account",
+          "gateway",
+          "connections",
+          "drivers"
+        ],
+        "title": "WorkspaceCaching",
+        "type": "object"
+      },
       "WorkspaceCatalog": {
         "additionalProperties": false,
         "properties": {
@@ -9629,7 +10270,7 @@
           "activity": {
             "additionalProperties": {
               "items": {
-                "$ref": "#/components/schemas/Activity"
+                "$ref": "#/components/schemas/model_registry__measurements__Activity"
               },
               "type": "array"
             },
@@ -9655,6 +10296,37 @@
           "local_models"
         ],
         "title": "WorkspaceCatalog",
+        "type": "object"
+      },
+      "WorkspaceChange": {
+        "additionalProperties": false,
+        "properties": {
+          "account_revision": {
+            "minimum": 1.0,
+            "title": "Account Revision",
+            "type": "integer"
+          },
+          "connection_id": {
+            "pattern": "^(local|[a-f0-9]{32})$",
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/Defaults"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "defaults",
+          "account_revision",
+          "connection_id"
+        ],
+        "title": "WorkspaceChange",
         "type": "object"
       },
       "WorkspaceDeletion": {
@@ -10175,6 +10847,126 @@
         ],
         "title": "WorkspaceVersion",
         "type": "object"
+      },
+      "caching__config__Activity": {
+        "additionalProperties": false,
+        "properties": {
+          "avoided_usd": {
+            "default": "0",
+            "title": "Avoided Usd",
+            "type": "string"
+          },
+          "bypasses": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Bypasses",
+            "type": "object"
+          },
+          "classifier_hits": {
+            "default": 0,
+            "title": "Classifier Hits",
+            "type": "integer"
+          },
+          "coalesced": {
+            "default": 0,
+            "title": "Coalesced",
+            "type": "integer"
+          },
+          "errors": {
+            "default": 0,
+            "title": "Errors",
+            "type": "integer"
+          },
+          "hits": {
+            "default": 0,
+            "title": "Hits",
+            "type": "integer"
+          },
+          "misses": {
+            "default": 0,
+            "title": "Misses",
+            "type": "integer"
+          },
+          "prompt_reads": {
+            "default": 0,
+            "title": "Prompt Reads",
+            "type": "integer"
+          },
+          "prompt_writes": {
+            "default": 0,
+            "title": "Prompt Writes",
+            "type": "integer"
+          },
+          "refreshes": {
+            "default": 0,
+            "title": "Refreshes",
+            "type": "integer"
+          },
+          "unpriced": {
+            "default": 0,
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "title": "Activity",
+        "type": "object"
+      },
+      "model_registry__measurements__Activity": {
+        "additionalProperties": false,
+        "properties": {
+          "average_ms": {
+            "title": "Average Ms",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "offering_id": {
+            "title": "Offering Id",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "p95_upper_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Upper Ms"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "successes": {
+            "title": "Successes",
+            "type": "integer"
+          },
+          "through": {
+            "title": "Through",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offering_id",
+          "operation",
+          "role",
+          "calls",
+          "successes",
+          "average_ms",
+          "p95_upper_ms",
+          "through"
+        ],
+        "title": "Activity",
+        "type": "object"
       }
     }
   },
@@ -10292,6 +11084,60 @@
           }
         },
         "summary": "Account Activity"
+      }
+    },
+    "/api/account/caching": {
+      "get": {
+        "operationId": "getAccountCaching",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCaching"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Account"
+      },
+      "put": {
+        "operationId": "saveAccountCaching",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefaultChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheRevision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Account Save"
       }
     },
     "/api/account/catalog": {
@@ -13151,6 +13997,354 @@
           }
         },
         "summary": "Alias Report"
+      }
+    },
+    "/api/workspace/caching": {
+      "get": {
+        "operationId": "getWorkspaceCaching",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceCaching"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Workspace"
+      },
+      "put": {
+        "operationId": "saveWorkspaceCaching",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheRevision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace Save"
+      }
+    },
+    "/api/workspace/caching/aliases/{name}/clear": {
+      "post": {
+        "operationId": "clearAliasCache",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Purged"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Alias"
+      }
+    },
+    "/api/workspace/caching/clear": {
+      "post": {
+        "operationId": "clearWorkspaceCache",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CacheRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Purged"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear All"
+      }
+    },
+    "/api/workspace/caching/connections": {
+      "post": {
+        "operationId": "connectCache",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionID"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create"
+      }
+    },
+    "/api/workspace/caching/connections/{cid}": {
+      "delete": {
+        "operationId": "disconnectCache",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "pattern": "^(local|[a-f0-9]{32})$",
+              "title": "Cid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove"
+      },
+      "put": {
+        "operationId": "editCache",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "pattern": "^(local|[a-f0-9]{32})$",
+              "title": "Cid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionID"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit"
+      }
+    },
+    "/api/workspace/caching/connections/{cid}/clear": {
+      "post": {
+        "operationId": "clearCache",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "pattern": "^(local|[a-f0-9]{32})$",
+              "title": "Cid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CacheRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Purged"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear"
+      }
+    },
+    "/api/workspace/caching/test": {
+      "post": {
+        "operationId": "testCache",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Connection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test"
       }
     },
     "/api/workspace/catalog": {

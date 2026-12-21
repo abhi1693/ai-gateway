@@ -10,6 +10,8 @@ from typing import Protocol
 from pydantic import Field
 from settings import Strict
 
+from .policy import CacheSettings, KiB, MiB
+
 
 @dataclass(frozen=True, slots=True)
 class Limits:
@@ -299,13 +301,26 @@ class MemoryOptions(Strict):
     memory_mib: int = Field(ge=1)
     entry_kib: int = Field(ge=1)
 
+    @classmethod
+    def maximum(cls, settings: CacheSettings) -> dict[str, int]:
+        return {
+            "memory_mib": settings.response_cache_max_bytes // MiB,
+            "entry_kib": settings.response_cache_max_entry_bytes // KiB,
+        }
+
+    @classmethod
+    def defaults(cls, settings: CacheSettings) -> dict[str, int]:
+        limits = cls.maximum(settings)
+        size = min(64, limits["memory_mib"])
+        return {"memory_mib": size, "entry_kib": min(limits["entry_kib"], size * KiB)}
+
 
 @dataclass(frozen=True)
 class Driver:
     key: str
     create: Callable[[int], ResponseStore]
     capabilities: frozenset[str] = frozenset({"exact", "deduplicate"})
-    options: type[Strict] = MemoryOptions
+    options: type[MemoryOptions] = MemoryOptions
     label: str = "In memory · this router"
 
 

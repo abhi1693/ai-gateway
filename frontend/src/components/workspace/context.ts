@@ -3,6 +3,7 @@ import {
   Activity,
   Box,
   CircleUserRound,
+  Database,
   KeyRound,
   LayoutDashboard,
   ListChecks,
@@ -22,6 +23,7 @@ export const sections = [
   ["Activity", "/account/activity", Activity],
   ["Logs", "/account/logs", ListFilter],
   ["Budgets", "/account/budgets", Wallet],
+  ["Caching", "/account/caching", Database],
   ["Providers", "/account/providers", Server],
   ["Models", "/account/models", Box],
 ] as const;
@@ -32,6 +34,7 @@ export const links = [
   ["Logs", "/logs", ListFilter],
   ["Jobs", "/jobs", ListChecks],
   ["Aliases", "/aliases", Route],
+  ["Caching", "/caching", Database],
   ["Models", "/models", Box],
   ["Provider accounts", "/providers/connections", Plug],
   ["API tokens", "/tokens", KeyRound],

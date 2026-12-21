@@ -63,6 +63,19 @@ export function MetricsView({ data }: { data: Report }) {
                   " / " +
                   number(m.reasoning_tokens),
               ],
+              [
+                "Response hits / misses",
+                number(m.response_hits ?? 0) +
+                  " / " +
+                  number(m.response_misses ?? 0),
+              ],
+              ["Shared responses", number(m.response_coalesced ?? 0)],
+              [
+                "Refreshes / bypasses",
+                number(m.response_refreshes ?? 0) +
+                  " / " +
+                  number(m.response_bypasses ?? 0),
+              ],
               ["Decision cache hits", number(m.decision_hits)],
               [
                 "Classifier / evaluator tokens",

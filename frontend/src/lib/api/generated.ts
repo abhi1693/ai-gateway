@@ -24,6 +24,92 @@ import type {
 } from '@tanstack/react-query';
 
 import { request } from './request';
+export type DefaultsMode = typeof DefaultsMode[keyof typeof DefaultsMode] | null;
+
+
+export const DefaultsMode = {
+  exact: 'exact',
+  deduplicate: 'deduplicate',
+} as const;
+
+export type DefaultsPrompt = typeof DefaultsPrompt[keyof typeof DefaultsPrompt];
+
+
+export const DefaultsPrompt = {
+  inherit: 'inherit',
+  off: 'off',
+  opt_in: 'opt_in',
+  on: 'on',
+} as const;
+
+export type DefaultsResponse = typeof DefaultsResponse[keyof typeof DefaultsResponse];
+
+
+export const DefaultsResponse = {
+  inherit: 'inherit',
+  off: 'off',
+  opt_in: 'opt_in',
+  on: 'on',
+} as const;
+
+export interface Defaults {
+  mode?: DefaultsMode;
+  prompt?: DefaultsPrompt;
+  response?: DefaultsResponse;
+  ttl_seconds?: number | null;
+}
+
+export type CacheSettingsPromptCachePolicy = typeof CacheSettingsPromptCachePolicy[keyof typeof CacheSettingsPromptCachePolicy];
+
+
+export const CacheSettingsPromptCachePolicy = {
+  off: 'off',
+  opt_in: 'opt_in',
+  on: 'on',
+} as const;
+
+export type CacheSettingsResponseCacheMode = typeof CacheSettingsResponseCacheMode[keyof typeof CacheSettingsResponseCacheMode];
+
+
+export const CacheSettingsResponseCacheMode = {
+  exact: 'exact',
+  deduplicate: 'deduplicate',
+} as const;
+
+export type CacheSettingsResponseCachePolicy = typeof CacheSettingsResponseCachePolicy[keyof typeof CacheSettingsResponseCachePolicy];
+
+
+export const CacheSettingsResponseCachePolicy = {
+  off: 'off',
+  opt_in: 'opt_in',
+  on: 'on',
+} as const;
+
+export interface CacheSettings {
+  prompt_cache_policy?: CacheSettingsPromptCachePolicy;
+  /**
+     * @minimum 1
+     * @maximum 1099511627776
+     */
+  response_cache_max_bytes?: number;
+  /** @minimum 1 */
+  response_cache_max_entry_bytes?: number;
+  response_cache_mode?: CacheSettingsResponseCacheMode;
+  response_cache_policy?: CacheSettingsResponseCachePolicy;
+  /**
+     * @minimum 1
+     * @maximum 86400
+     */
+  response_cache_ttl_seconds?: number;
+}
+
+export interface AccountCaching {
+  defaults: Defaults;
+  gateway: CacheSettings;
+  /** @minimum 1 */
+  revision: number;
+}
+
 export type CircuitBreakerScope = typeof CircuitBreakerScope[keyof typeof CircuitBreakerScope];
 
 
@@ -196,17 +282,6 @@ export interface AccountToken {
   name: string;
   status: AccountTokenStatus;
   workspace_id: string;
-}
-
-export interface Activity {
-  average_ms: number;
-  calls: number;
-  offering_id: string;
-  operation: string;
-  p95_upper_ms: number | null;
-  role: string;
-  successes: number;
-  through: number;
 }
 
 export interface ActivityGroup {
@@ -384,6 +459,49 @@ export const AliasWebSearch = {
   deny: 'deny',
 } as const;
 
+export type PromptPolicyPolicy = typeof PromptPolicyPolicy[keyof typeof PromptPolicyPolicy];
+
+
+export const PromptPolicyPolicy = {
+  inherit: 'inherit',
+  on: 'on',
+  off: 'off',
+} as const;
+
+export interface PromptPolicy {
+  allow_explicit_writes?: boolean | null;
+  policy?: PromptPolicyPolicy;
+}
+
+export type ResponsePolicyMode = typeof ResponsePolicyMode[keyof typeof ResponsePolicyMode] | null;
+
+
+export const ResponsePolicyMode = {
+  exact: 'exact',
+  deduplicate: 'deduplicate',
+} as const;
+
+export type ResponsePolicyPolicy = typeof ResponsePolicyPolicy[keyof typeof ResponsePolicyPolicy];
+
+
+export const ResponsePolicyPolicy = {
+  inherit: 'inherit',
+  on: 'on',
+  off: 'off',
+} as const;
+
+export interface ResponsePolicy {
+  connection_id?: string | null;
+  mode?: ResponsePolicyMode;
+  policy?: ResponsePolicyPolicy;
+  ttl_seconds?: number | null;
+}
+
+export interface CachePolicy {
+  prompt?: PromptPolicy;
+  response?: ResponsePolicy;
+}
+
 export type CheckOperator = typeof CheckOperator[keyof typeof CheckOperator];
 
 
@@ -477,6 +595,7 @@ export interface Weights {
 
 export interface Alias {
   allow_reasoning?: boolean;
+  cache?: CachePolicy;
   /** @maxItems 16 */
   checks?: Check[];
   concurrency?: number | null;
@@ -732,6 +851,18 @@ export interface BudgetStatus {
   /** @maxLength 256 */
   subject?: string;
   unresolved: number;
+}
+
+export interface CacheRevision {
+  /** @minimum 1 */
+  revision: number;
+}
+
+export interface CacheUsage {
+  entries?: number;
+  evictions?: number;
+  expirations?: number;
+  size?: number;
 }
 
 export interface Call {
@@ -1028,6 +1159,11 @@ export interface MonitoringTotals {
   reasoning_tokens: number;
   recovered: number;
   requests: number;
+  response_bypasses?: number;
+  response_coalesced?: number;
+  response_hits?: number;
+  response_misses?: number;
+  response_refreshes?: number;
   retries: number;
   searches: number;
   sent: number;
@@ -1118,6 +1254,61 @@ export interface Comparison {
   unresolved: number;
   /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
   usd: string;
+}
+
+export interface Connection {
+  driver?: string;
+  /** @minimum 1 */
+  entry_kib: number;
+  /** @minimum 1 */
+  memory_mib: number;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  name: string;
+}
+
+export interface ConnectionID {
+  /** @pattern ^(local|[a-f0-9]{32})$ */
+  id: string;
+}
+
+export type CachingConfigActivityBypasses = {[key: string]: number};
+
+export interface CachingConfigActivity {
+  avoided_usd?: string;
+  bypasses?: CachingConfigActivityBypasses;
+  classifier_hits?: number;
+  coalesced?: number;
+  errors?: number;
+  hits?: number;
+  misses?: number;
+  prompt_reads?: number;
+  prompt_writes?: number;
+  refreshes?: number;
+  unpriced?: number;
+}
+
+export interface ConnectionInfo {
+  activity: CachingConfigActivity;
+  aliases: string[];
+  available: boolean;
+  capacity_bytes: number;
+  driver?: string;
+  entry_bytes: number;
+  /** @minimum 1 */
+  entry_kib: number;
+  /** @pattern ^(local|[a-f0-9]{32})$ */
+  id: string;
+  /** @minimum 1 */
+  memory_mib: number;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  name: string;
+  usage: CacheUsage;
 }
 
 export interface ConnectionReport {
@@ -1268,6 +1459,12 @@ export interface CostReport {
   start: number;
 }
 
+export interface DefaultChange {
+  defaults: Defaults;
+  /** @minimum 1 */
+  revision: number;
+}
+
 export interface FailoverSummary {
   extra_ms: number;
   extra_usd: number | null;
@@ -1352,6 +1549,8 @@ export interface ProviderError {
 export interface Job {
   accepted: boolean | null;
   attempts: number;
+  cache_reason?: string | null;
+  cache_status?: string | null;
   connection: string | null;
   created: number;
   duration_ms: number | null;
@@ -1402,6 +1601,19 @@ export interface Detail {
   reset_decisions: string[];
   strategy: string | null;
   task_rule: boolean;
+}
+
+export type DriverInfoDefaults = {[key: string]: number};
+
+export type DriverInfoMaximum = {[key: string]: number};
+
+export interface DriverInfo {
+  capabilities: string[];
+  defaults: DriverInfoDefaults;
+  fields: string[];
+  key: string;
+  label: string;
+  maximum: DriverInfoMaximum;
 }
 
 export type FactsOperation = typeof FactsOperation[keyof typeof FactsOperation];
@@ -1540,6 +1752,8 @@ export interface Health {
 export interface LogEntry {
   accepted: boolean | null;
   attempts: number;
+  cache_reason?: string | null;
+  cache_status?: string | null;
   calls: Call[];
   connection: string | null;
   created: number;
@@ -1665,6 +1879,11 @@ export interface Metrics {
   reasoning_tokens: number;
   recovered: number;
   requests: number;
+  response_bypasses?: number;
+  response_coalesced?: number;
+  response_hits?: number;
+  response_misses?: number;
+  response_refreshes?: number;
   retries: number;
   searches: number;
   timed_out: number;
@@ -1968,6 +2187,10 @@ export interface ProviderUsage {
   subscription: boolean;
 }
 
+export interface Purged {
+  removed: number;
+}
+
 export interface Registration {
   redirect: string;
 }
@@ -2057,9 +2280,26 @@ export interface Revision {
   revision: number;
 }
 
+export interface SaveConnection {
+  driver?: string;
+  /** @minimum 1 */
+  entry_kib: number;
+  make_default?: boolean;
+  /** @minimum 1 */
+  memory_mib: number;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  name: string;
+  /** @minimum 1 */
+  revision: number;
+}
+
 export type SendChatRequest = { [key: string]: unknown };
 
 export interface SendChat {
+  bypass_response_cache?: boolean;
   chat_id?: string | null;
   head?: string | null;
   request: SendChatRequest;
@@ -2158,6 +2398,11 @@ export interface TargetCapabilities {
   variants: TargetVariant[];
 }
 
+export interface TestResult {
+  duration_ms: number;
+  ok: boolean;
+}
+
 export interface Token {
   /**
      * @minLength 1
@@ -2253,15 +2498,50 @@ export interface VideoSetting {
   revision: number;
 }
 
+export interface WorkspaceCaching {
+  account: Defaults;
+  /** @minimum 1 */
+  account_revision: number;
+  /** @pattern ^(local|[a-f0-9]{32})$ */
+  connection_id: string;
+  connections: ConnectionInfo[];
+  defaults: Defaults;
+  drivers: DriverInfo[];
+  gateway: CacheSettings;
+  /** @minimum 1 */
+  revision: number;
+}
+
 export type WorkspaceCatalogAccounts = {[key: string]: AccountModel[]};
 
-export type WorkspaceCatalogActivity = {[key: string]: Activity[]};
+export interface ModelRegistryMeasurementsActivity {
+  average_ms: number;
+  calls: number;
+  offering_id: string;
+  operation: string;
+  p95_upper_ms: number | null;
+  role: string;
+  successes: number;
+  through: number;
+}
+
+export type WorkspaceCatalogActivity = {[key: string]: ModelRegistryMeasurementsActivity[]};
 
 export interface WorkspaceCatalog {
   accounts: WorkspaceCatalogAccounts;
   activity: WorkspaceCatalogActivity;
   local_models: LocalModel[];
   revision: string;
+}
+
+export interface WorkspaceChange {
+  /** @minimum 1 */
+  account_revision: number;
+  /** @pattern ^(local|[a-f0-9]{32})$ */
+  connection_id: string;
+  defaults: Defaults;
+  /** @minimum 1 */
+  revision: number;
 }
 
 export interface WorkspaceDeletion {
@@ -2817,6 +3097,10 @@ export type GetAliasReportParams = {
    * @maximum 30
    */
   days?: number;
+};
+
+export type DisconnectCacheParams = {
+  revision: number;
 };
 
 export type GetWorkspaceCostsParams = {
@@ -3516,6 +3800,180 @@ export function useGetAccountActivity<TData = Awaited<ReturnType<typeof getAccou
 
 
 
+
+export const getGetAccountCachingUrl = () => {
+
+
+
+
+  return `/api/account/caching`
+}
+
+/**
+ * @summary Account
+ */
+export const getAccountCaching = async ( options?: Parameters<typeof request>[1]): Promise<AccountCaching> => {
+
+  return request<AccountCaching>(getGetAccountCachingUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAccountCachingQueryKey = () => {
+    const queryKey = [
+    `/api/account/caching`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getAccountCaching>>, unknown>;
+    }
+
+
+export const getGetAccountCachingQueryOptions = <TData = Awaited<ReturnType<typeof getAccountCaching>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCaching>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAccountCachingQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAccountCaching>>> = ({ signal }) => getAccountCaching({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAccountCaching>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCaching>>, TError> }
+}
+
+export type GetAccountCachingQueryResult = NonNullable<Awaited<ReturnType<typeof getAccountCaching>>>
+export type GetAccountCachingQueryError = unknown
+
+
+/** @summary Account */
+export function useGetAccountCaching<TData = Awaited<ReturnType<typeof getAccountCaching>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCaching>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountCaching>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountCaching>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCaching>>, TError> }
+/** @summary Account */
+export function useGetAccountCaching<TData = Awaited<ReturnType<typeof getAccountCaching>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCaching>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAccountCaching>>,
+          TError,
+          Awaited<ReturnType<typeof getAccountCaching>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCaching>>, TError> }
+/** @summary Account */
+export function useGetAccountCaching<TData = Awaited<ReturnType<typeof getAccountCaching>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCaching>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCaching>>, TError> }
+/** @summary Account */
+export function useGetAccountCaching<TData = Awaited<ReturnType<typeof getAccountCaching>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAccountCaching>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCaching>>, TError> } {
+
+  const queryOptions = getGetAccountCachingQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getAccountCaching>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSaveAccountCachingUrl = () => {
+
+
+
+
+  return `/api/account/caching`
+}
+
+/**
+ * @summary Account Save
+ */
+export const saveAccountCaching = async (defaultChange: DefaultChange, options?: Parameters<typeof request>[1]): Promise<CacheRevision> => {
+
+  return request<CacheRevision>(getSaveAccountCachingUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(defaultChange)
+  }
+);}
+
+
+
+
+
+export const getSaveAccountCachingMutationKey = () => ['saveAccountCaching'] as const;
+
+export const getSaveAccountCachingMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAccountCaching>>, TError,SaveAccountCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveAccountCaching>>, TError,SaveAccountCachingMutationVariables, TContext> => {
+
+const mutationKey = getSaveAccountCachingMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveAccountCaching>>, SaveAccountCachingMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  saveAccountCaching(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveAccountCachingMutationResult = NonNullable<Awaited<ReturnType<typeof saveAccountCaching>>>
+    export type SaveAccountCachingMutationBody = DefaultChange
+    export type SaveAccountCachingMutationError = HTTPValidationError
+    export type SaveAccountCachingMutationVariables = {data: DefaultChange}
+
+    /** @summary Account Save */
+export const useSaveAccountCaching = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAccountCaching>>, TError,SaveAccountCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveAccountCaching>>,
+        TError,
+        SaveAccountCachingMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSaveAccountCachingMutationOptions(options), queryClient);
+    }
 
 export const getGetModelRegistryUrl = () => {
 
@@ -5738,6 +6196,695 @@ export function useGetAliasReport<TData = Awaited<ReturnType<typeof getAliasRepo
 
 
 
+
+export const getGetWorkspaceCachingUrl = () => {
+
+
+
+
+  return `/api/workspace/caching`
+}
+
+/**
+ * @summary Workspace
+ */
+export const getWorkspaceCaching = async ( options?: Parameters<typeof request>[1]): Promise<WorkspaceCaching> => {
+
+  return request<WorkspaceCaching>(getGetWorkspaceCachingUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkspaceCachingQueryKey = () => {
+    const queryKey = [
+    `/api/workspace/caching`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceCaching>>, unknown>;
+    }
+
+
+export const getGetWorkspaceCachingQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceCaching>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCaching>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkspaceCachingQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkspaceCaching>>> = ({ signal }) => getWorkspaceCaching({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCaching>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCaching>>, TError> }
+}
+
+export type GetWorkspaceCachingQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceCaching>>>
+export type GetWorkspaceCachingQueryError = unknown
+
+
+/** @summary Workspace */
+export function useGetWorkspaceCaching<TData = Awaited<ReturnType<typeof getWorkspaceCaching>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCaching>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCaching>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCaching>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCaching>>, TError> }
+/** @summary Workspace */
+export function useGetWorkspaceCaching<TData = Awaited<ReturnType<typeof getWorkspaceCaching>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCaching>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCaching>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCaching>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCaching>>, TError> }
+/** @summary Workspace */
+export function useGetWorkspaceCaching<TData = Awaited<ReturnType<typeof getWorkspaceCaching>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCaching>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCaching>>, TError> }
+/** @summary Workspace */
+export function useGetWorkspaceCaching<TData = Awaited<ReturnType<typeof getWorkspaceCaching>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCaching>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCaching>>, TError> } {
+
+  const queryOptions = getGetWorkspaceCachingQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceCaching>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSaveWorkspaceCachingUrl = () => {
+
+
+
+
+  return `/api/workspace/caching`
+}
+
+/**
+ * @summary Workspace Save
+ */
+export const saveWorkspaceCaching = async (workspaceChange: WorkspaceChange, options?: Parameters<typeof request>[1]): Promise<CacheRevision> => {
+
+  return request<CacheRevision>(getSaveWorkspaceCachingUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(workspaceChange)
+  }
+);}
+
+
+
+
+
+export const getSaveWorkspaceCachingMutationKey = () => ['saveWorkspaceCaching'] as const;
+
+export const getSaveWorkspaceCachingMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWorkspaceCaching>>, TError,SaveWorkspaceCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveWorkspaceCaching>>, TError,SaveWorkspaceCachingMutationVariables, TContext> => {
+
+const mutationKey = getSaveWorkspaceCachingMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveWorkspaceCaching>>, SaveWorkspaceCachingMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  saveWorkspaceCaching(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveWorkspaceCachingMutationResult = NonNullable<Awaited<ReturnType<typeof saveWorkspaceCaching>>>
+    export type SaveWorkspaceCachingMutationBody = WorkspaceChange
+    export type SaveWorkspaceCachingMutationError = HTTPValidationError
+    export type SaveWorkspaceCachingMutationVariables = {data: WorkspaceChange}
+
+    /** @summary Workspace Save */
+export const useSaveWorkspaceCaching = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWorkspaceCaching>>, TError,SaveWorkspaceCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveWorkspaceCaching>>,
+        TError,
+        SaveWorkspaceCachingMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSaveWorkspaceCachingMutationOptions(options), queryClient);
+    }
+
+export const getClearAliasCacheUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/caching/aliases/${name}/clear`
+}
+
+/**
+ * @summary Clear Alias
+ */
+export const clearAliasCache = async (name: string, options?: Parameters<typeof request>[1]): Promise<Purged> => {
+
+  return request<Purged>(getClearAliasCacheUrl(name),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getClearAliasCacheMutationKey = () => ['clearAliasCache'] as const;
+
+export const getClearAliasCacheMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearAliasCache>>, TError,ClearAliasCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof clearAliasCache>>, TError,ClearAliasCacheMutationVariables, TContext> => {
+
+const mutationKey = getClearAliasCacheMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearAliasCache>>, ClearAliasCacheMutationVariables> = (props) => {
+          const {name} = props ?? {};
+
+          return  clearAliasCache(name,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClearAliasCacheMutationResult = NonNullable<Awaited<ReturnType<typeof clearAliasCache>>>
+
+    export type ClearAliasCacheMutationError = HTTPValidationError
+    export type ClearAliasCacheMutationVariables = {name: string}
+
+    /** @summary Clear Alias */
+export const useClearAliasCache = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearAliasCache>>, TError,ClearAliasCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof clearAliasCache>>,
+        TError,
+        ClearAliasCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getClearAliasCacheMutationOptions(options), queryClient);
+    }
+
+export const getClearWorkspaceCacheUrl = () => {
+
+
+
+
+  return `/api/workspace/caching/clear`
+}
+
+/**
+ * @summary Clear All
+ */
+export const clearWorkspaceCache = async (cacheRevision: CacheRevision, options?: Parameters<typeof request>[1]): Promise<Purged> => {
+
+  return request<Purged>(getClearWorkspaceCacheUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(cacheRevision)
+  }
+);}
+
+
+
+
+
+export const getClearWorkspaceCacheMutationKey = () => ['clearWorkspaceCache'] as const;
+
+export const getClearWorkspaceCacheMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearWorkspaceCache>>, TError,ClearWorkspaceCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof clearWorkspaceCache>>, TError,ClearWorkspaceCacheMutationVariables, TContext> => {
+
+const mutationKey = getClearWorkspaceCacheMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearWorkspaceCache>>, ClearWorkspaceCacheMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  clearWorkspaceCache(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClearWorkspaceCacheMutationResult = NonNullable<Awaited<ReturnType<typeof clearWorkspaceCache>>>
+    export type ClearWorkspaceCacheMutationBody = CacheRevision
+    export type ClearWorkspaceCacheMutationError = HTTPValidationError
+    export type ClearWorkspaceCacheMutationVariables = {data: CacheRevision}
+
+    /** @summary Clear All */
+export const useClearWorkspaceCache = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearWorkspaceCache>>, TError,ClearWorkspaceCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof clearWorkspaceCache>>,
+        TError,
+        ClearWorkspaceCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getClearWorkspaceCacheMutationOptions(options), queryClient);
+    }
+
+export const getConnectCacheUrl = () => {
+
+
+
+
+  return `/api/workspace/caching/connections`
+}
+
+/**
+ * @summary Create
+ */
+export const connectCache = async (saveConnection: SaveConnection, options?: Parameters<typeof request>[1]): Promise<ConnectionID> => {
+
+  return request<ConnectionID>(getConnectCacheUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(saveConnection)
+  }
+);}
+
+
+
+
+
+export const getConnectCacheMutationKey = () => ['connectCache'] as const;
+
+export const getConnectCacheMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectCache>>, TError,ConnectCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof connectCache>>, TError,ConnectCacheMutationVariables, TContext> => {
+
+const mutationKey = getConnectCacheMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof connectCache>>, ConnectCacheMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  connectCache(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConnectCacheMutationResult = NonNullable<Awaited<ReturnType<typeof connectCache>>>
+    export type ConnectCacheMutationBody = SaveConnection
+    export type ConnectCacheMutationError = HTTPValidationError
+    export type ConnectCacheMutationVariables = {data: SaveConnection}
+
+    /** @summary Create */
+export const useConnectCache = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof connectCache>>, TError,ConnectCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof connectCache>>,
+        TError,
+        ConnectCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getConnectCacheMutationOptions(options), queryClient);
+    }
+
+export const getDisconnectCacheUrl = (cid: string,
+    params: DisconnectCacheParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/caching/connections/${cid}?${stringifiedParams}` : `/api/workspace/caching/connections/${cid}`
+}
+
+/**
+ * @summary Remove
+ */
+export const disconnectCache = async (cid: string,
+    params: DisconnectCacheParams, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getDisconnectCacheUrl(cid,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDisconnectCacheMutationKey = () => ['disconnectCache'] as const;
+
+export const getDisconnectCacheMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnectCache>>, TError,DisconnectCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof disconnectCache>>, TError,DisconnectCacheMutationVariables, TContext> => {
+
+const mutationKey = getDisconnectCacheMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof disconnectCache>>, DisconnectCacheMutationVariables> = (props) => {
+          const {cid,params} = props ?? {};
+
+          return  disconnectCache(cid,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DisconnectCacheMutationResult = NonNullable<Awaited<ReturnType<typeof disconnectCache>>>
+
+    export type DisconnectCacheMutationError = HTTPValidationError
+    export type DisconnectCacheMutationVariables = {cid: string;params: DisconnectCacheParams}
+
+    /** @summary Remove */
+export const useDisconnectCache = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnectCache>>, TError,DisconnectCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof disconnectCache>>,
+        TError,
+        DisconnectCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDisconnectCacheMutationOptions(options), queryClient);
+    }
+
+export const getEditCacheUrl = (cid: string,) => {
+
+
+
+
+  return `/api/workspace/caching/connections/${cid}`
+}
+
+/**
+ * @summary Edit
+ */
+export const editCache = async (cid: string,
+    saveConnection: SaveConnection, options?: Parameters<typeof request>[1]): Promise<ConnectionID> => {
+
+  return request<ConnectionID>(getEditCacheUrl(cid),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(saveConnection)
+  }
+);}
+
+
+
+
+
+export const getEditCacheMutationKey = () => ['editCache'] as const;
+
+export const getEditCacheMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof editCache>>, TError,EditCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof editCache>>, TError,EditCacheMutationVariables, TContext> => {
+
+const mutationKey = getEditCacheMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof editCache>>, EditCacheMutationVariables> = (props) => {
+          const {cid,data} = props ?? {};
+
+          return  editCache(cid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EditCacheMutationResult = NonNullable<Awaited<ReturnType<typeof editCache>>>
+    export type EditCacheMutationBody = SaveConnection
+    export type EditCacheMutationError = HTTPValidationError
+    export type EditCacheMutationVariables = {cid: string;data: SaveConnection}
+
+    /** @summary Edit */
+export const useEditCache = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof editCache>>, TError,EditCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof editCache>>,
+        TError,
+        EditCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getEditCacheMutationOptions(options), queryClient);
+    }
+
+export const getClearCacheUrl = (cid: string,) => {
+
+
+
+
+  return `/api/workspace/caching/connections/${cid}/clear`
+}
+
+/**
+ * @summary Clear
+ */
+export const clearCache = async (cid: string,
+    cacheRevision: CacheRevision, options?: Parameters<typeof request>[1]): Promise<Purged> => {
+
+  return request<Purged>(getClearCacheUrl(cid),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(cacheRevision)
+  }
+);}
+
+
+
+
+
+export const getClearCacheMutationKey = () => ['clearCache'] as const;
+
+export const getClearCacheMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCache>>, TError,ClearCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof clearCache>>, TError,ClearCacheMutationVariables, TContext> => {
+
+const mutationKey = getClearCacheMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearCache>>, ClearCacheMutationVariables> = (props) => {
+          const {cid,data} = props ?? {};
+
+          return  clearCache(cid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClearCacheMutationResult = NonNullable<Awaited<ReturnType<typeof clearCache>>>
+    export type ClearCacheMutationBody = CacheRevision
+    export type ClearCacheMutationError = HTTPValidationError
+    export type ClearCacheMutationVariables = {cid: string;data: CacheRevision}
+
+    /** @summary Clear */
+export const useClearCache = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCache>>, TError,ClearCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof clearCache>>,
+        TError,
+        ClearCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getClearCacheMutationOptions(options), queryClient);
+    }
+
+export const getTestCacheUrl = () => {
+
+
+
+
+  return `/api/workspace/caching/test`
+}
+
+/**
+ * @summary Test
+ */
+export const testCache = async (connection: Connection, options?: Parameters<typeof request>[1]): Promise<TestResult> => {
+
+  return request<TestResult>(getTestCacheUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(connection)
+  }
+);}
+
+
+
+
+
+export const getTestCacheMutationKey = () => ['testCache'] as const;
+
+export const getTestCacheMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testCache>>, TError,TestCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof testCache>>, TError,TestCacheMutationVariables, TContext> => {
+
+const mutationKey = getTestCacheMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testCache>>, TestCacheMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  testCache(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TestCacheMutationResult = NonNullable<Awaited<ReturnType<typeof testCache>>>
+    export type TestCacheMutationBody = Connection
+    export type TestCacheMutationError = HTTPValidationError
+    export type TestCacheMutationVariables = {data: Connection}
+
+    /** @summary Test */
+export const useTestCache = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testCache>>, TError,TestCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof testCache>>,
+        TError,
+        TestCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTestCacheMutationOptions(options), queryClient);
+    }
 
 export const getGetWorkspaceCatalogUrl = () => {
 
