@@ -43,6 +43,9 @@ AUTHORIZATION = (
         db.ApiToken.issued_to,
         db.ApiToken.project,
         db.Workspace.revision,
+        db.Workspace.cache_config,
+        db.AccountProfile.cache_config.label("account_cache"),
+        db.AccountProfile.cache_revision.label("account_cache_revision"),
         CATALOG_REVISION.label("catalog_revision"),
         select(CostBudget.id)
         .where(
@@ -54,6 +57,7 @@ AUTHORIZATION = (
         .label("cost_enforced"),
     )
     .join(db.Workspace, db.ApiToken.owner == db.Workspace.id)
+    .outerjoin(db.AccountProfile, db.AccountProfile.identity == db.Workspace.identity)
     .where(
         db.Workspace.identity.is_not(None),
         db.Workspace.registered_at.is_not(None),
@@ -322,6 +326,8 @@ class Router:
             return await deny(scope, receive, send, 503, "configuration_unavailable")
         scope["router_project"] = project
         scope["connections"] = self.connections
+        scope["cache_service"] = self.cache
+        scope["cache_token"] = token
         if scope["type"] == "websocket":
 
             async def valid():
@@ -346,7 +352,9 @@ class Router:
         scope["admission"] = self.admissions[owner]
         self.active[owner] = self.active.get(owner, 0) + 1
         try:
-            await app(scope, receive, send)
+            from caching.runtime import deliver
+
+            await deliver(app, scope, receive, send)
         finally:
             self.active[owner] -= 1
             if not self.active[owner]:

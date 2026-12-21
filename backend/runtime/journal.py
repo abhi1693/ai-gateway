@@ -452,7 +452,7 @@ async def write(
         receipt=bool(receipt),
     )
     summary = run.outcome() if final else run.summary()
-    if final and run.pin_key:
+    if final and run.pin_key and not run.replayed:
         import affinity
 
         await affinity.save(session, run)

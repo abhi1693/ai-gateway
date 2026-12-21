@@ -285,11 +285,15 @@ def evaluate(
     binding=None,
     financial=None,
     protocol=None,
+    *,
+    replay=False,
 ):
     model = c.model
-    if not available_quota(item.get("quota"), model):
+    if not replay and not available_quota(item.get("quota"), model):
         return "Quota exhausted"
-    if not reserve_available(item.get("quota"), model, alias.quota_reserve_pct):
+    if not replay and not reserve_available(
+        item.get("quota"), model, alias.quota_reserve_pct
+    ):
         return "Quota below reserve or unknown"
     if (
         (alias.max_web_operations or alias.max_searches)
@@ -364,6 +368,8 @@ def evaluate(
         }.get(assessment.task)
         if feature and flags[feature[0]] and values.get(feature[1]) is True:
             metrics["capability_match"] = 1
+    if replay:
+        return performance_issue(alias, metrics)
     protocol = (
         "codex"
         if codex
@@ -386,6 +392,10 @@ def evaluate(
             return "Cost unknown or stale"
         if cost > Decimal(str(alias.max_cost_usd)):
             return "Estimated cost above limit"
+    return performance_issue(alias, metrics)
+
+
+def performance_issue(alias, metrics):
     if alias.max_latency_ms is not None and (
         "latency" not in metrics or metrics["latency"] > alias.max_latency_ms
     ):
@@ -420,6 +430,7 @@ def rank(
     attempted=(),
     search_provider=None,
     project=None,
+    replay=None,
 ):
     rows = []
     leaves = alias_graph.leaves(cfg, alias, alias_name)
@@ -432,11 +443,24 @@ def rank(
             codex_error = True
     for leaf in leaves:
         name = leaf.connection
+        if replay and (
+            list(leaf.path) != replay.alias_path
+            or list(leaf.positions) != replay.positions
+            or name != replay.connection
+            or not leaf.allows(replay.model)
+        ):
+            continue
         effective = leaf.policy
         item = details.get(name, {})
         models = catalogs.get(name)
         eligible = set(models or ())
-        options = [leaf.model] if leaf.model else sorted(eligible or {""})
+        options = (
+            [replay.model]
+            if replay
+            else [leaf.model]
+            if leaf.model
+            else sorted(eligible or {""})
+        )
         index = leaf.positions[0]
         options_data = dict(data)
         effort = effective.reasoning_effort
@@ -550,10 +574,13 @@ def rank(
                     (registered or {}).get(name),
                     financial,
                     protocol_for(name, model, options_data) if protocol_for else None,
+                    replay=replay is not None,
                 )
             if reason:
                 c.reason = reason
                 c.status = "excluded"
+    if replay:
+        return rows
     ordered = order(alias, cfg, rows, assessment, capacity)
     if ordered and ordered[0].status == "eligible":
         ordered[0].status = "selected"

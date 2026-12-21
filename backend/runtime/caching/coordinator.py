@@ -95,16 +95,23 @@ class LocalCoordinator:
         group.reserved = 0
         self.delivering.discard(group)
 
-    async def wait(self, claim: Claim, timeout: float | None) -> Outcome:
+    async def wait(self, claim: Claim, timeout: float | None, *, hold=False) -> Outcome:
         group = claim.group
+        keep = False
         try:
             async with asyncio.timeout(timeout):
                 result = await asyncio.shield(group.result)
+            keep = hold
             return Outcome("invalidated") if group.invalidated else result
         finally:
-            group.followers -= 1
-            if not group.followers and group.result.done():
-                self._release(group)
+            if not keep:
+                self.release(claim)
+
+    def release(self, claim: Claim):
+        group = claim.group
+        group.followers -= 1
+        if not group.followers and group.result.done():
+            self._release(group)
 
     def finish(self, claim: Claim, result: Outcome):
         if not self.current(claim):

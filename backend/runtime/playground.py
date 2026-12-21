@@ -131,6 +131,15 @@ class GatewayResponse(Response):
         self.body_model, self.wire = body, wire
 
     async def __call__(self, scope, receive, send):
+        child = {}
+        committed = False
+        try:
+            committed = await self.deliver(scope, receive, send, child)
+        finally:
+            if flow := child.get("reuse"):
+                await flow.finish(committed)
+
+    async def deliver(self, scope, receive, send, child):
         body = self.body_model
         token, workspace = self.credential
         owner = workspace.id
@@ -141,20 +150,23 @@ class GatewayResponse(Response):
                 (b"idempotency-key", ("playground-" + body.turn_id).encode())
             )
         # Never forward browser headers, credentials, cookies or URL parameters.
-        child = {
-            "type": "http",
-            "asgi": scope.get("asgi", {"version": "3.0"}),
-            "http_version": "1.1",
-            "method": "POST",
-            "path": path,
-            "raw_path": path.encode(),
-            "scheme": "http",
-            "query_string": b"",
-            "root_path": "",
-            "headers": headers,
-            "timeline": scope["timeline"],
-            "playground_search": True,
-        }
+        child.update(
+            {
+                "type": "http",
+                "asgi": scope.get("asgi", {"version": "3.0"}),
+                "http_version": "1.1",
+                "method": "POST",
+                "path": path,
+                "raw_path": path.encode(),
+                "scheme": "http",
+                "query_string": b"",
+                "root_path": "",
+                "headers": headers,
+                "timeline": scope["timeline"],
+                "playground_search": True,
+                "bypass_response_cache": body.bypass_response_cache,
+            }
+        )
         sent_request = False
 
         async def read():
@@ -179,6 +191,7 @@ class GatewayResponse(Response):
         header = None
         trace_id = None
         raw = bytearray()
+        saved = False
 
         async def forward(message):
             nonlocal header, streamed, first_token_ms, trace_id
@@ -251,7 +264,7 @@ class GatewayResponse(Response):
             if streamed:
                 response = await compute(recorder.result)
             try:
-                await complete(
+                saved = await complete(
                     store.finish(
                         self.engine,
                         owner,
@@ -294,6 +307,7 @@ class GatewayResponse(Response):
             await send({"type": "http.response.body", "body": bytes(raw)})
         else:
             await chat_protocol.failure(502, "invalid_response")(scope, receive, send)
+        return saved and status == "completed" and not recorder.error
 
 
 def install(api, session, engine, router, require):
@@ -450,3 +464,5 @@ def install(api, session, engine, router, require):
     )
     async def erase(chat_id: store.Identifier, user=session):
         await store.remove(engine, user["owner"], chat_id)
+        if router:
+            await router.cache.purge(user["owner"], "chat", chat_id)

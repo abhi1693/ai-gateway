@@ -39,6 +39,11 @@ class Metrics(Strict):
     p99_ms: int | None
     p95_router_ms: int | None
     decision_hits: int
+    response_hits: int = 0
+    response_misses: int = 0
+    response_refreshes: int = 0
+    response_coalesced: int = 0
+    response_bypasses: int = 0
     unknown_usage: int
     tokens: int
     cached_input_tokens: int
@@ -130,7 +135,17 @@ class Aggregate:
         c["requests"] += 1
         c["timed_out"] += int(row.get("status") == 504)
         c["retries"] += row.get("retries", 0)
-        if info := row.get("failover"):
+        status = row.get("cache", {}).get("status")
+        counter = {
+            "HIT": "response_hits",
+            "MISS": "response_misses",
+            "REFRESH": "response_refreshes",
+            "COALESCED": "response_coalesced",
+            "BYPASS": "response_bypasses",
+        }.get(status)
+        if counter:
+            c[counter] += 1
+        if status not in {"HIT", "COALESCED"} and (info := row.get("failover")):
             c["fo_requests"] += 1
             c["fo_primary_calls"] += int(info["primary_attempted"])
             c["fo_primary_failures"] += int(info["primary_failed"])

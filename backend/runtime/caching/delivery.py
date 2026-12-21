@@ -1,0 +1,168 @@
+"""Capture only normalized text choices and create a new envelope for each replay."""
+
+import hmac
+import json
+from dataclasses import dataclass, field
+
+import execution
+import policies
+from async_work import compute, encode, json_response
+from chat_output import Stream, metadata
+from routing import Candidate
+
+from .store import Record
+
+ZERO = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+DONE = b"data: [DONE]\n\n"
+
+
+def clean(choices, stream):
+    selected = []
+    part = "delta" if stream else "message"
+    for item in choices:
+        value = item[part]
+        if (
+            value.get("refusal")
+            or value.get("annotations")
+            or value.keys() - {"role", "content", "refusal", "annotations"}
+        ):
+            raise ValueError("ineligible_content")
+        selected.append(
+            {
+                "index": item["index"],
+                "finish_reason": item["finish_reason"],
+                part: {k: value[k] for k in ("role", "content") if k in value},
+            }
+        )
+    return selected
+
+
+def pack(answer, key, generation, secret):
+    raw = json.dumps(
+        answer, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode()
+    signature = hmac.digest(
+        secret.encode(), f"answer:1:{key}:{generation}:".encode() + raw, "sha256"
+    )
+    return Record(signature + raw, generation)
+
+
+def unpack(record, key, secret):
+    signature, raw = record.payload[:32], record.payload[32:]
+    expected = hmac.digest(
+        secret.encode(), f"answer:1:{key}:{record.generation}:".encode() + raw, "sha256"
+    )
+    if not hmac.compare_digest(signature, expected):
+        raise ValueError("invalid_cache_record")
+    result = json.loads(raw)
+    if result["version"] != 1:
+        raise ValueError("invalid_cache_version")
+    return result, Candidate.model_validate(result["route"])
+
+
+@dataclass(slots=True)
+class Capture:
+    stream: bool
+    limit: int
+    size: int = 0
+    frames: list = field(default_factory=list)
+    done: bool = False
+    rejected: bool = False
+
+    def feed(self, body: bytes, reserve):
+        if self.rejected or not body:
+            return
+        if body == DONE:
+            self.done = True
+            return
+        try:
+            if self.done or len(self.frames) >= 8192:
+                raise ValueError
+            obj = json.loads(body.removeprefix(b"data: ") if self.stream else body)
+            choices = clean(obj["choices"], self.stream)
+            if choices:
+                amount = len(
+                    json.dumps(
+                        choices, separators=(",", ":"), ensure_ascii=False
+                    ).encode()
+                )
+                self.size += amount
+                if self.size > self.limit or not reserve(amount):
+                    raise ValueError
+                self.frames.append(choices)
+            if not self.stream:
+                self.done = True
+        except (KeyError, ValueError, AttributeError, TypeError, RecursionError):
+            self.rejected = True
+            self.frames.clear()
+
+    def valid(self, run, schema):
+        if self.rejected or not self.done or not self.frames:
+            return False
+        if self.stream:
+            parts = {}
+            finished = set()
+            for frame in self.frames:
+                for item in frame:
+                    i = item["index"]
+                    if i in finished or item["finish_reason"] not in (None, "stop"):
+                        return False
+                    parts.setdefault(i, []).append(item["delta"].get("content") or "")
+                    if item["finish_reason"] == "stop":
+                        finished.add(i)
+            if finished != parts.keys():
+                return False
+            choices = [
+                {"message": {"content": "".join(values)}, "finish_reason": "stop"}
+                for values in parts.values()
+            ]
+        else:
+            choices = self.frames[0]
+        schemas = list(run.schemas)
+        if schema is not None:
+            schemas.append(policies.validator(run.alias, schema))
+        return not execution.invalid(
+            {"choices": choices},
+            schemas,
+            False,
+            run.json_object,
+            run.alias.checks if run.alias else (),
+            run.messages,
+        )
+
+
+async def replay(answer, run, scope, stack, include_usage):
+    meta = metadata(run.report["requested"] if run.alias else answer["route"]["model"])
+    if run.timeline.streaming:
+
+        async def events():
+            head = {**meta, "object": "chat.completion.chunk"}
+            for frame in answer["frames"]:
+                data = await encode(
+                    {**head, "choices": frame}, len(str(frame)), allow_nan=False
+                )
+                yield "data: " + data + "\n\n"
+            if include_usage:
+                yield (
+                    "data: "
+                    + json.dumps({**head, "choices": [], "usage": ZERO})
+                    + "\n\n"
+                )
+            yield DONE.decode()
+
+        return Stream(events(), stack)
+
+    body = {
+        **meta,
+        "object": "chat.completion",
+        "choices": answer["frames"][0],
+        "usage": ZERO,
+    }
+    delivery = scope.get("delivery")
+    if delivery and delivery.prompt is not None:
+        body["input_messages"] = delivery.prompt
+    return await json_response(
+        body,
+        size=await compute(lambda: len(str(body))),
+        headers={"Cache-Control": "no-store"},
+    )

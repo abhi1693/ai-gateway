@@ -13,8 +13,8 @@ from decimal import Decimal
 import database as db
 from pydantic import Field, field_validator
 from settings import CacheID, Strict
+from sqlalchemy import literal_column
 from sqlmodel import select
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .coordinator import LocalCoordinator
 from .policy import CacheSettings, Defaults, KiB, MiB, resolve
@@ -84,19 +84,23 @@ def snapshot(owner, revision, config, account_revision, account_config):
     )
 
 
-async def current(engine, owner: str) -> Snapshot | None:
+async def current(session, owner: str):
     w, a = db.Workspace, db.AccountProfile
-    async with AsyncSession(engine) as session:
-        row = (
-            await session.exec(
-                select(
-                    w.id, w.revision, w.cache_config, a.cache_revision, a.cache_config
-                )
-                .outerjoin(a, w.identity == a.identity)
-                .where(w.id == owner)
+    row = (
+        await session.exec(
+            select(
+                w.id,
+                w.revision,
+                w.cache_config,
+                a.cache_revision,
+                a.cache_config,
+                literal_column("(SELECT revision FROM catalogstate)"),
             )
-        ).first()
-        return snapshot(*row) if row else None
+            .outerjoin(a, w.identity == a.identity)
+            .where(w.id == owner)
+        )
+    ).first()
+    return (snapshot(*row[:5]), row[5]) if row else (None, None)
 
 
 @dataclass(slots=True)
@@ -193,8 +197,7 @@ class Cache:
     async def reject(self, trace: str):
         self.coordinator.reject(trace)
         for store in self.stores.values():
-            if isinstance(store, MemoryStore):
-                await store.reject(trace)
+            await store.reject(trace)
 
     def expire(self):
         for store in self.stores.values():

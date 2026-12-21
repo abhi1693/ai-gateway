@@ -35,6 +35,7 @@ async def alias_command(engine, row, args):
         raise ValueError("Alias too large")
     alias = Alias.model_validate(json.loads(raw, object_pairs_hook=unique_object))
     # Validate all references against this workspace without persisting the preview.
+    db.validate_cache_reference(row, alias)
     aliases = {**row.config.get("aliases", {}), args.name: alias.model_dump()}
     preview = row.model_copy(update={"config": {**row.config, "aliases": aliases}})
     config = db.configuration(preview)

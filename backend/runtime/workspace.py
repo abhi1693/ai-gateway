@@ -742,7 +742,9 @@ def workspace_app(
     )
     async def edit(identifier: str, body: TokenEdit, user=session):
         try:
-            return await db.manage_token(engine, user, identifier, body)
+            result = await db.manage_token(engine, user, identifier, body)
+            await cache.purge(user["owner"], "token", identifier)
+            return result
         except ValueError:
             raise HTTPException(
                 400, "Check the token, expiration and selected connections."
@@ -755,7 +757,10 @@ def workspace_app(
     )
     async def status(identifier: str, body: TokenStatus, user=session):
         try:
-            return await db.manage_token(engine, user, identifier, paused=body.paused)
+            result = await db.manage_token(engine, user, identifier, paused=body.paused)
+            if body.paused:
+                await cache.purge(user["owner"], "token", identifier)
+            return result
         except ValueError:
             raise HTTPException(404, "Token unavailable") from None
 
@@ -766,10 +771,9 @@ def workspace_app(
     )
     async def rotate(identifier: str, user=session):
         try:
-            return JSONResponse(
-                await db.manage_token(engine, user, identifier),
-                headers={"Cache-Control": "no-store"},
-            )
+            result = await db.manage_token(engine, user, identifier)
+            await cache.purge(user["owner"], "token", identifier)
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
         except ValueError:
             raise HTTPException(404, "Token unavailable") from None
 

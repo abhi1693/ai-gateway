@@ -1,0 +1,528 @@
+"""Coordinate exact lookup, admission and publication for a single chat request."""
+
+import asyncio
+import math
+import time
+from decimal import Decimal
+
+import database as db
+import execution
+import policies
+from async_work import compute
+from chat_protocol import failure
+from sqlalchemy.exc import SQLAlchemyError
+
+from . import delivery, keys
+from .config import current, snapshot, tag
+from .coordinator import Outcome
+
+STORE_ERRORS = (OSError, RuntimeError, ValueError, TimeoutError)
+INVALID_RECORD = (
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    IndexError,
+    RecursionError,
+    ArithmeticError,
+)
+REUSED = ("HIT", "COALESCED")
+
+
+async def prepare(request, data, alias):
+    scope = request.scope
+    if scope.get("benchmark") or not (cache := scope.get("cache_service")):
+        return
+    opts = keys.directives(request.headers, scope.get("bypass_response_cache", False))
+    token = scope["cache_token"]
+    config = snapshot(
+        token.owner,
+        token.revision,
+        token.cache_config,
+        token.account_cache_revision,
+        token.account_cache,
+    )
+    flow = Exchange(cache, config, opts, scope, alias, data)
+    scope["reuse"] = flow
+    if flow.policy.response and flow.eligible and not opts.bypass:
+        flow.body = await compute(keys.fingerprint, data)
+
+
+async def deliver(app, scope, receive, send):
+    """Observe actual downstream writes, including the final empty streaming frame."""
+    if scope["type"] != "http" or scope.get("method") != "POST":
+        return await app(scope, receive, send)
+    ended = False
+
+    async def observe(message):
+        nonlocal ended
+        await send(message)
+        flow = scope.get("reuse")
+        if flow and message["type"] == "http.response.body":
+            flow.capture_body(message.get("body", b""))
+            ended = not message.get("more_body", False)
+
+    try:
+        await app(scope, receive, observe)
+    finally:
+        if flow := scope.get("reuse"):
+            flow.ended = ended
+            if not scope.get("playground_chat"):
+                await flow.finish(ended)
+
+
+class Exchange:
+    def __init__(self, cache, config, options, scope, alias, data):
+        self.cache = cache
+        self.config = config
+        self.options = options
+        self.scope = scope
+        self.entry = alias.cache if alias else None
+        self.policy = config.effective(cache.settings, self.entry, ttl=options.ttl)
+        self.effective = self.policy
+        self.catalog_revision = scope["cache_token"].catalog_revision
+        self.eligible = (
+            keys.text_only(data)
+            and not scope.get("job_claim")
+            and not scope.get("batch_job")
+            and not scope.get("benchmark")
+        )
+        self.include_usage = data.get("stream_options") == {"include_usage": True}
+        self.body = None
+        self.key = None
+        self.conn = cache.connection(config.workspace, self.policy.connection_id)
+        self.store = cache.stores.get(self.conn.driver) if self.conn else None
+        self.limits = cache.limits(
+            config.owner, self.policy.connection_id, self.conn or cache.local()
+        )
+        self.activity = cache.stats(self.limits.bucket)
+        self.coordinator = cache.coordinator
+        self.claim = None
+        self.record = None
+        self.capture = self.route = self.schema = self.binding = None
+        self.run = None
+        self.ended = False
+        self.error = None
+        self.status = "BYPASS"
+        self.reason = "ineligible"
+        self.avoided = None
+        self.ttl = self.age = None
+
+    def set_status(self, status, reason=None):
+        self.status, self.reason = status, reason
+        if self.run:
+            self.run.report["cache"] = {
+                "status": status,
+                **({"reason": reason} if reason else {}),
+            }
+
+    def decorate(self, response):
+        if response.status_code != 200:
+            return
+        response.headers["X-AI-Cache-Status"] = self.status
+        response.headers["Cache-Control"] = "no-store"
+        if self.status == "HIT":
+            response.headers["X-AI-Cache-TTL"] = str(self.ttl)
+            response.headers["X-AI-Cache-Age"] = str(self.age)
+
+    def policy_for(self, cfg, path):
+        children = (cfg.aliases[k].cache for k in path[1:])
+        return self.config.effective(
+            self.cache.settings, self.entry, children, self.options.ttl
+        )
+
+    def dispatched(self):
+        if self.claim:
+            self.coordinator.dispatch(self.claim)
+
+    def release(self, reason):
+        if self.claim:
+            if self.claim.group.dispatched:
+                # A retry still belongs to this paid execution. If it fails, no
+                # follower can safely dispatch the failed sequence a second time.
+                self.capture = None
+            else:
+                self.coordinator.finish(self.claim, Outcome("independent"))
+                self.claim = None
+        self.set_status("BYPASS", reason)
+
+    def tags(self, path):
+        meter = self.run.meter
+        tags = {
+            tag(meter.owner),
+            self.limits.bucket,
+            tag(meter.owner, "token", meter.identifier),
+        }
+        if self.run.chat_id:
+            tags.add(tag(meter.owner, "chat", self.run.chat_id))
+        tags.update(tag(meter.owner, "alias", name) for name in path)
+        return tags
+
+    async def lookup(self, run, data, stack, validate):
+        self.run = run
+        self.set_status("BYPASS", "ineligible")
+        if not self.eligible or run.report.get("benchmark") or not keys.text_only(data):
+            self.eligible = False
+            return None
+        if run.alias and (run.alias.decision or run.alias.evaluator):
+            self.set_status(
+                "BYPASS", "evaluation" if run.alias.evaluator else "classification"
+            )
+            return None
+        if self.options.bypass:
+            self.set_status("BYPASS", "request")
+            return None
+        if not self.policy.response:
+            self.set_status("BYPASS", "disabled")
+            return None
+        exact = self.policy.mode == "exact"
+        if self.options.refresh and not exact:
+            self.set_status("BYPASS", "refresh_without_storage")
+            return None
+        if not self.store or not self.conn:
+            self.set_status("BYPASS", "unavailable")
+            return None
+        self.key = self.cache.strategy.key(
+            run,
+            self.options,
+            self.config,
+            self.conn,
+            self.policy,
+            self.catalog_revision,
+            self.body,
+        )
+        can_read = exact and not self.options.refresh
+        if can_read:
+            result = await self.stored(validate, stack)
+            if result is not None or self.reason == "store_error":
+                return result
+        group_key = self.key + (":refresh" if self.options.refresh else ":fill")
+        while True:
+            claim = self.coordinator.acquire(group_key, self.tags(run.alias_path))
+            if not claim:
+                self.set_status("BYPASS", "capacity")
+                return None
+            self.claim = claim
+            if claim.leader:
+                claim.group.traces.add(run.report["trace_id"])
+                if can_read:
+                    result = await self.stored(validate, stack)
+                    if result is not None or self.reason == "store_error":
+                        return result
+                if exact:
+                    self.set_status("REFRESH" if self.options.refresh else "MISS")
+                else:
+                    self.set_status("BYPASS", "deduplicate_only")
+                return None
+
+            outcome = await self.coordinator.wait(claim, None, hold=True)
+            try:
+                if error := await run.meter.waiter_error(run):
+                    return admission_error(error, run.meter)
+                if claim.group.invalidated or outcome.kind == "invalidated":
+                    return failure(409, "cache_fill_invalidated")
+                if outcome.kind == "retry":
+                    continue
+                if outcome.kind == "failed":
+                    return failure(
+                        outcome.status, outcome.code or "cache_fill_interrupted"
+                    )
+                if outcome.kind == "ready":
+                    response = await self.reuse(outcome.record, validate, stack)
+                    if response is not None:
+                        return response
+                self.set_status("BYPASS", "unshareable")
+                return None
+            finally:
+                self.coordinator.release(claim)
+                self.claim = None
+
+    async def stored(self, validate, stack):
+        try:
+            async with asyncio.timeout(0.5):
+                result = await self.cache.strategy.lookup(self.store, self.key)
+        except STORE_ERRORS:
+            self.activity.errors += 1
+            self.release("store_error")
+            return None
+        if result is None:
+            return None
+        response = await self.reuse(
+            result.record, validate, stack, remaining=result.remaining
+        )
+        if response is None:
+            try:
+                await self.store.delete(self.key, result.record.generation)
+            except STORE_ERRORS:
+                self.activity.errors += 1
+        return response
+
+    async def reuse(self, record, validate, stack, *, remaining=None):
+        run = self.run
+        if not record or len(record.payload) > self.limits.entry:
+            return None
+        try:
+            answer, route = await compute(
+                delivery.unpack, record, self.key, run.meter.digest
+            )
+        except INVALID_RECORD:
+            self.activity.errors += 1
+            return None
+        candidate = await validate(route, answer["binding"])
+        if candidate is None:
+            return None
+        choice, effective = candidate
+        self.record = record
+        self.effective = effective
+        if remaining is not None:
+            self.set_status("HIT")
+            self.ttl = math.ceil(remaining)
+            self.age = max(0, effective.ttl_seconds - self.ttl)
+        else:
+            self.set_status("COALESCED")
+        if run.alias:
+            execution.select_deadline(self.scope, run.alias)
+        run.replayed = True
+        run.attempt(choice, run.meter)
+        run.report["attempts"][-1].update(
+            dispatched=False,
+            success=True,
+            cache_status=self.status,
+            status=200,
+            usage=delivery.ZERO,
+            tokens=0,
+            estimated_usd=0,
+            usage_estimate_usd=0,
+        )
+        if error := await run.meter.admit_replay(run, self):
+            return admission_error(error, run.meter)
+        trace = run.report["trace_id"]
+        if self.claim:
+            self.claim.group.traces.add(trace)
+        if self.effective.mode == "exact":
+            await self.track(trace, record.generation)
+        self.avoided = answer.get("estimated_usd")
+        return await delivery.replay(answer, run, self.scope, stack, self.include_usage)
+
+    async def track(self, trace, generation):
+        try:
+            async with asyncio.timeout(0.5):
+                return await self.store.track(trace, self.key, generation)
+        except STORE_ERRORS:
+            self.activity.errors += 1
+            try:
+                async with asyncio.timeout(0.5):
+                    await self.store.delete(self.key, generation)
+            except STORE_ERRORS:
+                self.activity.errors += 1
+            return False
+
+    async def fresh_limits(self, session):
+        now, catalog = await current(session, self.config.owner)
+        if (
+            not now
+            or now.version != self.config.version
+            or self.catalog_revision != catalog
+        ):
+            return None
+        if not (self.entry and self.entry.response.connection_id) and (
+            now.workspace.default_epoch != self.config.workspace.default_epoch
+        ):
+            return None
+        connection = self.cache.connection(now.workspace, self.policy.connection_id)
+        if not connection or connection.driver != self.conn.driver:
+            return None
+        return self.cache.limits(now.owner, self.policy.connection_id, connection)
+
+    async def valid(self, session, *, locked=False):
+        """Recheck inside ordinary replay admission, with the token and workspace locked."""
+        run = self.run
+        if not locked:
+            limits = await self.fresh_limits(session)
+            if not limits or len(self.record.payload) > limits.entry:
+                return False
+            if run.pin_key:
+                pin = await session.get(db.SessionPin, run.pin_key)
+                current_pin = pin.target if pin and pin.expires > time.time() else None
+                if current_pin != run.pinned:
+                    return False
+        if self.claim and self.claim.group.invalidated:
+            return False
+        if self.status == "COALESCED" and self.effective.mode == "deduplicate":
+            return True
+        result = await self.store.read(self.key)
+        return bool(result and result.record.generation == self.record.generation)
+
+    async def selected(self, cfg, choice, data, protocol):
+        self.effective = self.policy_for(cfg, choice.alias_path)
+        if not self.claim:
+            return
+        run = self.run
+        if not self.effective.response or not keys.text_only(data):
+            self.release("path_disabled")
+            return
+        if run.fallback or run.skip_reason or len(run.report["attempts"]) > 1:
+            self.release("fallback_or_retry")
+            return
+        if self.effective.mode == "deduplicate":
+            if self.options.refresh:
+                self.release("refresh_without_storage")
+                return
+            self.set_status("BYPASS", "deduplicate_only")
+        self.claim.group.tags = self.tags(choice.alias_path)
+        self.binding = await compute(
+            keys.binding, run, self.key, choice, protocol, self.effective, data
+        )
+        self.route = choice.model_dump(
+            include={
+                "connection",
+                "model",
+                "alias_path",
+                "positions",
+                "reasoning_effort",
+                "target",
+                "subscription",
+            }
+        )
+        self.schema = policies.generation_schema(data.get("response_format"))
+        self.capture = delivery.Capture(run.timeline.streaming, self.limits.entry)
+
+    def capture_body(self, body):
+        if not self.claim or not self.claim.leader or not body:
+            return
+        if self.run.status != 200:
+            if len(body) <= 16384:
+                import json
+
+                try:
+                    code = json.loads(body)["error"]["code"]
+                    if code in {
+                        "output_validation_failed",
+                        "upstream_error",
+                        "alias_cost_limit",
+                        "invalid_provider_response",
+                        "provider_timeout",
+                    }:
+                        self.error = code
+                except INVALID_RECORD:
+                    pass
+            return
+        if self.capture and self.coordinator.current(self.claim):
+            self.capture.feed(body, lambda n: self.coordinator.reserve(self.claim, n))
+
+    def account(self):
+        activity = self.activity
+        if self.status == "HIT":
+            activity.hits += 1
+        elif self.status == "MISS":
+            activity.misses += 1
+        elif self.status == "REFRESH":
+            activity.refreshes += 1
+        elif self.status == "COALESCED":
+            activity.coalesced += 1
+        else:
+            activity.bypasses[self.reason] = activity.bypasses.get(self.reason, 0) + 1
+        if self.status in REUSED:
+            if self.avoided is None:
+                activity.unpriced += 1
+            else:
+                activity.avoided_usd += Decimal(str(self.avoided))
+        elif self.run:
+            stats = self.run.meter.stats
+            activity.prompt_reads += stats.get("prompt_tokens_details", {}).get(
+                "cached_tokens", 0
+            )
+            activity.classifier_hits += int(
+                self.run.report.get("decision_cache") == "hit"
+            )
+
+    async def finish(self, delivered):
+        run = self.run
+        success = (
+            delivered
+            and self.ended
+            and run
+            and run.status == 200
+            and run.report["outcome"] == "completed"
+        )
+        if success:
+            self.account()
+        if not self.claim or not self.coordinator.current(self.claim):
+            return
+        group = self.claim.group
+        outcome = Outcome("failed")
+        try:
+            if run.replayed and success:
+                outcome = Outcome("ready", self.record)
+            elif not group.dispatched:
+                outcome = Outcome("retry")
+            elif success:
+                outcome = await self.publish(group)
+            elif self.error and delivered:
+                outcome = Outcome("failed", code=self.error, status=run.status)
+        except (*INVALID_RECORD, *STORE_ERRORS, SQLAlchemyError):
+            self.activity.errors += 1
+        finally:
+            self.coordinator.finish(self.claim, outcome)
+
+    async def publish(self, group):
+        run = self.run
+        if (
+            not self.capture
+            or run.meter.probe
+            or run.meter.operations
+            or run.meter.searches
+            or run.meter.observation.valid is False
+            or not await compute(self.capture.valid, run, self.schema)
+        ):
+            return Outcome("independent")
+        call = run.report["attempts"][-1]
+        estimated = call.get("usage_estimate_usd")
+        answer = {
+            "version": 1,
+            "route": self.route,
+            "binding": self.binding,
+            "frames": self.capture.frames,
+            "estimated_usd": estimated
+            if estimated is not None
+            else call.get("estimated_usd"),
+        }
+        record = await compute(
+            delivery.pack, answer, self.key, group.generation, run.meter.digest
+        )
+        async with db.AsyncSession(run.meter.engine) as session:
+            _, error = await run.meter.authorized(session, read=True)
+            if error:
+                return Outcome("invalidated")
+            limits = await self.fresh_limits(session)
+        if not limits or not self.coordinator.current(self.claim):
+            return Outcome("invalidated")
+        if len(record.payload) > limits.entry:
+            return Outcome("independent")
+        if self.effective.mode == "exact":
+            async with asyncio.timeout(0.5):
+                published = await self.cache.strategy.write(
+                    self.store,
+                    self.key,
+                    record,
+                    self.effective.ttl_seconds,
+                    group.tags,
+                    limits,
+                )
+            if not published:
+                return Outcome("invalidated")
+            for trace in group.traces:
+                if not await self.track(trace, group.generation):
+                    return Outcome("invalidated")
+        return Outcome("ready", record)
+
+
+def admission_error(error, meter):
+    code = {
+        "invalid_api_key": 401,
+        "workspace_changed": 409,
+        "duplicate_request": 409,
+        "execution_expired": 409,
+        "cache_fill_invalidated": 409,
+    }.get(error, 429)
+    return failure(code, error, meter.retry_after if code == 429 else None)

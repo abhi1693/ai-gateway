@@ -197,3 +197,26 @@ async def test_cache_admin_unavailable_and_probe_isolation(storage):
             ).status_code
             == 422
         )
+
+
+async def test_cache_admin_import_preview_rejects_deleted_binding(storage, monkeypatch):
+    import io
+    import json
+    from types import SimpleNamespace
+
+    import database as db
+    import manage
+    import pytest
+    from sqlmodel.ext.asyncio.session import AsyncSession
+    from test_aliases import A, setup
+
+    await setup(storage, {})
+    async with AsyncSession(storage) as session:
+        ws = await session.get(db.Workspace, "local")
+    alias = {"targets": [A], "cache": {"response": {"connection_id": "a" * 32}}}
+    args = SimpleNamespace(
+        name="test", action="import-alias", revision=ws.revision, apply=False
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(alias)))
+    with pytest.raises(db.ConnectionConflict):
+        await manage.alias_command(storage, ws, args)

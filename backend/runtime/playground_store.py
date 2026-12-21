@@ -67,6 +67,7 @@ class SendChat(Strict):
     head: Identifier | None = None
     request: dict
     validate_only: bool = False
+    bypass_response_cache: bool = False
 
 
 def binding(owner, chat, purpose, key):
@@ -238,7 +239,7 @@ async def finish(engine, owner, chat, body, request_id, response, **fields):
     async with AsyncSession(engine) as s, s.begin():
         # A tab can delete the chat before delivery finishes. The old response
         # must not attach to a new submission even if the client reuses its IDs.
-        await s.exec(
+        saved = await s.exec(
             update(Turn)
             .where(
                 Turn.id == body.turn_id,
@@ -248,7 +249,9 @@ async def finish(engine, owner, chat, body, request_id, response, **fields):
                 Turn.chat.in_(select(Chat.id).where(Chat.owner == owner)),
             )
             .values(response=encrypted, **fields)
+            .returning(Turn.id)
         )
+        return saved.first() is not None
 
 
 async def history(engine, owner, offset, limit):

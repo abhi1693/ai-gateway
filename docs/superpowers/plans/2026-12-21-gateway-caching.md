@@ -55,10 +55,10 @@
 
 **Interfaces:** Read validated request options before fields are consumed. Call `lookup` after policy resolution and before dispatch, `admit_replay` for zero-cost replays, and finish a pending fill after accounting and outer ASGI delivery. Use the response headers specified in the design.
 
-- [ ] Write JSON and stream tests with counting providers, two callers, different keys, reordered schemas, stale pins, failure and purge races. Assert one paid call plus distinct traces, zero usage and no false quality measurements. Test refresh, late rejection, partial streams, lost delivery and Playground retries.
-- [ ] Confirm failures with `UV_NO_SYNC=1 bash scripts/test-postgres.sh -q -k response_cache`.
-- [ ] Implement exact identity, path checks, replay reservation and settlement. Rebuild envelopes and capture bounded, normalized frames, keeping traces private. Add per-caller admission checks, follower wakeup and no automatic retry after uncertain dispatch.
-- [ ] Implement post-commit invalidations, accounting, reporting and Playground outer delivery. Rerun lifecycle, existing alias, cost and streaming tests. Checkpoint.
+- [x] Write JSON and stream tests with counting providers, two callers, different keys, reordered schemas, stale pins, failure and purge races. Assert one paid call plus distinct traces, zero usage and no false quality measurements. Test refresh, late rejection, partial streams, lost delivery and Playground retries.
+- [x] Confirm failures with `UV_NO_SYNC=1 bash scripts/test-postgres.sh -q -k response_cache`.
+- [x] Implement exact identity, path checks, replay reservation and settlement. Rebuild envelopes and capture bounded, normalized frames, keeping traces private. Add per-caller admission checks, follower wakeup and no automatic retry after uncertain dispatch.
+- [x] Implement post-commit invalidations, accounting, reporting and Playground outer delivery. Rerun lifecycle, existing alias, cost and streaming tests. Checkpoint.
 
 ### Task 4: Provider prompt reuse
 

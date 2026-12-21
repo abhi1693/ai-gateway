@@ -37,12 +37,16 @@ class ResponseStore(Protocol):
     ) -> bool: ...
     async def delete(self, key: str, generation: int) -> bool: ...
     async def purge(self, tag: str) -> int: ...
+    async def track(self, trace: str, key: str, generation: int) -> bool: ...
+    async def reject(self, trace: str) -> bool: ...
     async def health(self) -> bool: ...
     async def close(self) -> None: ...
 
 
 class MatchStrategy(Protocol):
     capabilities: frozenset[str]
+
+    def key(self, *parts) -> str: ...
 
     async def lookup(self, store: ResponseStore, key: str) -> Read | None: ...
     async def write(
@@ -58,6 +62,11 @@ class MatchStrategy(Protocol):
 
 class ExactMatch:
     capabilities = frozenset({"exact"})
+
+    def key(self, *parts) -> str:
+        from .keys import lookup_key
+
+        return lookup_key(*parts)
 
     async def lookup(self, store: ResponseStore, key: str) -> Read | None:
         return await store.read(key)
@@ -257,7 +266,7 @@ class MemoryStore:
             self._remove(key)
         return len(keys)
 
-    def track(self, trace: str, key: str, generation: int) -> bool:
+    async def track(self, trace: str, key: str, generation: int) -> bool:
         entry = self.entries.get(key)
         if not entry or entry.record.generation != generation:
             return False

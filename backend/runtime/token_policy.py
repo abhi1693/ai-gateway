@@ -218,6 +218,7 @@ class Meter:
         self.priming = False
         self.breaker = None
         self.probe = None
+        self.replay = None
 
     async def authorized(self, session, *, read=False):
         """Acquire locks in the same order as owner and permission changes."""
@@ -259,6 +260,26 @@ class Meter:
         async with db.AsyncSession(self.engine) as session:
             return (await self.authorized(session, read=True))[1]
 
+    async def waiter_error(self, run):
+        """Wake-up checks never register a request, lease, or provider hold."""
+        import database as db
+        import journal
+
+        async with db.AsyncSession(self.engine) as s, s.begin():
+            _, error = await self.authorized(s, read=True)
+            if (
+                not error
+                and run.dedupe
+                and await journal.duplicate(s, run, time.time())
+            ):
+                return "duplicate_request"
+            return error
+
+    async def admit_replay(self, run, guard):
+        self.run = run
+        self.replay = guard
+        return await self.admit()
+
     async def begin(self, continuation=False):
         """The classifier already consumed the request slot on a continuation.
         Revalidate grants and reserve the remaining budget for the answer.
@@ -293,11 +314,16 @@ class Meter:
                 if period.get("tokens", 0) >= p.budget or period.get("unreported"):
                     self.retry_after = until_reset(p.period, now)
                     return "token_budget_exhausted"
-                if a.get("pending") and window(p.period, a["pending"]) == window(
-                    p.period, now
+                if (
+                    not self.replay
+                    and a.get("pending")
+                    and window(p.period, a["pending"]) == window(p.period, now)
                 ):
                     return "token_budget_pending"
-                a["pending"] = now
+                if not self.replay:
+                    a["pending"] = now
+            if self.replay and not await self.replay.valid(s):
+                return "cache_fill_invalidated"
             activity = {
                 **a,
                 "requests": a.get("requests", 0) + int(not continuation),
@@ -309,6 +335,9 @@ class Meter:
 
                 if error := await reserve(s, self, now, activity):
                     return error
+                if self.replay and not await self.replay.valid(s, locked=True):
+                    await s.rollback()
+                    return "cache_fill_invalidated"
             else:
                 t.activity = activity
         self.started = now
@@ -324,7 +353,7 @@ class Meter:
         except asyncio.CancelledError:
             # A disconnect and a shutdown may arrive together. Once the
             # transaction committed, release its reservation before unwinding.
-            if self.started:
+            if self.started and not self.replay:
                 await self.close()
             raise
         finally:
@@ -333,6 +362,8 @@ class Meter:
 
     def dispatch(self):
         self.sent = True
+        if self.run and self.run.reuse:
+            self.run.reuse.dispatched()
         self.observation.dispatch()
         console.dispatch(self.role)
 

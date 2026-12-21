@@ -103,6 +103,12 @@ class WireStore:
     async def purge(self, tag):
         return await self.server.purge(tag)
 
+    async def track(self, trace, key, generation):
+        return await self.server.track(trace, key, generation)
+
+    async def reject(self, trace):
+        return await self.server.reject(trace)
+
     async def health(self):
         return await self.server.health()
 
@@ -151,10 +157,10 @@ async def test_cache_store_shared_lru_resize_and_generation_feedback():
     assert not await store.read("a")
     assert (await store.read("c")).record.generation == 2
     assert store.usage("one").size == 300
-    assert store.track("trace", "c", 2)
+    assert await store.track("trace", "c", 2)
     assert await store.publish("c", Record(b"replacement", 3), 10, frozenset(), one)
     assert not await store.reject("trace")
-    assert store.track("hit", "c", 3)
+    assert await store.track("hit", "c", 3)
     assert await store.reject("hit")
     assert store.usage("one").entries == 0
 

@@ -586,6 +586,16 @@ async def store_provider(s, row, raw, name, provider, method, key):
     row.credentials = creds
 
 
+def validate_cache_reference(row, alias):
+    connection = alias.cache.response.connection_id
+    if connection not in (None, "local") and connection not in row.cache_config.get(
+        "connections", {}
+    ):
+        raise ConnectionConflict(
+            "Cache unavailable. Choose another cache before saving."
+        )
+
+
 async def mutate(
     db,
     owner,
@@ -687,14 +697,7 @@ async def mutate(
                             data=aliases[name],
                         )
                     )
-                connection = alias.cache.response.connection_id
-                if connection not in (
-                    None,
-                    "local",
-                ) and connection not in row.cache_config.get("connections", {}):
-                    raise ConnectionConflict(
-                        "Cache unavailable. Choose another cache before saving."
-                    )
+                validate_cache_reference(row, alias)
                 aliases[name] = alias.model_dump()
                 s.add(
                     AliasVersion(

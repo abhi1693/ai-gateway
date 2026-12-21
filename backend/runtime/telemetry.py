@@ -126,6 +126,12 @@ class Signals:
             "unknown_usage", "Dispatched calls missing total usage", ["role"], **kw
         )
         self.retries = Counter("retries", "Extra dispatched answer attempts", **kw)
+        self.response_cache = Counter(
+            "response_cache",
+            "Gateway response reuse by terminal status",
+            ["status"],
+            **kw,
+        )
         self.decisions = Counter(
             "decision_cache", "Classifier cache lookups", ["result"], **kw
         )
@@ -271,6 +277,9 @@ class Signals:
         if first is not None:
             self.first.labels("client").observe(first / 1000)
         self.retries.inc(report.get("retries", 0))
+        status = report.get("cache", {}).get("status")
+        if status in {"HIT", "MISS", "BYPASS", "REFRESH", "COALESCED"}:
+            self.response_cache.labels(status).inc()
         if report.get("decision_cache") in ("hit", "miss"):
             self.decisions.labels(report["decision_cache"]).inc()
         for step in steps:

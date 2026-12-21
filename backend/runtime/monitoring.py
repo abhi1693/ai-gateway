@@ -209,6 +209,8 @@ class AccountLogFields(QueryFields):
 
 
 class Job(Strict):
+    cache_status: str | None = None
+    cache_reason: str | None = None
     failover: FailoverSummary | None = None
     workspace_id: str
     input_tokens: int | None
@@ -510,11 +512,17 @@ def entry(log, label):
         if x.get("dispatched")
     ]
 
+    cache = data.get("cache", {})
+
     def total(key, alternate):
+        if cache.get("status") in {"HIT", "COALESCED"}:
+            return 0
         values = [item.get(key, item.get(alternate)) for item in usage]
         return sum(values) if values and None not in values else None
 
     return Job(
+        cache_status=cache.get("status"),
+        cache_reason=cache.get("reason"),
         failover=data.get("failover"),
         workspace_id=log.owner,
         input_tokens=total("prompt_tokens", "input_tokens"),
@@ -586,7 +594,7 @@ def call_details(row):
                     operation=link.get("operation"),
                     catalog_revision=link.get("catalog_revision"),
                     target=link.get("target"),
-                    alias_path=link.get("alias_path", []),
+                    alias_path=link.get("alias_path", item.get("alias_path", [])),
                     start_ms=start + offset if start is not None else None,
                     duration_ms=max(0, duration - offset)
                     if duration is not None

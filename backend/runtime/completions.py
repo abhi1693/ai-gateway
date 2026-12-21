@@ -1,6 +1,7 @@
 """Chat and decision routing. Discover exact model IDs within project-authorized providers."""
 
 import asyncio
+import copy
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
@@ -29,6 +30,8 @@ import routing
 import searxng
 import timeline
 from async_work import compute, json_response, unpack
+from caching import keys as cache_keys
+from caching import runtime as cache_runtime
 from chat_output import Stream
 from chat_protocol import (
     chat_target,
@@ -681,6 +684,8 @@ def install(
             return failure(400, "invalid_feedback")
         try:
             await journal.history(meter, feedback=body)
+            if not body.accepted and (cache := request.scope.get("cache_service")):
+                await cache.reject(body.trace_id)
         except HTTPException as exc:
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
@@ -758,6 +763,11 @@ def install(
                 if not decision and is_alias(cfg, data["model"], request.headers, data)
                 else None
             )
+            if not (nested or decision or preview):
+                try:
+                    await cache_runtime.prepare(request, data, cfg_alias)
+                except HTTPException as exc:
+                    return failure(exc.status_code, exc.detail)
             if data.keys() & policies.LIMIT_FIELDS:
                 try:
                     request.scope["limited_alias"] = policies.tighten(cfg_alias, data)
@@ -801,6 +811,103 @@ def install(
             if job := request.scope.get("execution"):
                 return await job.decorate(response)
             return response
+
+    def protocol(choice, data):
+        if choice.connection in cfg.accounts:
+            return "codex"
+        return support_for(choice.connection, choice.model).for_request(data).protocol
+
+    async def reuse_response(run, data, policy, stack, direct=None):
+        """Validate just the stored path. A replay never selects or rotates a route."""
+        flow = run.reuse
+        if not flow:
+            return None
+
+        async def validate(route, binding):
+            name, model = route.connection, route.model
+            if name not in routing.grants(cfg, run.project):
+                return None
+            candidate = copy.copy(run)
+            outgoing = {**data, "model": model}
+            if run.alias:
+                models = await lookup(name)
+                if not models or model not in models:
+                    return None
+                details = await snapshots.get(run.meter, [name], {})
+                rows = await compute(
+                    routing.rank,
+                    run.alias,
+                    cfg,
+                    {name: models},
+                    details,
+                    data,
+                    run.input_tokens,
+                    run.project.max_tokens,
+                    replay=route,
+                    policy=policy,
+                    disabled=disabled,
+                    registered=registered,
+                    alias_name=run.report["requested"],
+                    project=run.project,
+                    search_provider=run.search_provider,
+                )
+                if not rows or rows[0].status == "excluded":
+                    return None
+                choice = rows[0]
+                try:
+                    await compute(
+                        candidate.apply_branch, cfg, run.alias, choice, outgoing
+                    )
+                except HTTPException:
+                    return None
+                if choice.reasoning_effort:
+                    outgoing["reasoning_effort"] = choice.reasoning_effort
+                if candidate.buffered:
+                    outgoing.pop("stream_options", None)
+                    outgoing.pop("stream", None)
+            else:
+                if not direct or name != direct.connection or model != direct.model:
+                    return None
+                choice = direct
+            effective = flow.policy_for(cfg, choice.alias_path)
+            caps = support_for(name, model).for_request(outgoing)
+            budget = (policy and policy.budget) or (
+                candidate.alias
+                and (
+                    candidate.alias.max_total_tokens
+                    or candidate.alias.max_tokens_per_call
+                )
+            )
+            if (
+                not effective.response
+                or not cache_keys.text_only(outgoing)
+                or denied_feature(
+                    outgoing, cfg.features.get(name, default_policy).effective(model)
+                )
+                or caps.unsupported(
+                    outgoing, bool(budget), max_tokens=run.project.max_tokens
+                )
+            ):
+                return None
+            expected = await compute(
+                cache_keys.binding,
+                run,
+                flow.key,
+                choice,
+                protocol(choice, outgoing),
+                effective,
+                outgoing,
+            )
+            if expected != binding:
+                return None
+            run.alias = candidate.alias
+            run.alias_path, run.alias_limits = (
+                candidate.alias_path,
+                candidate.alias_limits,
+            )
+            return choice, effective
+
+        return await flow.lookup(run, data, stack, validate)
 
     async def process(
         request, decision, preview, project, policy, admission, stack, data, alias
@@ -925,9 +1032,11 @@ def install(
                     )
                 request.scope["execution"] = run
                 stack.push_async_callback(run.save)
-                response = await run_alias(
-                    request, project, policy, admission, data, run, stack
-                )
+                response = await reuse_response(run, data, policy, stack)
+                if response is None:
+                    response = await run_alias(
+                        request, project, policy, admission, data, run, stack
+                    )
             except HTTPException as exc:
                 if preview and exc.status_code in (400, 403, 429, 503):
                     return discovery.validation(
@@ -1049,17 +1158,21 @@ def install(
                 )
             except HTTPException as exc:
                 return failure(exc.status_code, exc.detail)
-            run.attempt(
-                routing.Candidate(
-                    model=model,
-                    connection=target,
-                    target=target,
-                    reasoning_effort=data.get("reasoning_effort"),
-                ),
-                run.meter,
+            choice = routing.Candidate(
+                model=model,
+                connection=target,
+                target=target,
+                reasoning_effort=data.get("reasoning_effort"),
             )
             request.scope["execution"] = run
             stack.push_async_callback(run.save)
+            if run.reuse:
+                response = await reuse_response(run, data, policy, stack, choice)
+                if response is not None:
+                    return await run.decorate(response)
+            run.attempt(choice, run.meter)
+            if run.reuse:
+                await run.reuse.selected(cfg, choice, data, protocol(choice, data))
         response = await execute(
             request,
             project,
@@ -1139,6 +1252,10 @@ def install(
             if run.buffered:
                 outgoing.pop("stream_options", None)
                 outgoing.pop("stream", None)
+            if run.reuse:
+                await run.reuse.selected(
+                    cfg, choice, outgoing, protocol(choice, outgoing)
+                )
             async with AsyncExitStack() as attempt_stack:
                 response = await execute(*args, attempt_stack, run=run)
                 if (

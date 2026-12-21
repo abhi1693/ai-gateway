@@ -52,7 +52,7 @@ def quality_history(rows):
         if not feedback or not row["attempts"]:
             continue
         last = row["attempts"][-1]
-        if not last.get("success"):
+        if not last.get("success") or last.get("cache_status") in {"HIT", "COALESCED"}:
             continue
         key = row["requested"], row.get("task_id"), last["model"]
         group = groups.setdefault(
@@ -168,6 +168,8 @@ class Execution:
     def __init__(
         self, request, alias, data, task, schema, *, project=None, task_id=None
     ):
+        self.reuse = request.scope.get("reuse")
+        self.replayed = False
         self.search_provider = request.scope.get("api_search_provider")
         self.batch = bool(request.scope.get("batch_job"))
         self.start = request.scope.get("execution_start", time.monotonic())
@@ -562,6 +564,20 @@ class Execution:
             self.report["cost"] = summary
         value = summary.get("usd")
         self.report["usage_estimate_usd"] = float(value) if value is not None else None
+        if self.replayed:
+            self.report.update(
+                total_tokens=0,
+                estimated_usd=0,
+                usage_estimate_usd=0,
+                cost={
+                    "usd": "0",
+                    "calls": 0,
+                    "metered": 0,
+                    "unresolved": 0,
+                    "subscription": 0,
+                    "local": 0,
+                },
+            )
         if self.alias:
             self.report["failover"] = failover.summary(self.report["attempts"])
         self.report["retries"] = max(
@@ -600,11 +616,15 @@ class Execution:
         console.annotate(
             attempts=len(self.report["attempts"]),
             outcome=self.report["outcome"],
-            tokens=self.report["total_tokens"] or "unknown",
+            tokens=self.report["total_tokens"]
+            if self.report["total_tokens"] is not None
+            else "unknown",
         )
 
     async def decorate(self, response):
         self.status = response.status_code
+        if self.reuse:
+            self.reuse.decorate(response)
         if self.trace and isinstance(response, JSONResponse):
             result = await unpack(response)
             if (
@@ -612,6 +632,7 @@ class Execution:
                 and self.meter.started
                 and hasattr(self.meter, "call")
                 and not self.buffered
+                and not self.replayed
             ):
                 self.record_usage(self.meter)
             result["routing"] = {

@@ -67,6 +67,7 @@ def regression(rows):
             variant not in samples
             or len(samples[variant]) == 20
             or row.get("benchmark")
+            or row.get("cache", {}).get("status") in {"HIT", "COALESCED"}
             or not row.get("attempts")
             or row["attempts"][0].get("step") != 0
         ):
@@ -83,6 +84,11 @@ def regression(rows):
 
 
 def recommendations(rows, alias):
+    rows = [
+        row
+        for row in rows
+        if row.get("cache", {}).get("status") not in {"HIT", "COALESCED"}
+    ]
     notes = []
     if alias.strategy == "canary":
         if any(r.get("variant") == "held" for r in rows):
@@ -152,7 +158,7 @@ def sample(row):
         effort=last.get("effort"),
         latency_ms=row["elapsed_ms"],
         tokens=row.get("total_tokens"),
-        attempts=len(row["attempts"]),
+        attempts=sum(bool(a.get("dispatched", True)) for a in row["attempts"]),
         accepted=row.get("feedback", {}).get("accepted"),
         variant=row.get("variant"),
         benchmark=bool(row.get("benchmark")),
@@ -248,6 +254,8 @@ async def report(engine, owner, name, days):
             ):
                 continue
             totals.add(row, monitor, delivery)
+            if row.get("cache", {}).get("status") in {"HIT", "COALESCED"}:
+                continue
             if row["attempts"]:
                 models[row["attempts"][-1]["model"]].add(row, monitor, delivery)
             if row.get("variant") in ("control", "candidate", "held"):
