@@ -1,5 +1,6 @@
 """Read-only descriptions of authorized request shapes, without provider secrets."""
 
+import asyncio
 from collections import Counter, defaultdict
 from dataclasses import replace
 
@@ -34,6 +35,30 @@ from providers import HOSTED_MIN_TOKENS
 from settings import FeaturePolicy
 
 MODEL_PURPOSES = ("chat", "decision", "image", "video")
+
+
+async def lookup_catalogs(sources, lookup):
+    """Keep unavailable catalogs distinct from successful empty results."""
+    results = await asyncio.gather(*(lookup(name) for name in sources))
+    return dict(zip(sources, results, strict=True))
+
+
+async def alias_catalogs(names, lookup, *, decision, evaluator, preview):
+    auxiliary = [target for target in (decision, evaluator) if target]
+    sources = sorted(set(names) | {target.connection for target in auxiliary})
+    catalogs = await lookup_catalogs(sources, lookup)
+    for target in auxiliary:
+        if target.model in (catalogs[target.connection] or ()):
+            continue
+        if preview:
+            raise HTTPException(400, "auxiliary_model_unavailable")
+        raise HTTPException(
+            503,
+            "evaluator_unavailable"
+            if target is evaluator
+            else "decision_model_unavailable",
+        )
+    return catalogs
 
 
 def describe(method, **fields):

@@ -316,16 +316,14 @@ def install(
         )
 
     async def discover(selected, policy, *, model=None, partial=False):
-        catalogs = await asyncio.gather(*(lookup(source) for source in selected))
-        available = {
-            selected[n] for n, ids in zip(selected, catalogs) if ids is not None
-        }
+        catalogs = await discovery.lookup_catalogs(selected, lookup)
+        available = {selected[n] for n, ids in catalogs.items() if ids is not None}
         if set(selected.values()) - available and not (partial and available):
             return None
 
         def collect():
             aliases = {}
-            for source, ids in zip(selected, catalogs, strict=True):
+            for source, ids in catalogs.items():
                 if not ids:
                     continue
                 if model is not None:
@@ -485,25 +483,9 @@ def install(
         )
         if decision and (not prompt or not prompt.strip()):
             raise HTTPException(400, "decision_prompt_required")
-        aux = [model for model in (decision, alias.evaluator) if model]
-        sources = sorted(set(names) | {model.connection for model in aux})
-        catalogs = dict(
-            zip(
-                sources,
-                await asyncio.gather(*(lookup(n) for n in sources)),
-                strict=True,
-            )
+        catalogs = await discovery.alias_catalogs(
+            names, lookup, decision=decision, evaluator=alias.evaluator, preview=preview
         )
-        for model in aux:
-            if model.model not in (catalogs[model.connection] or ()):
-                if preview:
-                    raise HTTPException(400, "auxiliary_model_unavailable")
-                raise HTTPException(
-                    503,
-                    "evaluator_unavailable"
-                    if model is alias.evaluator
-                    else "decision_model_unavailable",
-                )
         accounts = (
             {a.name: a for a in pool.accounts if a.name in names}
             if pool and cfg.accounts
@@ -511,19 +493,14 @@ def install(
         )
         run.phase("discovery", before)
 
-        async def current_details():
-            start = time.monotonic()
-            await asyncio.gather(*(a.refresh() for a in accounts.values()))
-            details = await snapshots.get(
-                meter,
-                sources if alias.max_cost_usd is not None or meter.enforced else names,
-                routing.reports(pool) if accounts else {},
-            )
-            run.phase("metadata", start)
-            return details
-
-        details = await current_details()
-        rules = await budgets.restrictions(meter) if meter.enforced else []
+        metadata_names = (
+            list(catalogs)
+            if alias.max_cost_usd is not None or meter.enforced
+            else names
+        )
+        details, rules = await snapshots.for_ranking(
+            run, meter, metadata_names, accounts, pool
+        )
         denials = []
 
         cooling = {}
@@ -628,9 +605,9 @@ def install(
             if first_decision:
                 # The classifier or another request sharing its cache miss may
                 # have used the last quota while the answer was being ranked.
-                details = await current_details()
-                if meter.enforced:
-                    rules = await budgets.restrictions(meter)
+                details, rules = await snapshots.for_ranking(
+                    run, meter, metadata_names, accounts, pool
+                )
             rows = await ranked(result)
         if rows and rows[0].status == "selected":
             c = await affinity.select(run, rows)

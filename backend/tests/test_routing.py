@@ -1053,3 +1053,52 @@ def test_candidate_exclusion_priority(batch, failed, effort, cooling, busy, reas
     if effort:
         options["reasoning_effort"] = "high"
     assert checks.blocked("a", "m", options, cfg.aliases["test"]) == reason
+
+
+async def test_alias_catalogs_share_lookup_and_check_both_auxiliary_models():
+    from unittest.mock import AsyncMock
+
+    from discovery import alias_catalogs
+    from fastapi import HTTPException
+    from settings import DecisionModel, Evaluator
+
+    lookup = AsyncMock(return_value={"classify"})
+    decision = DecisionModel(connection="a", model="classify")
+    evaluator = Evaluator(connection="a", model="review", criteria="Be brief")
+    for preview, status, detail in (
+        (True, 400, "auxiliary_model_unavailable"),
+        (False, 503, "evaluator_unavailable"),
+    ):
+        lookup.reset_mock()
+        with pytest.raises(HTTPException) as error:
+            await alias_catalogs(
+                ["a"], lookup, decision=decision, evaluator=evaluator, preview=preview
+            )
+        lookup.assert_awaited_once_with("a")
+        assert (error.value.status_code, error.value.detail) == (status, detail)
+
+
+async def test_reranking_refreshes_quota_and_enforced_rules(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from costs import budgets
+
+    report = Mock()
+    report.model_dump.side_effect = [{"remaining": 1}, {"remaining": 0}]
+    account = SimpleNamespace(name="a", refresh=AsyncMock(), usage_report=report)
+    pool = SimpleNamespace(accounts=[account])
+    meter = SimpleNamespace(enforced=True)
+    run = Mock()
+    snapshots = routing.Snapshots()
+    snapshots.get = AsyncMock(side_effect=lambda meter, names, quotas: quotas)
+    rules = AsyncMock(side_effect=[[], ["exhausted"]])
+    monkeypatch.setattr(budgets, "restrictions", rules)
+    args = (run, meter, ["a"], {"a": account}, pool)
+    assert await snapshots.for_ranking(*args) == ({"a": {"remaining": 1}}, [])
+    assert await snapshots.for_ranking(*args) == (
+        {"a": {"remaining": 0}},
+        ["exhausted"],
+    )
+    assert account.refresh.await_count == 2
+    assert rules.await_count == 2

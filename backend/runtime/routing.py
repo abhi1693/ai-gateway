@@ -15,7 +15,7 @@ import image_inputs
 import insights
 import policies
 import searxng
-from costs import ledger
+from costs import budgets, ledger
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
 from pool import matches
@@ -162,6 +162,15 @@ class Snapshots:
             elif row.name is not None:
                 quotas[row.name] = row[2]
         return quotas, circuits
+
+    async def for_ranking(self, run, meter, names, accounts, pool):
+        """Refresh account quotas and budget rules together on every ranking pass."""
+        start = time.monotonic()
+        await asyncio.gather(*(account.refresh() for account in accounts.values()))
+        details = await self.get(meter, names, reports(pool) if accounts else {})
+        run.phase("metadata", start)
+        rules = await budgets.restrictions(meter) if meter.enforced else []
+        return details, rules
 
     async def get(self, meter, names, quotas, *, prices_only=False):
         key = (meter.owner, meter.revision, tuple(sorted(names)))
