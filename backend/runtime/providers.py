@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import content_files
 import image_inputs
 import openai_images
+import searxng
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 from settings import OPENAI_BASE, OPENROUTER_BASE, Environment, Provider, Strict
@@ -291,7 +292,16 @@ class Capabilities:
             and request["reasoning_effort"] not in self.efforts
         ):
             return "unsupported_reasoning_effort"
-        if self.web_search is False and "web_search_options" in request:
+        if searxng.requested(request):
+            if not searxng.endpoint():
+                return "searxng_unconfigured"
+            if (
+                self.image_only
+                or self.video_only
+                or set(request.get("modalities", ())) - {"text"}
+            ):
+                return "unsupported_search_output"
+        elif self.web_search is False and "web_search_options" in request:
             return "web_search_not_supported"
         if self.streaming is False and request.get("stream"):
             return "streaming_not_supported"

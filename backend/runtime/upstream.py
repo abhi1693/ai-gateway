@@ -17,6 +17,7 @@ import openai_video
 import openrouter_audio
 import openrouter_images
 import openrouter_video
+import searxng
 from async_work import compute, decode, json_response
 from chat_output import (
     Stream,
@@ -53,6 +54,7 @@ class ProviderCall:
         )
 
     async def result(self, body, size=0, *, checked_media=False):
+        body.update(searxng.evidence(self.meter))
         if self.blocked_image and any(
             (choice.get("message") or {}).get("images")
             for choice in body.get("choices", [])

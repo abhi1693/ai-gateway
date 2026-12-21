@@ -303,6 +303,14 @@ export interface Adjustment {
 
 export type AliasOutputSchema = { [key: string]: unknown } | null;
 
+export type AliasSearchProvider = typeof AliasSearchProvider[keyof typeof AliasSearchProvider] | null;
+
+
+export const AliasSearchProvider = {
+  provider: 'provider',
+  searxng: 'searxng',
+} as const;
+
 export type AliasStrategy = typeof AliasStrategy[keyof typeof AliasStrategy];
 
 
@@ -481,8 +489,10 @@ export interface Alias {
   reasoning_effort?: string | null;
   require_primary?: boolean;
   require_search?: boolean;
+  require_search_query?: boolean;
   retry_rate_limits?: boolean;
   routine_tiebreak?: string | null;
+  search_provider?: AliasSearchProvider;
   send_schema?: boolean;
   strategy?: AliasStrategy;
   streaming?: boolean;
@@ -2021,6 +2031,7 @@ export const TargetVariantVideoBackend = {
 
 export interface TargetVariant {
   audio_formats: string[];
+  automatic_search?: boolean;
   image_aspect_ratios?: string[];
   image_backend: TargetVariantImageBackend;
   image_editing: boolean;
@@ -2037,6 +2048,8 @@ export interface TargetVariant {
   output_modalities: string[] | null;
   parameters: string[];
   reasoning_efforts: string[] | null;
+  require_search_query?: boolean;
+  search_providers?: string[];
   video_aspect_ratios: string[];
   video_backend: TargetVariantVideoBackend;
   video_durations: number[];
@@ -2213,6 +2226,7 @@ export interface WorkspaceInfo {
   providers: WorkspaceInfoProviders;
   revision: number;
   rules: WorkspaceInfoRules;
+  searxng_configured?: boolean;
   subscriptions: string[];
   tokens: TokenInfo[];
 }

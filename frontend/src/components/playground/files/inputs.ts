@@ -37,6 +37,22 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
   const inputs = isImage ? ordered.map((photo) => photo.file) : files;
   const videoMode = isVideo ? video : undefined;
   const hasSearch = variants.some((v) => v.web_search);
+  const external = variants.filter((v) =>
+    v.search_providers?.includes("searxng"),
+  );
+  const automatic =
+    variants.length > 0 && variants.every((v) => v.automatic_search);
+  const nativeSearch = variants.some(
+    (v) =>
+      v.web_search &&
+      (!v.search_providers?.length || v.search_providers.includes("provider")),
+  );
+  const useSearxng =
+    automatic || (search && (opts.searchEngine === "searxng" || !nativeSearch));
+  const needsQuery =
+    useSearxng &&
+    external.length > 0 &&
+    external.every((v) => v.require_search_query);
   const supports = (format: string) =>
     !targets.ready ||
     (format === "image"
@@ -47,29 +63,33 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
     (isVideo && videos.every((v) => !!v.video_backend));
   const conflict = !targets.ready
     ? ""
-    : search && !hasSearch
-      ? "Web search is unavailable for this target. Turn it off or choose another target."
-      : isImage && files.length
-        ? "Remove other attachments before working with images."
-        : !isImage && (ordered.length || photos.mask)
-          ? "Remove your image inputs or switch back to Image."
-          : mode(output) === "audio" && !voice.trim()
-            ? "Enter a voice for audio output."
-            : !compatible(
-                  variants,
-                  inputs,
-                  output,
-                  search,
-                  videoMode,
-                  picture,
-                  ordered,
-                )
-              ? isImage && images.length
-                ? imageConflict(images, photos)
-                : !supports(output)
-                  ? "This target cannot return the selected format. Choose another output or target."
-                  : "These files and options are unavailable together. Change the settings or target."
-              : "";
+    : useSearxng && !external.length
+      ? "The selected search service is unavailable. Turn off search or choose another target."
+      : needsQuery
+        ? "This alias requires an explicit search query in the JSON request."
+        : search && !hasSearch
+          ? "Web search is unavailable for this target. Turn it off or choose another target."
+          : isImage && files.length
+            ? "Remove other attachments before working with images."
+            : !isImage && (ordered.length || photos.mask)
+              ? "Remove your image inputs or switch back to Image."
+              : mode(output) === "audio" && !voice.trim()
+                ? "Enter a voice for audio output."
+                : !compatible(
+                      useSearxng ? external : variants,
+                      inputs,
+                      output,
+                      search,
+                      videoMode,
+                      picture,
+                      ordered,
+                    )
+                  ? isImage && images.length
+                    ? imageConflict(images, photos)
+                    : !supports(output)
+                      ? "This target cannot return the selected format. Choose another output or target."
+                      : "These files and options are unavailable together. Change the settings or target."
+                  : "";
   function reset(source?: Photo) {
     report("");
     setFiles([]);
@@ -103,6 +123,10 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
     videos,
     picture,
     hasSearch,
+    automatic,
+    nativeSearch,
+    useSearxng,
+    hasSearxng: !!external.length,
     supports,
     requiresPrompt,
     conflict,

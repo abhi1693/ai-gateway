@@ -33,6 +33,9 @@ class TargetVariant(ImageProfile):
     video_backend: Literal["openai_hosted", "openrouter"] | None
     audio_formats: list[str]
     web_search: bool
+    search_providers: list[str] = Field(default_factory=list)
+    require_search_query: bool = False
+    automatic_search: bool = False
     parameters: list[str]
     reasoning_efforts: list[str] | None
 
@@ -359,6 +362,9 @@ def install(api, session, engine, router, require):
                     video_backend=v["video_backend"],
                     audio_formats=v["audio_formats"],
                     web_search="web_search_options" in v["parameters"],
+                    search_providers=v.get("search_providers", []),
+                    require_search_query=v.get("require_search_query", False),
+                    automatic_search=v.get("automatic_search", False),
                     parameters=v["parameters"],
                     reasoning_efforts=v["reasoning_efforts"],
                 )

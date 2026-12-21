@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
 from itertools import combinations, product
 
+import searxng
+
 ZERO = Decimal(0)
 UNIT = Decimal("0.000000000001")
 DIVISOR = {"token": 1_000_000, "character": 1_000_000, "search": 1000}
@@ -215,7 +217,7 @@ def conditions(data, protocol):
     ):
         if isinstance(value, str) and re.fullmatch(r"[a-z0-9_.-]{1,48}", value):
             options[key] = value
-    if "web_search_options" in data:
+    if "web_search_options" in data and not searxng.requested(data):
         options["search"] = True
     if type(duration := video.get("duration")) is int and duration > 0:
         options["duration"] = duration

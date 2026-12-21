@@ -21,6 +21,7 @@ import openai_images
 import openrouter_images
 import policies
 import routing
+import searxng
 import timeline
 from async_work import compute, json_response, unpack
 from chat_output import Stream
@@ -776,6 +777,11 @@ def install(
         request, decision, preview, project, policy, admission, stack, data
     ):
         if not decision:
+            if searxng.endpoint():
+                request.scope["include_query"] = data.get("include_input", True)
+                request.scope["search_query"] = data.get("web_search_options", {}).get(
+                    "query"
+                ) or searxng.query(data["messages"])
             await content_files.prepare(data, request.scope)
         task_id = data.pop("task_id", None)
         task = data.pop("routing_task", None)
@@ -1291,6 +1297,39 @@ def install(
         # Only translate a copy. Policies, pricing and output measurement must
         # see the original chat fields, even for Responses-based providers.
         original = data
+        external_search = searxng.requested(data)
+        if external_search and (
+            not request.scope.get("search_query")
+            or data["messages"][-1]["role"] != "user"
+        ):
+            return failure(400, "search_query_required")
+
+        async def retrieve():
+            # Admission, feature checks and limits apply before disclosing a query.
+            try:
+                started = time.monotonic()
+                rows = await searxng.search(request.scope["search_query"])
+            except searxng.SearchError as exc:
+                return failure(502, str(exc))
+            if meter:
+                meter.searxng = {
+                    "duration_ms": round((time.monotonic() - started) * 1000),
+                    "sources": [
+                        {"title": item["title"], "url": item["url"]} for item in rows
+                    ],
+                    **(
+                        {"query": request.scope["search_query"]}
+                        if request.scope["include_query"]
+                        else {}
+                    ),
+                }
+                meter.operations["searxng"] = "search"
+                if run:
+                    run.operations += 1
+                    run.search_attempts += 1
+                if error := await meter.recheck():
+                    return failure(401 if error == "invalid_api_key" else 409, error)
+            return searxng.prompt(rows)
 
         async def admit():
             if meter:
@@ -1416,6 +1455,12 @@ def install(
                 meter.connection = selected.name
             if rejected := await admit():
                 return rejected
+            if external_search:
+                suffix = await retrieve()
+                if not isinstance(suffix, str):
+                    return suffix
+                data = searxng.augment(data, suffix)
+                thread, turn = await compute(codex_chat.translate, data, model)
             return await call.codex(data, pool, pin, thread, turn, image_blocks)
         url, headers, tls, token_field = bindings[source_name]
         data = dict(original)
@@ -1454,7 +1499,7 @@ def install(
         if responses:
             url = cfg.providers[source_name].base_url.rstrip("/") + "/responses"
             try:
-                data = grok_responses.translate(data, token_field)
+                translated = grok_responses.translate(data, token_field)
             except (TypeError, KeyError, AttributeError, ValueError):
                 return failure(400, "unsupported_grok_request")
         # Credential refresh can wait on both the identity provider and database.
@@ -1465,6 +1510,15 @@ def install(
             return failure(503, "provider_credentials_unavailable")
         if rejected := await admit():
             return rejected
+        if external_search:
+            suffix = await retrieve()
+            if not isinstance(suffix, str):
+                return suffix
+            data = searxng.augment(data, suffix)
+            if responses:
+                data = grok_responses.translate(data, token_field)
+        elif responses:
+            data = translated
         hide_usage = False
         if (
             not responses

@@ -1,3 +1,4 @@
+import { SearchActivity } from "@/components/search-activity";
 import { ExecutionCost } from "@/components/costs/execution-cost";
 import { Summary as CostSummary } from "@/components/costs/summary";
 import { defaultRange } from "@/components/costs/shared";
@@ -34,7 +35,12 @@ export function Metrics({
       ? [
           ["Input", usage.prompt_tokens],
           ["Output", usage.completion_tokens],
-          ["Web searches", value.response?.web_search_calls],
+          [
+            "Web searches",
+            value.response?.web_search_provider === "searxng"
+              ? null
+              : value.response?.web_search_calls,
+          ],
           [
             "Finish reason",
             Array.isArray(value.response?.choices)
@@ -56,6 +62,7 @@ export function Metrics({
           </span>
         ) : null,
       )}
+      <SearchActivity response={value.response} />
       <ExecutionCost title={"Turn " + value.number} trace={value.trace_id} />
       {details && (
         <CostSummary

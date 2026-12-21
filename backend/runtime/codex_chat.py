@@ -8,6 +8,7 @@ from contextlib import suppress
 
 import content_files
 import image_inputs
+import searxng
 from async_work import compute, decode, encode, file_io
 from chat_output import stream_error
 from codex_images import OUTPUT_LIMIT, TurnImages
@@ -614,6 +615,7 @@ async def stream(first, source, meta, usage, include_usage, searches, meter=None
         }
         if finish == "stop":
             data["web_search_calls"] = len(searches)
+            data.update(searxng.evidence(meter))
         return "data: " + await encode(data, size) + "\n\n"
 
     try:

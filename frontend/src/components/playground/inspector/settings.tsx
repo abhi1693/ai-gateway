@@ -46,6 +46,7 @@ export function Settings({ opts, update, targets, busy }: SettingsProps) {
               extra: "",
               stream: defaults.stream,
               search: false,
+              searchEngine: "provider",
             })
           }
         >

@@ -80,6 +80,8 @@ export function JobDraft({
     options: {
       ...defaults,
       search: !photo && result?.web_search_requested === true,
+      searchEngine:
+        result?.web_search_provider === "searxng" ? "searxng" : "provider",
       output: photo
         ? "image"
         : !continuing &&

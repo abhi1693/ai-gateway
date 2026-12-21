@@ -82,7 +82,7 @@ def result_bytes(job, encrypted):
     return render(result)
 
 
-def follow_up(job, encrypted, content):
+def follow_up(job, encrypted, content, search_query=None):
     """Rebuild context only under the same active token and current grants."""
     if not job.request:
         raise HTTPException(410, "job_input_unavailable")
@@ -104,6 +104,13 @@ def follow_up(job, encrypted, content):
     text = message.get("content") or (message.get("audio") or {}).get("transcript")
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(400, "job_reply_unavailable")
+    options = body.get("web_search_options", {})
+    if search_query is not None:
+        if options.get("provider") != "searxng":
+            raise HTTPException(400, "invalid_request")
+        options["query"] = search_query
+    elif "query" in options:
+        raise HTTPException(400, "search_query_required")
     body["messages"].extend(
         [{"role": "assistant", "content": text}, {"role": "user", "content": content}]
     )

@@ -85,6 +85,13 @@ async function run({ origin, workspace, cookies, job }) {
     await get("heading", "Playground").waitFor();
     await choose();
     await capture("playground");
+    await button("Web search").click();
+    const engine = get("combobox", "Search provider");
+    if (await engine.count()) {
+      assert.equal(await engine.getAttribute("data-value"), "provider");
+      await pickOption(engine, "searxng");
+    }
+    assert.equal(await get("textbox", "Search query").count(), 0);
     const first = "Give me a short example.";
     await prompt.fill(first);
     await waitReady();
@@ -98,6 +105,17 @@ async function run({ origin, workspace, cookies, job }) {
     assert(!chat.includes(first));
     await link("View trace").waitFor();
     await p.getByText("A reply 🦊", { exact: true }).waitFor();
+    await button("SearXNG · 1 search").first().click();
+    const details = get("dialog", "SearXNG search");
+    await details.getByText(first, { exact: true }).waitFor();
+    assert.equal(
+      await details
+        .getByRole("link", { name: /Search fixture/ })
+        .getAttribute("href"),
+      "https://example.org/docs",
+    );
+    await details.getByRole("button", { name: "Close" }).click();
+    await button("Web search").click();
     await button("Messages").click();
     await button("Add message").click();
     await get("textbox", "Message 1").fill("Use plain language.");

@@ -164,7 +164,10 @@ export function AliasContent({ ctx, view }: { ctx: Context; view: View }) {
           </section>
           <section className="alias-options">
             <h2>Request policy</h2>
-            <DetailList className="facts" items={policyFacts(row, strategy)} />
+            <DetailList
+              className="facts"
+              items={policyFacts(row, strategy, !!data.searxng_configured)}
+            />
           </section>
         </div>
       </AliasSections>
@@ -173,7 +176,7 @@ export function AliasContent({ ctx, view }: { ctx: Context; view: View }) {
   );
 }
 
-function policyFacts(row: Alias, strategy: AliasStrategy) {
+function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
   const facts: [string, ReactNode][] = [];
   if (strategy === "canary")
     facts.push(["Candidate traffic", (row.trial_percent ?? 0) + "%"]);
@@ -233,6 +236,23 @@ function policyFacts(row: Alias, strategy: AliasStrategy) {
         ? "Blocked"
         : "On request",
   ]);
+  if (searxng && row.web_search !== "deny") {
+    facts.push([
+      "Search provider",
+      row.search_provider === "searxng"
+        ? "SearXNG"
+        : row.search_provider === "provider"
+          ? "Provider only"
+          : "Provider by default",
+    ]);
+    if (row.search_provider === "searxng")
+      facts.push([
+        "Search query",
+        row.require_search_query
+          ? "Separate query required"
+          : "Latest message by default",
+      ]);
+  }
   facts.push([
     "Structured output",
     row.structured_output === "require"

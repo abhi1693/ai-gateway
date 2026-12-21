@@ -14,6 +14,7 @@ import insights as model_insights
 import monitoring
 import playground
 import provider_oauth
+import searxng
 import workspace_jobs
 from async_work import compute
 from auth import Login, auth_routes
@@ -136,6 +137,7 @@ class AliasChange(Strict):
 
 
 class WorkspaceInfo(Strict):
+    searxng_configured: bool = False
     aliases: dict[str, Alias]
     feature_defaults: FeatureFlags
     features: dict[str, FeaturePolicy]
@@ -428,6 +430,7 @@ def workspace_app(
         info = WorkspaceInfo(
             **data,
             feature_defaults=FEATURE_DEFAULTS,
+            searxng_configured=bool(searxng.endpoint()),
             csrf_token=csrf,
             provider_catalog=choices,
         )
@@ -444,6 +447,8 @@ def workspace_app(
         response_model=Revision,
     )
     async def save_alias(request: Request, name: Name, body: AliasChange, user=session):
+        if body.alias.search_provider == "searxng" and not searxng.endpoint():
+            raise HTTPException(400, "SearXNG is not configured.")
         return await run(
             user,
             "create_alias" if request.method == "POST" else "update_alias",

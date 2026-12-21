@@ -9,6 +9,7 @@ import console
 import content_files
 import policies
 import routing
+import searxng
 from async_work import LARGE, compute
 from contracts import unique_object
 from costs import messages as cost_messages
@@ -296,7 +297,7 @@ def parse(body, decision=False):
         }:
             raise ValueError
     content_files.validate(data, len(body))
-    if "web_search_options" in data and data["web_search_options"] != {}:
+    if "web_search_options" in data and not searxng.valid(data["web_search_options"]):
         raise ValueError
     json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
     return data

@@ -15,6 +15,22 @@ x-application: &application
         path: ./Dockerfile
 
 services:
+  searxng:
+    image: searxng/searxng@sha256:2b47da01dfc34514f5ccd2f1e20e0577393ab357647e1aeeef3154b8b34275e7
+    profiles: [searxng]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export SEARXNG_SECRET="$$(head -c 32 /dev/urandom | base64)"
+        exec /usr/local/searxng/entrypoint.sh
+    volumes:
+      - ./deploy/searxng.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
@@ -87,6 +103,7 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *metadata_environment
+      SEARXNG_URL: ${SEARXNG_URL:-}
       JOBS_BATCH_CONCURRENCY: ${JOBS_BATCH_CONCURRENCY:-2}
       JOBS_CONCURRENCY: ${JOBS_CONCURRENCY:-2}
       JOBS_MAX_PENDING: ${JOBS_MAX_PENDING:-100}

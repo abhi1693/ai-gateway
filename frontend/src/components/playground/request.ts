@@ -102,7 +102,9 @@ export function outgoing(
     const request = buildRequest(
       targets.target,
       all,
-      opts,
+      inputs.useSearxng
+        ? { ...opts, search: true, searchEngine: "searxng" }
+        : opts,
       opts.stream && canStream(opts, targets),
       inputs.settings,
     );

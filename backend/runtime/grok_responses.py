@@ -3,6 +3,7 @@
 import json
 
 import httpx
+import searxng
 from async_work import decode, encode
 from chat_output import capture_usage, event_data, metadata, stream_error
 from contracts import unique_object
@@ -127,6 +128,7 @@ async def stream(upstream, model, meter, include_usage, *, public_model=None):
             + await encode(
                 {
                     **meta,
+                    **(searxng.evidence(meter) if finish else {}),
                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
                 },
                 len(delta.get("content") or ""),

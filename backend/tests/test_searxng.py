@@ -1,0 +1,200 @@
+"""Exercise search without sending prompts to external services."""
+
+import json
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+import searxng
+from fastapi.testclient import TestClient
+from test_alias_execution import CHAT, DIRECT, PREVIEW, make, provider
+from test_routing import AUTH, DATA, seed, update_alias
+from token_policy import Policy
+
+OPTIONS = {"provider": "searxng"}
+
+
+async def test_search_configuration(storage, monkeypatch):
+    await seed(storage, Policy())
+    calls = []
+    monkeypatch.delenv("SEARXNG_URL", raising=False)
+    payload = {**DIRECT, "web_search_options": OPTIONS}
+    with TestClient(make(storage, provider(calls)), headers=AUTH) as c:
+
+        def capabilities():
+            return c.options(CHAT, params={"model": "a/m"}).json()["variants"][0]
+
+        assert "search_providers" not in capabilities()
+        res = c.post(CHAT, json=payload)
+        assert res.status_code == 400 and "searxng_unconfigured" in res.text
+        monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+        assert "searxng" in capabilities()["search_providers"]
+        for bad in (
+            {"provider": "external"},
+            {**OPTIONS, "url": "https://other.test"},
+            {**OPTIONS, "query": " "},
+            {**OPTIONS, "query": "x" * 513},
+        ):
+            assert (
+                c.post(CHAT, json={**DIRECT, "web_search_options": bad}).status_code
+                == 400
+            )
+        assert not calls
+
+
+async def test_search_routing(storage, monkeypatch):
+    await seed(storage, Policy())
+    monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+    queries = []
+    calls = []
+
+    async def search(q):
+        queries.append(q)
+        return searxng.context(
+            {
+                "results": [
+                    {
+                        "title": "Result",
+                        "url": "https://example.org",
+                        "content": "found",
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(searxng, "search", search)
+    messages = [
+        {"role": "system", "content": "secret"},
+        {"role": "user", "content": "earlier"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "user", "content": "new question"},
+    ]
+    payload = {**DIRECT, "messages": messages, "web_search_options": OPTIONS}
+    with TestClient(make(storage, provider(calls)), headers=AUTH) as c:
+        assert c.post(PREVIEW, json=payload).json()["valid"]
+        assert not calls and not queries
+        result = c.post(CHAT, json=payload)
+        assert result.status_code == 200, result.text
+        assert result.json()["web_search_calls"] == 1
+        assert result.json()["web_search_provider"] == "searxng"
+        assert calls[-1]["messages"][:-1] == messages[:-1]
+        assert "https://example.org" in calls[-1]["messages"][-1]["content"]
+        assert "web_search_options" not in calls[-1]
+        details = result.json()["web_search_details"]
+        assert details["query"] == "new question" and details["duration_ms"] >= 0
+        assert details["sources"][0]["url"] == "https://example.org"
+        assert queries == ["new question"]
+        await update_alias(
+            storage,
+            web_search="enable",
+            search_provider="searxng",
+            require_search=True,
+            require_search_query=True,
+        )
+        res = c.post(CHAT, json=DATA)
+        assert res.status_code == 400 and "search_query_required" in res.text
+        res = c.post(
+            CHAT, json={**DATA, "web_search_options": {**OPTIONS, "query": "custom"}}
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["web_search_provider"] == "searxng"
+        assert queries == ["new question", "custom"]
+        assert "web_search_options" not in calls[-1]
+        await update_alias(storage, web_search="deny", require_search=False)
+        assert (
+            c.post(CHAT, json={**DATA, "web_search_options": OPTIONS}).status_code
+            == 403
+        )
+        assert len(queries) == len(calls) == 2
+
+
+async def test_search_http(monkeypatch):
+    monkeypatch.setenv("SEARXNG_URL", "https://search.test/prefix/")
+
+    def send(req):
+        assert req.url == httpx.URL("https://search.test/prefix/search")
+        assert "authorization" not in req.headers and "cookie" not in req.headers
+        assert parse_qs(req.content.decode()) == {
+            "q": ["example"],
+            "format": ["json"],
+            "categories": ["general"],
+        }
+        row = {"url": "https://example.org", "title": "Test", "content": "a" * 900}
+        return httpx.Response(
+            200,
+            json={"results": [row, row, {"url": "javascript:bad", "title": "skip"}]},
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(send), **kw),
+    )
+    suffix = searxng.prompt(await searxng.search("example"))
+    assert suffix.count("https://example.org") == 1 and "javascript" not in suffix
+    assert len(json.dumps(suffix).encode()) <= searxng.RESERVE
+    with pytest.raises(searxng.SearchError):
+        searxng.context({"results": []})
+    assert (
+        searxng.query(
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "new"},
+                        {"type": "file", "file": {"filename": "private"}},
+                    ],
+                }
+            ]
+        )
+        == "new"
+    )
+
+
+async def test_stream_and_search_failure(storage, monkeypatch):
+    await seed(storage, Policy())
+    monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+    sent = []
+
+    async def search(q):
+        if q == "failed":
+            raise searxng.SearchError("searxng_unavailable")
+        return [
+            {
+                "title": "Result",
+                "url": "https://example.org",
+                "snippet": "retrieved data",
+            }
+        ]
+
+    def send(req):
+        if req.method == "GET":
+            return provider([])(req)
+        sent.append(json.loads(req.content))
+        chunk = {
+            "choices": [
+                {"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}
+            ]
+        }
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text="data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n",
+        )
+
+    monkeypatch.setattr(searxng, "search", search)
+    with TestClient(make(storage, send), headers=AUTH) as c:
+        result = c.post(
+            CHAT, json={**DIRECT, "web_search_options": {**OPTIONS, "query": "failed"}}
+        )
+        assert result.status_code == 502 and not sent
+        result = c.post(
+            CHAT, json={**DIRECT, "web_search_options": OPTIONS, "stream": True}
+        )
+        assert result.status_code == 200 and "web_search_provider" in result.text, (
+            result.text
+        )
+        assert "retrieved data" in sent[-1]["messages"][-1]["content"]
+        assert "web_search_details" in result.text
+        assert "web_search_options" not in sent[-1]

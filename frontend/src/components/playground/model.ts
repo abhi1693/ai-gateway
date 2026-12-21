@@ -29,6 +29,7 @@ export type Payload = Record<string, unknown>;
 export type Options = {
   stream: boolean;
   search: boolean;
+  searchEngine?: "provider" | "searxng";
   output: string;
   voice: string;
   image: ImageSettings;
@@ -201,6 +202,11 @@ export function savedOptions(body: Payload): Options {
     ...defaults,
     stream: !!stream,
     search: !!web_search_options,
+    searchEngine:
+      record(web_search_options).provider === "searxng"
+        ? "searxng"
+        : "provider",
+
     temperature: String(temperature ?? ""),
     topP: String(top_p ?? ""),
     seed: String(seed ?? ""),
@@ -262,7 +268,12 @@ export function buildRequest(
     ...(stream
       ? { stream: true, stream_options: { include_usage: true } }
       : {}),
-    ...(opts.search ? { web_search_options: {} } : {}),
+    ...(opts.search
+      ? {
+          web_search_options:
+            opts.searchEngine === "searxng" ? { provider: "searxng" } : {},
+        }
+      : {}),
     ...(opts.effort ? { reasoning_effort: opts.effort } : {}),
     ...(opts.temperature !== ""
       ? { temperature: Number(opts.temperature) }

@@ -235,6 +235,53 @@
 .pg-composer {
   margin-top: 4px;
 }
+.pg-search-controls {
+  max-width: 16rem;
+  margin: 0 0 var(--space-2);
+}
+.ui-button.search-activity {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 0.8rem;
+  color: var(--action);
+  background: color-mix(in srgb, var(--action) 9%, transparent);
+  border-radius: 1rem;
+}
+.search-details {
+  overflow-wrap: anywhere;
+}
+.search-details small {
+  display: block;
+  color: var(--muted);
+}
+.search-details p {
+  margin: 4px 0 16px;
+}
+.search-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.search-details ol {
+  padding: 0;
+  list-style: none;
+  margin: 8px 0 0;
+}
+.search-details li {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.search-details li a {
+  color: var(--action);
+  font-weight: 600;
+}
+.search-details li svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
 .pg-compose-box {
   background: var(--surface);
   border: 1px solid var(--border);

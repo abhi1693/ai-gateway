@@ -421,6 +421,19 @@ Omit `reasoning_effort` for the model default. The string `"none"` requests an e
 
 Chat routing filters incompatible connections before inference. An effort rejection returns HTTP 400 with `unsupported_reasoning_effort`. The router never substitutes a different effort. If no level list is published, the adapter may still reject the request. Codex schema and context errors use `unsupported_output_schema` and `context_length_exceeded` (400). Quota and rate limits use `codex_rate_limited` (429). Unclassified failures use `codex_turn_failed` (502). After streaming starts, check the SSE error object. Raw provider diagnostics stay private.
 
+### Optional SearXNG search
+
+Provider web search is the default. To offer [SearXNG](https://docs.searxng.org/dev/search_api.html) alongside it, add these settings to `.env` and run `docker compose up -d`.
+
+```dotenv
+COMPOSE_PROFILES=searxng
+SEARXNG_URL=http://searxng:8080
+```
+
+The bundled service has no published host port. For an existing instance, set only `SEARXNG_URL` to its base URL and enable JSON in `search.formats`. Unset the URL and recreate the router to remove the option. Review any aliases pinned to SearXNG before disabling it. They will reject search requests until reconfigured.
+
+In Playground, enable **Web search** and choose **SearXNG**. The latest user message is the search query. Select the SearXNG indicator on a response to see the query, sources and retrieval time. Under **Aliases → Responses**, select a default or restrict an alias to one provider. SearXNG sends the query to its configured search engines. The model receives the conversation plus up to five result snippets and links. These count toward model input and context limits. See [web search requests](docs/api-v1.md#web-search).
+
 ### Verifying Codex web searches
 
 For Codex connections, read the top-level integer `web_search_calls` from a successful Chat Completions response. For SSE, read it from the chunk with `choices[0].finish_reason == "stop"`, before the optional usage-only chunk and `[DONE]`. This works with or without `stream_options.include_usage`.

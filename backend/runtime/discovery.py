@@ -11,6 +11,7 @@ import image_inputs
 import intent
 import policies
 import routing
+import searxng
 from async_work import compute
 from chat_protocol import (
     DECISION_FIELDS,
@@ -105,6 +106,25 @@ def profile(fields, flags, caps, facts, *, codex, alias, model):
             and not codex
         ):
             unknown.append(param)
+    engines = []
+    forced = alias.search_provider if alias else None
+    if (
+        "web_search_options" in params
+        and forced != "searxng"
+        and (not alias or not alias.require_search or codex)
+    ):
+        engines.append("provider")
+    if (
+        flags["web_search"]
+        and not (caps.video_only or caps.image_only)
+        and forced != "provider"
+        and searxng.endpoint()
+    ):
+        engines.append("searxng")
+    if engines:
+        params.add("web_search_options")
+    else:
+        params.discard("web_search_options")
     if "stream" not in params:
         params.discard("stream_options")
     efforts = caps.efforts if "reasoning_effort" in params else ()
@@ -127,7 +147,7 @@ def profile(fields, flags, caps, facts, *, codex, alias, model):
         ):
             return None
         # A provider may advertise more choices than a saved policy permits.
-        if alias.require_search and not codex or alias.max_output_tokens and codex:
+        if alias.max_output_tokens and codex:
             return None
         if (
             alias.require_search or alias.web_search == "enable"
@@ -153,6 +173,13 @@ def profile(fields, flags, caps, facts, *, codex, alias, model):
         return None
     return (
         tuple(sorted(params)),
+        tuple(engines),
+        bool(alias and alias.require_search_query),
+        bool(
+            alias
+            and alias.web_search == "enable"
+            and alias.search_provider == "searxng"
+        ),
         efforts,
         tuple(sorted(unknown)),
         caps.inputs,
@@ -172,6 +199,9 @@ def summarize(profiles):
     variants = []
     for (
         params,
+        engines,
+        custom_query,
+        always_search,
         efforts,
         unknown,
         inputs,
@@ -190,6 +220,15 @@ def summarize(profiles):
             {
                 "candidates": count,
                 "parameters": params,
+                **(
+                    {
+                        "search_providers": engines,
+                        "require_search_query": custom_query,
+                        "automatic_search": always_search,
+                    }
+                    if "searxng" in engines
+                    else {}
+                ),
                 "reasoning_efforts": efforts,
                 "unconfirmed_features": unknown,
                 "input_modalities": inputs,

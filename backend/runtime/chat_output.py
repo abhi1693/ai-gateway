@@ -8,6 +8,7 @@ import uuid
 import console
 import execution
 import httpx
+import searxng
 from async_work import decode, encode
 from contracts import unique_object
 from fastapi import HTTPException
@@ -206,6 +207,7 @@ async def events(response, model, meter=None, hide_usage=False, *, alias=None):
                 seen.add(index)
                 if choice["finish_reason"]:
                     finished.add(index)
+                    obj.update(searxng.evidence(meter))
                 if meter and (content := choice["delta"].get("content")):
                     meter.observation.token()
                     if index == 0:

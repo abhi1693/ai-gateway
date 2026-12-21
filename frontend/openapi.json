@@ -954,6 +954,11 @@
             "title": "Require Search",
             "type": "boolean"
           },
+          "require_search_query": {
+            "default": false,
+            "title": "Require Search Query",
+            "type": "boolean"
+          },
           "retry_rate_limits": {
             "default": true,
             "title": "Retry Rate Limits",
@@ -971,6 +976,21 @@
               }
             ],
             "title": "Routine Tiebreak"
+          },
+          "search_provider": {
+            "anyOf": [
+              {
+                "enum": [
+                  "provider",
+                  "searxng"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Provider"
           },
           "send_schema": {
             "default": false,
@@ -8291,6 +8311,11 @@
             "title": "Audio Formats",
             "type": "array"
           },
+          "automatic_search": {
+            "default": false,
+            "title": "Automatic Search",
+            "type": "boolean"
+          },
           "image_aspect_ratios": {
             "items": {
               "type": "string"
@@ -8413,6 +8438,18 @@
               }
             ],
             "title": "Reasoning Efforts"
+          },
+          "require_search_query": {
+            "default": false,
+            "title": "Require Search Query",
+            "type": "boolean"
+          },
+          "search_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Search Providers",
+            "type": "array"
           },
           "video_aspect_ratios": {
             "items": {
@@ -9352,6 +9389,11 @@
             },
             "title": "Rules",
             "type": "object"
+          },
+          "searxng_configured": {
+            "default": false,
+            "title": "Searxng Configured",
+            "type": "boolean"
           },
           "subscriptions": {
             "items": {

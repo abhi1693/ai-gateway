@@ -89,6 +89,19 @@ class SlowStream(httpx.AsyncByteStream):
 
 
 async def test_playground_browser(storage, monkeypatch):
+    monkeypatch.setenv("SEARXNG_URL", "http://search.invalid")
+
+    async def search(text):
+        assert text == "Give me a short example."
+        return [
+            {
+                "title": "Search fixture",
+                "url": "https://example.org/docs",
+                "snippet": "test snippet",
+            }
+        ]
+
+    monkeypatch.setattr("searxng.search", search)
     calls = []
 
     async def handler(req):
@@ -129,9 +142,9 @@ async def test_playground_browser(storage, monkeypatch):
         {"role": "user", "content": "Continue that thought."},
     ]
     assert calls[0]["stream"] is True
-    assert calls[0]["messages"] == [
-        {"role": "user", "content": "Give me a short example."}
-    ]
+    assert calls[0]["messages"][0]["content"].startswith("Give me a short example.")
+    assert "test snippet" in calls[0]["messages"][0]["content"]
+    assert calls[1]["messages"][1]["content"] == "Give me a short example."
     assert [msg["role"] for msg in calls[1]["messages"]] == [
         "system",
         "user",

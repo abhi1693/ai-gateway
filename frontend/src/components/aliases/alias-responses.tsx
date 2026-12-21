@@ -9,6 +9,7 @@ import { EvaluationModel } from "./evaluation-model";
 import { Features } from "./features";
 
 export function AliasResponses({
+  searxng,
   alias,
   change,
   schema,
@@ -16,6 +17,7 @@ export function AliasResponses({
   catalog,
   connections,
 }: EditorProps & {
+  searxng: boolean;
   schema: string | null;
   setSchema: (value: string | null) => void;
   catalog: Catalog[];
@@ -136,7 +138,12 @@ export function AliasResponses({
           </section>
         )}
       </div>
-      <Features alias={alias} change={change} catalog={catalog} />
+      <Features
+        searxng={searxng}
+        alias={alias}
+        change={change}
+        catalog={catalog}
+      />
     </div>
   );
 }

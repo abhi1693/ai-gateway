@@ -281,6 +281,8 @@ class Alias(RequestLimits):
     task_only: bool = False
     streaming: bool = True
     structured_output: Literal["allow", "require", "deny"] = "allow"
+    require_search_query: bool = False
+    search_provider: Literal["provider", "searxng"] | None = None
     web_search: Literal["allow", "enable", "deny"] = "allow"
     output_schema: dict | None = None
     send_schema: bool = False

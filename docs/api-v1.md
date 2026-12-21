@@ -35,6 +35,24 @@ Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `as
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
 
+## Web search
+
+Omit `web_search_options` for no search unless the alias enables it automatically. Send `"web_search_options": {}` to use the default search provider. To select SearXNG, check that the model's `OPTIONS /v1/chat/completions?model=…` variant lists `searxng` in `search_providers`.
+
+```json
+{
+  "model": "research",
+  "messages": [{"role": "user", "content": "What changed in the current release?"}],
+  "web_search_options": {"provider": "searxng", "query": "Python release notes"}
+}
+```
+
+The optional `query` replaces the default query, which uses the first 512 characters of the latest user message after whitespace normalization. Explicit queries must contain 1–512 characters. Search engines receive the query. Earlier messages, attachment contents, system instructions and API credentials stay out of the search request. The model still receives its usual context. Supply a self-contained query for follow-ups that depend on earlier messages.
+
+SearXNG works with text generation, including streaming and standard jobs. A successful search adds `web_search_provider`, `web_search_calls` and `web_search_details` to the response or final content chunk. Details include retrieval time in milliseconds, source titles and URLs, and the query unless `include_input` is false. This confirms retrieval of usable results. Check citations separately. Empty or unavailable results fail the request without retrying via provider search. Gateway search bypasses the model's hosted search tool and reserves room for the additional model input. It respects disabled web search, operation limits and the alias's completed-search requirement. Preflight never contacts SearXNG.
+
+On aliases, `search_provider` can be `null` (provider by default, callers may choose SearXNG), `provider` (provider only) or `searxng`. Set `require_search_query` to require a separate SearXNG query. When continuing a job that used an explicit query, include a fresh `search_query` alongside `content` in the follow-up body.
+
 ## Files and conversation history
 
 Jobs and non-streaming Chat Completions share a request format. A prompt such as “make a video” alone can succeed with a text answer. Require a file explicitly. Check `OPTIONS /v1/chat/completions?model=...` using the selected token and the full target ID. Match all features on **one** variant. Use `POST /v1/chat/completions/validate` to check the actual payload before a paid call.

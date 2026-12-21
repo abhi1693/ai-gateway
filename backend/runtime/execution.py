@@ -426,7 +426,8 @@ class Execution:
                 1000 * ((obs.finished or time.monotonic()) - meter.call_start)
             ),
             success=obs.success,
-            searches=len(meter.searches),
+            searches=len(meter.searches) + int(bool(meter.searxng)),
+            **({"search_provider": "searxng"} if meter.searxng else {}),
             web_operations=len(meter.operations),
             operations=dict(Counter(meter.operations.values())),
             structured=obs.structured,

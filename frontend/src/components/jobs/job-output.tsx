@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchActivity } from "@/components/search-activity";
 import { useMemo, useState } from "react";
 import { MessagesSquare } from "lucide-react";
 import {
@@ -73,9 +74,11 @@ export function JobOutput({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
           <small>Text only{automatic ? " · Automatic" : ""}</small>
         )}
         {previousExport && <small>Previous export</small>}
-        {typeof data.web_search_calls === "number" && (
-          <small>Web searches · {data.web_search_calls}</small>
-        )}
+        <SearchActivity response={data} />
+        {data.web_search_provider !== "searxng" &&
+          typeof data.web_search_calls === "number" && (
+            <small>Web searches · {data.web_search_calls}</small>
+          )}
         {typeof opened === "number" && <small>Pages opened · {opened}</small>}
         {original && (
           <Link variant="secondary" href={"/playground?from=" + id}>

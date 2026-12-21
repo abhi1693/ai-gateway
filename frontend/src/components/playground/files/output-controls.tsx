@@ -50,7 +50,7 @@ export function OutputControls({ opts, inputs, update, busy }: MediaProps) {
           ),
         )}
       </Select>
-      {(inputs.hasSearch || opts.search) && (
+      {!inputs.automatic && (inputs.hasSearch || opts.search) && (
         <Button
           variant="quiet"
           className="pg-search"
@@ -58,7 +58,12 @@ export function OutputControls({ opts, inputs, update, busy }: MediaProps) {
           aria-label="Web search"
           aria-pressed={opts.search}
           title="Web search"
-          onClick={() => update({ search: !opts.search })}
+          onClick={() =>
+            update({
+              search: !opts.search,
+              searchEngine: inputs.nativeSearch ? "provider" : "searxng",
+            })
+          }
         >
           <Icon icon={Globe} />
           <span>Search</span>

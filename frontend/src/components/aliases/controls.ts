@@ -56,7 +56,7 @@ export function settingCounts(
 ) {
   const responses =
     [
-      (alias.web_search ?? "allow") !== "allow",
+      (alias.web_search ?? "allow") !== "allow" || !!alias.search_provider,
       alias.require_search,
       (alias.structured_output ?? "allow") !== "allow",
       alias.streaming === false,

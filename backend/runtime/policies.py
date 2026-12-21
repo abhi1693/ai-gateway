@@ -4,6 +4,7 @@ import json
 import re
 
 import image_inputs
+import searxng
 from contracts import Issue, compile_schema, document
 from fastapi import HTTPException
 from settings import RequestLimits
@@ -79,6 +80,17 @@ def apply(alias, data, project, *, task=None, supply_limit=True):
         or alias.max_searches == 0
     ):
         raise HTTPException(403, "web_search_disabled")
+    if "web_search_options" in data:
+        if alias.search_provider == "searxng" and not searxng.requested(data):
+            data["web_search_options"] = searxng.OPTION
+        elif alias.search_provider == "provider" and searxng.requested(data):
+            raise HTTPException(403, "search_provider_disabled")
+        if (
+            alias.require_search_query
+            and searxng.requested(data)
+            and "query" not in data["web_search_options"]
+        ):
+            raise HTTPException(400, "search_query_required")
     if alias.require_search and "web_search_options" not in data:
         raise HTTPException(400, "web_search_required")
     # Upstream billing and hosted search cannot be preempted reliably.
@@ -89,6 +101,7 @@ def apply(alias, data, project, *, task=None, supply_limit=True):
         or (
             (alias.max_web_operations or alias.max_searches)
             and "web_search_options" in data
+            and not searxng.requested(data)
         )
     ):
         raise HTTPException(400, "hard_limit_unavailable")

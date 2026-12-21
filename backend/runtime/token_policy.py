@@ -210,6 +210,7 @@ class Meter:
         self.role = "answer"
         self.operations = {}
         self.searches = set()
+        self.searxng = None
         self.retry_after = 1
         self.started = 0
         self.sent = False

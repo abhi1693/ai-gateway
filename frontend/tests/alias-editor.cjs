@@ -28,6 +28,9 @@ module.exports = async function checkAliasEditor(page, { snap, width }) {
   await tab("Responses").focus();
   await page.keyboard.press("Enter");
   assert.equal(await select("Web search").getAttribute("data-value"), "deny");
+  await choose(select("Web search"), "allow");
+  assert.equal(await select("Search provider").count(), 0);
+  await choose(select("Web search"), "deny");
   await choose(select("Structured output"), "require");
   await choose(select("Maximum answer attempts"), "2");
   assert.equal(await count("Responses"), "3");

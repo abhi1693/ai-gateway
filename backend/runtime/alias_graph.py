@@ -83,8 +83,21 @@ def combine(parent, child):
             updates[field] = op((v for v in values if v is not None), default=None)
     for key in SWITCHES:
         updates[key] = getattr(parent, key) and getattr(child, key)
-    for key in ("strict_limits", "validate_output", "require_search", "send_schema"):
+    for key in (
+        "strict_limits",
+        "validate_output",
+        "require_search",
+        "send_schema",
+        "require_search_query",
+    ):
         updates[key] = getattr(parent, key) or getattr(child, key)
+    if (
+        parent.search_provider
+        and child.search_provider
+        and parent.search_provider != child.search_provider
+    ):
+        raise GraphError("Conflicting search providers")
+    updates["search_provider"] = parent.search_provider or child.search_provider
     for key in ("web_search", "structured_output"):
         a, b = getattr(parent, key), getattr(child, key)
         if a != "allow" and b != "allow" and a != b:

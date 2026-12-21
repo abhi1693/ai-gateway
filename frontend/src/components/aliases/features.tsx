@@ -1,15 +1,16 @@
 import { Checkbox } from "@/ui/molecules/fields";
-import { Select } from "@/ui/atoms";
+import { Label, Select } from "@/ui/atoms";
 import type { Alias, Catalog } from "@/lib/api/generated";
 import { imageKeys, imageLabels } from "@/components/image-features";
 import type { EditorProps } from "./controls";
 import { Effort } from "./effort";
 
 export function Features({
+  searxng,
   alias,
   change,
   catalog,
-}: EditorProps & { catalog: Catalog[] }) {
+}: EditorProps & { searxng: boolean; catalog: Catalog[] }) {
   const byTarget = alias.targets.some((t) => t.reasoning_effort);
   const [first] = alias.targets;
   const account =
@@ -29,7 +30,12 @@ export function Features({
           id="web-search"
           value={alias.web_search ?? "allow"}
           onChange={(e) =>
-            change({ web_search: e.target.value as Alias["web_search"] })
+            change({
+              web_search: e.target.value as Alias["web_search"],
+              ...(e.target.value === "deny"
+                ? { search_provider: null, require_search_query: false }
+                : {}),
+            })
           }
         >
           <option value="allow">When requested</option>
@@ -38,12 +44,56 @@ export function Features({
         </Select>
         {(alias.web_search !== "deny" || alias.require_search) && (
           <>
+            {searxng && alias.web_search !== "deny" && (
+              <>
+                <Label>
+                  Search provider
+                  <Select
+                    value={alias.search_provider ?? ""}
+                    onChange={(e) =>
+                      change({
+                        search_provider: (e.target.value ||
+                          null) as Alias["search_provider"],
+                        require_search_query: false,
+                      })
+                    }
+                  >
+                    <option value="">Provider by default</option>
+                    <option value="provider">Provider only</option>
+                    <option value="searxng">SearXNG</option>
+                  </Select>
+                </Label>
+                {alias.search_provider === "searxng" && (
+                  <Label>
+                    Search query
+                    <Select
+                      value={alias.require_search_query ? "custom" : "latest"}
+                      onChange={(e) =>
+                        change({
+                          require_search_query: e.target.value === "custom",
+                        })
+                      }
+                    >
+                      <option value="latest">
+                        Latest message unless a query is supplied
+                      </option>
+                      <option value="custom">Require a separate query</option>
+                    </Select>
+                  </Label>
+                )}
+              </>
+            )}
             <Checkbox
               id="require-search"
               checked={!!alias.require_search}
               onChange={(e) => change({ require_search: e.target.checked })}
             >
-              Require a completed web search (Codex only)
+              Require a completed web search
+              {!searxng || alias.search_provider === "provider"
+                ? " (Codex only)"
+                : alias.search_provider !== "searxng"
+                  ? " (Codex or SearXNG)"
+                  : ""}
             </Checkbox>
             <small>Search queries may be sent to external services.</small>
           </>

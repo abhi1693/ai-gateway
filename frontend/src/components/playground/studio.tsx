@@ -26,6 +26,7 @@ import { useTargets } from "./targets";
 import { TargetBar } from "./target-bar";
 import { useInputs } from "./files/inputs";
 import { FileSettings } from "./files/file-settings";
+import { SearchControls } from "./files/search-controls";
 import { OutputControls } from "./files/output-controls";
 import { Suggestions } from "./files/suggestions";
 import { outgoing } from "./request";
@@ -363,6 +364,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
                         Output settings
                       </Button>
                     )}
+                    <SearchControls {...mediaProps} />
                     <Suggestions {...mediaProps} draft={draft} />
                     {inputs.error &&
                       (!mediaForm || opts.output !== "image") && (

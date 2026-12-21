@@ -13,6 +13,7 @@ import database as db
 import image_inputs
 import insights
 import policies
+import searxng
 from costs import ledger
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
@@ -258,6 +259,7 @@ def evaluate(
     if (
         (alias.max_web_operations or alias.max_searches)
         and "web_search_options" in data
+        and not searxng.requested(data)
         and c.connection not in cfg.accounts
     ):
         return "Web operations unobservable"
@@ -274,10 +276,16 @@ def evaluate(
             "structured_output": "structured_outputs",
             "reasoning_effort": "reasoning",
         }.get(feature, feature)
+        if key == "web_search" and searxng.requested(data):
+            continue
         if values.get(key) is False:
             return key.replace("_", " ").capitalize() + " unsupported"
     codex = c.connection in cfg.accounts
-    if alias.require_search and (not codex or "web_search_options" not in data):
+    if (
+        alias.require_search
+        and not searxng.requested(data)
+        and (not codex or "web_search_options" not in data)
+    ):
         return "Requires a verifiable web search"
     if (
         alias.min_quality is not None
@@ -483,7 +491,13 @@ def rank(
                     item,
                     item.get("insights", {}).get(model, {}),
                     options_data,
-                    inputs,
+                    inputs
+                    + (
+                        searxng.RESERVE
+                        if searxng.requested(options_data)
+                        and not searxng.requested(data)
+                        else 0
+                    ),
                     out,
                     assessment,
                     (registered or {}).get(name),
@@ -637,7 +651,7 @@ def reports(pool):
 def input_estimate(data):
     # Base64 is a transport encoding. Never count it as prompt text or quote
     # text-only prices for media. Leave room for each provider's media tokens.
-    reserve = 0
+    reserve = searxng.RESERVE if searxng.requested(data) else 0
     if "mask" in data.get("image", {}):
         data = {
             **data,

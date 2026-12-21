@@ -188,7 +188,11 @@ def install(api, cfg, selection, disabled):
             )
             if (
                 not isinstance(request_data, dict)
-                or request_data.keys() != {"content"}
+                or not {"content"} <= request_data.keys() <= {"content", "search_query"}
+                or (
+                    "search_query" in request_data
+                    and not isinstance(request_data["search_query"], str)
+                )
                 or not isinstance(request_data["content"], str)
                 or not request_data["content"].strip()
             ):
@@ -201,7 +205,11 @@ def install(api, cfg, selection, disabled):
                     else failure(410, "job_reply_unavailable")
                 )
             headers, raw = await compute(
-                store.follow_up, job, encrypted, request_data["content"]
+                store.follow_up,
+                job,
+                encrypted,
+                request_data["content"],
+                request_data.get("search_query"),
             )
             body = await compute(parse, raw)
         except InvalidToken:

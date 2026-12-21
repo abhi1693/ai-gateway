@@ -193,6 +193,7 @@ export function AliasEditor({
         </div>
         <div data-section="responses" hidden={section !== "responses"}>
           <AliasResponses
+            searxng={!!data.searxng_configured}
             alias={alias}
             change={change}
             schema={schema}
