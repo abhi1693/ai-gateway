@@ -1,0 +1,226 @@
+import asyncio
+import json
+from dataclasses import asdict
+
+import pytest
+from caching.coordinator import LocalCoordinator, Outcome
+from caching.policy import CacheSettings, Defaults, resolve
+from caching.store import (
+    Driver,
+    Drivers,
+    Embedding,
+    ExactMatch,
+    Limits,
+    MemoryStore,
+    Record,
+    Reference,
+    ResponseStore,
+    VectorIndex,
+    vector_candidates,
+)
+from pydantic import ValidationError
+from settings import CachePolicy
+
+
+def test_cache_policy():
+    operator = CacheSettings()
+    assert not resolve(operator).response
+    assert not resolve(operator).prompt
+    entry = CachePolicy(
+        response={"policy": "on", "ttl_seconds": 3600},
+        prompt={"policy": "on", "allow_explicit_writes": True},
+    )
+    child = CachePolicy(
+        response={"mode": "deduplicate", "ttl_seconds": 90},
+        prompt={"allow_explicit_writes": False},
+    )
+    enabled = resolve(operator, entry=entry)
+    assert enabled.response and enabled.prompt and enabled.writes
+    assert enabled.ttl_seconds == 3600 and enabled.mode == "exact"
+    assert enabled.connection_id == "local"
+    result = resolve(operator, entry=entry, children=[child])
+    assert result.mode == "deduplicate" and result.ttl_seconds == 90
+    assert result.prompt and not result.writes
+    assert not resolve(operator, children=[entry]).response
+    account = Defaults(response="on", prompt="off", ttl_seconds=75)
+    workspace = Defaults(response="on", prompt="on")
+    result = resolve(operator, account, workspace)
+    assert result.response and not result.prompt and result.ttl_seconds == 75
+    assert not resolve(operator, account, workspace, entry).prompt
+    blocked = CacheSettings(response_cache_policy="off")
+    assert not resolve(blocked, account, workspace, entry).response
+    assert not resolve(operator, account, Defaults(response="off"), entry).response
+    other = CachePolicy(response={"connection_id": "a" * 32})
+    assert not resolve(operator, entry=entry, children=[other]).response
+    assert resolve(operator, entry=entry, ttl=30).ttl_seconds == 30
+    assert resolve(operator, entry=entry, ttl=86400).ttl_seconds == 3600
+    for invalid in (
+        {"mode": "semantic"},
+        {"policy": "true"},
+        {"ttl_seconds": 0},
+        {"ttl_seconds": 86401},
+        {"ttl_seconds": True},
+        {"url": "foo"},
+    ):
+        with pytest.raises(ValidationError):
+            CachePolicy(response=invalid)
+    with pytest.raises(ValidationError):
+        CacheSettings(response_cache_max_entry_bytes=10**10)
+
+
+class WireStore:
+    """Substitute network boundary. No object or monotonic timestamp crosses it."""
+
+    def __init__(self, clock):
+        self.server = MemoryStore(2048, clock=clock)
+
+    async def publish(self, key, record, ttl, tags, limits):
+        encoded = json.dumps(
+            [
+                key,
+                record.payload.hex(),
+                record.generation,
+                ttl,
+                list(tags),
+                asdict(limits),
+            ]
+        )
+        key, payload, generation, ttl, tags, limits = json.loads(encoded)
+        return await self.server.publish(
+            key,
+            Record(bytes.fromhex(payload), generation),
+            ttl,
+            frozenset(tags),
+            Limits(**limits),
+        )
+
+    async def read(self, key):
+        return await self.server.read(key)
+
+    async def delete(self, key, generation):
+        return await self.server.delete(key, generation)
+
+    async def purge(self, tag):
+        return await self.server.purge(tag)
+
+    async def health(self):
+        return await self.server.health()
+
+    async def close(self):
+        await self.server.close()
+
+
+@pytest.mark.parametrize(
+    "factory", [lambda clock: MemoryStore(2048, clock=clock), WireStore]
+)
+async def test_cache_store_contract(factory):
+    now = 0
+    store: ResponseStore = factory(lambda: now)
+    limits = Limits("one", 1024, 512)
+    args = (10, frozenset({"token", "chat"}), limits)
+    assert await store.health()
+    assert await store.publish("key", Record(b"old", 1), *args)
+    now = 3
+    result = await store.read("key")
+    assert result.record.payload == b"old" and result.remaining == 7
+    assert await store.publish("key", Record(b"new", 3), *args)
+    assert not await store.publish("key", Record(b"late", 2), *args)
+    assert not await store.delete("key", 1)
+    assert (await store.read("key")).record.payload == b"new"
+    assert await store.purge("other") == 0
+    assert await store.purge("chat") == 1
+    assert not await store.read("key")
+    assert not await store.publish("big", Record(b"x" * 513, 4), *args)
+    assert await store.publish("key", Record(b"final", 5), *args)
+    now = 13
+    assert not await store.read("key")
+    await store.close()
+    assert not await store.health()
+
+
+async def test_cache_store_shared_lru_resize_and_generation_feedback():
+    store = MemoryStore(1024)
+    one = Limits("one", 900, 750)
+    two = Limits("two", 900, 750)
+    for key, size, limits in [("a", 400, one), ("b", 400, two)]:
+        assert await store.publish(key, Record(b"x" * size, 1), 10, frozenset(), limits)
+    await store.read("a")
+    assert await store.publish("c", Record(b"c" * 300, 2), 10, frozenset(), one)
+    assert not await store.read("b")
+    store.resize(Limits("one", 600, 399))
+    assert not await store.read("a")
+    assert (await store.read("c")).record.generation == 2
+    assert store.usage("one").size == 300
+    assert store.track("trace", "c", 2)
+    assert await store.publish("c", Record(b"replacement", 3), 10, frozenset(), one)
+    assert not await store.reject("trace")
+    assert store.track("hit", "c", 3)
+    assert await store.reject("hit")
+    assert store.usage("one").entries == 0
+
+
+async def test_cache_coordinator():
+    owner = LocalCoordinator(max_groups=1, max_followers=2, max_bytes=256)
+    first = owner.acquire("key", {"root"})
+    assert first.leader and not owner.acquire("other", set())
+    waiting = owner.acquire("key", {"root"})
+    joining = owner.acquire("key", {"root"})
+    assert not waiting.leader and not owner.acquire("key", set())
+    assert owner.reserve(first, 140) and not owner.reserve(first, 120)
+    task = asyncio.create_task(owner.wait(waiting, 1))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    owner.dispatch(first)
+    owner.finish(first, Outcome("ready", Record(b"answer", 1)))
+    next_owner = owner.acquire("key", set())
+    assert next_owner.leader
+    owner.finish(first, Outcome("retry"))
+    assert (await owner.wait(joining, 1)).record.payload == b"answer"
+    timed = owner.acquire("key", set())
+    with pytest.raises(TimeoutError):
+        await owner.wait(timed, 0.001)
+    assert next_owner.leader and owner.reserve(next_owner, 250)
+    owner.finish(next_owner, Outcome("retry"))
+    first = owner.acquire("key", {"alias"})
+    waiting = owner.acquire("key", {"alias"})
+    owner.purge("alias")
+    assert (await owner.wait(waiting, 1)).kind == "invalidated"
+    assert not owner.current(first)
+
+
+async def test_cache_driver_and_vector_scope():
+    drivers = Drivers()
+    with pytest.raises(ValueError):
+        drivers.register(drivers.get("memory"))
+    with pytest.raises(ValueError):
+        drivers.register(Driver("bad", MemoryStore, frozenset()))
+    assert not drivers.get("redis")
+    store = MemoryStore(4096)
+    match = ExactMatch()
+    limits = Limits("one", 1024, 512)
+    assert await match.write(store, "key", Record(b"answer", 2), 10, {"one"}, limits)
+    assert (await match.lookup(store, "key")).record.generation == 2
+
+    class Embedder:
+        async def embed(self, text):
+            return Embedding((0.0, 1.0), "test-v1", 2, 1)
+
+    class Index(VectorIndex):
+        async def search(self, partition, embedding, limit):
+            return [
+                Reference("foreign", "key", 2, 1),
+                Reference("one", "key", 1, 1),
+                Reference("one", "key", 2, 0.4),
+                Reference("one", "key", 2, 0.98),
+            ][:limit]
+
+    async def candidates():
+        return await vector_candidates(
+            store, Index(), "one", await Embedder().embed("text"), limit=4, minimum=0.9
+        )
+
+    assert [item.score for item in await candidates()] == [0.98]
+    await store.purge("one")
+    assert not await candidates()

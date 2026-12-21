@@ -291,7 +291,30 @@ RetryCondition = Literal[
 ]
 
 
+CacheMode = Literal["exact", "deduplicate"]
+CacheTTL = Annotated[int, Field(ge=1, le=86400)]
+CacheID = Annotated[str, Field(pattern=r"^(local|[a-f0-9]{32})$")]
+
+
+class ResponsePolicy(Strict):
+    policy: Literal["inherit", "on", "off"] = "inherit"
+    mode: CacheMode | None = None
+    connection_id: CacheID | None = None
+    ttl_seconds: CacheTTL | None = None
+
+
+class PromptPolicy(Strict):
+    policy: Literal["inherit", "on", "off"] = "inherit"
+    allow_explicit_writes: bool | None = None
+
+
+class CachePolicy(Strict):
+    response: ResponsePolicy = Field(default_factory=ResponsePolicy)
+    prompt: PromptPolicy = Field(default_factory=PromptPolicy)
+
+
 class Alias(RequestLimits):
+    cache: CachePolicy = Field(default_factory=CachePolicy)
     image_generation: bool = True
     image_editing: bool = True
     image_references: bool = True

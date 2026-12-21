@@ -1,0 +1,317 @@
+"""Portable response storage contracts and a router-wide bounded memory driver."""
+
+from collections import OrderedDict
+from collections.abc import Callable
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
+from time import monotonic
+from typing import Protocol
+
+from pydantic import Field
+from settings import Strict
+
+
+@dataclass(frozen=True, slots=True)
+class Limits:
+    bucket: str
+    capacity: int
+    entry: int
+
+
+@dataclass(frozen=True, slots=True)
+class Record:
+    payload: bytes
+    generation: int
+
+
+@dataclass(frozen=True, slots=True)
+class Read:
+    record: Record
+    remaining: float
+
+
+class ResponseStore(Protocol):
+    async def read(self, key: str) -> Read | None: ...
+    async def publish(
+        self, key: str, record: Record, ttl: int, tags: AbstractSet[str], limits: Limits
+    ) -> bool: ...
+    async def delete(self, key: str, generation: int) -> bool: ...
+    async def purge(self, tag: str) -> int: ...
+    async def health(self) -> bool: ...
+    async def close(self) -> None: ...
+
+
+class MatchStrategy(Protocol):
+    capabilities: frozenset[str]
+
+    async def lookup(self, store: ResponseStore, key: str) -> Read | None: ...
+    async def write(
+        self,
+        store: ResponseStore,
+        key: str,
+        record: Record,
+        ttl: int,
+        tags: AbstractSet[str],
+        limits: Limits,
+    ) -> bool: ...
+
+
+class ExactMatch:
+    capabilities = frozenset({"exact"})
+
+    async def lookup(self, store: ResponseStore, key: str) -> Read | None:
+        return await store.read(key)
+
+    async def write(
+        self,
+        store: ResponseStore,
+        key: str,
+        record: Record,
+        ttl: int,
+        tags: AbstractSet[str],
+        limits: Limits,
+    ) -> bool:
+        return await store.publish(key, record, ttl, tags, limits)
+
+
+@dataclass(frozen=True, slots=True)
+class Embedding:
+    vector: tuple[float, ...]
+    model_version: str
+    dimensions: int
+    input_tokens: int
+
+
+class EmbeddingProvider(Protocol):
+    async def embed(self, text: str) -> Embedding: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Reference:
+    partition: str
+    key: str
+    generation: int
+    score: float
+
+
+class VectorIndex(Protocol):
+    async def upsert(
+        self, partition: str, embedding: Embedding, key: str, generation: int, ttl: int
+    ) -> None: ...
+    async def search(
+        self, partition: str, embedding: Embedding, limit: int
+    ) -> list[Reference]: ...
+    async def delete(self, partition: str, key: str, generation: int) -> None: ...
+    async def purge(self, partition: str) -> None: ...
+
+
+async def vector_candidates(
+    store: ResponseStore,
+    index: VectorIndex,
+    partition: str,
+    embedding: Embedding,
+    *,
+    limit: int,
+    minimum: float,
+) -> list[Reference]:
+    """A candidate still requires the ordinary binding and admission checks."""
+    valid = []
+    for ref in (await index.search(partition, embedding, limit))[:limit]:
+        if ref.partition == partition and minimum <= ref.score <= 1:
+            result = await store.read(ref.key)
+            if result and result.record.generation == ref.generation:
+                valid.append(ref)
+    return valid
+
+
+@dataclass(slots=True)
+class Usage:
+    size: int = 0
+    entries: int = 0
+    evictions: int = 0
+    expirations: int = 0
+
+
+@dataclass(slots=True)
+class _Entry:
+    record: Record
+    expires: float
+    tags: frozenset[str]
+    bucket: str
+    traces: set[str] = field(default_factory=set)
+
+
+class MemoryStore:
+    """All buckets share one LRU. Operations are atomic on the router event loop."""
+
+    def __init__(
+        self, capacity: int, *, clock=monotonic, max_entries=32768, max_traces=65536
+    ):
+        self.capacity = capacity
+        self.clock = clock
+        self.max_entries = max_entries
+        self.max_traces = max_traces
+        self.size = 0
+        self.entries: OrderedDict[str, _Entry] = OrderedDict()
+        self.buckets: dict[str, OrderedDict[str, None]] = {}
+        self.stats: OrderedDict[str, Usage] = OrderedDict()
+        self.traces: dict[str, str] = {}
+        self.closed = False
+
+    def usage(self, bucket: str) -> Usage:
+        return self.stats.get(bucket, Usage())
+
+    def _remove(self, key: str, *, evict=False, expired=False):
+        value = self.entries.pop(key)
+        for trace in value.traces:
+            self.traces.pop(trace, None)
+        size = len(value.record.payload)
+        self.size -= size
+        usage = self.stats[value.bucket]
+        usage.size -= size
+        usage.entries -= 1
+        usage.evictions += int(evict)
+        usage.expirations += int(expired)
+        self.buckets[value.bucket].pop(key)
+        if not usage.entries:
+            del self.buckets[value.bucket]
+
+    def expire(self):
+        now = self.clock()
+        for key, item in list(self.entries.items()):
+            if item.expires <= now:
+                self._remove(key, expired=True)
+        if len(self.stats) > self.max_entries:
+            for bucket in list(self.stats):
+                if bucket not in self.buckets:
+                    del self.stats[bucket]
+                if len(self.stats) <= self.max_entries:
+                    break
+
+    def resize(self, limits: Limits):
+        bucket = limits.bucket
+        keys = self.buckets.get(bucket)
+        if not keys:
+            return
+        for key in list(keys):
+            if len(self.entries[key].record.payload) > limits.entry:
+                self._remove(key, evict=True)
+        self._trim(limits)
+
+    def _trim(self, limits: Limits):
+        while self.stats[limits.bucket].size > limits.capacity:
+            self._remove(next(iter(self.buckets[limits.bucket])), evict=True)
+        while self.size > self.capacity or len(self.entries) > self.max_entries:
+            self._remove(next(iter(self.entries)), evict=True)
+
+    async def read(self, key: str) -> Read | None:
+        item = self.entries.get(key)
+        if not item:
+            return None
+        remaining = item.expires - self.clock()
+        if remaining <= 0:
+            self._remove(key, expired=True)
+            return None
+        self.entries.move_to_end(key)
+        self.buckets[item.bucket].move_to_end(key)
+        return Read(item.record, remaining)
+
+    async def publish(
+        self, key: str, record: Record, ttl: int, tags: AbstractSet[str], limits: Limits
+    ) -> bool:
+        size = len(record.payload)
+        if (
+            self.closed
+            or ttl <= 0
+            or not 0 < size <= min(limits.entry, limits.capacity, self.capacity)
+            or not self.max_entries
+        ):
+            return False
+        previous = self.entries.get(key)
+        if previous:
+            if previous.record.generation >= record.generation:
+                return False
+            self._remove(key)
+        bucket = limits.bucket
+        self.entries[key] = _Entry(record, self.clock() + ttl, frozenset(tags), bucket)
+        self.buckets.setdefault(bucket, OrderedDict())[key] = None
+        usage = self.stats.setdefault(bucket, Usage())
+        usage.entries += 1
+        usage.size += size
+        self.size += size
+        self._trim(limits)
+        if len(self.stats) > self.max_entries * 2:
+            self.expire()
+        return True
+
+    async def delete(self, key: str, generation: int) -> bool:
+        entry = self.entries.get(key)
+        if not entry or entry.record.generation != generation:
+            return False
+        self._remove(key)
+        return True
+
+    async def purge(self, tag: str) -> int:
+        keys = [key for key, item in self.entries.items() if tag in item.tags]
+        for key in keys:
+            self._remove(key)
+        return len(keys)
+
+    def track(self, trace: str, key: str, generation: int) -> bool:
+        entry = self.entries.get(key)
+        if not entry or entry.record.generation != generation:
+            return False
+        if len(self.traces) >= self.max_traces:
+            self._remove(key, evict=True)
+            return False
+        self.traces[trace] = key
+        entry.traces.add(trace)
+        return True
+
+    async def reject(self, trace: str) -> bool:
+        key = self.traces.get(trace)
+        if key is None:
+            return False
+        return await self.delete(key, self.entries[key].record.generation)
+
+    async def health(self) -> bool:
+        return not self.closed
+
+    async def close(self):
+        self.closed = True
+        self.entries.clear()
+        self.stats.clear()
+        self.buckets.clear()
+        self.traces.clear()
+        self.size = 0
+
+
+class MemoryOptions(Strict):
+    memory_mib: int = Field(ge=1)
+    entry_kib: int = Field(ge=1)
+
+
+@dataclass(frozen=True)
+class Driver:
+    key: str
+    create: Callable[[int], ResponseStore]
+    capabilities: frozenset[str] = frozenset({"exact", "deduplicate"})
+    options: type[Strict] = MemoryOptions
+    label: str = "In memory · this router"
+
+
+class Drivers:
+    def __init__(self):
+        self.installed: dict[str, Driver] = {}
+        self.register(Driver("memory", MemoryStore))
+
+    def register(self, driver: Driver):
+        if (
+            driver.key in self.installed
+            or not ExactMatch.capabilities <= driver.capabilities
+        ):
+            raise ValueError("Duplicate or unsupported cache driver")
+        self.installed[driver.key] = driver
+
+    def get(self, key: str) -> Driver | None:
+        return self.installed.get(key)
