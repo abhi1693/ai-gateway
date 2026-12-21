@@ -136,6 +136,11 @@ async def hold_candidate(meter, requested, fingerprint):
                 db.RequestLog.scope == scope(meter),
                 db.RequestLog.requested == requested,
                 db.RequestLog.created >= time.time() - 30 * 86400,
+                # Replays must not crowd live ratings out of the safety sample.
+                # Traces recorded before response caching have no cache field.
+                func.coalesce(
+                    db.RequestLog.data["cache"]["status"].as_string(), ""
+                ).not_in(("HIT", "COALESCED")),
             )
             .order_by(db.RequestLog.created.desc())
             .limit(500)

@@ -1181,3 +1181,114 @@ async def test_response_cache_cold_warm(storage):
         f"Mock provider with 50 ms delay. Cold median {median(cold):.1f} ms "
         f"({len(calls)} calls), warm median {median(warm):.1f} ms (0 calls)."
     )
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_response_cache_skips_performance_fallback(storage, monkeypatch, nested):
+    import routing
+
+    performance = {
+        "targets": [A, {"connection": "b", "model": "n"}],
+        "strategy": "fastest",
+        "fallback_model": "m",
+    }
+    aliases = (
+        {"test": {**ROOT, "strategy": "balanced", "cache": ON}, "workers": performance}
+        if nested
+        else {"test": {**performance, "cache": ON}}
+    )
+    await setup(storage, aliases)
+    calls = []
+    original = routing.Snapshots.get
+    recovered = False
+
+    async def snapshots(self, meter, names, quotas, **kwargs):
+        facts = await original(self, meter, names, quotas, **kwargs)
+        if recovered and "b" in names:
+            facts["b"] = {
+                **facts.get("b", {}),
+                "insights": {
+                    "n": {"windows": {"24h": {"duration_ms": 50, "success_pct": 100}}}
+                },
+            }
+        return facts
+
+    monkeypatch.setattr(routing.Snapshots, "get", snapshots)
+    with TestClient(make(storage, recorder(calls))) as client:
+        cold = client.post(CHAT, headers=TRACE, json=DATA)
+        assert cold.status_code == 200 and calls == [("a", "m")], cold.text
+        recovered = True
+        recovered_call = client.post(CHAT, headers=TRACE, json=DATA)
+        assert recovered_call.status_code == 200, recovered_call.text
+        assert calls == [("a", "m"), ("b", "n")]
+        assert cold.headers[STATUS] == "BYPASS"
+        assert cold.json()["routing"]["cache"]["reason"] == "fallback_or_retry"
+        assert recovered_call.headers[STATUS] == "MISS"
+        post(client, "HIT")
+        assert len(calls) == 2
+
+
+async def test_response_cache_text_only_parts_preserve_input_identity(storage):
+    await setup(storage, {"test": BRIEF})
+    calls = []
+
+    def parts(text):
+        return {
+            **DATA,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Summarize this"},
+                        {"type": "text", "text": text},
+                    ],
+                }
+            ],
+        }
+
+    with TestClient(make(storage, provider(calls))) as c:
+        original = parts("First page")
+        first = post(c, "MISS", data=original)
+        assert (
+            post(c, "HIT", data=original).json()["input_messages"]
+            == first.json()["input_messages"]
+        )
+        post(c, "MISS", data=parts("Another page"))
+        joined = {
+            **DATA,
+            "messages": [{"role": "user", "content": "Summarize this\n\nFirst page"}],
+        }
+        post(c, "MISS", data=joined)
+        assert len(calls) == 3
+        attached = parts("First page")
+        attached["messages"][0]["content"].append(
+            {
+                "type": "file",
+                "file": {"filename": "sample.txt", "file_data": "cGFnZQ=="},
+            }
+        )
+        for _ in range(2):
+            post(c, "BYPASS", data=attached)
+        assert len(calls) == 5
+
+
+async def test_response_cache_unchanged_account_save_preserves_entries(storage):
+    from test_cache_admin import ACCOUNT
+    from test_playground import SEND, signed_in, submission
+
+    with signed_in(storage) as (client, token):
+        enable_workspace(client)
+        first = client.post(SEND, json=submission(token))
+        assert first.headers[STATUS] == "MISS"
+        state = client.get(ACCOUNT).json()
+        saved = client.put(
+            ACCOUNT, json={"defaults": state["defaults"], "revision": state["revision"]}
+        )
+        assert saved.is_success, saved.text
+        again = submission(
+            token,
+            chat_id=first.headers["x-playground-chat"],
+            head=first.headers["x-playground-turn"],
+        )
+        assert client.post(SEND, json=again).headers[STATUS] == "HIT"
+        assert saved.json()["revision"] == state["revision"]

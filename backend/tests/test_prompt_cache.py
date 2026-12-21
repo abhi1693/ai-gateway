@@ -298,3 +298,52 @@ async def test_prompt_cache_binds_provider_identity_after_router_rebuild(storage
         router.apps.clear()
         assert request(c).headers["x-ai-cache-status"] == "MISS"
         assert calls[0][1]["prompt_cache_key"] != calls[1][1]["prompt_cache_key"]
+
+
+@pytest.mark.parametrize("recover", [True, False])
+async def test_prompt_cache_counts_each_charged_attempt_even_when_validation_fails(
+    storage, recover
+):
+    from test_alias_execution import SCHEMA, VALID
+    from test_routing import update_alias
+
+    await install(storage, price=True, fallback=True)
+    await update_alias(
+        storage, validate_output=True, output_schema=SCHEMA, max_attempts=2
+    )
+    calls = []
+    live = upstream(calls)
+
+    def checked(request):
+        response = live(request)
+        if request.method != "POST":
+            return response
+        data = response.json()
+        if recover and len(calls) == 2:
+            data["choices"][0]["message"]["content"] = VALID
+        return httpx.Response(200, json=data)
+
+    with TestClient(make(storage, checked)) as client:
+        response = client.post(
+            CHAT,
+            headers=TRACE,
+            json={
+                "model": "test",
+                "messages": [*PREFIX, {"role": "user", "content": "First page"}],
+            },
+        )
+        assert len(calls) == 2, response.text
+        assert response.is_success == recover, response.text
+        stats = next(iter(client.app.routes[-1].app.cache.activity.values()))
+        assert (stats.prompt_reads, stats.prompt_writes) == (60, 40)
+
+
+async def test_prompt_cache_accepts_all_text_content_parts(storage):
+    await install(storage, openai=True)
+    calls = []
+    with TestClient(make(storage, upstream(calls))) as client:
+        request(client, page=[{"type": "text", "text": "first"}])
+        request(client, page=[{"type": "text", "text": "second"}])
+    assert len(calls) == 2
+    assert calls[0][1]["prompt_cache_key"] == calls[1][1]["prompt_cache_key"]
+    assert calls[1][1]["messages"][-1]["content"] == "second"

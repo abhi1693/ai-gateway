@@ -51,14 +51,28 @@ def directives(headers, playground_bypass=False):
     )
 
 
+def _text(content):
+    # The validated user message can contain ordered text parts. Keep them
+    # intact in the fingerprint, before normalization or attachment extraction.
+    return isinstance(content, str) or (
+        isinstance(content, list)
+        and bool(content)
+        and all(
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+            and set(part) == {"type", "text"}
+            for part in content
+        )
+    )
+
+
 def text_only(data):
     return (
         not data.keys()
         & {"web_search_options", "output_file", "image", "video", "audio"}
         and data.get("modalities", ["text"]) == ["text"]
-        and all(
-            isinstance(message["content"], str) for message in data.get("messages", ())
-        )
+        and all(_text(message["content"]) for message in data.get("messages", ()))
     )
 
 

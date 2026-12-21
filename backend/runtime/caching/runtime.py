@@ -384,7 +384,12 @@ class Exchange:
         if not self.effective.response or not keys.text_only(data):
             self.release("path_disabled")
             return
-        if run.fallback or run.skip_reason or len(run.report["attempts"]) > 1:
+        if (
+            choice.performance_fallback
+            or run.fallback
+            or run.skip_reason
+            or len(run.report["attempts"]) > 1
+        ):
             self.release("fallback_or_retry")
             return
         if self.effective.mode == "deduplicate":
@@ -433,6 +438,12 @@ class Exchange:
         if self.capture and self.coordinator.current(self.claim):
             self.capture.feed(body, lambda n: self.coordinator.reserve(self.claim, n))
 
+    def record_prompt_usage(self, stats):
+        """Charge the activity counters once per settled answer attempt."""
+        details = stats.get("prompt_tokens_details") or {}
+        self.activity.prompt_reads += details.get("cached_tokens") or 0
+        self.activity.prompt_writes += details.get("cache_write_tokens") or 0
+
     def account(self):
         activity = self.activity
         if self.status == "HIT":
@@ -451,13 +462,6 @@ class Exchange:
             else:
                 activity.avoided_usd += Decimal(str(self.avoided))
         elif self.run:
-            stats = self.run.meter.stats
-            activity.prompt_reads += stats.get("prompt_tokens_details", {}).get(
-                "cached_tokens", 0
-            )
-            activity.prompt_writes += stats.get("prompt_tokens_details", {}).get(
-                "cache_write_tokens", 0
-            )
             activity.classifier_hits += int(
                 self.run.report.get("decision_cache") == "hit"
             )

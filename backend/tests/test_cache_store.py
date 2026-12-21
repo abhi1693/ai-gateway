@@ -244,3 +244,52 @@ async def test_cache_driver_and_vector_scope():
     assert [item.score for item in await candidates()] == [0.98]
     await store.purge("one")
     assert not await candidates()
+
+
+@pytest.mark.parametrize(
+    "pressure", ["resize", "bucket", "router", "entries", "traces"]
+)
+async def test_cache_store_expires_before_evicting_live_data(pressure):
+    now = 0
+    store = MemoryStore(
+        8 if pressure == "router" else 16,
+        clock=lambda: now,
+        max_entries=2 if pressure == "entries" else 10,
+        max_traces=2 if pressure == "traces" else 10,
+    )
+    bucket = Limits("one", 8 if pressure == "bucket" else 16, 4)
+    more = Limits("two", 16, 4) if pressure == "router" else bucket
+    assert await store.publish("keep", Record(b"live", 1), 60, set(), bucket)
+    assert await store.track("source", "keep", 1)
+    assert await store.publish("old", Record(b"soon", 2), 1, set(), bucket)
+    assert await store.track("expired", "old", 2)
+    now = 2
+    if pressure == "resize":
+        store.resize(Limits("one", 4, 4))
+    elif pressure == "traces":
+        assert await store.track("hit", "keep", 1)
+    else:
+        assert await store.publish("new", Record(b"more", 3), 60, set(), more)
+    assert await store.read("keep")
+    assert "expired" not in store.traces
+    assert store.usage("one").expirations == 1
+    assert store.usage("one").evictions == 0
+
+
+async def test_cache_store_renewal_discards_stale_expiry_deadlines():
+    now = 0
+    store = MemoryStore(16, clock=lambda: now)
+    limits = Limits("one", 16, 4)
+    for generation in range(200):
+        ttl = 60 if generation == 199 else 1
+        assert await store.publish(
+            "same", Record(b"data", generation), ttl, set(), limits
+        )
+    assert len(store.expiries) < 100
+    now = 2
+    store.expire()
+    assert (await store.read("same")).record.generation == 199
+    now = 60
+    store.expire()
+    assert not store.entries and not store.expiries
+    assert store.usage("one").expirations == 1

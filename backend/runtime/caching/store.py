@@ -4,6 +4,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
+from heapq import heapify, heappop, heappush
 from time import monotonic, time
 from typing import Protocol, runtime_checkable
 
@@ -207,6 +208,7 @@ class MemoryStore:
         self.max_traces = max_traces
         self.size = 0
         self.entries: OrderedDict[str, _Entry] = OrderedDict()
+        self.expiries: list[tuple[float, str]] = []
         self.buckets: dict[str, OrderedDict[str, None]] = {}
         self.stats: OrderedDict[str, CacheUsage] = OrderedDict()
         self.traces: dict[str, str] = {}
@@ -291,9 +293,17 @@ class MemoryStore:
 
     def expire(self):
         now = self.clock()
-        for key, item in list(self.entries.items()):
-            if item.expires <= now:
+        # Different TTLs make expiry order independent of LRU. Avoid a full
+        # scan on each write and ignore old deadlines after replacement.
+        while self.expiries and self.expiries[0][0] <= now:
+            deadline, key = heappop(self.expiries)
+            item = self.entries.get(key)
+            if item and item.expires == deadline:
                 self._remove(key, expired=True)
+        # Bound obsolete heap records left by purges, refreshes and evictions.
+        if len(self.expiries) > 2 * len(self.entries) + 64:
+            self.expiries = [(v.expires, k) for k, v in self.entries.items()]
+            heapify(self.expiries)
         if len(self.stats) > self.max_entries:
             for bucket in list(self.stats):
                 if bucket not in self.buckets:
@@ -302,6 +312,7 @@ class MemoryStore:
                     break
 
     def resize(self, limits: Limits):
+        self.expire()
         bucket = limits.bucket
         keys = self.buckets.get(bucket)
         if not keys:
@@ -340,6 +351,7 @@ class MemoryStore:
             or not self.max_entries
         ):
             return False
+        self.expire()
         previous = self.entries.get(key)
         if previous:
             if previous.record.generation >= record.generation:
@@ -349,14 +361,13 @@ class MemoryStore:
         self.entries[key] = _Entry(
             record, self.clock() + ttl, frozenset(tags), bucket, time(), ttl
         )
+        heappush(self.expiries, (self.entries[key].expires, key))
         self.buckets.setdefault(bucket, OrderedDict())[key] = None
         usage = self.stats.setdefault(bucket, CacheUsage())
         usage.entries += 1
         usage.size += size
         self.size += size
         self._trim(limits)
-        if len(self.stats) > self.max_entries * 2:
-            self.expire()
         return True
 
     async def delete(self, key: str, generation: int) -> bool:
@@ -373,6 +384,8 @@ class MemoryStore:
         return len(keys)
 
     async def track(self, trace: str, key: str, generation: int) -> bool:
+        if len(self.traces) >= self.max_traces:
+            self.expire()
         entry = self.entries.get(key)
         if not entry or entry.record.generation != generation:
             return False
@@ -395,6 +408,7 @@ class MemoryStore:
     async def close(self):
         self.closed = True
         self.entries.clear()
+        self.expiries.clear()
         self.stats.clear()
         self.buckets.clear()
         self.traces.clear()

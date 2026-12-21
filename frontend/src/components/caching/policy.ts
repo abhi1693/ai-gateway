@@ -85,6 +85,10 @@ export function cacheHref(id: string) {
   return "/caching/" + id;
 }
 
+function needsSearch(alias: Alias) {
+  return alias.web_search === "enable" || alias.require_search === true;
+}
+
 export function effective(alias: Alias, config: WorkspaceCaching) {
   const parent = workspace(config);
   const { response, prompt } = alias.cache ?? {};
@@ -97,10 +101,14 @@ export function effective(alias: Alias, config: WorkspaceCaching) {
     );
   }
   const connection = response?.connection_id || config.connection_id;
+  const search = needsSearch(alias);
+  const usePrompt = !search && enabled("prompt");
   return {
-    response: enabled("response"),
-    prompt: enabled("prompt"),
-    writes: enabled("prompt") && !!prompt?.allow_explicit_writes,
+    search,
+    response:
+      !search && !alias.decision && !alias.evaluator && enabled("response"),
+    prompt: usePrompt,
+    writes: usePrompt && !!prompt?.allow_explicit_writes,
     mode: response?.mode ?? parent.mode,
     ttl: response?.ttl_seconds ?? parent.ttl,
     connection,
@@ -150,12 +158,15 @@ export function paths(
         continue;
       const child = graph[id];
       const { response, prompt } = child.cache ?? {};
-      const usePrompt = value.prompt && prompt?.policy !== "off";
+      const search = value.search || needsSearch(child);
+      const usePrompt = !search && value.prompt && prompt?.policy !== "off";
       walk(
         child,
         {
           ...value,
+          search,
           response:
+            !search &&
             value.response &&
             response?.policy !== "off" &&
             (!response?.connection_id ||
@@ -202,6 +213,7 @@ export function summarize(
 }
 
 export function describe(value: Effective) {
+  if (value.search) return "Live search · No cache reuse";
   const response = !value.response
     ? "Responses off"
     : value.mode === "deduplicate"

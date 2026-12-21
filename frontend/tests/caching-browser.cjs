@@ -180,6 +180,13 @@ async function run({ origin, workspace, cookies, token }) {
     await page.getByText("Costs, bypasses and provider reuse").click();
     await text("0 of 1 avoided call");
     await snap("activity");
+    const mixed = page.getByRole("row").filter({ has: link("mixed-search") });
+    assert.match(await mixed.innerText(), /Varies by target/);
+    await link("Edit caching for mixed-search").click();
+    await text("Live search · No cache reuse");
+    await text("Varies by target");
+    await snap("search");
+    await page.goto(home);
     await link("Edit caching for nested").click();
     await text("Varies by target");
     await snap("nested");

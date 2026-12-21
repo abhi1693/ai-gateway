@@ -26,11 +26,7 @@ export function AliasPreview({
     kept,
     entry,
   } = summarize(alias, graph, config);
-  const restricted =
-    alias.evaluator ||
-    alias.decision ||
-    alias.require_search ||
-    alias.web_search === "enable";
+  const restricted = alias.evaluator || alias.decision || entry.search;
   const reply = varies
     ? "The selected target determines whether it can reuse the first answer."
     : !value.response
@@ -108,8 +104,9 @@ export function AliasPreview({
         )}
         {restricted && (
           <p className="detail-note">
-            Requests using live search, a classifier or an evaluator skip
-            response reuse.
+            {entry.search
+              ? "Live search skips response reuse and provider prompt hints."
+              : "Requests using a classifier or evaluator skip response reuse."}
           </p>
         )}
         <div className="detail-foot">

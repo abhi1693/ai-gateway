@@ -46,6 +46,25 @@ def check_cache(origin, idp):
                 },
             ),
             (
+                "web",
+                {
+                    "published": False,
+                    "web_search": "enable",
+                    "targets": [{"connection": "first", "model": "blocked"}],
+                },
+            ),
+            (
+                "mixed-search",
+                {
+                    "strategy": "failover",
+                    "cache": {"response": {"policy": "on"}, "prompt": {"policy": "on"}},
+                    "targets": [
+                        {"connection": "first", "model": "m"},
+                        {"alias": "web"},
+                    ],
+                },
+            ),
+            (
                 "nested",
                 {
                     "strategy": "failover",

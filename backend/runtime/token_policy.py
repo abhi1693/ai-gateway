@@ -489,6 +489,13 @@ class Meter:
                     await s.exec(journal.CONNECTION_WRITES[connection], params=counters)
         if final:
             self.run.settled = True
+        if (
+            self.run
+            and self.run.reuse
+            and self.role == "answer"
+            and self.observation.dispatched is not None
+        ):
+            self.run.reuse.record_prompt_usage(self.stats)
 
     async def close(self):
         start = time.monotonic()

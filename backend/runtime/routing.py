@@ -51,6 +51,9 @@ class Candidate(Strict):
     score: float | None = None
     subscription: bool = False
     metrics: dict[str, float] = Field(default_factory=dict)
+    # Parent scoring can replace the human-readable reason. Preserve this
+    # decision independently so a cold performance fallback cannot be reused.
+    performance_fallback: bool = Field(default=False, exclude=True)
 
 
 def requested(data):
@@ -628,6 +631,10 @@ def order(alias, cfg, rows, assessment, capacity, depth=0):
                 result.append(head)
                 continue
             group = branches[index]
+            if head.performance_fallback:
+                # Rotation within this branch can select another child.
+                for item in group[1:]:
+                    item.performance_fallback = True
             if head.status == "excluded" and len(group) > 1:
                 for item in group[1:]:
                     if item.status == "eligible":
@@ -645,6 +652,7 @@ def score(alias, rows, assessment, capacity):
     for c in rows:
         if c.status == "eligible" and required and required not in c.metrics:
             if use_fallback and c.model == alias.fallback_model:
+                c.performance_fallback = True
                 c.reason = f"Fallback · no eligible model has 24h {required} data"
             else:
                 c.status = "excluded"

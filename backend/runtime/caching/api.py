@@ -128,6 +128,8 @@ def install(api, session, account_session, engine, cache: Cache, require):
             )
             row = await s.get(db.AccountProfile, who, with_for_update=True)
             check_revision(row.cache_revision, body.revision)
+            if Defaults.model_validate(row.cache_config) == body.defaults:
+                return CacheRevision(revision=row.cache_revision)
             update(row, body.defaults)
             owners = (await s.exec(db.owned_workspaces(who))).all()
         for owner in owners:

@@ -1105,7 +1105,10 @@ async def test_codex_operation_budget_is_shared_across_attempts(
         assert not sub.active
 
 
-async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
+@pytest.mark.parametrize("cache_traffic", [False, True])
+async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(
+    storage, cache_traffic
+):
     import time
 
     await seed(storage, Policy())
@@ -1164,6 +1167,24 @@ async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(storage):
                         data=data,
                     )
                 )
+            if cache_traffic:
+                # A busy cache must not displace evidence from live rollouts.
+                now = time.time()
+                for i in range(500):
+                    s.add(
+                        db.RequestLog(
+                            owner="local",
+                            token_id=source.token_id,
+                            scope=source.scope,
+                            requested="test",
+                            trace_id=f"{1000 + i:032x}",
+                            created=now,
+                            data={
+                                **source.data,
+                                "cache": {"status": "HIT" if i % 2 else "COALESCED"},
+                            },
+                        )
+                    )
         result = c.post(CHAT, headers=TRACE, json=examples["candidate"])
         assert result.is_success and result.json()["model"] == "test", result.text
         assert result.json()["routing"]["attempts"][0]["model"] == "m"
