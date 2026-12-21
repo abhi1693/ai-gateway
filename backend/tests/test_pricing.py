@@ -431,3 +431,35 @@ def test_capture_merges_media_and_cache_counters_across_stream_formats():
         "image_cached": 12,
     }
     assert meter.stats["prompt_tokens_details"]["cache_write_tokens"] == 12
+
+
+def test_mixed_media_conditions_share_input_modes_without_copying_content():
+    import content_files
+
+    data = {
+        "service_tier": "priority",
+        "web_search_options": {"provider": "searxng", "query": "private query"},
+        "messages": [
+            {"content": "private prompt"},
+            {
+                "content": [
+                    {"type": "image_url", "image_url": "private image"},
+                    {"type": "input_audio", "input_audio": "private audio"},
+                    {"type": "text", "text": "private text"},
+                ]
+            },
+            {
+                "content": [
+                    {"type": "image_url", "image_url": "another image"},
+                    {"type": "video_url", "video_url": "private video"},
+                ]
+            },
+        ],
+    }
+    assert content_files.requirements(data) == ({"image", "audio", "video"}, set())
+    assert conditions(data, "openai_batch") == {
+        "images": 2,
+        "audio": 1,
+        "video": 1,
+        "tier": "batch",
+    }

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
 from itertools import combinations, product
 
+import content_files
 import searxng
 from usage import valid_count
 
@@ -207,6 +208,10 @@ def rates_for(rows, day, inputs, options):
     return rates
 
 
+# Receipt keys are persisted. Only the image count uses a plural name.
+_MEDIA_COUNTS = {"image": "images", "audio": "audio", "video": "video"}
+
+
 def conditions(data, protocol):
     """Only allowlisted options and counts. Never copy the request into a receipt."""
     image = data.get("image") if isinstance(data.get("image"), dict) else {}
@@ -223,16 +228,10 @@ def conditions(data, protocol):
         options["search"] = True
     if type(duration := video.get("duration")) is int and duration > 0:
         options["duration"] = duration
-    for message in data.get("messages", ()):
-        if isinstance(message.get("content"), list):
-            for part in message["content"]:
-                kind = {
-                    "image_url": "images",
-                    "input_audio": "audio",
-                    "video_url": "video",
-                }.get(part.get("type"))
-                if kind:
-                    options[kind] = options.get(kind, 0) + 1
+    for part in content_files.message_parts(data):
+        medium = content_files.INPUT_MODES.get(part.get("type"))
+        if key := _MEDIA_COUNTS.get(medium):
+            options[key] = options.get(key, 0) + 1
     if protocol == "openai_hosted":
         options["hosted"] = True
     if protocol in ("openai_images", "openrouter_images"):
@@ -746,10 +745,7 @@ class _UsageCharges:
                 side == "output"
                 and medium == self.operation
                 and not self.options.get("hosted")
-            ) or (
-                side == "input"
-                and self.options.get(medium + "s" if medium == "image" else medium)
-            )
+            ) or (side == "input" and self.options.get(_MEDIA_COUNTS[medium]))
             if not part and expected and require_media_breakdown:
                 self.missing.append("Missing " + medium + " " + side + " breakdown")
                 unclassified = True

@@ -365,13 +365,17 @@ def validate(data, wire_size):
         raise FileProblem("file_stream_unsupported")
 
 
+def message_parts(data):
+    """Iterate structured message parts without treating plain text as a sequence."""
+    for message in data.get("messages", ()):
+        content = message.get("content")
+        if isinstance(content, list):
+            yield from content
+
+
 def requirements(data):
     inputs = {
-        INPUT_MODES[p["type"]]
-        for msg in data.get("messages", [])
-        if isinstance(msg.get("content"), list)
-        for p in msg["content"]
-        if p["type"] in INPUT_MODES
+        INPUT_MODES[p["type"]] for p in message_parts(data) if p["type"] in INPUT_MODES
     }
     return inputs, set(data.get("modalities", ())) - {"text"}
 
