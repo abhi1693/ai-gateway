@@ -13,6 +13,8 @@ import { Badge, Link } from "@/ui/atoms";
 import { DetailSection } from "@/ui/templates/detail";
 import { Activity } from "./activity";
 import { AliasTable } from "./alias-table";
+import { DeleteCache } from "./delete-cache";
+import { MakeDefault } from "./make-default";
 import { ClearCache } from "./clear-cache";
 import { MemoryUsage } from "./memory-usage";
 import {
@@ -123,12 +125,14 @@ export function Overview({
                 <Settings2 />
                 Manage
               </Link>
+              <MakeDefault ctx={ctx} row={c} config={config} />
               <ClearCache
                 ctx={ctx}
                 row={c}
                 revision={config.revision}
                 compact
               />
+              <DeleteCache ctx={ctx} row={c} config={config} />
             </div>
           </div>
         ))}

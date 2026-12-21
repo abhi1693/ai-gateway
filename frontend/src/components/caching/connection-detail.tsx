@@ -1,15 +1,14 @@
-import { MemoryStick, Pencil, Route, Unplug } from "lucide-react";
+import { MemoryStick, Pencil, Route } from "lucide-react";
 import type { Context } from "@/components/workspace/context";
 import {
-  disconnectCache,
   type ConnectionInfo,
   type WorkspaceCaching,
 } from "@/lib/api/generated";
-import { replacePage } from "@/lib/navigation";
 import { Badge, Link } from "@/ui/atoms";
-import { Confirm } from "@/ui/organisms/confirm";
 import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
 import { Activity } from "./activity";
+import { DeleteCache } from "./delete-cache";
+import { MakeDefault } from "./make-default";
 import { ClearCache } from "./clear-cache";
 import { MemoryUsage } from "./memory-usage";
 import { TestCache } from "./test-cache";
@@ -47,7 +46,6 @@ export function ConnectionDetail({
   }
   const { driver, name, memory_mib, entry_kib } = row;
   const draft = { driver, name, memory_mib, entry_kib };
-  const blocked = primary || row.aliases.length > 0;
   return (
     <>
       <DetailHeader
@@ -66,28 +64,9 @@ export function ConnectionDetail({
                 Edit cache
               </Link>
             )}
+            <MakeDefault ctx={ctx} config={config} row={row} />
             <ClearCache ctx={ctx} row={row} revision={config.revision} />
-            {!local && (
-              <Confirm
-                busy={ctx.busy || blocked}
-                title={"Disconnect " + name + "?"}
-                label="Disconnect"
-                icon={<Unplug />}
-                action={() =>
-                  ctx.run(async () => {
-                    await disconnectCache(
-                      row.id,
-                      { revision: config.revision },
-                      ctx.options,
-                    );
-                    replacePage("/caching");
-                  }, "Cache disconnected.")
-                }
-              >
-                Remove {name} and all its cached responses from this workspace.
-                This cannot be undone.
-              </Confirm>
-            )}
+            <DeleteCache ctx={ctx} config={config} row={row} detail />
           </>
         }
       >
@@ -123,10 +102,10 @@ export function ConnectionDetail({
               ]}
             />
             <p className="detail-note">
-              {local
-                ? "The gateway manages the Local cache."
-                : blocked
-                  ? "Reassign the default and all explicit references, including disabled aliases, before disconnecting."
+              {row.aliases.length
+                ? "Reassign explicit references before deleting this cache."
+                : primary
+                  ? "You can choose a replacement default when deleting this cache."
                   : "No saved settings require this cache."}
             </p>
             <div className="detail-foot">

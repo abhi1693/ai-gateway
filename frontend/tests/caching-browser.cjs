@@ -112,7 +112,17 @@ async function run({ origin, workspace, cookies, token }) {
     const connection = page.url();
     const id = connection.split("/").at(-1);
     assert.match(id, /^[a-f0-9]{32}$/);
-    assert(await button("Disconnect Article summaries?").isDisabled());
+    const dialog = page.getByRole("dialog");
+    await button("Delete cache Article summaries").click();
+    await by("button", "Switch to Local and delete", dialog).waitFor();
+    await by("button", "Cancel", dialog).click();
+    await page.goto(home + "/local");
+    await button("Make Local the default").click();
+    await text("Workspace default");
+    await page.goto(home);
+    await button("Make Article summaries the default").click();
+    await text("Article summaries is now the workspace default.");
+    await page.goto(connection);
     await button("Test cache").click();
     await page.getByText(/Test passed/).waitFor();
     await snap("connection");
@@ -172,7 +182,10 @@ async function run({ origin, workspace, cookies, token }) {
     await text("Varies by target");
     await snap("nested");
     await page.goto(connection);
-    assert(await button("Disconnect Articles?").isDisabled());
+    await button("Delete cache Articles").click();
+    await by("link", "summarize", dialog).waitFor();
+    assert.equal(await by("button", "Delete cache", dialog).count(), 0);
+    await by("button", "Cancel", dialog).click();
     await snap("connection-mobile", 390);
     await confirm("Clear Articles?", "Clear cache");
     await chat("MISS");
@@ -190,10 +203,15 @@ async function run({ origin, workspace, cookies, token }) {
     await pick("Cache connection", "inherit");
     await saveAlias();
     await page.goto(connection);
-    await confirm("Disconnect Articles?", "Disconnect");
+    await button("Make Articles the default").click();
+    await text("Workspace default");
+    await confirm("Delete cache Articles", "Switch to Local and delete");
     await page.waitForURL(home);
     await text("Local");
     assert.equal(await link("Articles").count(), 0);
+    await button("Delete cache Local").click();
+    await by("link", "Add cache", dialog).waitFor();
+    await by("button", "Cancel", dialog).click();
     assert.deepEqual(errors, []);
   } catch (e) {
     console.error(errors, page.url(), await page.locator("body").innerText());

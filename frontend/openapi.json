@@ -14191,6 +14191,23 @@
               "title": "Revision",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "replacement_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(local|[a-f0-9]{32})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Replacement Id"
+            }
           }
         ],
         "responses": {

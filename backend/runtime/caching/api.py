@@ -140,7 +140,7 @@ def install(api, session, account_session, engine, cache: Cache):
             cfg = Configuration.model_validate(row.cache_config)
             items = []
             cache.expire()
-            for cid, connection in {"local": cache.local(), **cfg.connections}.items():
+            for cid, connection in cache.connections(cfg):
                 store = cache.stores.get(connection.driver)
                 limits = cache.limits(row.id, cid, connection)
                 try:
@@ -236,9 +236,9 @@ def install(api, session, account_session, engine, cache: Cache):
                 raise HTTPException(409, "The router manages the Local cache.")
             if cid and cid not in cfg.connections:
                 raise HTTPException(404, "Cache not found.")
-            if body.name.casefold() == "local" or any(
+            if any(
                 key != cid and value.name.casefold() == body.name.casefold()
-                for key, value in cfg.connections.items()
+                for key, value in cache.connections(cfg)
             ):
                 raise HTTPException(409, "A cache with this name already exists.")
             if cid is None and len(cfg.connections) >= 32:
@@ -271,17 +271,42 @@ def install(api, session, account_session, engine, cache: Cache):
         return await save(user["owner"], body, cid)
 
     @api.delete(CONNECTIONS + "/{cid}", operation_id="disconnectCache", status_code=204)
-    async def remove(cid: CacheID, revision: int, user=session):
+    async def remove(
+        cid: CacheID, revision: int, replacement_id: CacheID | None = None, user=session
+    ):
         async with AsyncSession(engine) as s, s.begin():
             row = await db.require_workspace(s, user["owner"], lock=True)
             cfg = saved(row, revision)
-            if cid == "local" or cfg.connection_id == cid or references(row, cid):
+            if not cache.connection(cfg, cid):
+                raise HTTPException(404, "Cache not found.")
+            if references(row, cid):
                 raise HTTPException(
                     409,
-                    "Reassign the default and all alias references before disconnecting.",
+                    "Reassign explicit alias references before deleting this cache.",
                 )
-            if not cfg.connections.pop(cid, None):
-                raise HTTPException(404, "Cache not found.")
+            if cfg.connection_id == cid:
+                replacement = (
+                    cache.connection(cfg, replacement_id) if replacement_id else None
+                )
+                if (
+                    replacement_id == cid
+                    or not replacement
+                    or replacement.driver not in cache.stores
+                ):
+                    raise HTTPException(
+                        409,
+                        "Choose a different available workspace default before deleting this cache.",
+                    )
+                cfg.connection_id = replacement_id
+                cfg.default_epoch += 1
+            elif replacement_id is not None:
+                raise HTTPException(
+                    409, "Only the current default needs a replacement."
+                )
+            if cid == "local":
+                cfg.local_removed = True
+            else:
+                del cfg.connections[cid]
             update(row, cfg)
         await cache.purge(user["owner"], "connection", cid)
 

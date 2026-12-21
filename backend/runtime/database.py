@@ -588,8 +588,13 @@ async def store_provider(s, row, raw, name, provider, method, key):
 
 def validate_cache_reference(row, alias):
     connection = alias.cache.response.connection_id
-    if connection not in (None, "local") and connection not in row.cache_config.get(
-        "connections", {}
+    if connection is None:
+        return
+    config = row.cache_config or {}
+    if (
+        config.get("local_removed")
+        if connection == "local"
+        else connection not in config.get("connections", {})
     ):
         raise ConnectionConflict(
             "Cache unavailable. Choose another cache before saving."

@@ -67,7 +67,9 @@ def test_cache_admin_lifecycle(storage):
         link = CONNECTIONS + "/" + cid
         assert client.delete(link + "?revision=2", headers=h).status_code == 409
         assert (
-            client.delete(CONNECTIONS + "/local?revision=2", headers=h).status_code
+            client.delete(
+                link + "?revision=2&replacement_id=" + cid, headers=h
+            ).status_code
             == 409
         )
         renamed = {**DRAFT, "name": "Articles", "revision": 2, "memory_mib": 4}
@@ -224,3 +226,89 @@ async def test_cache_admin_import_preview_rejects_deleted_binding(storage, monke
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(alias)))
     with pytest.raises(db.ConnectionConflict):
         await manage.alias_command(storage, ws, args)
+
+
+def test_cache_admin_replace_default_and_delete_local(storage):
+    idp = IdP()
+    with app(storage, idp) as c:
+        idp.login(c, "switcher", register=True)
+        h = headers(c)
+
+        def add(name, revision):
+            return (
+                c.post(
+                    CONNECTIONS,
+                    headers=h,
+                    json={
+                        **DRAFT,
+                        "revision": revision,
+                        "name": name,
+                        "make_default": True,
+                    },
+                )
+                .raise_for_status()
+                .json()["id"]
+            )
+
+        cid = add("Cache", 1)
+        link = CONNECTIONS + "/" + cid
+        for replacement in (cid, "a" * 32):
+            assert (
+                c.delete(
+                    link + "?revision=2&replacement_id=" + replacement, headers=h
+                ).status_code
+                == 409
+            )
+        assert (
+            c.delete(link + "?revision=1&replacement_id=local", headers=h).status_code
+            == 409
+        )
+        assert c.get(WORKSPACE).json()["connection_id"] == cid
+        result = c.delete(link + "?revision=2&replacement_id=local", headers=h)
+        assert result.status_code == 204, result.text
+        config = c.get(WORKSPACE).json()
+        assert config["connection_id"] == "local" and config["revision"] == 3
+        assert [row["id"] for row in config["connections"]] == ["local"]
+        replacement = add("Cache", 3)
+        assert replacement != cid
+        assert c.delete(CONNECTIONS + "/local?revision=4", headers=h).status_code == 204
+        assert c.delete(CONNECTIONS + "/local?revision=5", headers=h).status_code == 404
+        assert (
+            c.delete(
+                CONNECTIONS + "/" + replacement + "?revision=5&replacement_id=local",
+                headers=h,
+            ).status_code
+            == 409
+        )
+        assert c.post(
+            "/api/workspace/providers/first",
+            headers=h,
+            json={**PROVIDER, "api_key": "secret"},
+        ).is_success
+        alias = {
+            "targets": [{"connection": "first", "model": "m"}],
+            "cache": {"response": {"connection_id": "local"}},
+        }
+        assert (
+            c.post(
+                "/api/workspace/aliases/pinned",
+                headers=h,
+                json={
+                    "alias": alias,
+                    "revision": c.get("/api/workspace").json()["revision"],
+                },
+            ).status_code
+            == 409
+        )
+
+    with app(storage, idp) as c:
+        idp.login(c, "switcher")
+        config = c.get(WORKSPACE).json()
+        assert config["connection_id"] == replacement
+        assert [row["id"] for row in config["connections"]] == [replacement]
+        recreated = c.post(
+            CONNECTIONS,
+            headers=headers(c),
+            json={**DRAFT, "name": "Local", "revision": 5},
+        )
+        assert recreated.status_code == 201 and recreated.json()["id"] != "local"

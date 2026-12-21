@@ -3101,6 +3101,7 @@ export type GetAliasReportParams = {
 
 export type DisconnectCacheParams = {
   revision: number;
+  replacement_id?: string | null;
 };
 
 export type GetWorkspaceCostsParams = {

@@ -45,6 +45,8 @@ class Connection(MemoryOptions):
 class Configuration(Strict):
     defaults: Defaults = Field(default_factory=Defaults)
     connection_id: CacheID = "local"
+    # Existing workspaces implicitly have this starter connection until removed.
+    local_removed: bool = False
     connections: dict[CacheID, Connection] = Field(default_factory=dict, max_length=32)
     epoch: int = 1
     default_epoch: int = 1
@@ -145,7 +147,14 @@ class Cache:
         )
 
     def connection(self, config: Configuration, cid: str):
-        return self.local() if cid == "local" else config.connections.get(cid)
+        if cid == "local":
+            return None if config.local_removed else self.local()
+        return config.connections.get(cid)
+
+    def connections(self, config: Configuration):
+        if not config.local_removed:
+            yield "local", self.local()
+        yield from config.connections.items()
 
     def limits(self, owner: str, cid: str, connection: Connection):
         capacity = self.settings.response_cache_max_bytes
