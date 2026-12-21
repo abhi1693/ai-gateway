@@ -1428,3 +1428,59 @@ async def test_codex_preparation_validates_before_reserving_and_defers_unmetered
         call.meter = None
         assert isinstance(await call.prepare_codex(DATA, pool, "a"), tuple)
         pool.acquire.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("limit", "code"), [(8, "call_token_limit"), (10, "alias_token_limit")]
+)
+def test_codex_usage_counts_current_turn_once(limit, code):
+    from types import SimpleNamespace
+
+    import codex_chat
+
+    current = {"tokens": 8}
+    alias = SimpleNamespace(max_tokens_per_call=limit, max_total_tokens=11)
+    run = SimpleNamespace(alias=alias, calls=lambda: [{"tokens": 3}, current])
+    meter = SimpleNamespace(run=run, call=current)
+    usage = {}
+    stats = {
+        "inputTokens": 6,
+        "outputTokens": 2,
+        "totalTokens": 8,
+        "cachedInputTokens": 4,
+        "reasoningOutputTokens": 1,
+    }
+    for _ in range(2):
+        codex_chat._record_usage(stats, usage, meter)
+    assert usage["total_tokens"] == 8
+    assert usage["prompt_tokens_details"] == {"cached_tokens": 4}
+    assert usage["completion_tokens_details"] == {"reasoning_tokens": 1}
+    with pytest.raises(codex_chat.Rejection) as error:
+        codex_chat._record_usage(
+            {**stats, "outputTokens": 3, "totalTokens": 9}, usage, meter
+        )
+    assert (error.value.status, error.value.code) == (429, code)
+
+
+def test_codex_unknown_web_action_reserves_search_until_resolved():
+    from types import SimpleNamespace
+
+    import codex_chat
+
+    alias = SimpleNamespace(max_web_operations=2, max_searches=1)
+    run = SimpleNamespace(alias=alias, operations=0, search_attempts=0)
+    meter = SimpleNamespace(run=run, operations={})
+    searches = set()
+    for action in ("openPage", "search"):
+        item = {"id": action}
+        codex_chat._record_web_item(item, False, searches, meter)
+        assert run.search_attempts == 1
+        item["action"] = {"type": action}
+        for _ in range(2):
+            codex_chat._record_web_item(item, True, searches, meter)
+        assert run.search_attempts == int(action == "search")
+    assert run.operations == 2
+    assert searches == {"search"}
+    with pytest.raises(codex_chat.Rejection) as error:
+        codex_chat._record_web_item({}, True, searches, meter)
+    assert (error.value.status, error.value.code) == (502, "unverified_web_operation")

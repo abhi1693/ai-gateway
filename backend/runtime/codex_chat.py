@@ -310,6 +310,87 @@ def check_output_size(text_bytes, image_bytes):
         raise ValueError
 
 
+def _record_usage(stats, usage, meter):
+    # Worker updates are cumulative totals, not increments.
+    usage.update(
+        prompt_tokens=stats["inputTokens"],
+        completion_tokens=stats["outputTokens"],
+        total_tokens=stats["totalTokens"],
+    )
+    if "cachedInputTokens" in stats:
+        usage["prompt_tokens_details"] = {"cached_tokens": stats["cachedInputTokens"]}
+    if "reasoningOutputTokens" in stats:
+        usage["completion_tokens_details"] = {
+            "reasoning_tokens": stats["reasoningOutputTokens"]
+        }
+
+    if not (meter and meter.run and meter.run.alias):
+        return
+    alias = meter.run.alias
+    current = usage["total_tokens"]
+    if alias.max_tokens_per_call and current > alias.max_tokens_per_call:
+        raise Rejection(429, "call_token_limit")
+    if alias.max_total_tokens:
+        charged = sum(
+            call.get("tokens") or 0
+            for call in meter.run.calls()
+            if call is not meter.call
+        )
+        if charged + current > alias.max_total_tokens:
+            raise Rejection(429, "alias_token_limit")
+
+
+def _count_web_operation(meter, identifier, kind):
+    job = meter.run
+    alias = job.alias if job else None
+    operations = meter.operations
+    if identifier not in operations:
+        if len(operations) >= 4096:
+            raise Rejection(429, "web_operation_limit")
+        if job:
+            job.operations += 1
+            if (
+                alias
+                and alias.max_web_operations is not None
+                and job.operations > alias.max_web_operations
+            ):
+                operations[identifier] = "excess"
+                raise Rejection(429, "web_operation_limit")
+
+    # An unknown start reserves one search until a non-search is confirmed.
+    previous = operations.get(identifier)
+    action = kind if kind in ("search", "openPage", "findInPage") else "unknown"
+    if previous == "search" or (previous and action == "unknown"):
+        action = previous
+    operations[identifier] = action
+    if job:
+        query = ("unknown", "search")
+        job.search_attempts += int(action in query) - int(previous in query)
+        if (
+            alias
+            and alias.max_searches is not None
+            and job.search_attempts > alias.max_searches
+        ):
+            raise Rejection(429, "search_limit")
+
+
+def _record_web_item(item, completed, searches, meter):
+    identifier = item.get("id")
+    if not isinstance(identifier, str) or not identifier:
+        alias = meter.run.alias if meter and meter.run else None
+        if alias and (
+            alias.max_web_operations is not None or alias.max_searches is not None
+        ):
+            raise Rejection(502, "unverified_web_operation")
+        return
+    action = item.get("action")
+    kind = action.get("type") if isinstance(action, dict) else None
+    if meter:
+        _count_web_operation(meter, identifier, kind)
+    if completed and (action is None or kind == "search"):
+        searches.add(identifier)
+
+
 async def generate(
     pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
 ):
@@ -440,115 +521,14 @@ async def generate(
                     if method == "error" and not params.get("willRetry"):
                         turn_error = params.get("error")
                     if method == "thread/tokenUsage/updated":
-                        stats = params["tokenUsage"]["total"]
-                        usage.update(
-                            prompt_tokens=stats["inputTokens"],
-                            completion_tokens=stats["outputTokens"],
-                            total_tokens=stats["totalTokens"],
-                            **(
-                                {
-                                    "prompt_tokens_details": {
-                                        "cached_tokens": stats["cachedInputTokens"]
-                                    }
-                                }
-                                if "cachedInputTokens" in stats
-                                else {}
-                            ),
-                            **(
-                                {
-                                    "completion_tokens_details": {
-                                        "reasoning_tokens": stats[
-                                            "reasoningOutputTokens"
-                                        ]
-                                    }
-                                }
-                                if "reasoningOutputTokens" in stats
-                                else {}
-                            ),
-                        )
-                        if meter and meter.run and meter.run.alias:
-                            alias = meter.run.alias
-                            current = usage.get("total_tokens", 0)
-                            if (
-                                alias.max_tokens_per_call
-                                and current > alias.max_tokens_per_call
-                            ):
-                                raise Rejection(429, "call_token_limit")
-                            charged = sum(
-                                c.get("tokens") or 0
-                                for c in meter.run.calls()
-                                if c is not meter.call
-                            )
-                            if (
-                                alias.max_total_tokens
-                                and charged + current > alias.max_total_tokens
-                            ):
-                                raise Rejection(429, "alias_token_limit")
+                        _record_usage(params["tokenUsage"]["total"], usage, meter)
                     elif (
                         method in ("item/started", "item/completed")
                         and params["item"]["type"] == "webSearch"
                     ):
-                        item = params["item"]
-                        action = item.get("action")
-                        identifier = item.get("id")
-                        kind = action.get("type") if isinstance(action, dict) else None
-                        if not isinstance(identifier, str) or not identifier:
-                            if (
-                                meter
-                                and meter.run
-                                and meter.run.alias
-                                and (
-                                    meter.run.alias.max_web_operations is not None
-                                    or meter.run.alias.max_searches is not None
-                                )
-                            ):
-                                raise Rejection(502, "unverified_web_operation")
-                            continue
-                        if meter:
-                            job = meter.run
-                            if identifier not in meter.operations:
-                                if len(meter.operations) >= 4096:
-                                    raise Rejection(429, "web_operation_limit")
-                                if job:
-                                    job.operations += 1
-                                    if (
-                                        job.alias
-                                        and job.alias.max_web_operations is not None
-                                        and job.operations
-                                        > job.alias.max_web_operations
-                                    ):
-                                        meter.operations[identifier] = "excess"
-                                        raise Rejection(429, "web_operation_limit")
-                            # Never count both start and completion. Unknown starts
-                            # reserve one search until a non-search is confirmed.
-                            previous = meter.operations.get(identifier)
-                            action_kind = (
-                                kind
-                                if kind in ("search", "openPage", "findInPage")
-                                else "unknown"
-                            )
-                            if (
-                                previous == "search"
-                                or previous
-                                and action_kind == "unknown"
-                            ):
-                                action_kind = previous
-                            meter.operations[identifier] = action_kind
-                            if job:
-                                query = ("unknown", "search")
-                                job.search_attempts += int(action_kind in query) - int(
-                                    previous in query
-                                )
-                                if (
-                                    job.alias
-                                    and job.alias.max_searches is not None
-                                    and job.search_attempts > job.alias.max_searches
-                                ):
-                                    raise Rejection(429, "search_limit")
-                        if method == "item/completed" and (
-                            action is None or kind == "search"
-                        ):
-                            searches.add(identifier)
+                        _record_web_item(
+                            params["item"], method == "item/completed", searches, meter
+                        )
                     elif (
                         method in ("item/started", "item/completed")
                         and params["item"]["type"] == "imageGeneration"
