@@ -17,6 +17,7 @@ export type Line = {
   id: string;
   role: Role;
   text: string;
+  citedText?: string;
   parts?: Part[];
   originalParts?: Part[];
   name?: string;
@@ -148,6 +149,37 @@ export function toLines(messages: unknown, visibleOnly = false): Line[] {
     ];
   });
 }
+// Only render citation links. Keep the original answer intact for follow-ups.
+function withCitations(text: string, annotations: unknown[]) {
+  const points = Array.from(text);
+  const links = new Map<number, string[]>();
+  for (const annotation of annotations) {
+    const { end_index: end, url } = record(record(annotation).url_citation);
+    if (
+      typeof end !== "number" ||
+      !Number.isInteger(end) ||
+      end < 1 ||
+      end > points.length ||
+      typeof url !== "string" ||
+      !URL.canParse(url)
+    )
+      continue;
+    const source = new URL(url);
+    if (
+      !["https:", "http:"].includes(source.protocol) ||
+      source.username ||
+      source.password
+    )
+      continue;
+    const href = source.href.replaceAll("(", "%28").replaceAll(")", "%29");
+    const list = links.get(end) ?? [];
+    list.push(" [" + source.hostname + "](" + href + ")");
+    links.set(end, list);
+  }
+  for (const [end, items] of links) points[end - 1] += items.join("");
+  return points.join("");
+}
+
 export function responseLine(data: Payload | null, id: string) {
   if (!data || !Array.isArray(data.choices)) return;
   const msg = record(data.choices[0]?.message);
@@ -155,7 +187,16 @@ export function responseLine(data: Payload | null, id: string) {
     str(msg.content) || str(msg.refusal) || str(record(msg.audio).transcript);
   const files = artifacts(id, msg);
   if (!text && !files.length) return;
-  return { ...line("assistant", text), model: str(data.model), files };
+  const citedText =
+    data.web_search_provider === "openai" && Array.isArray(msg.annotations)
+      ? withCitations(text, msg.annotations)
+      : undefined;
+  return {
+    ...line("assistant", text),
+    citedText,
+    model: str(data.model),
+    files,
+  };
 }
 export function resultLines(d: ChatDetail) {
   const sent = toLines(d.request.messages);

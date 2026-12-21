@@ -1,8 +1,9 @@
-"""Translate Chat Completions for Grok models advertising the Responses backend."""
+"""Translate Chat Completions for Responses-backed Grok and OpenAI calls."""
 
 import json
 
 import httpx
+import openai_search
 import searxng
 from async_work import decode, encode
 from chat_output import capture_usage, event_data, metadata, stream_error
@@ -53,7 +54,7 @@ def translate(data, token_field):
     return body
 
 
-def result(response, model):
+def result(response, model, *, openai=False, meter=None):
     try:
         if response.get("error") or response.get("status") not in (
             "completed",
@@ -77,6 +78,8 @@ def result(response, model):
             "object": "chat.completion",
             "choices": [{"index": 0, "message": message, "finish_reason": reason}],
         }
+        if openai:
+            openai_search.annotate(response, out, meter)
         if usage := capture_usage(response, None):
             out["usage"] = usage
         return out
@@ -84,7 +87,7 @@ def result(response, model):
         raise ValueError from exc
 
 
-async def events(upstream, model, meter):
+async def events(upstream, model, meter, *, openai=False):
     async for raw in event_data(upstream):
         event = await decode(raw, object_pairs_hook=unique_object)
         if not isinstance(event, dict) or not event.get("type"):
@@ -98,7 +101,7 @@ async def events(upstream, model, meter):
             yield event["delta"]
         elif kind in ("response.completed", "response.incomplete"):
             capture_usage(event.get("response"), meter)
-            final = result(event.get("response"), model)
+            final = result(event.get("response"), model, openai=openai, meter=meter)
             if meter:
                 meter.observation.reported_model = final["model"]
                 meter.observation.completed(
@@ -112,22 +115,25 @@ async def events(upstream, model, meter):
     raise ValueError
 
 
-async def collect(upstream, model, meter):
-    async for value in events(upstream, model, meter):
+async def collect(upstream, model, meter, *, openai=False):
+    async for value in events(upstream, model, meter, openai=openai):
         if isinstance(value, dict):
             return value
     raise ValueError
 
 
-async def stream(upstream, model, meter, include_usage, *, public_model=None):
+async def stream(
+    upstream, model, meter, include_usage, *, public_model=None, openai=False
+):
     meta = {**metadata(public_model or model), "object": "chat.completion.chunk"}
 
-    async def chunk(delta, finish=None):
+    async def chunk(delta, finish=None, evidence=None):
         return (
             "data: "
             + await encode(
                 {
                     **meta,
+                    **(evidence or {}),
                     **(searxng.evidence(meter) if finish else {}),
                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
                 },
@@ -140,7 +146,7 @@ async def stream(upstream, model, meter, include_usage, *, public_model=None):
     yield await chunk({"role": "assistant"})
     sent = []
     try:
-        async for item in events(upstream, model, meter):
+        async for item in events(upstream, model, meter, openai=openai):
             if isinstance(item, str):
                 sent.append(item)
                 yield await chunk({"content": item})
@@ -153,7 +159,17 @@ async def stream(upstream, model, meter, include_usage, *, public_model=None):
                 raise ValueError
             if len(final) > len(previous):
                 yield await chunk({"content": final[len(previous) :]})
-            yield await chunk({}, choice["finish_reason"])
+            evidence = (
+                {k: v for k, v in item.items() if k.startswith("web_search_")}
+                if openai
+                else None
+            )
+            delta = (
+                {"annotations": message["annotations"]}
+                if message.get("annotations")
+                else {}
+            )
+            yield await chunk(delta, choice["finish_reason"], evidence)
             if include_usage and "usage" in item:
                 yield (
                     "data: "

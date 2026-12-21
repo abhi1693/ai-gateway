@@ -103,6 +103,7 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *metadata_environment
+      API_SEARCH_PROVIDER: ${API_SEARCH_PROVIDER:-provider}
       SEARXNG_URL: ${SEARXNG_URL:-}
       JOBS_BATCH_CONCURRENCY: ${JOBS_BATCH_CONCURRENCY:-2}
       JOBS_CONCURRENCY: ${JOBS_CONCURRENCY:-2}

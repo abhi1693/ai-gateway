@@ -165,6 +165,7 @@ class Execution:
     def __init__(
         self, request, alias, data, task, schema, *, project=None, task_id=None
     ):
+        self.search_provider = request.scope.get("api_search_provider")
         self.batch = bool(request.scope.get("batch_job"))
         self.start = request.scope.get("execution_start", time.monotonic())
         self.timeline = request.scope.get("timeline") or Timeline()
@@ -354,7 +355,13 @@ class Execution:
         self.alias = root
         for name in self.alias_path[1:]:
             self.alias = alias_graph.combine(self.alias, cfg.aliases[name])
-        policies.apply(self.alias, data, self.project, task=self.task)
+        policies.apply(
+            self.alias,
+            data,
+            self.project,
+            task=self.task,
+            search_provider=self.search_provider,
+        )
         if self.alias is not root:
             try:
                 self.schemas = policies.enforcement(self.alias, data, self.schema)

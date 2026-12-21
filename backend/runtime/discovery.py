@@ -43,7 +43,7 @@ def describe(method, **fields):
     )
 
 
-def profile(fields, flags, caps, facts, *, codex, alias, model):
+def profile(fields, flags, caps, facts, *, codex, alias, model, search_provider=None):
     image = caps.image_profile(flags)
     params = set(codex_chat.FIELDS if codex else fields) - {
         "provider",
@@ -108,19 +108,30 @@ def profile(fields, flags, caps, facts, *, codex, alias, model):
             unknown.append(param)
     engines = []
     forced = alias.search_provider if alias else None
+    if search_provider is not None:
+        if search_provider not in ("provider", "searxng") or (
+            forced and forced != search_provider
+        ):
+            params.discard("web_search_options")
+            flags = {**flags, "web_search": False}
+        forced = search_provider
     if (
         "web_search_options" in params
         and forced != "searxng"
-        and (not alias or not alias.require_search or codex)
+        and (not alias or not alias.require_search or codex or caps.responses_search)
     ):
         engines.append("provider")
     if (
         flags["web_search"]
-        and not (caps.video_only or caps.image_only)
+        and not (caps.video_only or caps.image_only or caps.search_only)
         and forced != "provider"
         and searxng.endpoint()
     ):
         engines.append("searxng")
+    if "provider" not in engines and "web_search_options" in unknown:
+        unknown.remove("web_search_options")
+    if caps.search_only and not engines:
+        return None
     if engines:
         params.add("web_search_options")
     else:
@@ -175,11 +186,7 @@ def profile(fields, flags, caps, facts, *, codex, alias, model):
         tuple(sorted(params)),
         tuple(engines),
         bool(alias and alias.require_search_query),
-        bool(
-            alias
-            and alias.web_search == "enable"
-            and alias.search_provider == "searxng"
-        ),
+        bool(alias and alias.web_search == "enable" and forced == "searxng"),
         efforts,
         tuple(sorted(unknown)),
         caps.inputs,
@@ -322,7 +329,9 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 levels.update(dict.fromkeys(efforts))
         return {"reasoning_efforts": list(levels)} if known else {}
 
-    def candidate_profile(n, mid, policy, alias, facts, *, media=None, limit=None):
+    def candidate_profile(
+        n, mid, policy, alias, facts, *, media=None, limit=None, search_provider=None
+    ):
         """Keep filtered discovery and individual OPTIONS checks in sync."""
         caps = support_for(n, mid)
         if policies.requires_text(alias):
@@ -385,6 +394,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             caps,
             facts,
             codex=n in cfg.accounts,
+            search_provider=search_provider,
             alias=alias,
             model=mid,
         )
@@ -519,6 +529,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             return failure(503, "model_catalog_unavailable")
 
         def options():
+            search_provider = policies.api_search_provider(request.scope, cfg, alias)
             profiles = Counter()
             paths = defaultdict(list)
             for n, t in targets:
@@ -534,7 +545,14 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                         if leaf and not leaf.allows(mid):
                             continue
                         effective = leaf.policy if leaf else None
-                        shape = candidate_profile(n, mid, policy, effective, facts)
+                        shape = candidate_profile(
+                            n,
+                            mid,
+                            policy,
+                            effective,
+                            facts,
+                            search_provider=search_provider,
+                        )
                         if shape is not None:
                             profiles[shape] += 1
                         caps = support_for(n, mid)
@@ -550,6 +568,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                                     effective,
                                     facts,
                                     media=media,
+                                    search_provider=search_provider,
                                     limit=project.max_tokens,
                                 )
                                 if shape is not None:

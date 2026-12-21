@@ -6,7 +6,7 @@ export function convertMessage(m: Line): ThreadMessageLike {
   return {
     id: m.id,
     role: m.role === "developer" ? "system" : m.role,
-    content: m.text,
+    content: m.citedText ?? m.text,
   };
 }
 

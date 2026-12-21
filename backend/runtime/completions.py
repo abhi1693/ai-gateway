@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
+from dataclasses import replace
 
 import alias_graph
 import codex_chat
@@ -18,6 +19,7 @@ import intent
 import jobs
 import journal
 import openai_images
+import openai_search
 import openrouter_images
 import policies
 import routing
@@ -240,7 +242,29 @@ def install(
                 else ("text", "image"),
                 outputs=("text", "image"),
             )
-        return capabilities[name].get(model, Capabilities())
+        caps = capabilities[name].get(model, Capabilities())
+        if cfg.providers[name].openai_api and not (caps.video_only or caps.image_only):
+            if model.startswith(
+                (
+                    "gpt-5-search-api",
+                    "gpt-4o-search-preview",
+                    "gpt-4o-mini-search-preview",
+                )
+            ):
+                return replace(
+                    caps, web_search=caps.web_search is not False, search_only=True
+                )
+            native = (
+                caps.web_search
+                if caps.web_search is not None
+                else bool(openai_search.MODELS.fullmatch(model))
+            )
+            return replace(
+                caps,
+                responses_search=native,
+                web_search=native,
+            )
+        return caps
 
     def batch_supported(name, model, data):
         if name not in cfg.providers or not cfg.providers[name].openai_api:
@@ -523,6 +547,7 @@ def install(
                     "max_tokens", data.get("max_completion_tokens", project.max_tokens)
                 ),
                 assessment=assessment,
+                search_provider=run.search_provider,
                 capabilities=blocked,
                 registered=registered,
                 protocol_for=lambda n, m, d: (
@@ -755,6 +780,7 @@ def install(
                         admission,
                         stack,
                         data,
+                        cfg_alias,
                     ),
                 )
                 if isinstance(response, Stream):
@@ -774,11 +800,15 @@ def install(
             return response
 
     async def process(
-        request, decision, preview, project, policy, admission, stack, data
+        request, decision, preview, project, policy, admission, stack, data, alias
     ):
         if not decision:
+            selected_search = policies.api_search_provider(request.scope, cfg, alias)
+            request.scope["api_search_provider"] = selected_search
+            if not alias:
+                policies.apply_search(data, provider=selected_search)
+            request.scope["include_query"] = data.get("include_input", True)
             if searxng.endpoint():
-                request.scope["include_query"] = data.get("include_input", True)
                 request.scope["search_query"] = data.get("web_search_options", {}).get(
                     "query"
                 ) or searxng.query(data["messages"])
@@ -846,6 +876,7 @@ def install(
                         project,
                         task=task or task_id,
                         supply_limit=False,
+                        search_provider=selected_search,
                     )
                     prepared = execution.Execution(
                         request,
@@ -976,6 +1007,8 @@ def install(
                     issue = (
                         "unsupported_codex_request"
                         if n in cfg.accounts
+                        else "unsupported_openai_search_request"
+                        if caps.responses_search
                         else "unsupported_grok_request"
                     )
                     continue
@@ -1411,6 +1444,7 @@ def install(
                         error,
                         meter.retry_after if code == 429 else None,
                     )
+                meter.include_search_query = request.scope.get("include_query", True)
                 meter.routed = routed or parent is not None
                 meter.observation.model = model
                 meter.observation.structured = isinstance(
@@ -1501,7 +1535,12 @@ def install(
             try:
                 translated = grok_responses.translate(data, token_field)
             except (TypeError, KeyError, AttributeError, ValueError):
-                return failure(400, "unsupported_grok_request")
+                return failure(
+                    400,
+                    "unsupported_openai_search_request"
+                    if support.responses_search
+                    else "unsupported_grok_request",
+                )
         # Credential refresh can wait on both the identity provider and database.
         # Revalidate all grants after it, immediately before the actual request.
         try:

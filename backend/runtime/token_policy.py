@@ -211,6 +211,7 @@ class Meter:
         self.operations = {}
         self.searches = set()
         self.searxng = None
+        self.include_search_query = True
         self.retry_after = 1
         self.started = 0
         self.sent = False

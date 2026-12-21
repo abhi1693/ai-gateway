@@ -115,6 +115,8 @@ class Capabilities:
     ] = "chat"
     streaming: bool | None = None
     web_search: bool | None = None
+    responses_search: bool = False
+    search_only: bool = False
     structured: bool | None = None
     usage: bool | None = None
 
@@ -179,6 +181,12 @@ class Capabilities:
             return self.image
         if self.video and "video" in request.get("modalities", ()):
             return self.video
+        if (
+            self.responses_search
+            and request.get("web_search_options") == {}
+            and self.protocol == "chat"
+        ):
+            return replace(self, protocol="responses")
         return self
 
     def unsupported(self, request, budget, *, max_tokens=None, dimensions=()):
@@ -292,6 +300,10 @@ class Capabilities:
             and request["reasoning_effort"] not in self.efforts
         ):
             return "unsupported_reasoning_effort"
+        if self.search_only and "web_search_options" not in request:
+            return "web_search_required"
+        if self.search_only and searxng.requested(request):
+            return "web_search_not_supported"
         if searxng.requested(request):
             if not searxng.endpoint():
                 return "searxng_unconfigured"

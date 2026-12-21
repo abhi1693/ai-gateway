@@ -75,7 +75,7 @@ export function JobOutput({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
         )}
         {previousExport && <small>Previous export</small>}
         <SearchActivity response={data} />
-        {data.web_search_provider !== "searxng" &&
+        {!data.web_search_provider &&
           typeof data.web_search_calls === "number" && (
             <small>Web searches · {data.web_search_calls}</small>
           )}

@@ -48,6 +48,8 @@ async def authorized_call(
     )
 
     async def dispatch(scope, receive, send):
+        if target is not None:
+            scope["playground_search"] = True
         if restart_of is not None:
             # Only the authenticated session path supplies this ASGI scope.
             scope["workspace_job_owner"] = user["owner"]

@@ -153,6 +153,7 @@ class GatewayResponse(Response):
             "root_path": "",
             "headers": headers,
             "timeline": scope["timeline"],
+            "playground_search": True,
         }
         sent_request = False
 

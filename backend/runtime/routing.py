@@ -284,6 +284,11 @@ def evaluate(
     if (
         alias.require_search
         and not searxng.requested(data)
+        and not (
+            protocol == "responses"
+            and c.connection in cfg.providers
+            and cfg.providers[c.connection].openai_api
+        )
         and (not codex or "web_search_options" not in data)
     ):
         return "Requires a verifiable web search"
@@ -378,6 +383,7 @@ def rank(
     protocol_for=None,
     alias_name="",
     attempted=(),
+    search_provider=None,
     project=None,
 ):
     rows = []
@@ -402,7 +408,13 @@ def rank(
         issue = None
         if project:
             try:
-                policies.apply(effective, options_data, project, task=True)
+                policies.apply(
+                    effective,
+                    options_data,
+                    project,
+                    task=True,
+                    search_provider=search_provider,
+                )
             except HTTPException as e:
                 issue = e.detail
         # A child can opt into validating the caller's generation schema.

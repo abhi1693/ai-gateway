@@ -13,7 +13,14 @@ export function SearchActivity({
   response?: Record<string, unknown> | null;
 }) {
   const [open, setOpen] = useState(false);
-  if (response?.web_search_provider !== "searxng") return null;
+  const provider = response?.web_search_provider;
+  if (!response || (provider !== "searxng" && provider !== "openai"))
+    return null;
+  const name = provider === "openai" ? "OpenAI" : "SearXNG";
+  const count =
+    typeof response.web_search_calls === "number"
+      ? response.web_search_calls
+      : 1;
   const details = record(response.web_search_details);
   const sources = Array.isArray(details.sources)
     ? details.sources.flatMap((item: unknown) => {
@@ -38,8 +45,8 @@ export function SearchActivity({
         ];
       })
     : [];
-  const label = "SearXNG · 1 search";
-  if (!sources.length) return <small>{label}</small>;
+  const label = name + " · " + count + (count === 1 ? " search" : " searches");
+  if (!sources.length && !details.query) return <small>{label}</small>;
   return (
     <>
       <Button
@@ -53,7 +60,7 @@ export function SearchActivity({
       </Button>
       {open && (
         <Dialog
-          title="SearXNG search"
+          title={name + " search"}
           className="search-details"
           onDismiss={() => setOpen(false)}
         >

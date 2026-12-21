@@ -328,6 +328,22 @@ async function run({ origin, workspace, cookies, job }) {
       await p.getByText(/unpriced|unresolved|calls priced/i).count(),
       0,
     );
+    await p.goto(base + "/playground");
+    await get("combobox", "Target").click();
+    await get("searchbox", "Search options").fill("native/m");
+    await get("option", "native/m").click();
+    await button("Web search").click();
+    assert.equal(await engine.getAttribute("data-value"), "provider");
+    await prompt.fill("Use hosted search");
+    await waitReady();
+    await button("Send message").click();
+    await button("OpenAI · 1 search").first().waitFor();
+    await p
+      .locator('.pg-markdown a[href="https://example.org/native"]')
+      .waitFor();
+    await button("OpenAI · 1 search").first().click();
+    await get("dialog", "OpenAI search").getByText("native query").waitFor();
+    await p.keyboard.press("Escape");
     await p.goto(base + "/budgets");
     await button("New budget").click();
     await get("dialog", "New budget").getByLabel("Limit in USD").fill("1");

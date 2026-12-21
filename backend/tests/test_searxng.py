@@ -3,10 +3,13 @@
 import json
 from urllib.parse import parse_qs
 
+import database as db
 import httpx
+import job_store
 import pytest
 import searxng
 from fastapi.testclient import TestClient
+from service import Router
 from test_alias_execution import CHAT, DIRECT, PREVIEW, make, provider
 from test_routing import AUTH, DATA, seed, update_alias
 from token_policy import Policy
@@ -25,7 +28,11 @@ async def test_search_configuration(storage, monkeypatch):
             return c.options(CHAT, params={"model": "a/m"}).json()["variants"][0]
 
         assert "search_providers" not in capabilities()
-        res = c.post(CHAT, json=payload)
+        for path in (CHAT, PREVIEW, "/v1/jobs"):
+            res = c.post(path, json=payload, headers={"X-Playground-Search": "true"})
+            assert res.status_code == 403 and "search_provider_disabled" in res.text
+        monkeypatch.setenv("API_SEARCH_PROVIDER", "searxng")
+        res = c.post(CHAT, json={**payload, "web_search_options": {}})
         assert res.status_code == 400 and "searxng_unconfigured" in res.text
         monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
         assert "searxng" in capabilities()["search_providers"]
@@ -45,6 +52,7 @@ async def test_search_configuration(storage, monkeypatch):
 async def test_search_routing(storage, monkeypatch):
     await seed(storage, Policy())
     monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+    monkeypatch.setenv("API_SEARCH_PROVIDER", "searxng")
     queries = []
     calls = []
 
@@ -69,7 +77,7 @@ async def test_search_routing(storage, monkeypatch):
         {"role": "assistant", "content": "answer"},
         {"role": "user", "content": "new question"},
     ]
-    payload = {**DIRECT, "messages": messages, "web_search_options": OPTIONS}
+    payload = {**DIRECT, "messages": messages, "web_search_options": {}}
     with TestClient(make(storage, provider(calls)), headers=AUTH) as c:
         assert c.post(PREVIEW, json=payload).json()["valid"]
         assert not calls and not queries
@@ -155,6 +163,7 @@ async def test_search_http(monkeypatch):
 async def test_stream_and_search_failure(storage, monkeypatch):
     await seed(storage, Policy())
     monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+    monkeypatch.setenv("API_SEARCH_PROVIDER", "searxng")
     sent = []
 
     async def search(q):
@@ -198,3 +207,65 @@ async def test_stream_and_search_failure(storage, monkeypatch):
         assert "retrieved data" in sent[-1]["messages"][-1]["content"]
         assert "web_search_details" in result.text
         assert "web_search_options" not in sent[-1]
+
+
+async def test_search_provider_policy(storage, monkeypatch):
+    await seed(storage, Policy())
+    calls = []
+    queries = []
+    monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+    monkeypatch.setenv("API_SEARCH_PROVIDER", "provider")
+
+    async def search(q):
+        queries.append(q)
+        return [{"title": "Result", "url": "https://example.org", "snippet": "Example"}]
+
+    monkeypatch.setattr(searxng, "search", search)
+    router = Router(storage, transport=httpx.MockTransport(provider(calls)))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as client:
+        for base in (DIRECT, DATA):
+            for path in (CHAT, PREVIEW, "/v1/jobs"):
+                response = await client.post(
+                    path, json={**base, "web_search_options": OPTIONS}
+                )
+                if path == PREVIEW and base is DATA:
+                    assert response.json()["valid"] is False
+                else:
+                    assert response.status_code == 403
+                assert "search_provider_disabled" in response.text
+        assert not queries and not calls
+        await update_alias(storage, strategy="balanced", search_provider="searxng")
+        request = {**DATA, "web_search_options": {}}
+        response = await client.post("/v1/jobs", json=request)
+        assert response.status_code == 202, response.text
+        assert (
+            await router.jobs.execute(await job_store.claim(storage, batch=False))
+            == "succeeded"
+        )
+        assert queries == ["hi"] and "web_search_options" not in calls[-1]
+        async with db.AsyncSession(storage) as session, session.begin():
+            row = await session.get(db.Workspace, "local")
+            row.config = {
+                **row.config,
+                "aliases": {
+                    **row.config["aliases"],
+                    "outer": {"strategy": "balanced", "targets": [{"alias": "test"}]},
+                },
+            }
+            row.revision += 1
+        result = await client.post(CHAT, json={**request, "model": "outer"})
+        assert result.status_code == 200, result.text
+        assert result.json()["web_search_provider"] == "searxng"
+        assert queries == ["hi", "hi"]
+        monkeypatch.setenv("API_SEARCH_PROVIDER", "searxng")
+        await update_alias(storage, search_provider="provider")
+        response = await client.post(CHAT, json={**DATA, "web_search_options": OPTIONS})
+        assert response.status_code == 403
+        assert len(calls) == len(queries) == 2
+        monkeypatch.setenv("API_SEARCH_PROVIDER", "unknown")
+        assert (
+            await client.post(CHAT, json={**DIRECT, "web_search_options": {}})
+        ).status_code == 503
+        assert (await client.post(CHAT, json=DIRECT)).status_code == 200

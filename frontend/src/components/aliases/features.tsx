@@ -58,7 +58,7 @@ export function Features({
                       })
                     }
                   >
-                    <option value="">Provider by default</option>
+                    <option value="">Gateway default</option>
                     <option value="provider">Provider only</option>
                     <option value="searxng">SearXNG</option>
                   </Select>
@@ -90,9 +90,9 @@ export function Features({
             >
               Require a completed web search
               {!searxng || alias.search_provider === "provider"
-                ? " (Codex only)"
+                ? " (Codex or OpenAI)"
                 : alias.search_provider !== "searxng"
-                  ? " (Codex or SearXNG)"
+                  ? " (Codex, OpenAI or SearXNG)"
                   : ""}
             </Checkbox>
             <small>Search queries may be sent to external services.</small>

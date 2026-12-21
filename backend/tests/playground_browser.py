@@ -34,6 +34,14 @@ def check_playground(origin, idp):
         client.post(
             path + "/providers/first", json={**PROVIDER, "api_key": "fixture-secret"}
         ).raise_for_status()
+        client.post(
+            path + "/providers/native",
+            json={
+                "provider_id": "openai",
+                "method": "api_key",
+                "api_key": "fixture-secret",
+            },
+        ).raise_for_status()
         token = (
             client.post(
                 path + "/tokens", json={"name": "Studio", "policy": {"models": ["m"]}}
@@ -105,6 +113,51 @@ async def test_playground_browser(storage, monkeypatch):
     calls = []
 
     async def handler(req):
+        if req.url.host == "api.openai.com":
+            if req.method == "GET":
+                return httpx.Response(
+                    200,
+                    json={"data": [{"id": "m", "capabilities": {"web_search": True}}]},
+                )
+            assert req.url.path == "/v1/responses"
+            assert json.loads(req.content)["tools"] == [{"type": "web_search"}]
+            response = {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "web_search_call",
+                        "id": "ws_1",
+                        "status": "completed",
+                        "action": {"type": "search", "queries": ["native query"]},
+                    },
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "Hosted result",
+                                "annotations": [
+                                    {
+                                        "type": "url_citation",
+                                        "url": "https://example.org/native",
+                                        "title": "Native source",
+                                        "start_index": 0,
+                                        "end_index": 13,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 3, "total_tokens": 13},
+            }
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text="data: "
+                + json.dumps({"type": "response.completed", "response": response})
+                + "\n\n",
+            )
         response = respond(req)
         if req.method != "POST":
             return response
@@ -130,7 +183,7 @@ async def test_playground_browser(storage, monkeypatch):
             return httpx.Response(200, json=result)
         return response
 
-    await run_browser(storage, monkeypatch, [URL], handler, check_playground)
+    await run_browser(storage, monkeypatch, [URL, "openai"], handler, check_playground)
     source = [
         c for c in calls if c["messages"][-1]["content"] == "A job created by a client."
     ]

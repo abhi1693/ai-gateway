@@ -10,6 +10,7 @@ import alias_graph
 import content_files
 import intent
 import job_store as store
+import policies
 import routing
 from async_work import compute
 from chat_protocol import (
@@ -264,6 +265,16 @@ def install(api, cfg, selection, disabled):
         if body.get("stream"):
             return failure(400, "job_stream_unsupported")
         requested = target(request, headers, body, cfg, selection, disabled)
+        alias = (
+            cfg.published(body["model"])
+            if is_alias(cfg, body["model"], headers, body)
+            else None
+        )
+        policies.apply_search(
+            body,
+            alias,
+            provider=policies.api_search_provider(request.scope, cfg, alias),
+        )
         saved = forwarded(headers)
         # Continuations and restarts inherit the source mode unless explicitly changed.
         modes = request.headers.getlist("x-ai-processing")

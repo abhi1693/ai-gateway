@@ -293,7 +293,7 @@ Set the classification cache duration to 1–86400 seconds to reuse decisions fo
 
 ### Validate answers before delivery
 
-In **Responses**, **Check completion and structured output before delivery** requires a completed, nonempty answer and checks requested JSON objects or JSON schemas. **Require a completed web search** requires `web_search_options: {}` and a completed Codex search event. It cannot establish whether a cited source supports a claim.
+In **Responses**, **Check completion and structured output before delivery** requires a completed, nonempty answer and checks requested JSON objects or JSON schemas. **Require a completed web search** requires a completed search reported by Codex or OpenAI Responses, or usable results from SearXNG. It cannot establish whether a cited source supports a claim.
 
 On any alias, add a top-level `validation_schema` to check JSON locally, independently of the provider's generation schema. This field never leaves the router. For example, use a provider-compatible schema in `response_format` and add this stricter local constraint.
 
@@ -420,6 +420,12 @@ The dry run validates the suite without sending requests. Set `--base-url` to an
 Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models → Workspace models** shows provider-advertised levels. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. For an alias, inspect the common and variant-specific levels with `OPTIONS`. A missing list means unknown support.
 
 Chat routing filters incompatible connections before inference. An effort rejection returns HTTP 400 with `unsupported_reasoning_effort`. The router never substitutes a different effort. If no level list is published, the adapter may still reject the request. Codex schema and context errors use `unsupported_output_schema` and `context_length_exceeded` (400). Quota and rate limits use `codex_rate_limited` (429). Unclassified failures use `codex_turn_failed` (502). After streaming starts, check the SSE error object. Raw provider diagnostics stay private.
+
+### Provider web search
+
+In Playground, enable **Web search**. If SearXNG is also available, choose **Provider web search** to use the model provider’s search service. Compatible OpenAI API models use the [Responses web search tool](https://developers.openai.com/api/docs/guides/tools-web-search). The model decides when to search. OpenAI can charge for searches and retrieved content. Completed searches show an OpenAI indicator with any reported queries and cited sources.
+
+API clients request search with `"web_search_options": {}` on chat completions or standard jobs. The alias’s search provider takes priority. For direct models and unpinned aliases, `API_SEARCH_PROVIDER` defaults to `provider`. Set it to `searxng` to route those searches through the configured SearXNG instance. Clients cannot override the configured provider. See [API examples](docs/api-v1.md#web-search).
 
 ### Optional SearXNG search
 

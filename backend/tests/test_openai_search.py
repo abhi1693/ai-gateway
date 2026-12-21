@@ -1,0 +1,140 @@
+"""OpenAI hosted search uses Responses only when requested."""
+
+import json
+
+import database as db
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from test_alias_execution import AUTH, CHAT, DIRECT, PREVIEW, make, provider
+from test_routing import seed, update_alias
+from token_policy import Policy
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_openai_hosted_search(storage, monkeypatch, stream):
+    monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+    monkeypatch.setenv("API_SEARCH_PROVIDER", "provider")
+    await seed(storage, Policy())
+    async with db.AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
+        row.config = {
+            **row.config,
+            "providers": {
+                **row.config["providers"],
+                "a": {"provider_id": "openai", "base_url": "https://api.openai.com/v1"},
+            },
+        }
+    model = "gpt-6.3-astra"
+    payload = {**DIRECT, "model": "a/" + model}
+    calls = []
+    retrieved = True
+
+    def send(req):
+        if req.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": model},
+                        {"id": "legacy"},
+                        {"id": "gpt-5-search-api"},
+                    ]
+                },
+            )
+        calls.append(req.url.path)
+        if req.url.path == CHAT:
+            return provider([])(req)
+        assert req.url.path == "/v1/responses"
+        body = json.loads(req.content)
+        assert body["tools"] == [{"type": "web_search"}]
+        assert body["input"] == payload["messages"] and body["store"] is False
+        assert "web_search_options" not in body
+        search = {
+            "type": "web_search_call",
+            "id": "ws_1",
+            "status": "completed",
+            "action": {"type": "search", "queries": ["sample query"]},
+        }
+        text = {
+            "type": "output_text",
+            "text": "Example",
+            "annotations": [
+                {
+                    "type": "url_citation",
+                    "url": "https://example.org",
+                    "title": "Source",
+                    "start_index": 0,
+                    "end_index": 7,
+                }
+            ]
+            if retrieved
+            else [],
+        }
+        output = {"type": "message", "content": [text]}
+        result = {
+            "status": "completed",
+            "model": model,
+            "output": [search, search, output] if retrieved else [output],
+            "usage": {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10},
+        }
+        if body.get("stream"):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text="data: "
+                + json.dumps({"type": "response.completed", "response": result})
+                + "\n\n",
+            )
+        return httpx.Response(200, json=result)
+
+    with TestClient(make(storage, send), headers=AUTH) as c:
+        assert c.post(CHAT, json=payload).status_code == 200
+        dedicated = {**payload, "model": "a/gpt-5-search-api"}
+        denied = c.post(CHAT, json=dedicated)
+        assert denied.status_code == 400 and "web_search_required" in denied.text
+        assert calls == [CHAT]
+        request = {**payload, "web_search_options": {}, "stream": stream}
+        assert c.post(PREVIEW, json=request).json()["valid"]
+        options = c.options(CHAT, params={"model": payload["model"]}).json()
+        assert all(
+            "searxng" not in v.get("search_providers", []) for v in options["variants"]
+        )
+        override = {**request, "web_search_options": {"provider": "searxng"}}
+        assert c.post(CHAT, json=override).status_code == 403
+        assert c.post(CHAT, json={**request, "model": "a/legacy"}).status_code == 400
+        r = c.post(CHAT, json=request)
+        assert r.status_code == 200, r.text
+        assert calls == [CHAT, "/v1/responses"]
+        data = (
+            next(
+                json.loads(l[6:])
+                for l in r.text.splitlines()
+                if "web_search_provider" in l
+            )
+            if stream
+            else r.json()
+        )
+        assert data["web_search_calls"] == 1 and data["web_search_provider"] == "openai"
+        assert data["web_search_details"]["query"] == "sample query"
+        assert (
+            data["choices"][0]["delta" if stream else "message"]["annotations"][0][
+                "url_citation"
+            ]["url"]
+            == "https://example.org"
+        )
+        retrieved = False
+        result = c.post(CHAT, json={**request, "stream": False}).json()
+        assert result["web_search_calls"] == 0 and "web_search_provider" not in result
+        if not stream:
+            await update_alias(
+                storage,
+                strategy="balanced",
+                targets=[{"connection": "a", "model": model}],
+                require_search=True,
+                web_search="enable",
+            )
+            retrieved = True
+            result = c.post(CHAT, json={**payload, "model": "test"})
+            assert result.status_code == 200, result.text
+            assert result.json()["web_search_provider"] == "openai"

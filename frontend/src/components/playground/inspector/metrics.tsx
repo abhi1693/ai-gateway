@@ -37,7 +37,7 @@ export function Metrics({
           ["Output", usage.completion_tokens],
           [
             "Web searches",
-            value.response?.web_search_provider === "searxng"
+            value.response?.web_search_provider
               ? null
               : value.response?.web_search_calls,
           ],

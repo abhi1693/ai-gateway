@@ -243,7 +243,7 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
         ? "SearXNG"
         : row.search_provider === "provider"
           ? "Provider only"
-          : "Provider by default",
+          : "Gateway default",
     ]);
     if (row.search_provider === "searxng")
       facts.push([

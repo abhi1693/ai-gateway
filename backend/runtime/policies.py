@@ -1,8 +1,10 @@
 """A saved alias is the complete execution policy for a recurring workload."""
 
 import json
+import os
 import re
 
+import alias_graph
 import image_inputs
 import searxng
 from contracts import Issue, compile_schema, document
@@ -45,7 +47,57 @@ def tighten(alias, data):
     return alias.model_copy(update=updated)
 
 
-def apply(alias, data, project, *, task=None, supply_limit=True):
+def api_search_provider(scope, cfg, alias):
+    # Only authenticated Playground dispatch can set this internal flag.
+    if scope.get("playground_search"):
+        return None
+    if alias:
+        if alias.search_provider:
+            return alias.search_provider
+        if any(t.alias for t in alias.targets):
+            pins = {
+                leaf.policy.search_provider for leaf in alias_graph.leaves(cfg, alias)
+            }
+            if len(pins) == 1 and None not in pins:
+                return pins.pop()
+    return os.getenv("API_SEARCH_PROVIDER", "provider").strip().lower()
+
+
+def apply_search(data, alias=None, *, provider=None):
+    if alias and alias.web_search == "enable":
+        data.setdefault("web_search_options", {})
+    if "web_search_options" not in data:
+        if alias and alias.require_search:
+            raise HTTPException(400, "web_search_required")
+        return
+    if alias and (
+        alias.web_search == "deny"
+        or alias.max_web_operations == 0
+        or alias.max_searches == 0
+    ):
+        raise HTTPException(403, "web_search_disabled")
+    pin = alias.search_provider if alias else None
+    if provider is not None and provider not in ("provider", "searxng"):
+        raise HTTPException(503, "invalid_search_configuration")
+    if pin and provider and pin != provider:
+        raise HTTPException(403, "search_provider_disabled")
+    engine = pin or provider
+    if engine == "provider" and searxng.requested(data):
+        raise HTTPException(403, "search_provider_disabled")
+    if engine == "searxng" and not searxng.requested(data):
+        data["web_search_options"] = searxng.OPTION.copy()
+    if searxng.requested(data):
+        if not searxng.endpoint():
+            raise HTTPException(400, "searxng_unconfigured")
+        if (
+            alias
+            and alias.require_search_query
+            and "query" not in data["web_search_options"]
+        ):
+            raise HTTPException(400, "search_query_required")
+
+
+def apply(alias, data, project, *, task=None, supply_limit=True, search_provider=None):
     for feature, used in image_inputs.requested(data).items():
         if used and not getattr(alias, feature):
             raise HTTPException(403, feature + "_disabled")
@@ -72,27 +124,7 @@ def apply(alias, data, project, *, task=None, supply_limit=True):
             data.setdefault(field, limit)
     if not alias.streaming and data.get("stream"):
         raise HTTPException(403, "streaming_disabled")
-    if alias.web_search == "enable":
-        data.setdefault("web_search_options", {})
-    if "web_search_options" in data and (
-        alias.web_search == "deny"
-        or alias.max_web_operations == 0
-        or alias.max_searches == 0
-    ):
-        raise HTTPException(403, "web_search_disabled")
-    if "web_search_options" in data:
-        if alias.search_provider == "searxng" and not searxng.requested(data):
-            data["web_search_options"] = searxng.OPTION
-        elif alias.search_provider == "provider" and searxng.requested(data):
-            raise HTTPException(403, "search_provider_disabled")
-        if (
-            alias.require_search_query
-            and searxng.requested(data)
-            and "query" not in data["web_search_options"]
-        ):
-            raise HTTPException(400, "search_query_required")
-    if alias.require_search and "web_search_options" not in data:
-        raise HTTPException(400, "web_search_required")
+    apply_search(data, alias, provider=search_provider)
     # Upstream billing and hosted search cannot be preempted reliably.
     if alias.strict_limits and (
         alias.max_total_tokens is not None

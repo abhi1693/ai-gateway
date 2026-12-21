@@ -17,7 +17,7 @@ export function SearchControls({ opts, inputs, update, busy }: MediaProps) {
               })
             }
           >
-            <option value="provider">Provider</option>
+            <option value="provider">Provider web search</option>
             <option value="searxng">SearXNG</option>
           </Select>
         </Label>

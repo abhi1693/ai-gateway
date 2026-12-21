@@ -37,21 +37,25 @@ A model listing indicates access. `OPTIONS` shows policy and advertised capabili
 
 ## Web search
 
-Omit `web_search_options` for no search unless the alias enables it automatically. Send `"web_search_options": {}` to use the default search provider. To select SearXNG, check that the model's `OPTIONS /v1/chat/completions?model=…` variant lists `searxng` in `search_providers`.
+Omit `web_search_options` for no search unless the alias enables it automatically. Send `"web_search_options": {}` to use the configured search provider on `POST /v1/chat/completions` or `POST /v1/jobs` (standard processing). For compatible OpenAI models on the official API endpoint, this sends the conversation to `/v1/responses` with the hosted `web_search` tool and `store: false`. The model can answer without a search. A positive `web_search_calls` counts completed search actions by unique ID. The response includes reported queries, cited URLs and Chat Completions citation annotations when available. The gateway omits search queries when `include_input` is false. Requests without web search keep their usual transport. Dedicated OpenAI search models such as `gpt-5-search-api` require provider search to be enabled for the request.
+
+An alias pin takes priority. A nested alias inherits a shared pin when every branch specifies the same provider. Otherwise the router uses `API_SEARCH_PROVIDER` for unpinned aliases and direct models. It defaults to `provider` for the selected model’s own search. Set it to `searxng` with `SEARXNG_URL` configured to use gateway search. Branches with conflicting pins are excluded from search requests. To restrict a token to particular aliases, use the token’s alias allowlist.
+
+Check `OPTIONS /v1/chat/completions?model=…` for `web_search_options` in the variant’s parameters. A variant listing `searxng` in `search_providers` uses SearXNG. The same body works with either provider.
 
 ```json
 {
   "model": "research",
   "messages": [{"role": "user", "content": "What changed in the current release?"}],
-  "web_search_options": {"provider": "searxng", "query": "Python release notes"}
+  "web_search_options": {}
 }
 ```
 
-The optional `query` replaces the default query, which uses the first 512 characters of the latest user message after whitespace normalization. Explicit queries must contain 1–512 characters. Search engines receive the query. Earlier messages, attachment contents, system instructions and API credentials stay out of the search request. The model still receives its usual context. Supply a self-contained query for follow-ups that depend on earlier messages.
+Only when SearXNG is selected by configuration can clients send `"web_search_options": {"provider": "searxng", "query": "Python release notes"}`. Attempts to select SearXNG on a provider-only route return HTTP 403 (`search_provider_disabled`). The optional `query` replaces the default query, which uses the first 512 characters of the latest user message after whitespace normalization. Explicit queries must contain 1–512 characters. Search engines receive the query. Earlier messages, attachment contents, system instructions and API credentials stay out of the search request. The model still receives its usual context. Supply a self-contained query for follow-ups that depend on earlier messages.
 
 SearXNG works with text generation, including streaming and standard jobs. A successful search adds `web_search_provider`, `web_search_calls` and `web_search_details` to the response or final content chunk. Details include retrieval time in milliseconds, source titles and URLs, and the query unless `include_input` is false. This confirms retrieval of usable results. Check citations separately. Empty or unavailable results fail the request without retrying via provider search. Gateway search bypasses the model's hosted search tool and reserves room for the additional model input. It respects disabled web search, operation limits and the alias's completed-search requirement. Preflight never contacts SearXNG.
 
-On aliases, `search_provider` can be `null` (provider by default, callers may choose SearXNG), `provider` (provider only) or `searxng`. Set `require_search_query` to require a separate SearXNG query. When continuing a job that used an explicit query, include a fresh `search_query` alongside `content` in the follow-up body.
+On aliases, `search_provider` can be `null` (gateway default for API calls, user choice in Playground), `provider` (provider only) or `searxng`. Set `require_search_query` to require a separate SearXNG query. When continuing a job that used an explicit query, include a fresh `search_query` alongside `content` in the follow-up body.
 
 ## Files and conversation history
 

@@ -371,10 +371,11 @@ class ProviderCall:
                         meter,
                         include_usage,
                         public_model=self.public_model,
+                        openai=openai,
                     ),
                     stack,
                 )
-            result = await grok_responses.collect(upstream, model, meter)
+            result = await grok_responses.collect(upstream, model, meter, openai=openai)
             return await self.result(
                 result, len(result["choices"][0]["message"]["content"] or "")
             )
@@ -435,7 +436,7 @@ class ProviderCall:
             result = decision_result(body, data["questions"])
         else:
             result = (
-                grok_responses.result(body, model)
+                grok_responses.result(body, model, openai=openai, meter=meter)
                 if responses
                 else public_result(body, model, usage=usage)
             )
