@@ -88,6 +88,34 @@ class Admission:
         stack.callback(release)
 
 
+async def _retrieve_search(scope, run, meter):
+    # Only reuse evidence from this execution after normal admission.
+    if run and run.retrieval is not None:
+        suffix, meter.searxng = run.retrieval
+        return suffix
+    try:
+        started = time.monotonic()
+        rows = await searxng.search(scope["search_query"])
+    except searxng.SearchError as exc:
+        return failure(502, str(exc))
+    if meter:
+        meter.searxng = {
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "sources": [{"title": item["title"], "url": item["url"]} for item in rows],
+            **({"query": scope["search_query"]} if scope["include_query"] else {}),
+        }
+        meter.operations["searxng"] = "search"
+        if run:
+            run.operations += 1
+            run.search_attempts += 1
+        if error := await meter.recheck():
+            return failure(401 if error == "invalid_api_key" else 409, error)
+    suffix = searxng.prompt(rows)
+    if run and meter:
+        run.retrieval = (suffix, meter.searxng)
+    return suffix
+
+
 def install(
     api: FastAPI,
     cfg: Settings,
@@ -1440,40 +1468,7 @@ def install(
         ):
             return failure(400, "search_query_required")
 
-        async def retrieve():
-            # Only reuse evidence from this execution after normal admission.
-            if run and run.retrieval is not None:
-                suffix, meter.searxng = run.retrieval
-                return suffix
-            try:
-                started = time.monotonic()
-                rows = await searxng.search(request.scope["search_query"])
-            except searxng.SearchError as exc:
-                return failure(502, str(exc))
-            if meter:
-                meter.searxng = {
-                    "duration_ms": round((time.monotonic() - started) * 1000),
-                    "sources": [
-                        {"title": item["title"], "url": item["url"]} for item in rows
-                    ],
-                    **(
-                        {"query": request.scope["search_query"]}
-                        if request.scope["include_query"]
-                        else {}
-                    ),
-                }
-                meter.operations["searxng"] = "search"
-                if run:
-                    run.operations += 1
-                    run.search_attempts += 1
-                if error := await meter.recheck():
-                    return failure(401 if error == "invalid_api_key" else 409, error)
-            suffix = searxng.prompt(rows)
-            if run and meter:
-                run.retrieval = (suffix, meter.searxng)
-            return suffix
-
-        async def admit():
+        async def admit_and_prepare():
             nonlocal data, outgoing_headers
             if meter:
                 parent = request.scope.get("parent_execution")
@@ -1591,6 +1586,11 @@ def install(
                         spec.get("schema", False) if isinstance(spec, dict) else False
                     )
                 stack.push_async_callback(meter.close)
+            if external_search:
+                suffix = await _retrieve_search(request.scope, run, meter)
+                if not isinstance(suffix, str):
+                    return suffix
+                data = searxng.augment(data, suffix)
             return None
 
         if run and not routed:
@@ -1616,13 +1616,9 @@ def install(
                 stack.callback(release_account)
                 meter.selected_account = selected
                 meter.connection = selected.name
-            if rejected := await admit():
+            if rejected := await admit_and_prepare():
                 return rejected
             if external_search:
-                suffix = await retrieve()
-                if not isinstance(suffix, str):
-                    return suffix
-                data = searxng.augment(data, suffix)
                 thread, turn = await compute(codex_chat.translate, data, model)
             return await call.codex(data, pool, pin, thread, turn, image_blocks)
         url, headers, tls, token_field = bindings[source_name]
@@ -1676,17 +1672,14 @@ def install(
             outgoing_headers = await resolve_headers(headers)
         except (ValueError, httpx.HTTPError):
             return failure(503, "provider_credentials_unavailable")
-        if rejected := await admit():
+        if rejected := await admit_and_prepare():
             return rejected
-        if external_search:
-            suffix = await retrieve()
-            if not isinstance(suffix, str):
-                return suffix
-            data = searxng.augment(data, suffix)
-            if responses:
-                data = grok_responses.translate(data, token_field)
-        elif responses:
-            data = translated
+        if responses:
+            data = (
+                grok_responses.translate(data, token_field)
+                if external_search
+                else translated
+            )
         hide_usage = False
         if (
             not responses
