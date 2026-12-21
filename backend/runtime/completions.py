@@ -88,6 +88,76 @@ class Admission:
         stack.callback(release)
 
 
+def _begin_call(cfg, registered, job, meter, role, original, decision):
+    model = original["model"]
+    meter.registry = registered
+    meter.operation = next(
+        (
+            m
+            for m in ("image", "video", "audio")
+            if m in (original.get("modalities") or ())
+        ),
+        None,
+    )
+    if decision:
+        meter.operation = "decision"
+    job.begin_call(meter, role, model)
+    name = meter.connection
+    if name and not job.batch:
+        meter.breaker = circuits.policy(cfg, name)
+        meter.circuit_key = (
+            meter.owner,
+            name,
+            circuits.key(meter.breaker, model),
+        )
+
+
+def _check_call_cost(job, meter):
+    quote = meter.pricing.quote(
+        meter.input_bound,
+        meter.output_bound,
+        unbounded=meter.unbounded,
+    )
+    meter.call["estimated_usd"] = float(quote) if quote is not None else None
+    if job.alias and job.alias.max_cost_usd is not None:
+        estimate = meter.call.get("estimated_usd")
+        if estimate is None or estimate + job.cost() > job.alias.max_cost_usd:
+            return failure(400, "auxiliary_cost_unavailable_or_exceeded")
+    return None
+
+
+async def _admit_meter(meter, job, scope, original, routed, stack):
+    error = await meter.admit(continuation=bool(job and job.registered))
+    if error:
+        if error in {"cost_unbounded", "cost_budget_exhausted"}:
+            return rejection(meter.cost_denial)
+        code = {
+            "invalid_api_key": 401,
+            "workspace_changed": 409,
+            "duplicate_request": 409,
+            "execution_expired": 409,
+            "provider_cooling_down": 503,
+        }.get(error, 429)
+        return failure(
+            code,
+            error,
+            meter.retry_after if code in (429, 503) else None,
+        )
+    meter.include_search_query = scope.get("include_query", True)
+    meter.routed = routed
+    meter.observation.model = original["model"]
+    fmt = original.get("response_format")
+    kind = fmt.get("type") if isinstance(fmt, dict) else None
+    meter.observation.structured = kind in ("json_object", "json_schema")
+    if kind == "json_schema":
+        spec = fmt.get("json_schema")
+        meter.observation.schema = (
+            spec.get("schema", False) if isinstance(spec, dict) else False
+        )
+    stack.push_async_callback(meter.close)
+    return None
+
+
 async def _retrieve_search(scope, run, meter):
     # Only reuse evidence from this execution after normal admission.
     if run and run.retrieval is not None:
@@ -1482,26 +1552,8 @@ def install(
                     meter.connection = source_name
                     meter.capacity = cfg.providers[source_name].concurrency
                 if job:
-                    meter.registry = registered
-                    meter.operation = next(
-                        (
-                            m
-                            for m in ("image", "video", "audio")
-                            if m in (original.get("modalities") or ())
-                        ),
-                        None,
-                    )
-                    if decision:
-                        meter.operation = "decision"
-                    job.begin_call(meter, role, model)
+                    _begin_call(cfg, registered, job, meter, role, original, decision)
                     name = meter.connection
-                    if name and not job.batch:
-                        meter.breaker = circuits.policy(cfg, name)
-                        meter.circuit_key = (
-                            meter.owner,
-                            name,
-                            circuits.key(meter.breaker, model),
-                        )
                     if role == "answer" and routed:
                         info = job.answer_info
                     elif name in cfg.accounts and cfg.accounts[name].auth == "chatgpt":
@@ -1534,58 +1586,20 @@ def install(
                         else support.protocol,
                         project,
                     )
-                    if role != "answer" or not routed or priced is not original:
-                        quote = meter.pricing.quote(
-                            meter.input_bound,
-                            meter.output_bound,
-                            unbounded=meter.unbounded,
-                        )
-                        meter.call["estimated_usd"] = (
-                            float(quote) if quote is not None else None
-                        )
-                        if job.alias and job.alias.max_cost_usd is not None:
-                            estimate = meter.call.get("estimated_usd")
-                            if (
-                                estimate is None
-                                or estimate + job.cost() > job.alias.max_cost_usd
-                            ):
-                                return failure(
-                                    400, "auxiliary_cost_unavailable_or_exceeded"
-                                )
-                error = await meter.admit(continuation=bool(job and job.registered))
-                if error:
-                    if error in {"cost_unbounded", "cost_budget_exhausted"}:
-                        return rejection(meter.cost_denial)
-                    code = {
-                        "invalid_api_key": 401,
-                        "workspace_changed": 409,
-                        "duplicate_request": 409,
-                        "execution_expired": 409,
-                        "provider_cooling_down": 503,
-                    }.get(error, 429)
-                    return failure(
-                        code,
-                        error,
-                        meter.retry_after if code in (429, 503) else None,
+                    needs_quote = (
+                        role != "answer" or not routed or priced is not original
                     )
-                meter.include_search_query = request.scope.get("include_query", True)
-                meter.routed = routed or parent is not None
-                meter.observation.model = model
-                meter.observation.structured = isinstance(
-                    original.get("response_format"), dict
-                ) and original["response_format"].get("type") in (
-                    "json_object",
-                    "json_schema",
-                )
-                if (
-                    meter.observation.structured
-                    and original["response_format"]["type"] == "json_schema"
+                    if needs_quote and (denied := _check_call_cost(job, meter)):
+                        return denied
+                if rejected := await _admit_meter(
+                    meter,
+                    job,
+                    request.scope,
+                    original,
+                    routed or parent is not None,
+                    stack,
                 ):
-                    spec = original["response_format"].get("json_schema")
-                    meter.observation.schema = (
-                        spec.get("schema", False) if isinstance(spec, dict) else False
-                    )
-                stack.push_async_callback(meter.close)
+                    return rejected
             if external_search:
                 suffix = await _retrieve_search(request.scope, run, meter)
                 if not isinstance(suffix, str):
