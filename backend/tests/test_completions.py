@@ -1604,3 +1604,25 @@ def test_codex_stream_enforces_combined_byte_limit(monkeypatch, image_bytes):
         text.fragment("item/completed", {"item": {**item, "text": "é!"}}, image_bytes)
     if image_bytes:
         assert error.value.code == "codex_image_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("turn_error", "expected", "cause"),
+    [
+        (None, "codex_turn_failed", "empty_response"),
+        ({"code": "rate_limit_exceeded"}, "codex_rate_limited", "rate_limit"),
+    ],
+)
+async def test_empty_codex_turn_preserves_worker_error(turn_error, expected, cause):
+    from unittest.mock import Mock
+
+    import codex_chat
+    from codex_images import TurnImages
+
+    meter = Mock()
+    with pytest.raises(codex_chat.Rejection) as error:
+        await codex_chat._finish_turn(
+            {"status": "completed"}, turn_error, 0, TurnImages(None, "t"), None, meter
+        )
+    assert (error.value.code, error.value.cause) == (expected, cause)
+    meter.observation.completed.assert_not_called()

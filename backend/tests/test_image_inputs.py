@@ -488,7 +488,9 @@ def test_chat_and_codex_receive_ordered_media_and_reject_unavailable_options():
         codex_chat.translate(edit("test", parts=[picture(SOURCE)]), "test")
 
 
-async def test_codex_edit_turn_and_automatic_image_controls(ledger):
+async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
+    from uuid import uuid4
+
     from pool import Account, Limits, Pool
     from websockets.asyncio.server import serve
 
@@ -498,6 +500,8 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
     corrupt = base64.b64encode(raw[:33] + raw[-12:]).decode()
     results = iter((returned, corrupt, returned))
     turns = []
+    tid = str(uuid4())
+    saved = tmp_path / "generated_images" / tid / "picture.png"
 
     async def fake(ws):
         async def reply(id_, payload):
@@ -514,7 +518,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
             rpc["id"],
             {
                 "activePermissionProfile": {"id": thread["permissions"]},
-                "thread": {"id": "t"},
+                "thread": {"id": tid},
             },
         )
         turn = json.loads(await ws.recv())
@@ -526,12 +530,24 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
             "status": "completed",
             "result": next(results),
         }
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_bytes(base64.b64decode(item["result"]))
+        item["savedPath"] = str(saved)
+        if len(turns) == 1:
+            await ws.send(
+                json.dumps(
+                    {
+                        "method": "item/completed",
+                        "params": {"threadId": tid, "turnId": "u", "item": item},
+                    }
+                )
+            )
         await ws.send(
             json.dumps(
                 {
                     "method": "turn/completed",
                     "params": {
-                        "threadId": "t",
+                        "threadId": tid,
                         "turn": {"id": "u", "status": "completed", "items": [item]},
                     },
                 }
@@ -540,7 +556,9 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
 
     async with serve(fake, "127.0.0.1", 0) as server:
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-        account = Account("a", url, limits=Limits(False), checked=time.monotonic())
+        account = Account(
+            "a", url, home=tmp_path, limits=Limits(False), checked=time.monotonic()
+        )
         pool = Pool([account], ledger, False)
         cfg = Settings(
             accounts={"a": {}},
@@ -556,6 +574,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
         ) as client:
             ok = await client.post(CHAT, json=body)
             assert ok.status_code == 200, ok.text[:256]
+            assert not saved.exists()
             assert ok.json()["choices"][0]["message"]["images"] == [picture(SOURCE)]
             assert "Image 1 is the source" in turns[0][0]
             assert turns[0][1][1:] == [
@@ -563,6 +582,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
             ]
             invalid = await client.post(CHAT, json=body)
             assert invalid.status_code == 502
+            assert not saved.exists()
             assert invalid.json()["error"]["code"] == "codex_image_unavailable"
             cfg.features["a"].defaults.image_references = False
             restricted = await client.post(CHAT, json=body)
@@ -571,6 +591,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger):
                 CHAT, json={"model": body["model"], "messages": body["messages"]}
             )
             assert auto.status_code == 403 and returned not in auto.text
+            assert not saved.exists()
             assert auto.json()["error"]["code"] == "image_references_disabled"
             assert "Return text only" in turns[2][0]
             assert account.active == 0

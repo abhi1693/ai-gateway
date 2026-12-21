@@ -472,6 +472,31 @@ class _TurnText:
         return content
 
 
+async def _finish_turn(turn, turn_error, text_bytes, images, image_block, meter):
+    """Validate all output before marking the turn complete or releasing images."""
+    problem = turn.get("error") or turn_error
+    if turn["status"] != "completed":
+        raise rejection(problem)
+
+    # Workers may repeat images already received through item/completed.
+    # TurnImages deduplicates both sources by item ID.
+    for item in turn.get("items") or ():
+        if item.get("type") == "imageGeneration":
+            await images.capture(item)
+    if image_block and images.attempted:
+        raise Rejection(403, image_block)
+    if images.unusable or (images.attempted and not images.urls):
+        raise Rejection(502, "codex_image_unavailable")
+    if not text_bytes and not images.urls:
+        if problem:
+            raise rejection(problem)
+        raise Rejection(502, "codex_turn_failed", "empty_response")
+    check_output_size(text_bytes, images.size)
+    if meter:
+        meter.observation.images = len(images.urls)
+        meter.observation.completed()
+
+
 async def generate(
     pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
 ):
@@ -540,25 +565,14 @@ async def generate(
                         continue
                     if method == "turn/completed" and params["turn"]["id"] == turn_id:
                         complete = True
-                        if params["turn"]["status"] != "completed":
-                            raise rejection(params["turn"].get("error") or turn_error)
-                        # Some workers also include the completed items in the
-                        # final turn. Deduplicate them by ID within this turn.
-                        for item in params["turn"].get("items") or ():
-                            if item.get("type") == "imageGeneration":
-                                await images.capture(item)
-                        if image_block and images.attempted:
-                            raise Rejection(403, image_block)
-                        if images.unusable or (images.attempted and not images.urls):
-                            raise Rejection(502, "codex_image_unavailable")
-                        if not text.size and not images.urls:
-                            if problem := params["turn"].get("error") or turn_error:
-                                raise rejection(problem)
-                            raise Rejection(502, "codex_turn_failed", "empty_response")
-                        check_output_size(text.size, images.size)
-                        if meter:
-                            meter.observation.images = len(images.urls)
-                            meter.observation.completed()
+                        await _finish_turn(
+                            params["turn"],
+                            turn_error,
+                            text.size,
+                            images,
+                            image_block,
+                            meter,
+                        )
                         for url in images.urls:
                             yield {"type": "image_url", "image_url": {"url": url}}
                         return
