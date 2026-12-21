@@ -1013,7 +1013,9 @@ def test_cooling_precedes_busy_and_uses_earliest_recovery():
         )
     ]
     with pytest.raises(HTTPException) as error:
-        routing.check_exclusions(rows, {("b", "m"): 12, ("c", ""): 3}, {}, {}, 0)
+        routing.check_exclusions(
+            rows, {("b", "m"): 12, ("c", ""): 3}, {}, {}, 0, catalogs=[{"m"}]
+        )
     assert error.value.status_code == 503
     assert error.value.detail == "provider_cooling_down"
     assert error.value.headers == {"Retry-After": "3"}
@@ -1102,3 +1104,49 @@ async def test_reranking_refreshes_quota_and_enforced_rules(monkeypatch):
     )
     assert account.refresh.await_count == 2
     assert rules.await_count == 2
+
+
+@pytest.mark.parametrize("cached", [False, True])
+async def test_ranking_refreshes_only_after_new_classification(cached):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from completions import _rank_candidates
+
+    run = SimpleNamespace(
+        assessment="routine" if cached else None,
+        answer_calls=1,
+        budget_error=Mock(return_value=None),
+    )
+    refresh = AsyncMock(side_effect=[("initial", []), ("updated", ["limit"])])
+    rank = AsyncMock(return_value=[SimpleNamespace(status="selected")])
+    classify = AsyncMock(return_value="routine")
+    _, details = await _rank_candidates(run, rank, refresh, classify=classify)
+    assert details == ("initial" if cached else "updated")
+    assert refresh.await_count == (1 if cached else 2)
+    rank.assert_awaited_with(details, [] if cached else ["limit"], "routine")
+    run.budget_error.assert_called_once_with(calls_needed=1)
+
+
+async def test_pinned_candidate_skips_rotation_and_uses_its_own_metadata(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import affinity
+    import alias_graph
+
+    first = routing.Candidate(connection="a", target="a", model="m", status="selected")
+    pinned = first.model_copy(
+        update={"connection": "b", "target": "b", "status": "eligible"}
+    )
+    run = SimpleNamespace(pinned=affinity.target(pinned), attempted=set())
+    rotate = AsyncMock()
+    monkeypatch.setattr(alias_graph, "rotate", rotate)
+    details = {"b": {"insights": {"m": {"quality": 42}}}}
+    selected = await routing.select_candidate(
+        run, None, None, None, [first, pinned], details
+    )
+    assert selected is pinned
+    assert run.answer_info == {"quality": 42}
+    assert run.skip_reason is None
+    rotate.assert_not_awaited()

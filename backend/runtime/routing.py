@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Literal
 from weakref import WeakValueDictionary
 
+import affinity
 import alias_graph
 import codex_chat
 import content_files
@@ -278,8 +279,27 @@ def skip_reason(rows, selected):
     return None
 
 
-def check_exclusions(rows, cooling, details, accounts, reserve):
+async def select_candidate(run, meter, alias, cfg, rows, details):
+    """Honor a viable session pin before advancing a shared rotation cursor."""
+    selected = await affinity.select(run, rows)
+    if selected is None:
+        await alias_graph.rotate(
+            meter.engine, meter.owner, run.report["requested"], alias, cfg, rows
+        )
+        selected = rows[0]
+    run.skip_reason = (
+        skip_reason(rows, selected) if not run.attempted and not run.pinned else None
+    )
+    run.answer_info = (
+        details.get(selected.connection, {}).get("insights", {}).get(selected.model, {})
+    )
+    return selected
+
+
+def check_exclusions(rows, cooling, details, accounts, reserve, *, catalogs):
     """Report the highest-priority exclusion before the first dispatch."""
+    if all(models is None for models in catalogs):
+        raise HTTPException(503, "model_catalog_unavailable")
     if any(c.reason == "Connection cooling down" for c in rows):
         delay = min(
             cooling.get((c.connection, c.model)) or cooling[(c.connection, "")]

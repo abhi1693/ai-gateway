@@ -89,6 +89,22 @@ class Admission:
         stack.callback(release)
 
 
+async def _rank_candidates(run, rank, refresh, *, classify):
+    """Only classify after a viable first pass. Previews never supply a classifier."""
+    details, rules = await refresh()
+    rows = await rank(details, rules)
+    if classify is None or not rows or rows[0].status != "selected":
+        return rows, details
+    first_decision = run.assessment is None
+    assessment = await classify()
+    if error := run.budget_error(calls_needed=run.answer_calls):
+        raise HTTPException(429, error)
+    if first_decision:
+        # Classification or a concurrent cache miss can consume the last quota.
+        details, rules = await refresh()
+    return await rank(details, rules, assessment), details
+
+
 def _token_limit(data, maximum) -> int | JSONResponse:
     if "max_tokens" in data and "max_completion_tokens" in data:
         return failure(400, "conflicting_token_limits")
@@ -498,14 +514,13 @@ def install(
             if alias.max_cost_usd is not None or meter.enforced
             else names
         )
-        details, rules = await snapshots.for_ranking(
-            run, meter, metadata_names, accounts, pool
+        refresh = partial(
+            snapshots.for_ranking, run, meter, metadata_names, accounts, pool
         )
         denials = []
-
         cooling = {}
 
-        async def ranked(assessment=None):
+        async def ranked(details, rules, assessment=None):
             nonlocal cooling
             # Take snapshots on the loop before scoring. Admission still
             # rechecks the winning connection after the asynchronous work.
@@ -532,11 +547,11 @@ def install(
                 support_for=support_for,
                 batch_supported=batch_supported if run.batch else None,
             )
-            result = await compute(score, assessment, checks)
+            result = await compute(score, assessment, checks, details, rules)
             run.phase("ranking", rank_start)
             return result
 
-        def score(assessment, checks):
+        def score(assessment, checks, details, rules):
             alias, additional = auxiliary.answer_budget(
                 run,
                 cfg=cfg,
@@ -546,23 +561,6 @@ def install(
                 rules=rules,
                 quote_for=partial(quote_for, project=project, details=details),
             )
-
-            def financial(c, quote, issue):
-                reason = ledger.check_rules(
-                    rules,
-                    meter,
-                    registered.get(c.connection),
-                    c.model,
-                    run.report["requested"],
-                    c.alias_path,
-                    quote,
-                    issue,
-                    additional=additional,
-                )
-                if reason:
-                    denials.append(reason)
-                    return reason.detail
-                return None
 
             return routing.rank(
                 alias,
@@ -583,7 +581,14 @@ def install(
                     if run.batch
                     else support_for(n, m).for_request(d).protocol
                 ),
-                financial=financial,
+                financial=ledger.candidate_filter(
+                    rules,
+                    meter,
+                    registered,
+                    run.report["requested"],
+                    additional,
+                    denials,
+                ),
                 next_step=run.next_step,
                 attempted=run.attempted,
                 project=project,
@@ -593,52 +598,29 @@ def install(
                 disabled=disabled,
             )
 
-        rows = await ranked()
-        if preview and rows and rows[0].status == "selected":
-            # Preflight checks eligibility without classifying or taking a turn.
-            return rows
-        if alias.decision and rows and rows[0].status == "selected":
-            first_decision = run.assessment is None
-            result = await run.assess(decision_cache, assess, cfg, prompt)
-            if error := run.budget_error(calls_needed=run.answer_calls):
-                raise HTTPException(429, error)
-            if first_decision:
-                # The classifier or another request sharing its cache miss may
-                # have used the last quota while the answer was being ranked.
-                details, rules = await snapshots.for_ranking(
-                    run, meter, metadata_names, accounts, pool
-                )
-            rows = await ranked(result)
+        rows, details = await _rank_candidates(
+            run,
+            ranked,
+            refresh,
+            classify=partial(run.assess, decision_cache, assess, cfg, prompt)
+            if alias.decision and not preview
+            else None,
+        )
         if rows and rows[0].status == "selected":
-            c = await affinity.select(run, rows)
-            if c is None:
-                await alias_graph.rotate(
-                    meter.engine,
-                    meter.owner,
-                    run.report["requested"],
-                    alias,
-                    cfg,
-                    rows,
-                )
-                c = rows[0]
-            run.skip_reason = (
-                routing.skip_reason(rows, c)
-                if not run.attempted and not run.pinned
-                else None
-            )
-            run.answer_info = (
-                details.get(c.connection, {}).get("insights", {}).get(c.model, {})
-            )
-            return c
+            if preview:
+                return rows
+            return await routing.select_candidate(run, meter, alias, cfg, rows, details)
         if denials:
             raise budget_error(denials)
-        if run.attempted:
-            return None
-        if all(catalogs.get(n) is None for n in names):
-            raise HTTPException(503, "model_catalog_unavailable")
-        routing.check_exclusions(
-            rows, cooling, details, accounts, alias.quota_reserve_pct
-        )
+        if not run.attempted:
+            routing.check_exclusions(
+                rows,
+                cooling,
+                details,
+                accounts,
+                alias.quota_reserve_pct,
+                catalogs=(catalogs[n] for n in names),
+            )
         return None
 
     discovery.install(api, cfg, disabled, selection, discover, support_for, snapshots)

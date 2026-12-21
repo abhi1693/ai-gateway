@@ -61,6 +61,29 @@ async def prepare(meter, model, info, data, protocol, project):
     meter.call["subscription"] = meter.pricing.channel == "subscription"
 
 
+def candidate_filter(rules, meter, registered, alias_name, additional, denials):
+    """Keep full denials for the final error while returning their public detail."""
+
+    def financial(c, quote, issue):
+        reason = check_rules(
+            rules,
+            meter,
+            registered.get(c.connection),
+            c.model,
+            alias_name,
+            c.alias_path,
+            quote,
+            issue,
+            additional=additional,
+        )
+        if reason:
+            denials.append(reason)
+            return reason.detail
+        return None
+
+    return financial
+
+
 def check_rules(
     rules, meter, binding, model, alias, alias_path, quote, issue=None, *, additional=()
 ):
