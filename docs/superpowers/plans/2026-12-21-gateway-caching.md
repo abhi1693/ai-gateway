@@ -89,6 +89,6 @@
 
 - [x] Incorporate the requested Local default and deletion controls, saved-turn replay and UI-only settings. Remove the extra test hint.
 - [x] Implement and verify a structured response table and separate, owner-only answer retrieval for JSON and SSE entries.
-- [ ] Document setup, headers, isolation, memory bounds, metrics, limits, API and storage extensions. Include a warm versus cold provider count and latency test.
-- [ ] Run Ruff check and format check, registry checks, all PostgreSQL and browser tests, client generation, build, typecheck, workspace checks and deployment rendering.
-- [ ] Review the complete diff against the spec, fix regressions, repeat affected checks and report verified scope and limitations. Leave deployment and publishing untouched.
+- [x] Document setup, headers, isolation, memory bounds, metrics, limits, API and storage extensions. Include a warm versus cold provider count and latency test.
+- [x] Run Ruff check and format check, registry checks, all PostgreSQL and browser tests, client generation, build, typecheck, workspace checks and deployment rendering.
+- [x] Review the complete diff against the spec, fix regressions, repeat affected checks and report verified scope and limitations. Leave deployment and publishing untouched.
