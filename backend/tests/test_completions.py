@@ -1544,3 +1544,63 @@ async def test_codex_routed_turn_rechecks_grant_without_spending_reset_credits()
     pool.before_turn.assert_not_awaited()
     assert (error.value.status, error.value.code) == (429, "codex_rate_limited")
     assert meter.retry_after == 1
+
+
+def test_codex_stream_tracks_interleaved_answers_and_ignores_late_deltas():
+    from codex_chat import _TurnText
+
+    text = _TurnText()
+
+    def event(method, item_id, **fields):
+        item = {
+            "type": "agentMessage",
+            "id": item_id,
+            "phase": "final_answer",
+            **fields,
+        }
+        return text.fragment(method, {"item": item}, 0)
+
+    def delta(item_id, value):
+        return text.fragment(
+            "item/agentMessage/delta", {"itemId": item_id, "delta": value}, 0
+        )
+
+    event("item/started", "private", phase="commentary")
+    assert delta("private", "hidden") is None
+    assert event("item/completed", "private", phase="commentary", text="hidden") is None
+    event("item/started", "a")
+    event("item/started", "b")
+    assert delta("a", "é") == "é"
+    assert delta("b", "ok") == "ok"
+    assert event("item/completed", "b", text="ok") == ""
+    assert event("item/completed", "a", text="é!") == "!"
+    assert delta("a", "late") is None
+    assert event("item/completed", "c", text="end") == "end"
+    assert text.size == len("éok!end".encode())
+
+
+def test_codex_stream_rejects_rewritten_prefix():
+    from codex_chat import _TurnText
+
+    text = _TurnText()
+    item = {"type": "agentMessage", "id": "a", "phase": "final_answer"}
+    text.fragment("item/started", {"item": item}, 0)
+    text.fragment("item/agentMessage/delta", {"itemId": "a", "delta": "yes"}, 0)
+    with pytest.raises(ValueError):
+        text.fragment("item/completed", {"item": {**item, "text": "no"}}, 0)
+
+
+@pytest.mark.parametrize("image_bytes", [0, 1])
+def test_codex_stream_enforces_combined_byte_limit(monkeypatch, image_bytes):
+    import codex_chat
+
+    monkeypatch.setattr(codex_chat, "OUTPUT_LIMIT", 2 + image_bytes)
+    text = codex_chat._TurnText()
+    item = {"type": "agentMessage", "id": "a", "phase": "final_answer"}
+    text.fragment("item/started", {"item": item}, image_bytes)
+    text.fragment("item/agentMessage/delta", {"itemId": "a", "delta": "é"}, image_bytes)
+    assert text.size == 2
+    with pytest.raises(codex_chat.Rejection if image_bytes else ValueError) as error:
+        text.fragment("item/completed", {"item": {**item, "text": "é!"}}, image_bytes)
+    if image_bytes:
+        assert error.value.code == "codex_image_unavailable"

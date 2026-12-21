@@ -431,6 +431,47 @@ async def _admit_turn(pool, account, pin, meter):
         raise Rejection(429, "codex_rate_limited")
 
 
+class _TurnText:
+    """Track streamed prefixes per answer and the byte limit across the turn."""
+
+    def __init__(self):
+        self.size = 0
+        self.pending = {}
+
+    def fragment(self, method, params, image_bytes):
+        if method == "item/agentMessage/delta":
+            parts = self.pending.get(params.get("itemId"))
+            if parts is None:
+                return None
+            content = params["delta"]
+        elif method in ("item/started", "item/completed"):
+            item = params["item"]
+            if item["type"] != "agentMessage":
+                return None
+            if method == "item/started":
+                if item.get("phase") == "final_answer":
+                    self.pending.setdefault(item["id"], [])
+                return None
+            if item.get("phase") == "commentary":
+                return None
+            # A worker can send the whole answer only at completion, or repeat
+            # a streamed prefix followed by the remaining text.
+            prior = "".join(self.pending.pop(item["id"], []))
+            if not item["text"].startswith(prior):
+                raise ValueError
+            content = item["text"][len(prior) :]
+            parts = None
+        else:
+            return None
+
+        size = self.size + len(content.encode())
+        check_output_size(size, image_bytes)
+        self.size = size
+        if parts is not None and content:
+            parts.append(content)
+        return content
+
+
 async def generate(
     pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
 ):
@@ -469,10 +510,8 @@ async def generate(
             complete = False
             pending = []
             turn_error = None
-            size = 0
+            text = _TurnText()
             images = TurnImages(account.home, tid)
-            answer_ids = set()
-            sent = {}
             try:
                 while True:
                     async with asyncio.timeout_at(deadline):
@@ -512,11 +551,11 @@ async def generate(
                             raise Rejection(403, image_block)
                         if images.unusable or (images.attempted and not images.urls):
                             raise Rejection(502, "codex_image_unavailable")
-                        if not size and not images.urls:
+                        if not text.size and not images.urls:
                             if problem := params["turn"].get("error") or turn_error:
                                 raise rejection(problem)
                             raise Rejection(502, "codex_turn_failed", "empty_response")
-                        check_output_size(size, images.size)
+                        check_output_size(text.size, images.size)
                         if meter:
                             meter.observation.images = len(images.urls)
                             meter.observation.completed()
@@ -546,42 +585,10 @@ async def generate(
                             await images.capture(params["item"])
                         else:
                             images.attempted = True
-                    elif method == "item/started":
-                        item = params["item"]
-                        if (
-                            item.get("type") == "agentMessage"
-                            and item.get("phase") == "final_answer"
-                        ):
-                            answer_ids.add(item["id"])
-                    elif (
-                        method == "item/agentMessage/delta"
-                        and params.get("itemId") in answer_ids
-                    ):
-                        content = params["delta"]
-                        size += len(content.encode())
-                        check_output_size(size, images.size)
-                        sent.setdefault(params["itemId"], []).append(content)
-                        if content:
-                            if meter:
-                                meter.observation.fragment(content)
-                            yield content
-                    elif (
-                        method == "item/completed"
-                        and params["item"]["type"] == "agentMessage"
-                    ):
-                        item = params["item"]
-                        if item.get("phase") == "commentary":
-                            continue
-                        prior = "".join(sent.pop(item["id"], []))
-                        if not item["text"].startswith(prior):
-                            raise ValueError
-                        content = item["text"][len(prior) :]
-                        size += len(content.encode())
-                        check_output_size(size, images.size)
-                        if content:
-                            if meter:
-                                meter.observation.fragment(content)
-                            yield content
+                    elif content := text.fragment(method, params, images.size):
+                        if meter:
+                            meter.observation.fragment(content)
+                        yield content
             except ConnectionClosed as exc:
                 # A single oversized message is rejected before its contents
                 # can be decoded. Only attribute it to an observed image turn.
