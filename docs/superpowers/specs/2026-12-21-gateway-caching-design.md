@@ -1,10 +1,12 @@
-# Gateway response and prompt caching
+# Pluggable gateway response and prompt caching
 
 Proposed for review · 21 December 2026
 
 ## Behaviour
 
-An application can opt a summarizer into two independent optimizations. **Exact response caching** lets the gateway reuse a completed answer. **Provider prompt caching** lets a provider reuse work on a stable prefix while generating a new answer. Concurrent requests can share one generation when exact caching is enabled.
+An application can opt a summarizer into two independent optimizations. **Response caching** lets the gateway reuse a completed answer. **Provider prompt caching** lets a provider reuse work on a stable prefix while generating a new answer. Identical requests can also share one live generation without retaining an answer for later.
+
+The alias decides **when** an answer may be reused. A named, operator-managed profile decides **where** an answer can be stored and which routers can coordinate. The first release uses **memory only**. Future adapters can change the default profile's storage without changing inheriting aliases or their clients. Adding a vector index leaves exact matching intact.
 
 | Request under the same token and policy | Gateway result | New inference |
 | --- | --- | --- |
@@ -13,17 +15,18 @@ An application can opt a summarizer into two independent optimizations. **Exact 
 | Same page A within the lifetime of the entry | `HIT` | None |
 | Same instructions, different page B | `MISS` | Fresh answer, possibly with a provider prefix hit |
 | Same page A after a schema change, expiry or token rotation | `MISS` | Fresh answer |
-| Caller requests fresh output | `BYPASS` | Fresh answer, no local read or write |
+| Caller requests a bypass | `BYPASS` | Fresh answer, no response cache read or write |
+| Caller requests a refresh | `REFRESH` | Fresh answer, replace the matching entry on success |
 
-Each row assumes an authorized, eligible text request on one router process. The gateway can still retry or fail over within a single live execution. An exact match can repeat a randomized answer. Use bypass when variety matters.
+Each row assumes an authorized, eligible text request in exact mode within one healthy coordination scope. The gateway can still retry or fail over within a single live execution. An exact match can repeat a randomized answer. Use bypass when variety matters.
 
 ## Approaches
 
-* **Two independent layers with in-flight deduplication** is the selected direction. It covers both page retries and fresh pages with shared instructions. It needs explicit rules for isolation, accounting and cancellation.
+* **Two independent layers with pluggable stores and in-flight deduplication** is the selected direction. Memory needs no additional service and fits the single router in the [deployment manifest](../../../deploy/router.yaml). Entries and in-flight requests stay local to the process. Sharing completed entries through Redis would add infrastructure. Sharing live work would also require cross-router coordination. Defer both implementations.
 * **Exact caching alone** simplifies delivery but saves no prefix work across different pages. The [OpenRouter response cache](https://openrouter.ai/docs/guides/features/response-caching) documents per-key isolation, streaming replay, and independent billing of concurrent misses. Build the cache locally to isolate gateway tokens sharing one provider account. Do not enable a second upstream response cache.
-* **Semantic matching** can increase reuse for paraphrases. Similar pages can differ in one price, date or conclusion. Defer embeddings, similarity thresholds and vector storage. [GoModel](https://gomodel.enterpilot.io/docs/features/cache) offers a useful precedent for independent matching strategies, provider-specific hints and coalescing.
+* **One list of modes such as memory, Redis and vector** would couple matching to storage. A Redis deployment could support exact lookup, [vector search](https://redis.io/docs/latest/develop/ai/search-and-query/vectors/) or both. Use separate capabilities so an operator can change stores without changing what counts as a match. [GoModel](https://gomodel.enterpilot.io/docs/features/cache) also separates the embedder from the vector store.
 
-The following defaults and implementation choices are proposals. They make no assumption about OpenRouter's internal storage.
+The first release includes a bounded memory store, a local coordinator, contracts for shared storage and vector search, and tests with substitute implementations. Defer Redis clients, distributed leases, embeddings, vector databases and semantic replay. Similar pages can differ in one price, date or conclusion. Keep summaries exact. This design makes no assumption about OpenRouter's internal storage.
 
 ## Controls and inheritance
 
@@ -32,16 +35,25 @@ Configure each layer independently. Keep the existing intent classification cach
 | Scope | Settings | Default |
 | --- | --- | --- |
 | Gateway operator | `RESPONSE_CACHE_POLICY`, `PROMPT_CACHE_POLICY` each accept `off`, `opt_in`, `on` | Both `opt_in` |
-| Gateway response defaults | `RESPONSE_CACHE_TTL_SECONDS`, `RESPONSE_CACHE_MAX_BYTES`, `RESPONSE_CACHE_MAX_ENTRY_BYTES` | 300 seconds, 256 MiB per router process, 512 KiB per entry |
-| Workspace | Each layer accepts `inherit`, `off`, `opt_in`, `on`. Optional default TTL | Inherit |
-| Entry alias | Each layer accepts `inherit`, `off`, `on`. Optional response TTL and matching mode | Inherit, `exact` |
-| Nested alias | Inherit, veto a layer or shorten the response lifetime on that path | Inherit |
+| Gateway response defaults | `RESPONSE_CACHE_MODE`, `RESPONSE_CACHE_PROFILE`, `RESPONSE_CACHE_TTL_SECONDS` | `exact`, `local`, 300 seconds |
+| Gateway limits | `RESPONSE_CACHE_MAX_BYTES`, `RESPONSE_CACHE_MAX_ENTRY_BYTES` | 256 MiB across memory stores per router process, 512 KiB per entry for all stores |
+| Workspace | Each layer accepts `inherit`, `off`, `opt_in`, `on`. Optional response mode, allowed profile and TTL defaults | Inherit |
+| Entry alias | Each layer accepts `inherit`, `off`, `on`. Optional response mode, profile name and TTL | Inherit |
+| Nested alias | Inherit, veto a layer, narrow reuse or shorten the lifetime on that path | Inherit |
 
 An operator or workspace `off` is absolute for its layer. Otherwise the workspace sets the default. Under `opt_in` only an explicitly enabled entry alias participates. Under `on` eligible aliases and direct models participate unless disabled. A child cannot enable a disabled parent. Apply the shortest explicit child TTL on the chosen path. Sibling branches are independent. Operator and workspace TTLs are defaults that the entry alias can replace. Accept integer lifetimes of 1–86,400 seconds. Never extend expiry on reads.
 
+| Effective response setting | Simultaneous identical requests | Later identical request |
+| --- | --- | --- |
+| Policy disabled | Independent generations | Fresh answer |
+| `deduplicate` | Share a live generation within the process | Fresh answer, no stored entry |
+| `exact` | Share a live generation within the profile's coordination scope | Replay until expiry |
+
+An entry can override default mode and profile independently. On a nested path, `deduplicate` caps `exact` at live sharing. An explicit child profile different from the entry's effective profile vetoes response reuse on that path. Never redirect an answer to a different store through a child. Resolve restrictions before sharing any answer. Retain inherited TTL and profile settings for future use when persistence is disabled.
+
 For example, with the gateway set to `opt_in`, a `summarize` alias can enable exact responses for an hour and leave the rest of the workspace unchanged. If it routes through `private` with caching off, that branch cannot populate the cache. A path through `short` with a 90-second cap can retain the answer for at most 90 seconds. Setting the global response policy to `off` stops reuse on both paths while preserving the saved settings.
 
-For example, the summarizer's alias would include this policy in its API representation and export.
+The summarizer's API representation and export would include this policy.
 
 ```json
 {
@@ -52,16 +64,48 @@ For example, the summarizer's alias would include this policy in its API represe
 }
 ```
 
-Keep the matching strategy independent of the storage backend. A future response strategy supplies its own validated configuration, lookup and write logic. All strategies share the same eligibility, isolation, delivery and accounting rules. Reject unknown modes. Deduplicate only identical requests even if a future strategy allows approximate matches.
+An alias can explicitly pin `"profile": "local"` in `cache.response` to keep response storage in memory when another default becomes available. For sensitive workloads, set `"mode": "deduplicate"` to skip all response stores. Prompt hints have their own controls. Disabling response retention does not disable provider caching or existing chat history.
 
-Expose workspace defaults and usage from **Aliases → Caching**. Show both effective settings and the source of inherited values under **Edit alias → Responses**. Show “Varies by target” for mixed paths, with each path's restrictions available. A global disable explains why enabling an alias has no effect. Use revision-checked workspace edits, saved alias versions, the generated API client and existing workspace authorization. Missing fields preserve current behaviour.
+Expose workspace defaults and usage from **Aliases → Caching**. Show the effective mode, profile, coordination scope, TTL and source of inherited values under **Edit alias → Responses**. Show “Varies by target” for mixed paths, with each path's restrictions available. A global disable explains why enabling an alias has no effect. Use revision-checked workspace edits, saved alias versions, the generated API client and existing workspace authorization. Missing fields preserve current behaviour.
 
-### Request contract
+## Backend profiles and extension points
+
+The sole production profile, `local`, combines a bounded memory store and a process-local coordinator. It requires no new services, dependencies or secrets. An alias can inherit or explicitly pin that profile. Show the single available storage choice as “In memory · this router”. Do not show Redis or semantic controls. Use one authoritative answer store per profile.
+
+The registry exposes selectable names and capabilities to authorized workspace editors. Only operators may register drivers and, eventually, endpoints or secrets. Never accept imports, URLs or credentials from aliases or request headers. Reject duplicate names, incompatible capabilities and invalid gateway defaults at startup. Reject unknown modes and profiles on save. If a previously saved profile disappears, show it as unavailable and bypass response reuse until corrected. Never silently substitute another store.
+
+Use typed interfaces and asynchronous I/O with explicit driver registries and validated configuration, following the gateway's [existing registry pattern](../../../backend/runtime/price_feeds/__init__.py). Register trusted factories at application startup. The [router](../../../backend/runtime/service.py) owns shared clients, pools and memory limits across workspace application rebuilds, and closes them on shutdown. Adding a driver involves its factory, configuration and contract tests. No driver-specific branches belong in chat handlers, policy inheritance, billing or delivery.
+
+| Component | Contract | First release |
+| --- | --- | --- |
+| `MatchStrategy` | Describe required capabilities, derive scoped lookup keys, propose candidates and prepare writes | Exact match. Deduplicate-only skips stored lookup and writes |
+| `ResponseStore` | Read a versioned entry, conditionally publish with expiry, delete a specific generation, purge a scope and report health | Memory plus a shared-store test double |
+| `InFlightCoordinator` | Acquire or join, signal dispatch and completion, wait with deadline, release only the current owner's claim | Process-local |
+| `EmbeddingProvider` | Return a vector with model version, dimensions and usage for explicitly permitted input | Interface and test double |
+| `VectorIndex` | Upsert a scoped vector and generation reference, search within a partition with a limit, delete by generation or scope | Interface and test double |
+| `PromptCacheAdapter` | Add supported hints to a copy of the chosen provider request and expose cache usage | Verified OpenAI and OpenRouter targets |
+
+The gateway owns eligibility, partitioning, validation, accounting, expiry limits and invalidation. Drivers exchange opaque identifiers and versioned data. They cannot authorize a replay or dispatch inference. Keep serialized answers portable and size bounded. Reject unknown formats, invalid bindings, corrupt data and expired records. Include profile identity, configuration version, namespace, mode and encoding version in the cache partition. A backend change starts cold. Never migrate old answers automatically.
+
+### Future shared storage
+
+Design the asynchronous store contract so Redis can implement it directly. Pass opaque keys, bounded versioned bytes, a relative TTL, generation identifiers and scope tags. Return the remaining lifetime on reads. Never pass a Python object reference, process-local clock reading, open stream or database session across this boundary. An entry contains an allowlisted answer, routing binding and minimal metadata. A store can report a miss, a rejected stale write or unavailability independently. A backend error before lookup bypasses optional reuse and preserves normal admission. A failed write never fails a delivered answer.
+
+A future `shared` profile can use Redis with a local coordinator to share completed entries. Concurrent misses can still dispatch on different routers. Cross-router deduplication needs a separately registered coordinator with expiring ownership, conditional publication, bounded waits and safe recovery from lost ownership. See [Redis lease ownership](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/). A shared deployment must also propagate invalidation across routers, protect stored content and use a stable secret and namespace per deployment. Do not advertise these guarantees for the local profile.
+
+### Future semantic matching
+
+An operator could attach an embedder and an index such as [pgvector](https://github.com/pgvector/pgvector) or Redis vector search to a profile. Enable `semantic` only when a registered strategy and both capabilities exist. Reject `semantic` today. No embedding calls, vector database requirement or similarity controls in the initial release.
+
+The future strategy must try exact lookup first. Search only within the same authorized partition. Keep instructions, previous turns, parameters, schema, delivery, route constraints and embedding model/version identical. Only an explicitly eligible final text question may vary. The index returns scored references. Re-read the matching generation from the authoritative response store, validate the invariant fields and route, and enforce expiry and the alias threshold before replay. A stale reference cannot resurrect a purged answer. Exact coalescing always uses the full request. Never merge two live requests by similarity. Treat embeddings as sensitive and account for any paid embedding call separately, even on a semantic hit.
+
+## Request contract
 
 * `X-AI-Cache: bypass` retains today's classifier bypass. It also skips response reads, writes and waiting. Honour request `Cache-Control: no-store` and `no-cache` as response-cache bypasses. Keep response `Cache-Control: no-store` for clients and intermediaries.
+* `X-AI-Cache: refresh` skips the stored answer, generates fresh output and replaces that key only on a successful, eligible fill. Ordinary requests may still read the previous valid entry during refresh. Coalesce simultaneous refreshes separately from ordinary misses. A failed refresh leaves the previous answer and its original expiry intact. A late fill cannot replace a newer successful refresh. A bypass directive wins over refresh. Where storage is disabled, refresh acts as bypass.
 * `X-AI-Cache-TTL: 60` can shorten an enabled lifetime. Reject duplicate, malformed or out-of-range values with HTTP 400. A longer TTL cannot extend policy. Requests cannot override a disabled layer. Keep these headers inside the gateway.
 * `X-AI-Prompt-Cache: bypass` suppresses gateway-added prompt hints independently. Bypassing response reuse alone still allows prefix reuse on a fresh generation. Suppressing hints cannot guarantee that a provider disables its own automatic caching.
-* Return `X-AI-Cache-Status` as `MISS`, `HIT`, `COALESCED` or `BYPASS` on successful chat responses. For a replay include `X-AI-Cache-Age` and remaining `X-AI-Cache-TTL` in seconds. A miss means a lookup found no usable entry. An eventual write can still be skipped.
+* Return `X-AI-Cache-Status` as `MISS`, `HIT`, `COALESCED`, `REFRESH` or `BYPASS` on successful chat responses. Include `X-AI-Cache-Age` and remaining `X-AI-Cache-TTL` in seconds for stored hits. A miss means a lookup found no usable entry. A refresh means a fresh generation was requested. Neither status guarantees publication. A deduplicate-only leader returns `BYPASS` with reason `deduplicate_only` in its trace. Followers return `COALESCED` without promising future retention. Reject duplicate or unsupported gateway cache directives with HTTP 400.
 * Playground **Regenerate** and **Retry** must generate a fresh answer. Carry an explicit `bypass_response_cache` flag in the typed Playground request and set it in the internal dispatch. Keep the existing ban on forwarding browser headers. Leave the original entry unchanged.
 
 ## Exact matches and routing
@@ -84,15 +128,20 @@ Keep responses only after output checks, successful accounting and complete deli
 
 ## Concurrent requests and delivery
 
-Use one process-wide map of pending operations keyed by the same isolated request digest. Join before provider capacity checks so an occupied provider slot does not turn the duplicate into a second dispatch or an unnecessary failover. Resolve the effective child policy before publishing. If the selected path opts out, release waiters immediately to route independently.
+The local coordinator owns one process-wide map of pending operations keyed by the isolated request digest and whether this is a refresh. Join before provider capacity checks so an occupied provider slot does not turn the duplicate into a second dispatch or an unnecessary failover. Recheck the store after obtaining leadership on a miss to close the race with a just-completed fill. Resolve the effective child policy before sharing. If the selected path opts out, release waiters immediately to route independently.
+
+For `deduplicate`, skip stored reads and writes entirely. The coordinator closes the group at completion and hands the validated answer only to callers already waiting. Release the temporary buffer when they finish or time out. A later caller starts a new generation even while an earlier follower is still reading. A nested restriction can narrow a live fill to this behaviour. Never convert a storage failure into permission to retain a temporary result.
 
 * The first caller owns the live execution and its ordinary provider reservations. Others wait for a completion signal. No database lock, transaction, provider slot or spending reservation is held by a waiter. Each caller keeps its own project limits, deadline, cancellation, identity, idempotency key and trace.
 * After waiting, recheck authorization, revision, policy, entry binding and expiry. Admit a replay as its own request. A reused live idempotency key still yields the existing duplicate response at admission. Distinct keys may share a generation. A waiting caller disconnecting never cancels another caller.
+* Before returning any shared failure or invalidation, check each still-connected waiter's own deadline, authorization, workspace revision and duplicate key under the usual admission ordering. A revoked credential, changed workspace or duplicate key returns its normal error first. An authorization lookup failure returns the gateway's normal configuration error. A waiter that never reaches replay or live admission keeps the initial project rate count and access log only. Release its local project slot. Create no token request charge, execution trace, idempotency record, database lease or spending hold.
+* If a purge or rejected answer invalidates a generation before the waiter starts replay, return HTTP 409 `cache_fill_invalidated` with `X-Should-Retry: false` after those caller checks. Never automatically dispatch a replacement for that waiter. A new, explicit request can generate a fresh answer. Once delivery begins, finish that response under normal delivery rules.
 * Wake waiters on every exit. If the first caller cancels or fails its own admission before dispatch, elect at most one waiting caller to retry admission under its own credentials and deadline. A shared validation or permission error follows the usual rejection path. No failed result is stored.
 * After dispatch, never automatically retry a failed generation on behalf of waiting callers. Return the sanitized terminal error for a definitive failure such as `output_validation_failed`. For cancellation, uncertain delivery or unconfirmed settlement return HTTP 503 `cache_fill_interrupted` with `X-Should-Retry: false`. Share no original body, provider details or trace. A subsequent explicit request can try again.
 * For a valid but uncacheable result such as an oversized answer, release waiters to ordinary routing within their own deadlines. Bound pending keys, followers and capture memory. At capacity skip optional caching. The one-generation guarantee applies to eligible successful fills within these limits.
 * Capture an allowlisted answer or normalized SSE deltas only. A live stream forwards immediately while capturing within the size bound. Publish only after all choices finish with `stop`, accounting commits and the final `[DONE]` is sent successfully. Followers wait for completion and then receive a replay. No partial live fan-out. Maintain separate entries for streamed and JSON requests.
 * Generate a fresh completion ID, timestamp, request ID and trace per caller. Rebuild visible input from the current request, honour `include_input`, and attach only that caller's routing details. Return zero prompt, completion and total usage on hits and coalesced replays. SSE includes zeroed usage only when requested. Never replay the original trace, provider headers, usage or input echo.
+* Preserve the top-level requested model and the successful concrete model in the new routing trace for clients such as [Shipyard](../../../examples/shipyard/README.md). Mark the replayed attempt as successful with `dispatched: false` and its cache status. Exclude replays from performance rankings, routing quality history, recommendations and controlled rollout comparisons. Keep them visible in request totals and feedback.
 
 ## Provider prompt reuse
 
@@ -114,9 +163,10 @@ For models requiring explicit writes, offer a separate alias option `cache.promp
 
 * Add a replay admission path alongside `Meter.begin` and `journal.reserve`. Recheck the token under the existing locks, enforce duplicate protection, project and token request rates, project and nested alias concurrency, and existing blocked-token rules. Record a request and release its lease through normal settlement. Avoid creating a pending token charge, a provider call, a USD hold, a circuit observation or a model performance sample. Enforced USD limits still gate every actual dispatch.
 * A replay completes with zero dispatched calls, known zero usage and zero spend. Handle this explicitly in execution summaries, traces and rollups. Keep the source model as routing metadata. Provider prompt reads and writes belong to real calls. Use reported usage and existing runtime prices. Missing pricing stays unknown. Never assume a discount for budget admission.
-* Maintain a byte-bounded in-memory LRU shared by the router's workspace applications. Cap metadata, entry count and in-flight buffers as well as payload size. Use monotonic expiries, periodic expiry removal and read-time checks. Restart clears entries. No raw requests, generated answers or session IDs go into cache-related database records, logs or metrics. Answers in memory can still contain sensitive text.
-* Allow workspace and alias purges. Invalidate every entry whose path contains the purged alias, including requests through parents. Invalidate pending writes from before the purge so a concurrent old response cannot restore purged content. Keep live state and purges explicitly process-local. Multiple routers can independently miss. A future shared store such as Valkey or Redis also needs distributed coordination and invalidation to offer cross-replica deduplication.
-* Show hits, misses, coalesced replays, bypass reasons, avoided answer calls, memory use, evictions and expiry. Compute hit rate as hits divided by hits plus misses. Show coalescing separately. Label any cost avoided as an estimate, using only a known source charge or complete estimate and reporting missing coverage. Keep provider cached tokens and classifier hits separate. Never put prompts, digests or token IDs in metric labels.
+* Maintain a byte-bounded in-memory LRU shared by the router's workspace applications. Cap metadata, entry count, trace references and in-flight buffers as well as payload size. Use monotonic expiries, periodic expiry removal and read-time checks. Restart clears entries. No raw requests, generated answers or session IDs go into cache-related database records, logs or metrics. Answers in memory can still contain sensitive text.
+* Support workspace and alias purges. Invalidate every path through a purged alias, including requests through parents. Automatically invalidate on token revocation, Playground chat deletion, alias deletion or disablement, and disabling caching. Apply after the corresponding database mutation commits. Invalidate matching pending writes and recheck before replay. A slow request may finish for its original caller but cannot restore purged content. The local profile's physical cleanup, coalescing and manual purges cover this process. Authorization and revision checks still apply on every router.
+* After authorized `POST /v1/feedback` commits `accepted: false`, evict the corresponding generation, whether the caller reviewed the original, a hit or a coalesced answer. Associate each trace privately with the same opaque generation. Use conditional deletion so late feedback cannot evict a replacement. Cover the interval between trace settlement and publication. Forget references on expiry, eviction or purge. If bounded tracking fills up, skip or evict the affected entry. An accepted correction never restores an evicted answer. Feedback on a bypass cannot affect another entry.
+* Show hits, misses, refreshes, coalesced replays, bypass reasons, avoided answer calls, memory use, backend errors, evictions and expiry. Compute hit rate as hits divided by hits plus misses. Show coalescing separately. Label any cost avoided as an estimate, using only a known source charge or complete estimate and reporting missing coverage. Keep provider cached tokens and classifier hits separate. Never put prompts, digests or token IDs in metric labels.
 
 ## Acceptance checks
 
@@ -125,6 +175,8 @@ For models requiring explicit writes, offer a separate alias option `cache.promp
 3. Race identical requests with different idempotency keys and provider concurrency one. Expect one inference, one charge, separate traces and zero replay usage. Test same-key duplicates, revoked waiters, cancellation, leader failure, timeout, cache saturation and purge during generation.
 4. Exercise JSON and SSE with delayed first output, interrupted streams, failed accounting, oversize replies, refusals, rejected schemas, live search, failover and recovery. Verify no result is published prematurely and no reservations leak. Confirm Playground Regenerate calls the provider and failed history writes never populate the cache.
 5. Inspect outbound requests with test providers. Same instructions and changed pages reuse only the scoped hint. Verify a fallback receives only its own adapter's fields. Test disabled, unpriced and explicitly permitted writes. Confirm accurate provider read/write pricing and zero new spending on local replay.
-6. Run isolated PostgreSQL integration tests, generated client checks, browser tests and a warm/cold comparison with provider calls counted. Report gateway latency separately from simulated inference time.
+6. Verify deduplication without retention, refresh success and failure, stale refresh races, rejection from original and replay traces, stale feedback after replacement, revocation, deletion and alias disablement during a fill. Race purge and rejection against waiting callers. Prove caller-specific errors take precedence over shared failures and invalidation never triggers a paid retry. Check Shipyard-compatible traces and unchanged model quality statistics.
+7. Run the same store contract suite against memory and a test-only serialized shared store. Swap factories without changing chat handlers or alias policy. Cover conditional writes, expiry, stale generations, scoped purge, corrupt values, timeouts, shutdown and driver failure. Exercise a fake embedder and scoped vector index for isolation, expiry and stale references. Verify production rejects unavailable profiles and semantic mode and never contacts a remote cache or embedder.
+8. Run isolated PostgreSQL integration tests, generated client checks, browser tests and a warm/cold comparison with provider calls counted. Report gateway latency separately from simulated inference time.
 
 The builder may choose internal module boundaries, eviction structures, metric names and visual layout within the existing workspace components. The public behaviour and isolation rules above are the acceptance criteria.
