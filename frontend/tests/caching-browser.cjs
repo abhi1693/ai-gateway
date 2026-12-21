@@ -60,12 +60,12 @@ async function run({ origin, workspace, cookies, token }) {
     await by("button", action, d).click();
     await d.waitFor({ state: "hidden" });
   }
-  async function chat(expected) {
+  async function chat(expected, content = "Browser test") {
     const reply = await context.request.post(origin + "/v1/chat/completions", {
       headers: { Authorization: "Bearer " + token },
       data: {
         model: "summarize",
-        messages: [{ role: "user", content: "Browser test" }],
+        messages: [{ role: "user", content }],
       },
     });
     assert.equal(reply.status(), 200);
@@ -190,6 +190,7 @@ async function run({ origin, workspace, cookies, token }) {
     await by("button", "Cancel", dialog).click();
     await snap("connection-mobile", 390);
     await confirm("Clear Articles?", "Clear cache");
+    await text("No cached responses.");
     await chat("MISS");
 
     // Each Send still gets its own saved turn. Only identical steps can hit.
@@ -259,6 +260,71 @@ async function run({ origin, workspace, cookies, token }) {
     });
     const info = (await state.json()).connections.find((c) => c.id === id);
     assert.equal(info.usage.entries, 6);
+    const viewed = [];
+    page.on("request", (r) => {
+      if (/\/entries\/[a-f0-9]{32}$/.test(r.url())) viewed.push(r.url());
+    });
+    await page.goto(connection);
+    const entries = by("table", "Cached responses");
+    const view = by("button", "View answer", entries);
+    await view.first().waitFor();
+    assert.equal(await view.count(), 6);
+    const content = await entries.innerText();
+    assert.match(content, /API/);
+    assert.doesNotMatch(content, /Give me a summary|A reply|Browser test/);
+    const source = by("link", "Playground · Turn 1", entries);
+    await source.waitFor();
+    const firstRow = entries
+      .getByRole("row")
+      .filter({ has: link("Playground · Turn 1") });
+    await by("cell", "2", firstRow).waitFor();
+    await snap("entries");
+    assert.equal(viewed.length, 0);
+    await by("button", "View answer", firstRow).click();
+    await text("A reply 🦊");
+    assert.equal(viewed.length, 1);
+    await snap("answer");
+    await snap("answer-mobile", 320);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await snap("entries-mobile", 390);
+    await snap("entries-small", 320);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await by("button", "View answer", firstRow).click();
+    await text("A reply 🦊");
+    assert.equal(viewed.length, 2);
+    await page.keyboard.press("Escape");
+    await source.click();
+    await text("Turn 1 of 10");
+
+    for (let i = 0; i < 5; i++) await chat("MISS", "More results " + i);
+    await page.goto(connection);
+    await text("1–10 of 11");
+    await button("Next page").click();
+    await text("11–11 of 11");
+    assert.equal(await view.count(), 1);
+    await view.first().click();
+    await text("A reply 🦊");
+    await page.keyboard.press("Escape");
+    const search = input("Search cached responses");
+    await search.fill("Playground");
+    await source.waitFor();
+    assert.equal(await view.count(), 5);
+    await search.fill("A reply");
+    await text("No matching cached responses.");
+    await search.fill("");
+    await text("1–10 of 11");
+    assert.equal(viewed.length, 3);
+    await view.first().click();
+    await text("<b>Plain text</b> & **Markdown**");
+    assert.equal(await dialog.locator("b").count(), 0);
+    await page.keyboard.press("Escape");
+    await button("Next page").click();
+    await text("11–11 of 11");
+    await confirm("Clear Articles?", "Clear cache");
+    await text("No cached responses.");
+    assert.equal(await view.count(), 0);
+    assert.equal(viewed.length, 4);
     await page.goto(home);
     await link("Account defaults").click();
     await page.waitForURL(origin + "/account/caching");

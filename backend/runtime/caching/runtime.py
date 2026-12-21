@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import delivery, keys
 from .config import current, snapshot, tag
 from .coordinator import Outcome
+from .store import InspectableStore, Origin
 
 STORE_ERRORS = (OSError, RuntimeError, ValueError, TimeoutError)
 INVALID_RECORD = (
@@ -472,6 +473,12 @@ class Exchange:
         )
         if success:
             self.account()
+            if self.status == "HIT" and isinstance(self.store, InspectableStore):
+                try:
+                    async with asyncio.timeout(0.5):
+                        await self.store.note_hit(self.key, self.record.generation)
+                except STORE_ERRORS:
+                    self.activity.errors += 1
         if not self.claim or not self.coordinator.current(self.claim):
             return
         group = self.claim.group
@@ -504,13 +511,23 @@ class Exchange:
         bill = run.report["attempts"][-1].get("cost", {})
         answer = {
             "version": 1,
+            "source_trace": run.report["trace_id"],
             "route": self.route,
             "binding": self.binding,
             "frames": self.capture.frames,
             "estimated_usd": bill.get("usd") if bill.get("state") in COMPLETE else None,
         }
+        origin = Origin(
+            trace_id=run.report["trace_id"],
+            requested=run.report["requested"],
+            connection=self.route["connection"],
+            model=self.route["model"],
+            streaming=run.timeline.streaming,
+            chat_id=run.chat_id,
+            turn=self.scope.get("playground_number"),
+        )
         record = await compute(
-            delivery.pack, answer, self.key, group.generation, run.meter.digest
+            delivery.pack, answer, self.key, group.generation, run.meter.digest, origin
         )
         async with db.AsyncSession(run.meter.engine) as session:
             _, error = await run.meter.authorized(session, read=True)

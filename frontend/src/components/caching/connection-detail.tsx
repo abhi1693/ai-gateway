@@ -7,6 +7,7 @@ import {
 import { Badge, Link } from "@/ui/atoms";
 import { DetailHeader, DetailList, DetailSection } from "@/ui/templates/detail";
 import { Activity } from "./activity";
+import { CacheEntries } from "./cache-entries";
 import { DeleteCache } from "./delete-cache";
 import { MakeDefault } from "./make-default";
 import { ClearCache } from "./clear-cache";
@@ -113,6 +114,7 @@ export function ConnectionDetail({
             </div>
           </DetailSection>
         </div>
+        <CacheEntries key={row.id} row={row} />
         <Activity connections={[row]} />
       </div>
     </>

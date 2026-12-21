@@ -355,7 +355,7 @@ def workspace_app(
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     accounts.install(api, account_session, engine, subscriptions, cache)
-    cache_api.install(api, session, account_session, engine, cache)
+    cache_api.install(api, session, account_session, engine, cache, require)
     registry_api.install(api, engine, account_session, session, choices)
     mount_pages(api, account, require)
     monitoring.install(api, session, account_session, engine, pools)

@@ -210,11 +210,12 @@ async def start(engine, owner, body, request_id):
                 .values(blocks)
                 .on_conflict_do_nothing(index_elements=["id"])
             )
+            number = chat.turns
             s.add(
                 Turn(
                     id=body.turn_id,
                     chat=chat_id,
-                    number=chat.turns,
+                    number=number,
                     token_id=body.token_id,
                     created=now,
                     status="running",
@@ -227,7 +228,7 @@ async def start(engine, owner, body, request_id):
             409,
             "This submission is already recorded or the workspace changed. Check chat history.",
         ) from None
-    return chat_id
+    return chat_id, number
 
 
 async def finish(engine, owner, chat, body, request_id, response, **fields):

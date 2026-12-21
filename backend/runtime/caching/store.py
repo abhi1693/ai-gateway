@@ -3,9 +3,9 @@
 from collections import OrderedDict
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
-from time import monotonic
-from typing import Protocol
+from dataclasses import asdict, dataclass, field
+from time import monotonic, time
+from typing import Protocol, runtime_checkable
 
 from pydantic import Field
 from settings import Strict
@@ -21,9 +21,49 @@ class Limits:
 
 
 @dataclass(frozen=True, slots=True)
+class Origin:
+    """Allowlisted routing metadata. Never retain the request or its credentials."""
+
+    trace_id: str
+    requested: str
+    connection: str
+    model: str
+    streaming: bool
+    chat_id: str | None
+    turn: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class Record:
     payload: bytes
     generation: int
+    origin: Origin | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CachedEntry(Origin):
+    created: float
+    expires: float
+    hits: int
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class CachePage:
+    items: list[CachedEntry]
+    total: int
+
+
+@runtime_checkable
+class InspectableStore(Protocol):
+    """Optional inspection capability. Neither read operation promotes an entry."""
+
+    async def list_entries(
+        self, bucket: str, offset: int, limit: int, search: str
+    ) -> CachePage: ...
+
+    async def peek(self, bucket: str, trace: str) -> tuple[str, Record] | None: ...
+    async def note_hit(self, key: str, generation: int) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +189,9 @@ class _Entry:
     expires: float
     tags: frozenset[str]
     bucket: str
+    created: float
+    ttl: int
+    hits: int = 0
     traces: set[str] = field(default_factory=set)
 
 
@@ -171,6 +214,65 @@ class MemoryStore:
 
     def usage(self, bucket: str) -> CacheUsage:
         return self.stats.get(bucket, CacheUsage())
+
+    async def list_entries(
+        self, bucket: str, offset: int, limit: int, search: str
+    ) -> CachePage:
+        now = self.clock()
+        needle = search.strip().casefold()
+        items = []
+        total = 0
+        for key in reversed(self.buckets.get(bucket, {})):
+            item = self.entries[key]
+            origin = item.record.origin
+            if (
+                not origin
+                or item.expires <= now
+                or self.traces.get(origin.trace_id) != key
+            ):
+                continue
+            if needle and not any(
+                needle in field.casefold()
+                for field in (
+                    origin.requested,
+                    origin.connection,
+                    origin.model,
+                    origin.trace_id,
+                    "Playground" if origin.chat_id else "API",
+                )
+            ):
+                continue
+            if offset <= total < offset + limit:
+                items.append(
+                    CachedEntry(
+                        **asdict(origin),
+                        created=item.created,
+                        expires=item.created + item.ttl,
+                        hits=item.hits,
+                        size_bytes=len(item.record.payload),
+                    )
+                )
+            total += 1
+        return CachePage(items, total)
+
+    async def peek(self, bucket: str, trace: str) -> tuple[str, Record] | None:
+        key = self.traces.get(trace)
+        if key is None:
+            return None
+        entry = self.entries[key]
+        if (
+            entry.bucket != bucket
+            or entry.expires <= self.clock()
+            or not entry.record.origin
+            or entry.record.origin.trace_id != trace
+        ):
+            return None
+        return key, entry.record
+
+    async def note_hit(self, key: str, generation: int):
+        entry = self.entries.get(key)
+        if entry and entry.record.generation == generation:
+            entry.hits += 1
 
     def _remove(self, key: str, *, evict=False, expired=False):
         value = self.entries.pop(key)
@@ -244,7 +346,9 @@ class MemoryStore:
                 return False
             self._remove(key)
         bucket = limits.bucket
-        self.entries[key] = _Entry(record, self.clock() + ttl, frozenset(tags), bucket)
+        self.entries[key] = _Entry(
+            record, self.clock() + ttl, frozenset(tags), bucket, time(), ttl
+        )
         self.buckets.setdefault(bucket, OrderedDict())[key] = None
         usage = self.stats.setdefault(bucket, CacheUsage())
         usage.entries += 1

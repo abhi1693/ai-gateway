@@ -6,6 +6,7 @@ import {
   clearCache,
   clearWorkspaceCache,
   getGetWorkspaceCachingQueryKey,
+  getListCacheEntriesQueryKey,
   type ConnectionInfo,
 } from "@/lib/api/generated";
 import { Confirm } from "@/ui/organisms/confirm";
@@ -41,9 +42,15 @@ export function ClearCache({
           if (row) await clearCache(row.id, { revision }, ctx.options);
           else if (alias) await clearAliasCache(alias, ctx.options);
           else await clearWorkspaceCache({ revision }, ctx.options);
-          await client.invalidateQueries({
-            queryKey: getGetWorkspaceCachingQueryKey(),
-          });
+          await Promise.all([
+            client.invalidateQueries({
+              queryKey: getGetWorkspaceCachingQueryKey(),
+            }),
+            row &&
+              client.invalidateQueries({
+                queryKey: getListCacheEntriesQueryKey(row.id),
+              }),
+          ]);
         }, "Cached responses cleared.")
       }
     >

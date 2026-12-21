@@ -24,6 +24,7 @@
 - A disconnected waiter cannot cancel a live owner. A cancelled owner cannot trigger paid retries after dispatch.
 - Late feedback on an old trace cannot delete a refreshed answer.
 - A deleted Playground turn or failed final send cannot leave a stored answer.
+- The cache table lists metadata only. The workspace owner can view a retained answer on demand without changing hits, recency or expiry.
 
 ---
 
@@ -86,6 +87,8 @@
 
 **Files:** `README.md`, `docs/api-v1.md` and cache tests. Configure policies through the UI and verify the existing deployment renders unchanged.
 
+- [x] Incorporate the requested Local default and deletion controls, saved-turn replay and UI-only settings. Remove the extra test hint.
+- [x] Implement and verify a structured response table and separate, owner-only answer retrieval for JSON and SSE entries.
 - [ ] Document setup, headers, isolation, memory bounds, metrics, limits, API and storage extensions. Include a warm versus cold provider count and latency test.
 - [ ] Run Ruff check and format check, registry checks, all PostgreSQL and browser tests, client generation, build, typecheck, workspace checks and deployment rendering.
 - [ ] Review the complete diff against the spec, fix regressions, repeat affected checks and report verified scope and limitations. Leave deployment and publishing untouched.

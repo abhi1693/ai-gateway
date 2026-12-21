@@ -10,6 +10,7 @@ from settings import CacheID, Name, Strict
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from . import inspection
 from .config import Activity, Cache, Configuration, Connection
 from .policy import CacheSettings, Defaults
 from .store import CacheUsage, MemoryStore
@@ -101,7 +102,9 @@ def update(row, config):
     row.cache_revision += 1
 
 
-def install(api, session, account_session, engine, cache: Cache):
+def install(api, session, account_session, engine, cache: Cache, require):
+    inspection.install(api, require, engine, cache, CONNECTIONS + "/{cid}/entries")
+
     @api.get(ACCOUNT, operation_id="getAccountCaching")
     async def account(response: Response, user=account_session) -> AccountCaching:
         response.headers["Cache-Control"] = "no-store"

@@ -12,6 +12,7 @@ from caching.store import (
     ExactMatch,
     Limits,
     MemoryStore,
+    Origin,
     Record,
     Reference,
     ResponseStore,
@@ -90,15 +91,18 @@ class WireStore:
                 key,
                 record.payload.hex(),
                 record.generation,
+                asdict(record.origin) if record.origin else None,
                 ttl,
                 list(tags),
                 asdict(limits),
             ]
         )
-        key, payload, generation, ttl, tags, limits = json.loads(encoded)
+        key, payload, generation, origin, ttl, tags, limits = json.loads(encoded)
         return await self.server.publish(
             key,
-            Record(bytes.fromhex(payload), generation),
+            Record(
+                bytes.fromhex(payload), generation, Origin(**origin) if origin else None
+            ),
             ttl,
             frozenset(tags),
             Limits(**limits),

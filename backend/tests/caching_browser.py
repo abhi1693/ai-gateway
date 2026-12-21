@@ -93,12 +93,25 @@ async def test_caching_controls(storage, monkeypatch):
     def upstream(request):
         if request.method == "POST":
             calls.append(json.loads(request.content))
-        return respond(request)
+        reply = respond(request)
+        if (
+            request.method == "POST"
+            and calls[-1]["messages"][-1]["content"] == "More results 4"
+        ):
+            body = reply.json()
+            body["choices"][0]["message"]["content"] = (
+                "<b>Plain text</b> & **Markdown**"
+            )
+            return httpx.Response(200, json=body)
+        return reply
 
     monkeypatch.setattr(
         catalog, "provider_transport", lambda *_: httpx.MockTransport(upstream)
     )
     await run_browser(storage, monkeypatch, [URL], upstream, check_cache)
-    assert [body["model"] for body in calls] == ["m"] * 8
-    assert [len(body["messages"]) for body in calls[2:]] == [1, 3, 5, 5, 3, 5]
+    assert [body["model"] for body in calls] == ["m"] * 13
+    assert [len(body["messages"]) for body in calls[2:8]] == [1, 3, 5, 5, 3, 5]
+    assert [body["messages"][-1]["content"] for body in calls[8:]] == [
+        f"More results {i}" for i in range(5)
+    ]
     assert calls[4] == calls[5]

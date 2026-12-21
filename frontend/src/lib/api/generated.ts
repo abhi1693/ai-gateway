@@ -856,6 +856,25 @@ export interface BudgetStatus {
   unresolved: number;
 }
 
+export interface CachedEntry {
+  chat_id: string | null;
+  connection: string;
+  created: number;
+  expires: number;
+  hits: number;
+  model: string;
+  requested: string;
+  size_bytes: number;
+  streaming: boolean;
+  trace_id: string;
+  turn: number | null;
+}
+
+export interface CachePage {
+  items: CachedEntry[];
+  total: number;
+}
+
 export interface CacheRevision {
   /** @minimum 1 */
   revision: number;
@@ -866,6 +885,10 @@ export interface CacheUsage {
   evictions?: number;
   expirations?: number;
   size?: number;
+}
+
+export interface CachedAnswer {
+  answers: string[];
 }
 
 export interface Call {
@@ -3122,6 +3145,18 @@ export type GetAliasReportParams = {
 export type DisconnectCacheParams = {
   revision: number;
   replacement_id?: string | null;
+};
+
+export type ListCacheEntriesParams = {
+  /** @minimum 0 */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /** @maxLength 128 */
+  search?: string;
 };
 
 export type GetWorkspaceCostsParams = {
@@ -6834,6 +6869,233 @@ export const useClearCache = <TError = HTTPValidationError,
       > => {
       return useMutation(getClearCacheMutationOptions(options), queryClient);
     }
+
+export const getListCacheEntriesUrl = (cid: string,
+    params?: ListCacheEntriesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/caching/connections/${cid}/entries?${stringifiedParams}` : `/api/workspace/caching/connections/${cid}/entries`
+}
+
+/**
+ * @summary Entries
+ */
+export const listCacheEntries = async (cid: string,
+    params?: ListCacheEntriesParams, options?: Parameters<typeof request>[1]): Promise<CachePage> => {
+
+  return request<CachePage>(getListCacheEntriesUrl(cid,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListCacheEntriesQueryKey = (cid: string,
+    params?: ListCacheEntriesParams,) => {
+    const queryKey = [
+    `/api/workspace/caching/connections/${cid}/entries`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listCacheEntries>>, HTTPValidationError>;
+    }
+
+
+export const getListCacheEntriesQueryOptions = <TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(cid: string,
+    params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListCacheEntriesQueryKey(cid,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCacheEntries>>> = ({ signal }) => listCacheEntries(cid,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cid !== null && cid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> }
+}
+
+export type ListCacheEntriesQueryResult = NonNullable<Awaited<ReturnType<typeof listCacheEntries>>>
+export type ListCacheEntriesQueryError = HTTPValidationError
+
+
+/** @summary Entries */
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+ cid: string,
+    params: undefined |  ListCacheEntriesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCacheEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listCacheEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> }
+/** @summary Entries */
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+ cid: string,
+    params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCacheEntries>>,
+          TError,
+          Awaited<ReturnType<typeof listCacheEntries>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> }
+/** @summary Entries */
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+ cid: string,
+    params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> }
+/** @summary Entries */
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+ cid: string,
+    params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> } {
+
+  const queryOptions = getListCacheEntriesQueryOptions(cid,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetCachedAnswerUrl = (cid: string,
+    trace: string,) => {
+
+
+
+
+  return `/api/workspace/caching/connections/${cid}/entries/${trace}`
+}
+
+/**
+ * @summary Answer
+ */
+export const getCachedAnswer = async (cid: string,
+    trace: string, options?: Parameters<typeof request>[1]): Promise<CachedAnswer> => {
+
+  return request<CachedAnswer>(getGetCachedAnswerUrl(cid,trace),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetCachedAnswerQueryKey = (cid: string,
+    trace: string,) => {
+    const queryKey = [
+    `/api/workspace/caching/connections/${cid}/entries/${trace}`
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getCachedAnswer>>, HTTPValidationError>;
+    }
+
+
+export const getGetCachedAnswerQueryOptions = <TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(cid: string,
+    trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCachedAnswerQueryKey(cid,trace);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCachedAnswer>>> = ({ signal }) => getCachedAnswer(cid,trace, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cid !== null && cid !== undefined && trace !== null && trace !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> }
+}
+
+export type GetCachedAnswerQueryResult = NonNullable<Awaited<ReturnType<typeof getCachedAnswer>>>
+export type GetCachedAnswerQueryError = HTTPValidationError
+
+
+/** @summary Answer */
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+ cid: string,
+    trace: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCachedAnswer>>,
+          TError,
+          Awaited<ReturnType<typeof getCachedAnswer>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> }
+/** @summary Answer */
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+ cid: string,
+    trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCachedAnswer>>,
+          TError,
+          Awaited<ReturnType<typeof getCachedAnswer>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> }
+/** @summary Answer */
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+ cid: string,
+    trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> }
+/** @summary Answer */
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+ cid: string,
+    trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> } {
+
+  const queryOptions = getGetCachedAnswerQueryOptions(cid,trace,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getTestCacheUrl = () => {
 

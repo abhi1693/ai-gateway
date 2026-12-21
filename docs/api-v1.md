@@ -359,6 +359,52 @@ async def classify(job_id, text, accept):
 
 Persist the outcome before acknowledging the job. Submit feedback independently with the returned trace ID. A failed feedback request must never trigger regeneration. In a high-volume client, reuse connections and run discovery during integration or configuration changes. Only run per-request preflight when it adds useful information.
 
+## Response and prompt caching
+
+Use the [Caching page](../README.md#response-and-prompt-caching) to enable **Exact responses** for an alias. To check reuse with the same API token, send two identical text requests to the same router. Replace `summarize` with the configured alias.
+
+```bash
+for attempt in 1 2; do
+  curl -sS -D - -o /dev/null "$GATEWAY_URL/v1/chat/completions" \
+    -H "Authorization: Bearer $API_KEY" \
+    -H "Content-Type: application/json" \
+    -d '{"model":"summarize","messages":[{"role":"user","content":"Summarize this in five words. The library opens at noon on Saturday."}]}' |
+    grep -iE '^x-ai-(trace-id|cache-)'
+done
+```
+
+An eligible first call normally returns `MISS` and the second `HIT`. Each call has its own trace. Use a distinct `Idempotency-Key` per request if sending one. Reusing an idempotency key still invokes duplicate-request handling.
+
+| Request header | Effect |
+| --- | --- |
+| `X-AI-Cache: bypass` | Skip response lookup, sharing and writes for this call. Also bypass the separate classification cache. |
+| `Cache-Control: no-store` or `no-cache` | Bypass gateway response reuse, even when refresh was requested. |
+| `X-AI-Cache: refresh` | Request a new answer. Concurrent refreshes can share one generation. Only a successful, eligible replacement can take the place of the stored answer. |
+| `X-AI-Cache-TTL: 60` | Cap the lifetime for this request. Values must be whole seconds from 1 to 86,400. Repeat with the same cap to match. |
+| `X-AI-Prompt-Cache: bypass` | Omit gateway prompt caching hints for this call. The provider may perform automatic prefix reuse. |
+
+These headers cannot enable a disabled policy or extend the configured lifetime. Duplicate or unsupported `X-AI-Cache`, `X-AI-Cache-TTL` and `X-AI-Prompt-Cache` values return HTTP 400. The router's outgoing `Cache-Control: no-store` keeps HTTP intermediaries from storing responses.
+
+| `X-AI-Cache-Status` | Meaning |
+| --- | --- |
+| `MISS` | No usable stored answer. A successful call can populate the cache. |
+| `HIT` | Replayed a completed answer. `X-AI-Cache-Age` and `X-AI-Cache-TTL` report age and remaining lifetime in seconds. |
+| `COALESCED` | Joined a matching in-flight call. No additional answer generation was required. |
+| `REFRESH` | Started a fresh generation for a refresh request. |
+| `BYPASS` | Reuse was disabled, ineligible or explicitly bypassed. Includes the initial live call in **Deduplicate only** mode. |
+
+A miss or refresh describes the decision made before delivery. Check **Caching → connection → Cached responses** to verify storage. Only the signed-in workspace owner can inspect the table and open an individual answer while it remains available. Opening the answer leaves hit counts and expiry unchanged. Traces contain cache decisions without prompts or answer text.
+
+### What can match
+
+Each step depends on its actual inputs. Keep the target, messages in order, generation settings, schema property order and streaming options stable. Reordering ordinary JSON object keys is safe. Changing prior messages changes a context-dependent step. Workspace, token, project, API or Playground origin, session, routing and policy boundaries also apply. Keep `X-AI-Session` stable within a session. A new Playground chat has its own partition.
+
+The gateway can replay eligible live text chat, including checked JSON and complete SSE streams. It skips jobs, batches, benchmarks, active classification or evaluation, search, attachments, media and file output. It never stores partial, rejected, truncated, oversized or fallback responses. **Deduplicate only** retains no completed entries. In-memory entries and live coordination belong to a single router and disappear on restart.
+
+Every request still passes authorization, policy, admission and idempotency checks. A hit or coalesced answer reports zero new billable usage. Rejected feedback on a source or replay invalidates that generation. A clear or policy change during a fill can return HTTP 409 with `cache_fill_invalidated` to a waiter. Review the request before starting another paid generation.
+
+Provider prompt caching is independent. Stable instructions at the start of a request may reduce input processing even when later text changes. The provider still generates the answer and reports usage where supported. Hints cannot guarantee a prefix hit. Paid prefix writes require explicit permission on a supported, priced route.
+
 ## Conversation affinity
 
 Send `X-AI-Session` with a published alias to keep subsequent calls on a successful fallback. Reuse the session value across turns. Use a different `Idempotency-Key` for each new generation. For example, a second turn might send

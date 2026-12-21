@@ -180,8 +180,10 @@ class GatewayResponse(Response):
             return await self.router.dispatch(child, read, send, token, workspace)
 
         request_id = scope["timeline"].id
-        chat = await store.start(self.engine, owner, body, request_id)
-        child.update(playground_chat=chat, playground_turn=body.turn_id)
+        chat, number = await store.start(self.engine, owner, body, request_id)
+        child.update(
+            playground_chat=chat, playground_turn=body.turn_id, playground_number=number
+        )
         start = time.monotonic()
         recorder = Completion()
         streamed = False

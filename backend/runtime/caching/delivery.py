@@ -37,14 +37,14 @@ def clean(choices, stream):
     return selected
 
 
-def pack(answer, key, generation, secret):
+def pack(answer, key, generation, secret, origin=None):
     raw = json.dumps(
         answer, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode()
     signature = hmac.digest(
         secret.encode(), f"answer:1:{key}:{generation}:".encode() + raw, "sha256"
     )
-    return Record(signature + raw, generation)
+    return Record(signature + raw, generation, origin)
 
 
 def unpack(record, key, secret):

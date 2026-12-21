@@ -283,7 +283,8 @@ async def test_deleting_a_running_turn_prevents_late_writes(storage):
     with signed_in(storage) as (c, token):
         owner = c.headers[SCOPE]
         body = store.SendChat.model_validate(submission(token))
-        chat = await store.start(storage, owner, body, "first-delivery")
+        chat, number = await store.start(storage, owner, body, "first-delivery")
+        assert number == 1
         url = CHATS + "/" + chat
         assert c.get(url).json()["status"] == "running"
         assert (

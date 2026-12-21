@@ -301,7 +301,7 @@ To cache summaries for a single alias, open **Caching** in its workspace. **Loca
 | **Account → Caching** | Set defaults for this account's current and future workspaces. |
 | **Workspace → Caching → Edit defaults** | Choose the default connection, lifetime, reuse mode and policies for this workspace. |
 | **Aliases → Edit → Caching** | Override response reuse, connection, mode and lifetime. Control provider prompt caching separately. |
-| **Add cache** | Name an in-memory cache and set its limits. **Test cache** writes, reads and deletes a temporary entry in isolation. It makes no model call. |
+| **Add cache** | Name an in-memory cache and set its limits. **Test cache** verifies the connection in isolation. |
 | **Make default** | Move inheriting aliases to the selected connection. Explicit assignments stay in place. |
 | **Clear cache** | Drop saved answers and invalidate pending writes. Keep settings and saved chats. |
 | **Delete cache** | Remove the connection and its entries. A default can be replaced in the same confirmation, including **Switch to Local and delete**. Reassign explicit references first, even on internal and disabled aliases. Add a replacement if only one cache remains. |
@@ -312,6 +312,8 @@ To cache summaries for a single alias, open **Caching** in its workspace. **Loca
 
 **Provider prompt caching** lets a provider reuse processing of a shared prefix while generating a new answer. Put stable instructions before changing text. The gateway adds scoped hints on supported OpenAI and OpenRouter chat endpoints. Paid prompt writes require explicit alias permission and a verifiable price for the supported Claude route through OpenRouter. A hint cannot guarantee a discount. Provider cache reads and writes are tracked separately from response hits. See [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) and [OpenRouter prompt caching](https://openrouter.ai/docs/guides/best-practices/prompt-caching).
 
+**Cached responses** on each connection shows one row per retained answer, most recently used first. Search by target, provider, model, source or trace ID. Open the original trace or Playground turn, or choose **View answer** to fetch the text as the signed-in workspace owner. The table loads metadata only. Opening or refreshing it makes no provider call, counts no hits and leaves expiry and eviction order unchanged. **Hits** counts successful replays of this entry. A refresh starts a new entry with a new trace.
+
 **Response activity** reports completed requests on this router since startup. Hit rate is hits divided by hits plus misses. Shared requests are counted separately. Estimated savings use known charges or complete estimates only. Pricing coverage shows how many avoided calls have that information. Bypass reasons, provider prompt usage, classifier hits, evictions and expiry appear under **Costs, bypasses and provider reuse**.
 
 #### Defaults and storage
@@ -320,7 +322,7 @@ Manage cache policies in the UI. The initial policy is **Selected aliases**, wit
 
 The router caps stored payloads at 256 MiB across workspaces and accepts entries up to 512 KiB. Local uses the router ceilings. Each additional connection defaults to at most 64 MiB. Limits do not reserve memory. The router evicts least recently used entries to enforce connection and process limits. Allow separate headroom for metadata and concurrent requests. Restarting a router, including a development Watch rebuild, clears its answers and counters. Each replica has its own entries, in-flight requests and manual purges. Route repeats to the same replica when testing.
 
-Only the in-memory driver ships. [Storage contracts](backend/runtime/caching/store.py) separate `ResponseStore` from `MatchStrategy`. A future Redis driver can implement conditional writes, expiry, generation-specific deletion and scoped invalidation. A future similarity strategy can use `EmbeddingProvider` and `VectorIndex` to find references, then verify the authoritative record and access policy. Sharing in-flight calls across routers requires a distributed [coordinator](backend/runtime/caching/coordinator.py) and invalidation. No external cache or embedding service is required.
+Only the in-memory driver ships. [Storage contracts](backend/runtime/caching/store.py) separate `ResponseStore` from `MatchStrategy`. A future Redis driver can implement conditional writes, expiry, generation-specific deletion and scoped invalidation. The optional `InspectableStore` interface supports paginated metadata and read-only inspection. A future similarity strategy can use `EmbeddingProvider` and `VectorIndex` to find references, then verify the authoritative record and access policy. Sharing in-flight calls across routers requires a distributed [coordinator](backend/runtime/caching/coordinator.py) and invalidation. No external cache or embedding service is required.
 
 ### Predictable tasks and classification caching
 
