@@ -340,6 +340,21 @@ class Meter:
             await session.connection()
             self.run.timeline.mark("database_checkout", start)
 
+    def can_register_directly(self, continuation):
+        """Leave specialized admission checks on the staged transaction path."""
+        if (
+            not self.run
+            or continuation
+            or self.run.registered
+            or self.run.dedupe
+            or self.run.alias_limits
+            or self.claim
+            or self.replay
+        ):
+            return False
+        policy = Policy.model_validate(self.policy)
+        return not (policy.rpm or policy.budget or policy.expires or policy.paused)
+
     async def begin(self, continuation=False):
         """The classifier already consumed the request slot on a continuation.
         Revalidate grants and reserve the remaining budget for the answer.
@@ -349,6 +364,7 @@ class Meter:
         from costs import ledger
 
         # Only request-local work may run ahead of the authorization lock.
+        prepared = job_scope = None
         if self.run:
             job_scope = journal.scope(self)
             prepared = ledger.prepare_intent(self, time.time())
@@ -356,57 +372,82 @@ class Meter:
         # Commit the rate slot only after every admission check succeeds.
         async with db.AsyncSession(self.engine) as s:
             await self._checkout(s)
-            locked = time.monotonic()
-            grant, error = await self.authorized(s, admission=True)
-            if self.run:
-                self.run.timeline.mark("authorization_query", locked)
+            now, error = await self._reserve(s, prepared, job_scope, continuation)
             if error:
                 return error
-            token, policy, has_window = grant
-            now = time.time()
-            if (
-                self.run
-                and self.run.dedupe
-                and not self.run.registered
-                and await journal.duplicate(s, self.run, now)
-            ):
-                return "duplicate_request"
-            if policy.rpm or has_window:
-                oldest = await s.scalar(
-                    journal.RATE_WINDOW,
-                    params={
-                        "digest": self.digest,
-                        "cutoff": now - 60,
-                        "rpm": policy.rpm or 0,
-                        "continuation": continuation,
-                        "stamp": now,
-                    },
-                )
-                if oldest is not None:
-                    self.retry_after = max(1, int(oldest + 61 - now))
-                    return "token_rate_limit"
-            activity = dict(token.activity)
-            if error := self.reserve_activity(
-                activity, policy, now, continuation=continuation
-            ):
-                return error
-            if self.replay and not await self.replay.valid_for_admission(s):
-                return "cache_fill_invalidated"
-            if self.run:
-                if error := await journal.reserve(
-                    s, self, now, activity, prepared, job_scope
-                ):
-                    return error
-                if self.replay and not await self.replay.owns_record():
-                    return "cache_fill_invalidated"
-            else:
-                token.activity = activity
             await s.commit()
         self.started = now
         if self.run:
             self.run.registered = True
             console.annotate(trace=self.run.report["trace_id"])
         return None
+
+    async def _reserve(self, s, prepared, job_scope, continuation):
+        import journal
+        from costs import ledger
+
+        if self.can_register_directly(continuation):
+            locked = time.monotonic()
+            error, controlled, now = await journal.register(
+                s, self, prepared, job_scope
+            )
+            self.run.timeline.mark("authorization_query", locked)
+            if not error:
+                intent = ledger.bind_intent(self, prepared, now)
+                error = await journal.finish_reservation(
+                    s, self, intent, now, controlled
+                )
+            if error != "recheck":
+                return now, error
+
+        # A changed grant, stale window, day rollover or recovering circuit
+        # needs the staged checks. The combined operation made no writes.
+        locked = time.monotonic()
+        grant, error = await self.authorized(s, admission=True)
+        if self.run:
+            self.run.timeline.mark("authorization_query", locked)
+        if error:
+            return None, error
+        token, policy, has_window = grant
+        now = time.time()
+        if (
+            self.run
+            and self.run.dedupe
+            and not self.run.registered
+            and await journal.duplicate(s, self.run, now)
+        ):
+            return None, "duplicate_request"
+        if policy.rpm or has_window:
+            oldest = await s.scalar(
+                journal.RATE_WINDOW,
+                params={
+                    "digest": self.digest,
+                    "cutoff": now - 60,
+                    "rpm": policy.rpm or 0,
+                    "continuation": continuation,
+                    "stamp": now,
+                },
+            )
+            if oldest is not None:
+                self.retry_after = max(1, int(oldest + 61 - now))
+                return None, "token_rate_limit"
+        activity = dict(token.activity)
+        if error := self.reserve_activity(
+            activity, policy, now, continuation=continuation
+        ):
+            return None, error
+        if self.replay and not await self.replay.valid_for_admission(s):
+            return None, "cache_fill_invalidated"
+        if self.run:
+            if error := await journal.reserve(
+                s, self, now, activity, prepared, job_scope
+            ):
+                return None, error
+            if self.replay and not await self.replay.owns_record():
+                return None, "cache_fill_invalidated"
+        else:
+            token.activity = activity
+        return now, None
 
     async def admit(self, continuation=False):
         start = time.monotonic()

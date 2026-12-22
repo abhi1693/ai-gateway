@@ -14,18 +14,19 @@ from costs.pricing import decimal
 from costs.settlement import SETTLE_FIELDS
 from fastapi import HTTPException
 from sqlalchemy import (
+    JSON,
+    Float,
     bindparam,
-    case,
     column,
     delete,
     func,
     insert,
     literal_column,
-    or_,
     select,
     text,
     update,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import load_only
 
 
@@ -91,11 +92,6 @@ RATE_WINDOW = text("""
     WHERE :rpm > 0 AND NOT :continuation AND cardinality(stamps) >= :rpm
 """)
 
-CONTROLLED = (
-    budgets.applicable(bindparam("subject"), bindparam("owner_id"))
-    .order_by(None)
-    .exists()
-)
 # Map the returned circuit to a managed ORM instance for observe_circuit().
 ACTIVITY = select(
     column("workspace_revision"),
@@ -154,47 +150,6 @@ async def observe_circuit(s, meter, revision, activity):
     await circuits.observe(s, meter, circuit)
 
 
-def _admission():
-    table = db.AdmissionLease
-    active = table.expires > bindparam("now")
-    recent = table.created > bindparam("since")
-    local = table.project == bindparam("project_name")
-    # One decision drives all three writes. PostgreSQL evaluates this CTE
-    # after authorization has acquired the workspace and token locks in the
-    # previous statement, so a waiting caller sees the last committed lease.
-    busy = func.count().filter(active, table.connection == bindparam("provider"))
-    rpm = func.count().filter(local, recent)
-    used = func.count().filter(local, active)
-    # Comparisons with a NULL limit never match (no configured limit).
-    circuit = db.ProviderCircuit
-    needs_probe = (
-        select(circuit.model)
-        .where(
-            circuit.owner == bindparam("owner_id"),
-            circuit.connection == bindparam("provider"),
-            circuit.model == bindparam("circuit_model"),
-            circuit.revision == bindparam("revision"),
-            circuit.retry_at > 0,
-        )
-        .exists()
-    )
-    error = case(
-        (needs_probe, "check_circuit"),
-        (busy >= bindparam("provider_limit"), "provider_busy"),
-        (rpm >= bindparam("rpm_limit"), "project_rpm"),
-        (used >= bindparam("project_limit"), "project_limit"),
-    )
-    return (
-        select(
-            error.label("error"),
-            func.min(table.created).filter(local, recent).label("oldest"),
-        )
-        .select_from(table)
-        .where(table.owner == bindparam("owner_id"), or_(active, recent))
-        .cte("admission")
-    )
-
-
 def scope(meter):
     return hashlib.sha256(
         json.dumps(
@@ -243,79 +198,83 @@ async def duplicate(session, run, now):
     return False
 
 
-def _registration():
-    table = db.ApiToken.__table__
-    token = (
-        update(table)
-        .where(
-            table.c.id == bindparam("credential_id"),
-            table.c.owner == bindparam("owner_id"),
-            table.c.issued_to == bindparam("subject"),
-        )
-        .values(activity=bindparam("token_activity"))
+_token = db.ApiToken.__table__
+TOKEN_UPDATE = (
+    update(_token)
+    .where(
+        _token.c.id == bindparam("credential_id"),
+        _token.c.owner == bindparam("owner_id"),
+        _token.c.issued_to == bindparam("subject"),
     )
-    decision = _admission()
-    approved = decision.c.error.is_(None)
+    .values(activity=bindparam("token_activity"))
+)
 
-    def guarded_insert(table, **fields):
-        parameters = [
-            bindparam(param, type_=table.c[col].type) for col, param in fields.items()
-        ]
-        return (
-            insert(table)
-            .from_select(list(fields), select(*parameters).where(approved))
-            .cte()
-        )
-
-    lease = guarded_insert(
-        db.AdmissionLease.__table__,
-        trace_id="journal_trace",
-        owner="owner_id",
-        project="project_name",
-        alias_path="alias_path",
-        created="now",
-        expires="lease_end",
-        connection="provider",
+REGISTER = text("""
+    SELECT * FROM register_request(
+        :request, :policy, :activity, :summary, :monitor, :bill, :started
     )
-    log = guarded_insert(
-        db.RequestLog.__table__,
-        trace_id="journal_trace",
-        owner="owner_id",
-        token_id="credential_id",
-        scope="job_scope",
-        requested="target",
-        created="now",
-        dedupe="key_digest",
-        data="summary",
-        monitor="monitoring",
-    )
-    # Uncapped traffic adds the receipt to the same round trip. Policy edits
-    # acquire the workspace lock first, and this is a fresh statement snapshot.
-    costs = CostCall.__table__
-    record = (
-        insert(costs)
-        .from_select(
-            list(costs.c.keys()),
-            select(
-                *(bindparam("bill_" + col.name, type_=col.type) for col in costs.c)
-            ).where(
-                approved,
-                ~CONTROLLED,
-                bindparam("bill_id", type_=costs.c.id.type).is_not(None),
-            ),
-        )
-        .cte()
-    )
-    entry = select(decision.c.error, decision.c.oldest, CONTROLLED).add_cte(
-        record,
-        lease,
-        log,
-        token.where(select(1).select_from(decision).where(approved).exists()).cte(),
-    )
-    return token, entry
+""").bindparams(
+    *(
+        bindparam(key, type_=JSONB(none_as_null=True))
+        for key in ("request", "policy", "monitor", "bill")
+    ),
+    bindparam("activity", type_=JSON(none_as_null=True)),
+    bindparam("summary", type_=JSON()),
+    bindparam("started", type_=Float()),
+)
 
 
-TOKEN_UPDATE, REGISTER = _registration()
+async def register(session, meter, intent, job_scope, *, now=None, activity=None):
+    """A missing start time asks PostgreSQL to acquire and validate the grant."""
+    import circuits
+
+    run = meter.run
+    request = {
+        "owner": meter.owner,
+        "subject": meter.identity,
+        "digest": meter.digest,
+        "token": meter.identifier,
+        "revision": meter.revision,
+        "project": meter.project,
+        "provider": meter.connection,
+        "target": run.report["requested"],
+        "provider_limit": meter.capacity,
+        "rpm_limit": run.project.requests_per_minute,
+        "project_limit": run.project.concurrency,
+        "alias_path": run.alias_path,
+        "trace": run.report["trace_id"],
+        "lease_seconds": run.lease_seconds,
+        "scope": job_scope,
+        "dedupe": run.dedupe,
+        "circuit_model": meter.circuit_key[2]
+        if meter.breaker and meter.breaker.enabled
+        else None,
+    }
+    params = {
+        "request": request,
+        "policy": meter.policy if now is None else None,
+        "activity": activity,
+        "summary": run.snapshot(),
+        "monitor": run.timeline.snapshot(),
+        "bill": intent.model_dump(mode="json") if intent is not None else None,
+        "started": now,
+    }
+    error, oldest, controlled, started = (
+        await session.exec(REGISTER, params=params)
+    ).one()
+    if error == "check_circuit":
+        if now is None:
+            return "recheck", None, None
+        if error := await circuits.admit(session, meter, now):
+            return error, None, now
+        request["circuit_model"] = None
+        error, oldest, controlled, started = (
+            await session.exec(REGISTER, params=params)
+        ).one()
+    if error == "project_rpm":
+        meter.retry_after = max(1, int(oldest + 61 - started))
+        error = "project_limit"
+    return error, controlled, started
 
 
 def token_values(meter, activity):
@@ -335,7 +294,6 @@ async def reserve(session, meter, now, activity, prepared, job_scope):
     run = meter.run
     trace = run.report["trace_id"]
     table = db.AdmissionLease
-    project = run.project
     alias = run.report["requested"]
     # The workspace lock serializes competing admissions across replicas.
     # A continuation can change branches, but it never consumes two slots.
@@ -353,49 +311,9 @@ async def reserve(session, meter, now, activity, prepared, job_scope):
     intent = ledger.bind_intent(meter, prepared, now)
     controlled = True
     if not run.registered:
-        keys = {
-            **{
-                "bill_" + col.name: getattr(intent, col.name, None)
-                for col in CostCall.__table__.c
-            },
-            "owner_id": meter.owner,
-            "now": now,
-            "project_name": meter.project,
-            "provider": meter.connection,
-            "target": alias,
-        }
-        params = {
-            **keys,
-            "since": now - 60,
-            "provider_limit": meter.capacity,
-            "rpm_limit": project.requests_per_minute,
-            "project_limit": project.concurrency,
-            "alias_path": run.alias_path,
-            **token_values(meter, activity),
-            "journal_trace": trace,
-            "lease_end": now + run.lease_seconds,
-            "job_scope": job_scope,
-            "key_digest": run.dedupe,
-            "summary": run.snapshot(),
-            "monitoring": run.timeline.snapshot(),
-            "revision": meter.revision,
-            "circuit_model": meter.circuit_key[2]
-            if meter.breaker and meter.breaker.enabled
-            else None,
-        }
-        error, oldest, controlled = (await session.exec(REGISTER, params=params)).one()
-        if error == "check_circuit":
-            # No reservation was written. Only a recovering target needs
-            # another read and a probe lease under the same workspace lock.
-            if error := await circuits.admit(session, meter, now):
-                return error
-            params["circuit_model"] = None
-            error, oldest, controlled = (
-                await session.exec(REGISTER, params=params)
-            ).one()
-        if error == "project_rpm":
-            meter.retry_after = max(1, int(oldest + 61 - now))
-            return "project_limit"
+        error, controlled, _ = await register(
+            session, meter, intent, job_scope, now=now, activity=activity
+        )
         if error:
             return error
         if meter.claim:
@@ -436,6 +354,12 @@ async def reserve(session, meter, now, activity, prepared, job_scope):
         record.data = run.snapshot()
         record.monitor = run.timeline.snapshot()
         await session.exec(TOKEN_UPDATE, params=token_values(meter, activity))
+    return await finish_reservation(session, meter, intent, now, controlled)
+
+
+async def finish_reservation(session, meter, intent, now, controlled):
+    import circuits
+
     meter.persisted_intent = controlled
     if (
         controlled
