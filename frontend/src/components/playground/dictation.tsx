@@ -20,6 +20,40 @@ function release(stream: MediaStream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
+async function microphone() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    switch (error.name) {
+      case "NotFoundError":
+      case "OverconstrainedError":
+        throw new Error(
+          "No microphone found. Connect a microphone to this computer or VM, then try again.",
+        );
+      case "NotAllowedError":
+        throw new Error(
+          "Microphone access was denied. Allow microphone access in this site’s settings and your system privacy settings, then try again.",
+        );
+      case "SecurityError":
+        throw new Error(
+          "Microphone access is disabled for this page. Check your browser or site policy.",
+        );
+      case "NotReadableError":
+      case "AbortError":
+        throw new Error(
+          "The microphone could not start. Check the selected input device, close other apps using it and try again.",
+        );
+      default:
+        throw new Error(
+          "Microphone access failed (" +
+            error.name +
+            "). Try reconnecting your input device.",
+        );
+    }
+  }
+}
+
 async function record(
   signal: AbortSignal,
   ready: (recorder: MediaRecorder) => void,
@@ -35,7 +69,7 @@ async function record(
   if (!format)
     throw new Error("This browser cannot record a supported audio format.");
   const [mimeType, extension] = format;
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const stream = await microphone();
   try {
     signal.throwIfAborted();
     const recorder = new MediaRecorder(stream, {
@@ -159,7 +193,7 @@ export function useDictation(
       if (!signal.aborted)
         setError(
           e instanceof DOMException
-            ? "Microphone unavailable. Check your browser permissions and input device."
+            ? "Dictation failed (" + e.name + "). Try again."
             : e instanceof Error
               ? e.message
               : problem(e),

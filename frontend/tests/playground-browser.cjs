@@ -125,6 +125,22 @@ async function run({ origin, workspace, cookies, job }) {
     await choose();
     await prompt.fill("Please summarize");
     await capture("microphone");
+    for (const [name, message] of [
+      ["NotFoundError", "No microphone found"],
+      ["NotAllowedError", "Microphone access was denied"],
+      ["NotReadableError", "The microphone could not start"],
+    ]) {
+      await p.evaluate((name) => {
+        navigator.mediaDevices.getUserMedia = async () => {
+          delete navigator.mediaDevices.getUserMedia;
+          throw new DOMException("fixture", name);
+        };
+      }, name);
+      await button("Dictate prompt").click();
+      await p.getByText(message, { exact: false }).waitFor();
+      assert.equal(await prompt.inputValue(), "Please summarize");
+      await button("Dismiss dictation error").click();
+    }
     await button("Dictate prompt").click();
 
     await button("Stop and transcribe").waitFor();
