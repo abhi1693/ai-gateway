@@ -171,6 +171,10 @@ async def test_playground_browser(storage, monkeypatch):
                             "type": "speech",
                             "voices": ["alpha", "beta"],
                             "response_formats": ["wav"],
+                            "supported_parameters": {
+                                "speed": {"min": 0.25, "max": 4},
+                                "instructions": {},
+                            },
                         },
                     ]
                 },

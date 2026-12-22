@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Input, Select, Textarea } from "@/ui/atoms";
+import { ArrowLeft, AudioLines, Download } from "lucide-react";
+import { Button, Icon, Input, Select, Textarea } from "@/ui/atoms";
 import { Field } from "@/ui/molecules/fields";
 import { sendPlaygroundSpeech, type SpeechInput } from "@/lib/api/generated";
 import type { Context } from "@/components/workspace/context";
@@ -21,14 +22,36 @@ export function SpeechStudio({
   const targets = useTargets(ctx, "speech", { token, scope });
   const [script, setScript] = useState("");
   const [busy, setBusy] = useState(false);
+  const editor = (
+    <Field
+      label="Script"
+      hint={
+        script.length === 1
+          ? "1 character"
+          : script.length.toLocaleString() + " characters"
+      }
+    >
+      {(props) => (
+        <Textarea
+          {...props}
+          rows={6}
+          value={script}
+          placeholder="Enter the words you want to hear…"
+          disabled={busy}
+          onChange={(e) => setScript(e.currentTarget.value)}
+        />
+      )}
+    </Field>
+  );
   return (
     <div className="playground">
       <div className="pg-top">
         <div className="pg-heading">
           <h1>Playground</h1>
-          <span>Text to speech</span>
+          <span title="Text to speech">Text to speech</span>
         </div>
         <Button variant="secondary" disabled={busy} onClick={back}>
+          <Icon icon={ArrowLeft} />
           Back to chat
         </Button>
       </div>
@@ -36,24 +59,10 @@ export function SpeechStudio({
         <TargetBar data={targets} busy={busy} output="speech" />
         <div className="pg-speech-scroll">
           <div className="pg-script">
-            <Field
-              label="Script"
-              hint="Only this text is read aloud. Download the audio before leaving this view."
-            >
-              {(props) => (
-                <Textarea
-                  {...props}
-                  rows={7}
-                  value={script}
-                  placeholder="Enter the words you want to hear…"
-                  disabled={busy}
-                  onChange={(e) => setScript(e.currentTarget.value)}
-                />
-              )}
-            </Field>
             {targets.ready ? (
               <SpeechForm
                 key={JSON.stringify([targets.token, targets.target])}
+                editor={editor}
                 ctx={ctx}
                 targets={targets}
                 script={script}
@@ -61,11 +70,14 @@ export function SpeechStudio({
                 setBusy={setBusy}
               />
             ) : (
-              <p role="status">
-                {targets.pending
-                  ? "Checking speech options…"
-                  : "Select a speech model or alias to see voices and formats."}
-              </p>
+              <>
+                {editor}
+                <p role="status">
+                  {targets.pending
+                    ? "Checking speech options…"
+                    : "Select a speech model or alias to see voices and formats."}
+                </p>
+              </>
             )}
           </div>
         </div>
@@ -75,6 +87,7 @@ export function SpeechStudio({
 }
 
 function SpeechForm({
+  editor,
   ctx,
   targets,
   script,
@@ -85,6 +98,7 @@ function SpeechForm({
   targets: Targets;
   script: string;
   busy: boolean;
+  editor: React.ReactNode;
   setBusy: (value: boolean) => void;
 }) {
   const variants = targets.speechVariants;
@@ -118,8 +132,17 @@ function SpeechForm({
           Number(speed) >= v.speed_range[0] &&
           Number(speed) <= v.speed_range[1])),
   );
-  const [audio, setAudio] = useState<{ url: string; format: string }>();
+  const [audio, setAudio] = useState<{
+    url: string;
+    format: string;
+    voice: string;
+    speed: string;
+  }>();
   const [error, setError] = useState("");
+  const recording = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (audio) recording.current?.scrollIntoView({ block: "nearest" });
+  }, [audio]);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(
@@ -153,7 +176,7 @@ function SpeechForm({
         { ...ctx.options, signal: controller.signal },
       );
       if (!controller.signal.aborted)
-        setAudio({ url: URL.createObjectURL(result), format });
+        setAudio({ url: URL.createObjectURL(result), format, voice, speed });
     } catch (e) {
       if (!controller.signal.aborted) setError(problem(e));
     } finally {
@@ -168,117 +191,133 @@ function SpeechForm({
         void generate();
       }}
     >
-      <div className="pg-speech-options">
-        {!!voices.length && (
-          <Field label="Voice">
+      <div className="pg-speech-text">
+        {editor}{" "}
+        {direction && (
+          <Field label="Voice instructions (optional)">
             {(props) => (
-              <Select
+              <Textarea
                 {...props}
                 disabled={busy}
-                value={preset ?? voices[0]}
-                onChange={(e) => setPreset(e.currentTarget.value)}
-              >
-                {voices.map((id) => (
-                  <option value={id} key={id}>
-                    {id}
-                  </option>
-                ))}
-                <option value="">Custom voice ID</option>
-              </Select>
-            )}
-          </Field>
-        )}
-        {manual && (
-          <Field
-            label="Voice ID"
-            hint={
-              targets.isAlias
-                ? "Use a voice supported by every route for this format."
-                : "Enter a voice ID from your provider."
-            }
-          >
-            {(props) => (
-              <Input
-                {...props}
-                disabled={busy}
-                value={custom}
-                maxLength={256}
-                onChange={(e) => setCustom(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-        )}
-        <Field label="Audio format">
-          {(props) => (
-            <Select
-              {...props}
-              disabled={busy}
-              value={format}
-              onChange={(e) => {
-                setFormat(
-                  e.currentTarget.value as SpeechInput["response_format"],
-                );
-                setPreset(undefined);
-                setSpeed("");
-                setInstructions("");
-              }}
-            >
-              {formats.map((f) => (
-                <option key={f} value={f}>
-                  {f.toUpperCase()}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        {!!ranges.length && (
-          <Field
-            label="Speed"
-            hint={ranges.map(([lo, hi]) => lo + "–" + hi + "×").join(", ")}
-          >
-            {(props) => (
-              <Input
-                {...props}
-                disabled={busy}
-                type="number"
-                step="any"
-                placeholder="Default"
-                value={speed}
-                onChange={(e) => setSpeed(e.currentTarget.value)}
+                rows={2}
+                value={instructions}
+                placeholder="Try “Speak slowly in a warm, conversational tone.”"
+                onChange={(e) => setInstructions(e.currentTarget.value)}
               />
             )}
           </Field>
         )}
       </div>
-      {direction && (
-        <Field label="Voice instructions">
-          {(props) => (
-            <Textarea
-              {...props}
-              disabled={busy}
-              rows={2}
-              value={instructions}
-              placeholder="Optional tone, pacing or expression"
-              onChange={(e) => setInstructions(e.currentTarget.value)}
-            />
+      <div className="pg-speech-settings">
+        <div className="pg-speech-options">
+          {!!voices.length && (
+            <Field label="Voice" className="pg-voice">
+              {(props) => (
+                <Select
+                  {...props}
+                  disabled={busy}
+                  value={preset ?? voices[0]}
+                  onChange={(e) => setPreset(e.currentTarget.value)}
+                >
+                  {voices.map((id) => (
+                    <option value={id} key={id}>
+                      {id}
+                    </option>
+                  ))}
+                  <option value="">Custom voice ID</option>
+                </Select>
+              )}
+            </Field>
           )}
-        </Field>
-      )}
-      {!compatible && (
-        <p role="alert">
-          No route supports this combination of speed and instructions.
-        </p>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <Button type="submit" disabled={!enabled}>
-        {busy ? "Generating…" : "Generate speech"}
-      </Button>
+          {manual && (
+            <Field
+              label="Voice ID"
+              className="pg-voice"
+              hint={
+                targets.isAlias
+                  ? "Use a voice supported by every route for this format."
+                  : "Enter a voice ID from your provider."
+              }
+            >
+              {(props) => (
+                <Input
+                  {...props}
+                  disabled={busy}
+                  value={custom}
+                  maxLength={256}
+                  onChange={(e) => setCustom(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+          )}
+          <Field label="Audio format">
+            {(props) => (
+              <Select
+                {...props}
+                disabled={busy}
+                value={format}
+                onChange={(e) => {
+                  setFormat(
+                    e.currentTarget.value as SpeechInput["response_format"],
+                  );
+                  setPreset(undefined);
+                  setSpeed("");
+                  setInstructions("");
+                }}
+              >
+                {formats.map((f) => (
+                  <option key={f} value={f}>
+                    {f.toUpperCase()}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          {!!ranges.length && (
+            <Field
+              label="Speed"
+              hint={ranges.map(([lo, hi]) => lo + "–" + hi + "×").join(", ")}
+            >
+              {(props) => (
+                <Input
+                  {...props}
+                  disabled={busy}
+                  type="number"
+                  step="any"
+                  placeholder="Default"
+                  value={speed}
+                  onChange={(e) => setSpeed(e.currentTarget.value)}
+                />
+              )}
+            </Field>
+          )}
+        </div>
+        {!compatible && (
+          <p role="alert">
+            No route supports this combination of speed and instructions.
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <Button variant="primary" type="submit" disabled={!enabled}>
+          <Icon icon={AudioLines} />
+          {busy ? "Generating…" : "Generate speech"}
+        </Button>
+      </div>
       {audio && (
-        <div className="pg-recording">
+        <div className="pg-recording" ref={recording}>
+          <div role="status">
+            <strong>Latest recording</strong>
+            <small>
+              {audio.voice} · {audio.format.toUpperCase()}
+              {audio.speed ? " · " + audio.speed + "×" : ""}
+            </small>
+          </div>
           <audio aria-label="Generated speech" controls src={audio.url} />
           <a href={audio.url} download={"speech." + audio.format}>
+            <Icon icon={Download} />
             Download {audio.format.toUpperCase()}
           </a>
+          <small>Download before changing targets or leaving this view.</small>
         </div>
       )}
     </form>

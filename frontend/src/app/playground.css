@@ -979,40 +979,109 @@
 }
 
 .pg-speech {
-  flex: 1;
-}
-.pg-speech-scroll {
+  container-type: inline-size;
+  width: min(100%, 1160px);
+  align-self: center;
   overflow: auto;
 }
+.pg-speech .pg-target-bar {
+  padding: 16px clamp(14px, 3cqw, 32px);
+}
+.pg-speech .pg-model {
+  max-width: none;
+}
 .pg-script,
+.pg-speech-text,
+.pg-speech-settings,
 .pg-script form {
   display: grid;
-  gap: var(--space-4);
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
 }
 .pg-script {
-  width: min(100%, var(--pg-width));
-  margin: auto;
-  padding: clamp(16px, 3vw, 32px);
+  padding: clamp(14px, 3cqw, 32px);
 }
-.pg-script form > button {
-  justify-self: start;
+.pg-script form {
+  grid-template-columns: minmax(0, 1.75fr) minmax(290px, 1fr);
+  gap: clamp(20px, 3cqw, 36px);
+}
+.pg-speech-settings {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+  gap: 24px;
 }
 .pg-speech-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
-  gap: var(--space-3);
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+  gap: var(--space-4) var(--space-3);
+}
+.pg-voice {
+  grid-column: 1/-1;
+}
+.pg-speech-options .field {
+  min-width: 0;
 }
 .pg-recording {
-  display: flex;
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(280px, 3fr) auto;
   align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
+  gap: 8px 20px;
   border-top: 1px solid var(--line);
-  padding-top: var(--space-4);
+  padding-top: 20px;
+}
+.pg-recording div {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.pg-recording small {
+  color: var(--muted);
+}
+.pg-recording > small {
+  grid-column: 1/-1;
+}
+.pg-recording a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pg-recording svg {
+  width: 18px;
+  height: 18px;
 }
 .pg-recording audio {
-  flex: 1 1 280px;
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
+}
+@container (max-width:740px) {
+  .pg-script form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pg-speech-settings {
+    padding: 14px;
+    gap: 14px;
+  }
+  .pg-recording {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .pg-recording audio {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .pg-recording a {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .pg-speech .pg-target-bar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .pg-speech .pg-token {
+    max-width: none;
+  }
 }

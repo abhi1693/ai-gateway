@@ -81,6 +81,11 @@ async function run({ origin, workspace, cookies, job }) {
     await get("textbox", "Voice ID").fill("private");
     await pickOption(get("combobox", "Voice"), { label: "beta" });
     await get("textbox", "Script").fill("Hello world");
+    const speed = get("spinbutton", "Speed");
+    await speed.fill("5");
+    assert(await button("Generate speech").isDisabled());
+    await speed.fill("");
+    await p.setViewportSize({ width: 390, height: 844 });
     await button("Generate speech").click();
     await link("Download WAV").waitFor();
     await p.waitForFunction(
@@ -91,6 +96,8 @@ async function run({ origin, workspace, cookies, job }) {
       link("Download WAV").click(),
     ]);
     assert.equal(file.suggestedFilename(), "speech.wav");
+    const player = await p.locator(".pg-recording audio").boundingBox();
+    assert(player.y >= 0 && player.y + player.height <= 844);
     await capture("speech-mobile", 390, 844);
     await capture("speech");
     await button("Back to chat").click();
