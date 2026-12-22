@@ -601,6 +601,68 @@ def validate_cache_reference(row, alias):
         )
 
 
+async def _delete_alias(s, owner, aliases, name):
+    if any(
+        t.get("alias") == name for other in aliases.values() for t in other["targets"]
+    ):
+        raise ConnectionConflict(
+            "Remove this target from the aliases that use it first."
+        )
+    del aliases[name]
+    await s.exec(
+        delete(AliasRotation).where(
+            AliasRotation.owner == owner, AliasRotation.name == name
+        )
+    )
+    # A new policy with a recycled name must not inherit token grants.
+    for token in await s.exec(
+        select(ApiToken).where(ApiToken.owner == owner).with_for_update()
+    ):
+        allowed = token.policy.get("aliases")
+        if allowed and name in allowed:
+            token.policy = {
+                **token.policy,
+                "aliases": [key for key in allowed if key != name],
+            }
+    await s.exec(
+        delete(AliasVersion).where(
+            AliasVersion.owner == owner, AliasVersion.name == name
+        )
+    )
+
+
+async def _save_alias(s, row, aliases, name, alias):
+    owner = row.id
+    versions = (
+        await s.exec(
+            select(AliasVersion)
+            .where(AliasVersion.owner == owner, AliasVersion.name == name)
+            .order_by(AliasVersion.revision.desc())
+        )
+    ).all()
+    if name in aliases and (not versions or versions[0].data != aliases[name]):
+        s.add(
+            AliasVersion(
+                owner=owner,
+                name=name,
+                revision=row.revision,
+                data=aliases[name],
+            )
+        )
+    validate_cache_reference(row, alias)
+    aliases[name] = alias.model_dump()
+    s.add(
+        AliasVersion(
+            owner=owner,
+            name=name,
+            revision=row.revision + 1,
+            data=aliases[name],
+        )
+    )
+    for old in versions[18:]:
+        await s.delete(old)
+
+
 async def mutate(
     db,
     owner,
@@ -654,66 +716,9 @@ async def mutate(
             if (name in aliases) == (action == "create_alias"):
                 raise ConnectionConflict("Alias already exists or no longer available.")
             if action == "delete_alias":
-                if any(
-                    t.get("alias") == name
-                    for other in aliases.values()
-                    for t in other["targets"]
-                ):
-                    raise ConnectionConflict(
-                        "Remove this target from the aliases that use it first."
-                    )
-                del aliases[name]
-                await s.exec(
-                    delete(AliasRotation).where(
-                        AliasRotation.owner == owner, AliasRotation.name == name
-                    )
-                )
-                # A new policy with a recycled name must not inherit token grants.
-                for token in await s.exec(
-                    select(ApiToken).where(ApiToken.owner == owner).with_for_update()
-                ):
-                    allowed = token.policy.get("aliases")
-                    if allowed and name in allowed:
-                        token.policy = {
-                            **token.policy,
-                            "aliases": [key for key in allowed if key != name],
-                        }
-                await s.exec(
-                    delete(AliasVersion).where(
-                        AliasVersion.owner == owner, AliasVersion.name == name
-                    )
-                )
+                await _delete_alias(s, owner, aliases, name)
             else:
-                versions = (
-                    await s.exec(
-                        select(AliasVersion)
-                        .where(AliasVersion.owner == owner, AliasVersion.name == name)
-                        .order_by(AliasVersion.revision.desc())
-                    )
-                ).all()
-                if name in aliases and (
-                    not versions or versions[0].data != aliases[name]
-                ):
-                    s.add(
-                        AliasVersion(
-                            owner=owner,
-                            name=name,
-                            revision=row.revision,
-                            data=aliases[name],
-                        )
-                    )
-                validate_cache_reference(row, alias)
-                aliases[name] = alias.model_dump()
-                s.add(
-                    AliasVersion(
-                        owner=owner,
-                        name=name,
-                        revision=row.revision + 1,
-                        data=aliases[name],
-                    )
-                )
-                for old in versions[18:]:
-                    await s.delete(old)
+                await _save_alias(s, row, aliases, name, alias)
         elif action == "features":
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")

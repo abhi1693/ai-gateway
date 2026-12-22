@@ -494,6 +494,46 @@ async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
         ).all() == [("shared", 1.25), ("shared-1", 1.25)]
 
 
+async def test_invalid_alias_edit_rolls_back_history_and_revision(storage):
+    rev = await setup(storage, {"test": NORMAL})
+    with pytest.raises(ValidationError):
+        await db.mutate(
+            storage,
+            "local",
+            "update_alias",
+            name="test",
+            revision=rev,
+            alias=Alias(targets=[{"alias": "missing"}]),
+        )
+    async with AsyncSession(storage) as session:
+        workspace = await session.get(db.Workspace, "local")
+        assert workspace.revision == rev
+        assert workspace.config["aliases"]["test"] == NORMAL
+        assert not (await session.exec(select(db.AliasVersion))).all()
+
+
+async def test_delete_alias_clears_history_and_rotation(storage):
+    rev = await setup(storage, {"test": NORMAL})
+    await db.mutate(
+        storage,
+        "local",
+        "update_alias",
+        name="test",
+        revision=rev,
+        alias=Alias(targets=[B]),
+    )
+    async with AsyncSession(storage) as session, session.begin():
+        assert await session.get(db.AliasVersion, ("local", "test", rev))
+        assert await session.get(db.AliasVersion, ("local", "test", rev + 1))
+        session.add(
+            db.AliasRotation(owner="local", name="test", fingerprint="old", scores={})
+        )
+    await db.mutate(storage, "local", "delete_alias", name="test", revision=rev + 1)
+    async with AsyncSession(storage) as session:
+        assert await session.get(db.AliasRotation, ("local", "test")) is None
+        assert not (await session.exec(select(db.AliasVersion))).all()
+
+
 async def test_child_edit_is_reflected_in_policy_history(storage):
     rev = await setup(storage, {"test": ROOT, "workers": INTERNAL})
     initial = await analytics.report(storage, "local", "test", 7)
