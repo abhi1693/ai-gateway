@@ -25,6 +25,7 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.orm import load_only
 
 
 # Keep SQL construction outside the workspace lock. These statements store
@@ -40,12 +41,25 @@ def _authorization(*, read):
         .with_for_update(read=read)
         .cte()
     )
-    return (
+    query = (
         db.select(db.ApiToken, owner.c.revision)
         .join(owner, owner.c.id == db.ApiToken.owner)
         .where(db.ApiToken.digest == bindparam("credential"))
         .with_for_update(of=db.ApiToken, read=read)
     )
+    if read:
+        # Rechecks need live grants, but never the rolling request history.
+        query = query.options(
+            load_only(
+                db.ApiToken.id,
+                db.ApiToken.owner,
+                db.ApiToken.issued_to,
+                db.ApiToken.project,
+                db.ApiToken.policy,
+                raiseload=True,
+            )
+        )
+    return query
 
 
 AUTHORIZATION = {read: _authorization(read=read) for read in (False, True)}

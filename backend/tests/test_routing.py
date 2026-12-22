@@ -1223,3 +1223,30 @@ async def test_admission_prepares_scope_and_reuses_locked_policy(storage, monkey
     with TestClient(make(storage, provider([])), headers=AUTH) as client:
         assert client.post(CHAT, json=DIRECT).status_code == 200
     assert events == ["scope", "authorize", "validate"]
+
+
+async def test_read_authorization_skips_activity_and_rechecks_policy(storage):
+    from sqlalchemy import inspect
+    from token_policy import Meter
+
+    await seed(storage, Policy(rpm=10000))
+    digest = db.digest("air_test")
+    async with AsyncSession(storage) as session, session.begin():
+        token = await session.get(db.ApiToken, digest)
+        token.activity = {"recent": [time.time()] * 10000}
+        workspace = await session.get(db.Workspace, "local")
+        meter = Meter(storage, token, workspace.revision)
+
+    async with AsyncSession(storage) as session:
+        grant, error = await meter.authorized(session, read=True)
+        assert error is None
+        assert "activity" in inspect(grant[0]).unloaded
+
+    async with AsyncSession(storage) as session, session.begin():
+        grant, error = await meter.authorized(session)
+        assert error is None
+        token, _ = grant
+        assert len(token.activity["recent"]) == 10000
+        token.policy = Policy(paused=True).model_dump()
+
+    assert await meter.recheck() == "invalid_api_key"
