@@ -424,6 +424,8 @@ class Observer:
         }.get(scope["path"], "workspace")
         if scope.get("job_claim"):
             operation = "job_execution"
+        elif scope["path"].startswith("/v1/models/"):
+            operation = "models"
         elif scope["path"] == "/v1/jobs" or scope["path"].startswith("/v1/jobs/"):
             operation = "queue"
         self.signals.requests.labels(operation, f"{status // 100}xx").inc()

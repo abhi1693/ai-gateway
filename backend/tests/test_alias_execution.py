@@ -1662,3 +1662,34 @@ async def test_router_releases_request_without_cyclic_gc(storage):
     finally:
         if enabled:
             gc.enable()
+
+
+@pytest.mark.parametrize("restricted", [True, False])
+async def test_model_retrieval_matches_visible_catalog(storage, restricted):
+    await seed(storage, Policy(aliases=["test"] if restricted else None))
+    calls = []
+    with TestClient(make(storage, provider(calls))) as client:
+        base = "/v1/models/"
+        assert client.get(base + "test").status_code == 401
+        entries = client.get("/v1/models", headers=AUTH).json()["data"]
+        for entry in entries:
+            result = client.get(base + entry["id"], headers=AUTH)
+            assert result.json() == entry
+            assert result.headers["cache-control"] == "no-store"
+        missing = client.get(base + "unknown", headers=AUTH)
+        assert missing.status_code == 404
+        direct = client.get(base + "a%2Fm", headers=AUTH)
+        if restricted:
+            assert direct.status_code == 404 and direct.json() == missing.json()
+        else:
+            assert direct.json()["id"] == "a/m"
+            assert (
+                client.get(base + "test?purpose=decision", headers=AUTH).status_code
+                == 404
+            )
+        key = {"x-api-key": "air_test"}
+        model = client.get(base + "test", headers=key).json()
+        assert model["type"] == "model" and model["display_name"] == "test"
+        assert client.get(base + "test", headers={**AUTH, **key}).status_code == 401
+        assert client.get(base + "test?purpose=bad", headers=AUTH).status_code == 400
+    assert not calls

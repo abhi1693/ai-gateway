@@ -124,7 +124,7 @@ curl -sS -X OPTIONS -H "Authorization: Bearer $API_TOKEN" \
 
 * `OPTIONS /v1/chat/completions` returns required fields, accepted parameters, message roles, body and project token limits, and target patterns.
 * `OPTIONS /v1/chat/completions?model=mummy/gpt-6.3-astra` inspects an account and model. Use `?model=research` to inspect an alias. URL-encode IDs containing query delimiters.
-* `OPTIONS /v1/models` describes catalog filters. Use `GET /v1/models` to list accessible IDs.
+* `OPTIONS /v1/models` describes catalog filters. Use `GET /v1/models` to list accessible IDs and `GET /v1/models/{model_id}` to retrieve a single model or alias.
 * `OPTIONS /v1/systemone` describes the decision request and question types.
 
 For a target, `common_parameters` lists fields permitted across the returned candidates. `common_reasoning_efforts` lists levels explicitly advertised by all of them. Omit the effort if this list is empty and you need a portable request. Each `variants` entry groups matching connection, target and model combinations. Keep parameters and levels from the same variant together. A null `reasoning_efforts` means unknown levels. An empty list means explicit levels are unavailable. `unconfirmed_features` lists permitted features without confirmed provider support.

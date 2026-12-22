@@ -493,8 +493,10 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
 
         return await compute(options)
 
+    @api.get("/v1/models/{model_id:path}")
     @api.get("/v1/models")
     async def models(request: Request):
+        model_id = request.path_params.get("model_id")
         name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
@@ -549,52 +551,61 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                     is not None
                 )
 
-            return JSONResponse(
+            entries = [
                 {
-                    "object": "list",
-                    "data": [
-                        {
-                            "id": qualified_model(source, model),
-                            "created": 0,
-                            "object": "model",
-                            "owned_by": source,
-                            "is_alias": False,
-                            **advertised_efforts(model, sources[source]),
-                        }
-                        for model, sources in catalogs.items()
-                        for source in sources
-                        if not restricted
-                        and (
-                            purpose not in ("image", "video")
-                            or any(eligible(n, model) for n in sources[source])
-                        )
-                    ]
-                    + [
-                        {
-                            "id": key,
-                            "created": 0,
-                            "object": "model",
-                            "owned_by": "router",
-                            "is_alias": True,
-                        }
-                        for key, r in sorted(cfg.aliases.items())
-                        if purpose != "decision"
-                        and (not policy or policy.allows_alias(key))
-                        and intent.permitted(
-                            r, routing.grants(cfg, project), policy, disabled
-                        )
-                        and "x-ai-provider" not in request.headers
-                        and cfg.published(key)
-                        and any(
-                            t.allows(model)
-                            and t.connection in sources
-                            and eligible(t.connection, model, t.policy)
-                            for t in visible(r, key)
-                            for model, sources in catalogs.items()
-                        )
-                    ],
-                },
-                headers={"Cache-Control": "no-store"},
-            )
+                    "id": qualified_model(source, model),
+                    "created": 0,
+                    "object": "model",
+                    "owned_by": source,
+                    "is_alias": False,
+                    **advertised_efforts(model, sources[source]),
+                }
+                for model, sources in catalogs.items()
+                for source in sources
+                if not restricted
+                and (model_id is None or qualified_model(source, model) == model_id)
+                and (
+                    purpose not in ("image", "video")
+                    or any(eligible(n, model) for n in sources[source])
+                )
+            ] + [
+                {
+                    "id": key,
+                    "created": 0,
+                    "object": "model",
+                    "owned_by": "router",
+                    "is_alias": True,
+                }
+                for key, r in sorted(cfg.aliases.items())
+                if purpose != "decision"
+                and (model_id is None or key == model_id)
+                and (not policy or policy.allows_alias(key))
+                and intent.permitted(r, routing.grants(cfg, project), policy, disabled)
+                and "x-ai-provider" not in request.headers
+                and cfg.published(key)
+                and any(
+                    t.allows(model)
+                    and t.connection in sources
+                    and eligible(t.connection, model, t.policy)
+                    for t in visible(r, key)
+                    for model, sources in catalogs.items()
+                )
+            ]
+            headers = {"Cache-Control": "no-store"}
+            if model_id is None:
+                return JSONResponse(
+                    {"object": "list", "data": entries}, headers=headers
+                )
+            if not entries:
+                return failure(404, "model_not_found")
+            entry = entries[0]
+            if "x-api-key" in request.headers or "anthropic-version" in request.headers:
+                # The gateway catalog uses epoch zero for unknown creation times.
+                entry.update(
+                    type="model",
+                    display_name=entry["id"],
+                    created_at="1970-01-01T00:00:00Z",
+                )
+            return JSONResponse(entry, headers=headers)
 
         return await compute(listing)

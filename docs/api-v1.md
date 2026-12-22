@@ -9,6 +9,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | Operation | Result |
 | --- | --- |
 | `GET /v1/models` | Token-scoped OpenAI model list. Each entry includes `id`, `object`, `created`, `owned_by` and `is_alias`. `X-AI-Provider: name` narrows discovery to a permitted account. |
+| `GET /v1/models/{model_id}` | Retrieve one visible catalog entry by exact ID. The same purpose and provider filters apply. Hidden and unknown IDs return 404. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
 | `POST /v1/chat/completions` | One chat response or an SSE stream. A named policy may call more than one upstream. |
@@ -36,6 +37,10 @@ Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `as
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
 
 ## Native SDK endpoints
+
+For [OpenAI model retrieval](https://developers.openai.com/api/reference/resources/models/methods/retrieve/) or [Anthropic model retrieval](https://platform.claude.com/docs/en/api/models/retrieve), use a gateway ID from the model list. For example, request `GET /v1/models/research` for an alias or `GET /v1/models/a/m` for a direct model. Encoded slashes also work.
+
+Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. Provider lifecycle and capability details are not forwarded.
 
 Use the official Python clients with a gateway token and direct IDs from `GET /v1/models`. Set `GATEWAY_ORIGIN` to your gateway origin without a path. Set `OPENAI_TARGET` and `ANTHROPIC_TARGET` to the respective `connection/model` IDs. The OpenAI client needs the `/v1` suffix. The Anthropic client adds it automatically.
 
