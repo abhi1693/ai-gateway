@@ -14,11 +14,21 @@ from sqlalchemy import text
 
 from . import budgets
 from .pricing import ZERO, money, usd
+from .queries import (
+    BY_DIM,
+    COUNTS,
+    DIM_SELECT,
+    EXACT,
+    METRIC_SELECT,
+    METRICS,
+    MISSING,
+    DetailQuery,
+    RollupQuery,
+)
 
 DAY = 86400
 HOUR = 3600
 RAW_DAYS = 35
-MISSING = "~unattributed"
 Group = Literal[
     "workspace",
     "provider",
@@ -89,7 +99,7 @@ class CostFilters(BaseModel):
         return today - (n - 1) * DAY, now + 1
 
     def detail(self):
-        return any((self.trace_id, self.job_id, self.chat_id, self.turn_id))
+        return any(getattr(self, key) for key in EXACT)
 
 
 class CallFilters(CostFilters):
@@ -158,149 +168,11 @@ class CostReport(Strict):
     days: list[DailySpend]
 
 
-DIMS = {
-    "workspace": "owner",
-    "alias_path": "CAST(alias_path AS text)",
-    "connection": "connection_id",
-    "token": "token_id",
-    **{
-        k: k
-        for k in (
-            "provider",
-            "model",
-            "alias",
-            "operation",
-            "source",
-            "version",
-            "channel",
-            "state",
-            "offering",
-            "canonical",
-            "payer",
-        )
-    },
-    "creator": "details->>'creator'",
-    "host": "details->>'host'",
-    "role": "CASE WHEN role='answer' AND ordinal>0 THEN 'retry' ELSE role END",
-    "traffic": "CASE WHEN benchmark THEN 'evaluation' ELSE 'live' END",
-}
-EXACT = ("trace_id", "job_id", "chat_id", "turn_id")
-COUNTS = {
-    "calls": "true",
-    "metered": "channel='api'",
-    "priced": "channel='api' AND state IN ('reported','estimated','free')",
-    "pending": "state='pending'",
-    "local": "channel='local'",
-    "subscription": "channel='subscription'",
-    "unresolved": "channel='api' AND state IN ('partial','unknown')",
-    "completed": "outcome='completed'",
-    "recovered": "outcome='completed' AND (ordinal>0 AND role='answer' OR details->>'recovered'='true')",
-    "rated": "accepted IS NOT NULL AND outcome='completed'",
-    "accepted": "accepted IS TRUE AND outcome='completed'",
-    "samples": "outcome='completed' AND elapsed_ms IS NOT NULL",
-    "cache_samples": "savings IS NOT NULL",
-    "internal_samples": "channel='local' AND details->>'internal_usd' IS NOT NULL",
-}
-AMOUNTS = {
-    "known": "usd",
-    "reserved": "reserved",
-    "savings": "savings",
-    "internal": "CASE WHEN channel='local' THEN (details->>'internal_usd')::numeric END",
-    "reported": """CASE WHEN state='reported' OR details->>'basis' IN ('OpenRouter credits','xAI usage','Provider evidence')
-               THEN usd END""",
-    "evaluation": "CASE WHEN benchmark THEN usd END",
-    "classifiers": "CASE WHEN role='classifier' THEN usd END",
-    "evaluators": "CASE WHEN role='evaluator' THEN usd END",
-    "retries": "CASE WHEN role='answer' AND ordinal>0 THEN usd END",
-    "failed": "CASE WHEN NOT success THEN usd END",
-    "duration": "CASE WHEN outcome='completed' THEN elapsed_ms END",
-    **{
-        ch + "_tokens": f"CASE WHEN channel='{ch}' THEN tokens END"
-        for ch in ("api", "local", "subscription")
-    },
-}
-METRICS = {
-    **{k: f"count(*) FILTER (WHERE {v})" for k, v in COUNTS.items()},
-    **{k: f"coalesce(sum({v}),0)" for k, v in AMOUNTS.items()},
-}
-# All SQL identifiers/expressions below are module constants. Filter values are bound.
-DIM_SELECT = ", ".join(f'{v} AS "{k}"' for k, v in DIMS.items())
-METRIC_SELECT = ", ".join(f'{v} AS "{k}"' for k, v in METRICS.items())
-DIM_NAMES = ", ".join(f'"{k}"' for k in DIMS)
-NAMES = ", ".join(f'"{k}"' for k in METRICS)
-SUMS = ", ".join(f'sum("{k}") AS "{k}"' for k in METRICS)
-TYPES = ", ".join(
-    [*(f'"{k}" text' for k in DIMS), *(f'"{k}" numeric' for k in METRICS)]
-)
-BY_DIM = ", ".join(str(i + 1) for i in range(len(DIMS)))
-
-
-def where(f, params, *, raw=False):
-    clauses = []
-    for key, expr in DIMS.items():
-        if key == "alias_path":
-            continue
-        value = getattr(f, key if key != "workspace" else "workspace_id")
-        if value is None or key == "traffic" and value == "all":
-            continue
-        field = f"({expr})" if raw else f'"{key}"'
-        if value == MISSING:
-            clauses.append(field + " IS NULL")
-        elif key == "alias":
-            params["f_alias"] = value
-            clauses.append(
-                "CAST(alias_path AS jsonb) @> jsonb_build_array(CAST(:f_alias AS text))"
-            )
-        elif key == "state" and value == "unresolved":
-            clauses.append(field + " IN ('partial','unknown')")
-        else:
-            params["f_" + key] = value
-            clauses.append(field + "=:f_" + key)
-    if raw:
-        for key in EXACT:
-            if value := getattr(f, key):
-                params["f_" + key] = value
-                clauses.append(key + "=:f_" + key)
-    return " AND ".join(clauses) or "true"
-
-
 async def read(s, owners, f, start, end):
-    """Use materialized days, then residual hours, then raw gaps including invalidations."""
     if not owners or start >= end:
         return []
-    params = {"owners": owners, "start": start, "end": end}
-    label = f'"{f.group}"'
-    raw_filter = where(f, params, raw=True)
-    stored_filter = where(f, params)
-    sql = f"""
-        WITH days AS MATERIALIZED (
-          SELECT owner, bucket, data FROM costbucket
-          WHERE span=86400 AND owner=ANY(:owners) AND bucket>=:start AND bucket+86400<=:end
-            AND data IS NOT NULL
-        ), covered AS MATERIALIZED (
-          SELECT owner,bucket,86400 AS span,data FROM days UNION ALL
-          SELECT owner,bucket,3600,data FROM costbucket h
-          WHERE span=3600 AND owner=ANY(:owners) AND bucket>=:start AND bucket+3600<=:end
-            AND data IS NOT NULL AND NOT EXISTS (
-              SELECT 1 FROM days d WHERE d.owner=h.owner AND d.bucket=h.bucket-h.bucket%86400)
-        ), pieces AS (
-          SELECT bucket-bucket%86400 AS day, {DIM_NAMES}, {NAMES} FROM covered b
-          CROSS JOIN LATERAL jsonb_to_recordset(b.data) AS r({TYPES})
-          WHERE {stored_filter}
-          UNION ALL
-          SELECT floor(created/86400)::bigint*86400 AS day,{DIM_SELECT},{METRIC_SELECT}
-          FROM costcall c WHERE owner=ANY(:owners) AND created>=:start AND created<:end
-             AND {raw_filter} AND NOT EXISTS (SELECT 1 FROM covered b WHERE c.owner=b.owner AND
-                 b.bucket=floor(c.created/b.span)::bigint*b.span)
-          GROUP BY {BY_DIM}, {len(DIMS) + 1}
-        )
-        SELECT day,{label} AS label,{SUMS} FROM pieces GROUP BY 1,2
-    """
-    if f.detail():
-        sql = f"""SELECT floor(created/86400)::bigint*86400 AS day,({DIMS[f.group]}) AS label,
-            {METRIC_SELECT} FROM costcall WHERE owner=ANY(:owners) AND created>=:start AND created<:end
-            AND {raw_filter} GROUP BY 1,2"""
-    return (await s.exec(text(sql), params=params)).mappings().all()
+    query = DetailQuery if f.detail() else RollupQuery
+    return await query(f, owners, start, end).execute(s)
 
 
 def spend(c, *, whole=True):

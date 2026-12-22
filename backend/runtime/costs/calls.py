@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from . import totals
 from .pricing import money
+from .queries import where
 
 PAGE = 25
 MAX_CSV = 25000
@@ -151,7 +152,7 @@ async def list_calls(engine, who, owner, f, *, download=False):
             "limit": limit + 1,
             "offset": 0 if download else (f.page - 1) * PAGE,
         }
-        filters = totals.where(f, params, raw=True)
+        filters = where(f, params, raw=True)
         sort = "usd DESC NULLS LAST," if not download and f.sort == "cost" else ""
         sql = f"""SELECT * FROM costcall WHERE owner=ANY(:owners) AND created>=:start
                AND created<:end AND {filters} ORDER BY {sort}created DESC,id LIMIT :limit OFFSET :offset"""

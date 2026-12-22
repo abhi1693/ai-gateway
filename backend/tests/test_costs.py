@@ -4,6 +4,7 @@ import asyncio
 import time
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import get_args
 
 import database as db
 from costs import budgets, totals
@@ -42,6 +43,47 @@ def call(at, **values):
             **values,
         )
     )
+
+
+async def test_detail_and_rollup_agree_across_dimensions(storage):
+    await seed(storage, Policy())
+    today = int(time.time()) // totals.DAY * totals.DAY
+    start = today - totals.DAY
+    trace = "b" * 32
+    async with db.AsyncSession(storage) as s, s.begin():
+        for n in range(3):
+            s.add(
+                call(
+                    start + n,
+                    trace_id=trace,
+                    ordinal=n,
+                    model=f"m{n}",
+                    alias="root",
+                    alias_path=["root", "nested"],
+                    state="reported",
+                    usd=D("0.01"),
+                    details={"creator": "example"},
+                )
+            )
+        s.add(call(start + 5, alias="other", alias_path=["other"], usd=D("10")))
+
+    async def results(**filters):
+        async with db.AsyncSession(storage) as s:
+            rows = await totals.read(
+                s, ["local"], CostFilters(alias="nested", **filters), start, today
+            )
+            return sorted(rows, key=lambda row: str(row["label"]))
+
+    expected = {
+        group: await results(group=group, trace_id=trace)
+        for group in get_args(totals.Group)
+    }
+    assert expected["provider"][0]["known"] == D("0.03")
+    for group, rows in expected.items():
+        assert await results(group=group) == rows
+    await totals.refresh(storage, today)
+    for group, rows in expected.items():
+        assert await results(group=group) == rows
 
 
 async def test_cost_dashboard(storage):
