@@ -1494,3 +1494,23 @@ async def test_readme_policy_and_example(storage):
         assert [r["reasoning_effort"] for r in calls] == ["low", "high"]
         assert result.json()["routing"]["total_tokens"] == 20
         assert "made up" not in result.text
+
+
+async def test_alias_preflight_keeps_request_limits_local_on_early_failure(storage):
+    await seed(storage, Policy())
+    await update_alias(storage, streaming=False, max_calls=3)
+    calls = []
+    with TestClient(make(storage, provider(calls)), headers=AUTH) as client:
+        rejected = client.post(PREVIEW, json={**DATA, "stream": True, "max_calls": 1})
+        assert rejected.status_code == 200, rejected.text
+        plan = rejected.json()
+        assert plan["error"] == "streaming_disabled"
+        assert plan["limits"]["max_calls"] == 1
+        assert plan["eligible_candidates"] == 0
+        assert not plan["inference_performed"]
+
+        accepted = client.post(PREVIEW, json=DATA).json()
+        assert accepted["valid"]
+        assert accepted["limits"]["max_calls"] == 3
+        assert not accepted["inference_performed"]
+    assert not calls

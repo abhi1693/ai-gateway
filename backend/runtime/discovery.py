@@ -279,6 +279,21 @@ def summarize(profiles):
     }
 
 
+def alias_validation(data, schema, effective, run, *, rows=None, error=None):
+    """Validation can fail before an execution or variant has been assigned."""
+    return validation(
+        data,
+        schema,
+        sum(c.status != "excluded" for c in rows or ()),
+        alias=run.alias if run else effective,
+        issue=error.detail if error else None,
+        cost_reason=getattr(error, "cost_reason", None),
+        reset_at=getattr(error, "reset_at", None),
+        classifier=getattr(run, "classifier_required", False),
+        variant=run.report.get("variant") if run else None,
+    )
+
+
 def validation(
     data,
     schema,

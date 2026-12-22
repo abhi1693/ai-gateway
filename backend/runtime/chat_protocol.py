@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from typing import NamedTuple
 
 import codex_chat
 import console
@@ -68,6 +69,12 @@ def is_alias(cfg, model, headers, data=None):
     )
 
 
+class AliasOptions(NamedTuple):
+    task_id: str | None
+    task: str | None
+    schema: dict | None
+
+
 def normalize_chat_options(data, *, routed):
     """Remove gateway-only fields and validate options before provider selection."""
     task_id = data.pop("task_id", None)
@@ -93,7 +100,7 @@ def normalize_chat_options(data, *, routed):
             raise HTTPException(400, "invalid_stream_options")
         if not data.get("stream"):
             del data["stream_options"]
-    return task_id, task, schema
+    return AliasOptions(task_id, task, schema)
 
 
 def chat_target(data, headers):

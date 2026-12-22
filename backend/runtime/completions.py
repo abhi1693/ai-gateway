@@ -732,8 +732,7 @@ def install(
                     return failure(exc.status_code, exc.detail)
             if data.keys() & policies.LIMIT_FIELDS:
                 try:
-                    request.scope["limited_alias"] = policies.tighten(cfg_alias, data)
-                    cfg_alias = request.scope["limited_alias"]
+                    cfg_alias = policies.tighten(cfg_alias, data)
                 except HTTPException as exc:
                     return failure(400, exc.detail)
             budget = cfg_alias.deadline_ms if cfg_alias else None
@@ -923,6 +922,91 @@ def install(
             )
         return discovery.validation(data, None, 1)
 
+    def alias_config(request, data, project, policy, task):
+        if "x-ai-provider" in request.headers or "provider" in data:
+            return failure(400, "invalid_or_conflicting_routing_target")
+        config = cfg.published(data["model"])
+        if not config:
+            return failure(404, "alias_not_found")
+        if task and not config.decision:
+            return failure(400, "routing_task_requires_intent_alias")
+        if not intent.permitted(config, routing.grants(cfg, project), policy, disabled):
+            return failure(403, "decision_model_not_granted")
+        limits = [data[k] for k in ("max_tokens", "max_completion_tokens") if k in data]
+        if len(limits) > 1 or any(
+            type(v) is not int or not 0 < v <= project.max_tokens for v in limits
+        ):
+            return failure(400, "invalid_token_limit")
+        return config
+
+    def prepare_alias(request, data, project, config, effective, options):
+        # Compile and size the effective policy once. Fingerprint the published
+        # configuration separately from request-specific limits.
+        task_id, task, schema = options
+        policies.apply(
+            effective.for_task(task_id or task),
+            data,
+            project,
+            task=task or task_id,
+            supply_limit=False,
+            search_provider=request.scope["api_search_provider"],
+        )
+        run = execution.Execution(
+            request, effective, data, task, schema, project=project, task_id=task_id
+        )
+        run.input_tokens = routing.input_estimate(data)
+        run.report["policy_id"] = execution.policy_id(config, cfg.aliases)
+        return run
+
+    async def process_alias(
+        request, data, project, policy, admission, stack, effective, options, preview
+    ):
+        config = alias_config(request, data, project, policy, options.task)
+        if isinstance(config, JSONResponse):
+            return config
+        run = None
+        try:
+            run = await compute(
+                prepare_alias, request, data, project, config, effective, options
+            )
+            await run.assign(data)
+            if run.batch and (run.alias.decision or run.alias.evaluator):
+                return failure(400, "batch_unsupported")
+            run.plan(decision_cache)
+            if preview:
+                rows = await choose(
+                    run.alias,
+                    project,
+                    policy,
+                    run.meter,
+                    admission,
+                    data,
+                    None,
+                    run,
+                    preview=True,
+                    dimensions=request.scope.get("image_dimensions", ()),
+                )
+                return discovery.alias_validation(
+                    data, options.schema, effective, run, rows=rows
+                )
+            request.scope["execution"] = run
+            stack.push_async_callback(run.save)
+            response = await reuse_response(run, data, policy, stack)
+            if response is None:
+                response = await run_alias(
+                    request, project, policy, admission, data, run, stack
+                )
+        except HTTPException as exc:
+            if preview and exc.status_code in (400, 403, 429, 503):
+                return discovery.alias_validation(
+                    data, options.schema, effective, run, error=exc
+                )
+            response = rejection(exc)
+            if job := request.scope.get("execution"):
+                return await job.decorate(response)
+            return response
+        return await run.decorate(response)
+
     async def process(
         request,
         decision,
@@ -947,108 +1031,19 @@ def install(
                     "query"
                 ) or searxng.query(data["messages"])
             await content_files.prepare(data, request.scope)
-            task_id, task, schema = normalize_chat_options(data, routed=routed)
-        if routed:
-            if "x-ai-provider" in request.headers or "provider" in data:
-                return failure(400, "invalid_or_conflicting_routing_target")
-            config = cfg.published(data["model"])
-            if not config:
-                return failure(404, "alias_not_found")
-            if task and not config.decision:
-                return failure(400, "routing_task_requires_intent_alias")
-            if not intent.permitted(
-                config, routing.grants(cfg, project), policy, disabled
-            ):
-                return failure(403, "decision_model_not_granted")
-            limits = [
-                data[k] for k in ("max_tokens", "max_completion_tokens") if k in data
-            ]
-            if len(limits) > 1 or any(
-                type(v) is not int or not 0 < v <= project.max_tokens for v in limits
-            ):
-                return failure(400, "invalid_token_limit")
-            run = None
-            try:
-                effective = request.scope.get("limited_alias", config)
-
-                def prepare():
-                    # Compile policy checks, fingerprint and size the input once.
-                    # Retries choose new output targets from the same input.
-                    policies.apply(
-                        effective.for_task(task_id or task),
-                        data,
-                        project,
-                        task=task or task_id,
-                        supply_limit=False,
-                        search_provider=selected_search,
-                    )
-                    prepared = execution.Execution(
-                        request,
-                        effective,
-                        data,
-                        task,
-                        schema,
-                        project=project,
-                        task_id=task_id,
-                    )
-                    prepared.input_tokens = routing.input_estimate(data)
-                    prepared.report["policy_id"] = execution.policy_id(
-                        config, cfg.aliases
-                    )
-                    return prepared
-
-                run = await compute(prepare)
-                await run.assign(data)
-                if run.batch and (run.alias.decision or run.alias.evaluator):
-                    return failure(400, "batch_unsupported")
-                run.plan(decision_cache)
-                if preview:
-                    rows = await choose(
-                        run.alias,
-                        project,
-                        policy,
-                        run.meter,
-                        admission,
-                        data,
-                        None,
-                        run,
-                        preview=True,
-                        dimensions=request.scope.get("image_dimensions", ()),
-                    )
-                    eligible = sum(c.status != "excluded" for c in rows or ())
-                    return discovery.validation(
-                        data,
-                        schema,
-                        eligible,
-                        alias=run.alias,
-                        classifier=run.classifier_required,
-                        variant=run.report.get("variant"),
-                    )
-                request.scope["execution"] = run
-                stack.push_async_callback(run.save)
-                response = await reuse_response(run, data, policy, stack)
-                if response is None:
-                    response = await run_alias(
-                        request, project, policy, admission, data, run, stack
-                    )
-            except HTTPException as exc:
-                if preview and exc.status_code in (400, 403, 429, 503):
-                    return discovery.validation(
-                        data,
-                        schema,
-                        0,
-                        alias=run.alias if run else effective,
-                        issue=exc.detail,
-                        cost_reason=getattr(exc, "cost_reason", None),
-                        reset_at=getattr(exc, "reset_at", None),
-                        classifier=getattr(run, "classifier_required", False),
-                        variant=run.report.get("variant") if run else None,
-                    )
-                response = rejection(exc)
-                if job := request.scope.get("execution"):
-                    return await job.decorate(response)
-                return response
-            return await run.decorate(response)
+            options = normalize_chat_options(data, routed=routed)
+            if routed:
+                return await process_alias(
+                    request,
+                    data,
+                    project,
+                    policy,
+                    admission,
+                    stack,
+                    alias,
+                    options,
+                    preview,
+                )
         try:
             target = chat_target(data, request.headers)
         except ValueError:
