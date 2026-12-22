@@ -78,7 +78,12 @@ ACTIVITY = select(
     db.ProviderCircuit,
 ).from_statement(
     text("""
-    SELECT workspace_revision, token_activity, connection_activity, controlled, (circuit).*
+    SELECT workspace_revision,
+           CASE WHEN token_activity IS NOT NULL THEN (
+               SELECT COALESCE(json_object_agg(key, value), '{}'::json)
+               FROM json_each(token_activity) WHERE key <> 'recent'
+           ) END AS token_activity,
+           connection_activity, controlled, (circuit).*
     FROM lock_settlement(:owner_id, :token_id, :subject, :provider, :circuit_model)
 """)
 )
@@ -290,6 +295,18 @@ def _registration():
 
 TOKEN_UPDATE, REGISTER = _registration()
 
+# Admission owns the rolling window. Preserve it under the existing token lock
+# without decoding its timestamps in Python or converting them to JSONB numbers.
+SETTLE_TOKEN = TOKEN_UPDATE.values(
+    activity=text("""
+        (SELECT json_object_agg(key, value) FROM (
+            SELECT key, value FROM json_each(:token_activity)
+            UNION ALL
+            SELECT key, value FROM json_each(apitoken.activity) WHERE key = 'recent'
+        ) AS settled)
+    """).bindparams(bindparam("token_activity", type_=db.ApiToken.activity.type))
+)
+
 
 def token_values(meter, activity):
     return {
@@ -473,7 +490,7 @@ def _settlement(*, final, token, connection, sample, receipt=False):
         )
         statement = statement.add_cte(charge.cte())
     if token:
-        statement = statement.add_cte(TOKEN_UPDATE.cte())
+        statement = statement.add_cte(SETTLE_TOKEN.cte())
     if connection:
         statement = statement.add_cte(CONNECTION_WRITES[connection].cte())
     if sample:

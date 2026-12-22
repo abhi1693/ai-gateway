@@ -234,7 +234,7 @@ async def test_settlement_reads_state_committed_during_workspace_lock_wait(stora
             ws.revision += 1
             revision = ws.revision
             token = await writer.get(db.ApiToken, db.digest("air_test"))
-            token.activity = {"requests": 7}
+            token.activity = {"requests": 7, "recent": [time.time()]}
             writer.add(
                 db.ConnectionUsage(owner="local", name="a", activity={"requests": 4})
             )
@@ -260,6 +260,32 @@ async def test_settlement_reads_state_committed_during_workspace_lock_wait(stora
 
         meter.identifier = "revoked"
         assert await journal.locked_activity(reader, meter) == (revision, None)
+
+
+async def test_settlement_preserves_rate_window_and_newer_pending_hold(storage):
+    from token_policy import Meter
+
+    await seed(storage, Policy(rpm=2))
+    digest = db.digest("air_test")
+    now = 1_700_000_000.0
+    recent = [now - 2, now - 1]
+    async with db.AsyncSession(storage) as session, session.begin():
+        token = await session.get(db.ApiToken, digest)
+        token.activity = {"recent": recent, "requests": 2, "pending": now}
+        workspace = await session.get(db.Workspace, "local")
+        meter = Meter(storage, token, workspace.revision)
+    meter.started = recent[0]
+    meter.stats["total_tokens"] = 7
+    with patch("token_policy.time", wraps=time) as clock:
+        clock.time.return_value = now
+        await meter.finish()
+        assert await meter.begin() == "token_rate_limit"
+    async with db.AsyncSession(storage) as session:
+        activity = (await session.get(db.ApiToken, digest)).activity
+        assert activity["recent"] == recent
+        assert activity["pending"] == now
+        assert activity["requests"] == 2
+        assert activity["day"]["tokens"] == activity["month"]["tokens"] == 7
 
 
 async def test_atomic_budget(storage):

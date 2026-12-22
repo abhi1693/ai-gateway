@@ -481,7 +481,7 @@ class Meter:
         )
         if not self.run:
             if token:
-                await s.exec(journal.TOKEN_UPDATE, params=token)
+                await s.exec(journal.SETTLE_TOKEN, params=token)
             if connection:
                 await s.exec(journal.CONNECTION_WRITES[connection], params=counters)
             return
