@@ -202,18 +202,18 @@ class Pool:
 
     async def candidates(self, eligible):
         if not self.can_reset(eligible):
-            return []
+            return {}
         recent, *identities = await asyncio.gather(
             self.ledger.recent(),
             *(file_io(a.budget_id) for a in eligible),
         )
         if not self.can_reset(eligible):
-            return []
-        return [
-            a
+            return {}
+        return {
+            a: identity
             for a, identity in zip(eligible, identities)
             if a.limits.credits >= 2 and identity and identity not in recent
-        ]
+        }
 
     async def visible_models(self, pin):
         catalogs = await asyncio.gather(
@@ -265,40 +265,46 @@ class Pool:
         # Only credit decisions must be serialized. Healthy accounts never
         # queue behind a credit consumption or a forced quota refresh.
         async with self.reset_lock:
-            eligible = [a for a in self.accounts if matches(a.name, pin)]
-            await asyncio.gather(*(a.refresh(True) for a in eligible))
-            if account not in await self.candidates(eligible):
-                console.signal("reset", "gate_denied")
-                return
-            # Commit before the RPC. An ambiguous timeout consumes the day's budget.
-            identity = await file_io(account.budget_id)
-            if (
-                not identity
-                or not self.can_reset(eligible)
-                or account.limits.credits < 2
-                or eligible != [a for a in self.accounts if matches(a.name, pin)]
+            key = await self._reserve_reset(account, pin, meter)
+            if key:
+                await self._consume_reset(account, key)
+
+    async def _reserve_reset(self, account, pin, meter):
+        eligible = [a for a in self.accounts if matches(a.name, pin)]
+        await asyncio.gather(*(a.refresh(True) for a in eligible))
+        candidates = await self.candidates(eligible)
+        identity = candidates.get(account)
+        if (
+            not identity
+            or await file_io(account.budget_id) != identity
+            or not self.can_reset(eligible)
+            or account.limits.credits < 2
+            or eligible != [a for a in self.accounts if matches(a.name, pin)]
+        ):
+            console.signal("reset", "gate_denied")
+            return None
+        # Commit before the RPC. An ambiguous timeout consumes the day's budget.
+        key = str(uuid.uuid4())
+        reset_at = min(a.limits.reset for a in eligible)
+        if not await self.ledger.reserve(identity, key, meter=meter, reset_at=reset_at):
+            console.signal("reset", "reservation_denied")
+            return None
+        return key
+
+    async def _consume_reset(self, account, key):
+        outcome = "unknown"
+        try:
+            reply = await account.rpc(CONSUME, {"idempotencyKey": key})
+            if reply.get("outcome") in (
+                "reset",
+                "alreadyRedeemed",
+                "noCredit",
+                "nothingToReset",
             ):
-                return
-            key = str(uuid.uuid4())
-            reset_at = min(a.limits.reset for a in eligible)
-            if not await self.ledger.reserve(
-                identity, key, meter=meter, reset_at=reset_at
-            ):
-                console.signal("reset", "reservation_denied")
-                return
-            outcome = "unknown"
-            try:
-                reply = await account.rpc(CONSUME, {"idempotencyKey": key})
-                if reply.get("outcome") in (
-                    "reset",
-                    "alreadyRedeemed",
-                    "noCredit",
-                    "nothingToReset",
-                ):
-                    outcome = reply["outcome"]
-            except (OSError, WebSocketException, ValueError, KeyError, AttributeError):
-                pass
-            await self.ledger.finish(key, outcome)
-            console.signal("reset", outcome)
-            logging.getLogger(__name__).info("Earned reset outcome %s", outcome)
-            await account.refresh(True)
+                outcome = reply["outcome"]
+        except (OSError, WebSocketException, ValueError, KeyError, AttributeError):
+            pass
+        await self.ledger.finish(key, outcome)
+        console.signal("reset", outcome)
+        logging.getLogger(__name__).info("Earned reset outcome %s", outcome)
+        await account.refresh(True)

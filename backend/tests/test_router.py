@@ -209,3 +209,12 @@ async def test_reset_reservation_rechecks_nearest_window_under_lock(ledger):
     assert not await ledger.reserve("account", "late", reset_at=now + 3600)
     assert not await ledger.recent()
     assert await ledger.reserve("account", "eligible", reset_at=now + 7200)
+
+
+async def test_reset_skips_changed_subscription_identity(ledger):
+    account = worker("a", quota())
+    identities = iter(("original", "replacement"))
+    account.budget_id = lambda: next(identities)
+    await Pool([account], ledger, True).before_turn(account, None)
+    assert not spends(account)
+    assert not await ledger.recent()
