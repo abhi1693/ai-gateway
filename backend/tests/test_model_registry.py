@@ -104,6 +104,48 @@ def test_rejects_unsafe_or_ambiguous_yaml(tmp_path, bad):
         read_yaml(p)
 
 
+def test_manifest_forward_reference_and_override_precedence(tmp_path):
+    shutil.copy(ROOT / "providers.yaml", tmp_path)
+    models = tmp_path / "models"
+    models.mkdir()
+    header = """schema: 1
+reviewed: "2025-01-01"
+source: https://example.org/models
+"""
+    (models / "a.yaml").write_text(
+        header
+        + """provider: openrouter
+defaults: {name: Default, protocols: [embeddings]}
+models:
+  - extends: example/vector
+    omit: [family]
+    description: Custom description.
+"""
+    )
+    (models / "b.yaml").write_text(
+        header
+        + """provider: openai
+models:
+  - model: example/vector
+    name: Original
+    description: Original description.
+    family: Vector
+    operation: embedding
+    protocols: [embeddings]
+    inputs: [text]
+    outputs: [embedding]
+    context: 8192
+"""
+    )
+    _, items = read_catalog(tmp_path)
+    facts = {item.provider: item.facts for item in items}
+    proxy = facts["openrouter"]
+    assert proxy.operation == "embedding"
+    assert proxy.name == "Default" and proxy.description == "Custom description."
+    assert proxy.family is None and proxy.context is None
+    assert facts["openai"].family == "Vector"
+
+
 def test_manifest_validation_reports_entry_and_field_without_input(tmp_path):
     shutil.copy(ROOT / "providers.yaml", tmp_path)
     (tmp_path / "models").mkdir()

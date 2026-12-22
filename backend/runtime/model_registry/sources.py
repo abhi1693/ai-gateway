@@ -1,5 +1,6 @@
 """Parse operator-authored YAML. This module has no network client."""
 
+from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -63,95 +64,123 @@ def validate(record, payload, location):
         raise ValueError(f"{location} — {exc}") from None
 
 
+# Provider-specific prices, API protocols and limits never transfer.
+INHERITED_FACTS = {
+    "name",
+    "family",
+    "description",
+    "released",
+    "knowledge",
+    "open_weights",
+    "operation",
+    "inputs",
+    "outputs",
+    "dimensions",
+}
+
+
+def _read_manifest(path, profiles):
+    doc = validate(Manifest, read_yaml(path), path.name)
+    if doc.provider not in profiles or profiles[doc.provider].kind == "local":
+        raise ValueError(f"Unknown or private provider in {path.name}")
+    try:
+        reviewed = date.fromisoformat(doc.reviewed)
+    except ValueError:
+        raise ValueError(f"Invalid catalog review date in {path.name}") from None
+    if reviewed > date.today():
+        raise ValueError(f"Future catalog review date in {path.name}")
+    if doc.defaults.keys() - Facts.model_fields.keys():
+        raise ValueError(f"Unknown defaults in {path.name}")
+    return doc
+
+
+@dataclass
+class _Entry:
+    location: str
+    name: str
+    defines_model: bool
+    fields: dict
+    facts: dict
+    omit: list[str]
+
+    @classmethod
+    def parse(cls, doc, row, location):
+        if ("model" in row) == ("extends" in row):
+            raise ValueError(f"{location} requires exactly one of model and extends")
+        spec = row.copy()
+        defines_model = "model" in spec
+        name = spec.pop("model" if defines_model else "extends")
+        if not isinstance(name, str) or "/" not in name or name.endswith("/"):
+            raise ValueError(f"Specify a creator/model or a reference in {location}")
+        fields = {
+            "provider": doc.provider,
+            "upstream_id": spec.pop("upstream_id", name.split("/", 1)[1]),
+            "channel": spec.pop("channel", "api"),
+            "source": spec.pop("source", doc.source),
+            "reviewed": doc.reviewed,
+        }
+        remove = spec.pop("omit", [])
+        if not isinstance(remove, list) or not all(
+            isinstance(k, str) and k in Facts.model_fields for k in remove
+        ):
+            raise ValueError(f"Unknown omitted field in {location}")
+        return cls(location, name, defines_model, fields, doc.defaults | spec, remove)
+
+    def resolve(self, definitions):
+        if self.name not in definitions:
+            raise ValueError(f"Unknown model reference in {self.location}")
+        facts = definitions[self.name]
+        if not self.defines_model:
+            inherited = facts.model_dump(
+                include=INHERITED_FACTS, exclude=set(self.omit)
+            )
+            facts = validate(Facts, inherited | self.facts, self.location)
+        return validate(
+            Offering,
+            dict(
+                self.fields,
+                canonical_id=self.name,
+                defines_model=self.defines_model,
+                facts=facts,
+            ),
+            self.location,
+        )
+
+
+def _read_entries(files, profiles):
+    definitions = {}
+    entries = []
+    for path in files:
+        doc = _read_manifest(path, profiles)
+        for index, row in enumerate(doc.models, start=1):
+            entry = _Entry.parse(doc, row, f"{path.name} entry {index}")
+            if entry.defines_model:
+                if entry.name in definitions or entry.omit:
+                    raise ValueError(
+                        f"Conflicting model definition in {entry.location}"
+                    )
+                definitions[entry.name] = validate(Facts, entry.facts, entry.location)
+            entries.append(entry)
+            if len(entries) > 20000:
+                raise ValueError("Too many provider offerings")
+    return entries, definitions
+
+
 def read_catalog(root):
     profiles = validate(
         Profiles, read_yaml(root / "providers.yaml"), "providers.yaml"
     ).providers
     if set(profiles) != {p.id for p in BUILTINS}:
         raise ValueError("Every built-in adapter needs a provider profile")
-    base = {}
-    rows = []
     files = sorted((root / "models").glob("*.yaml"))
     if not 1 <= len(files) <= 256:
         raise ValueError("Invalid number of model manifests")
-    for path in files:
-        doc = validate(Manifest, read_yaml(path), path.name)
-        if doc.provider not in profiles or profiles[doc.provider].kind == "local":
-            raise ValueError(f"Unknown or private provider in {path.name}")
-        try:
-            reviewed = date.fromisoformat(doc.reviewed)
-        except ValueError:
-            raise ValueError(f"Invalid catalog review date in {path.name}") from None
-        if reviewed > date.today():
-            raise ValueError(f"Future catalog review date in {path.name}")
-        if doc.defaults.keys() - Facts.model_fields.keys():
-            raise ValueError(f"Unknown defaults in {path.name}")
-        for index, row in enumerate(doc.models, start=1):
-            location = f"{path.name} entry {index}"
-            if ("model" in row) == ("extends" in row):
-                raise ValueError(
-                    f"{location} requires exactly one of model and extends"
-                )
-            spec = row.copy()
-            model = spec.pop("model", None)
-            reference = spec.pop("extends", None)
-            if (
-                bool(model) == bool(reference)
-                or not isinstance(model or reference, str)
-                or "/" not in (model or reference)
-                or (model or reference).endswith("/")
-            ):
-                raise ValueError(
-                    f"Specify a creator/model or a reference in {location}"
-                )
-            name = model or reference
-            fields = {
-                "defines_model": model is not None,
-                "provider": doc.provider,
-                "upstream_id": spec.pop("upstream_id", name.split("/", 1)[1]),
-                "canonical_id": name,
-                "channel": spec.pop("channel", "api"),
-                "source": spec.pop("source", doc.source),
-                "reviewed": doc.reviewed,
-            }
-            remove = spec.pop("omit", [])
-            if not isinstance(remove, list) or not all(
-                isinstance(k, str) and k in Facts.model_fields for k in remove
-            ):
-                raise ValueError(f"Unknown omitted field in {location}")
-            if model:
-                if model in base or remove:
-                    raise ValueError(f"Conflicting model definition in {location}")
-                base[model] = validate(Facts, doc.defaults | spec, location)
-            rows.append((fields, doc.defaults, spec, remove, reference, location))
-            if len(rows) > 20000:
-                raise ValueError("Too many provider offerings")
-    entries = {}
-    for fields, defaults, spec, remove, reference, location in rows:
-        if reference and reference not in base:
-            raise ValueError(f"Unknown model reference in {location}")
-        facts = base[fields["canonical_id"]]
-        if reference:
-            # Provider-specific prices, API protocols and limits never transfer.
-            inherited = facts.model_dump(
-                include={
-                    "name",
-                    "family",
-                    "description",
-                    "released",
-                    "knowledge",
-                    "open_weights",
-                    "operation",
-                    "inputs",
-                    "outputs",
-                    "dimensions",
-                }
-            )
-            for key in remove:
-                inherited.pop(key, None)
-            facts = validate(Facts, inherited | defaults | spec, location)
-        item = validate(Offering, dict(**fields, facts=facts), location)
-        if item.id in entries:
-            raise ValueError(f"Duplicate provider offering in {location}")
-        entries[item.id] = item
-    return profiles, sorted(entries.values(), key=lambda item: item.id)
+    # Resolve only after all files are read so references can precede definitions.
+    entries, definitions = _read_entries(files, profiles)
+    offerings = {}
+    for entry in entries:
+        item = entry.resolve(definitions)
+        if item.id in offerings:
+            raise ValueError(f"Duplicate provider offering in {entry.location}")
+        offerings[item.id] = item
+    return profiles, sorted(offerings.values(), key=lambda item: item.id)
