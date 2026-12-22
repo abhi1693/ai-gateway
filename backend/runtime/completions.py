@@ -2,10 +2,11 @@
 
 import asyncio
 import copy
+import ssl
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 
 import affinity
@@ -112,6 +113,34 @@ def _token_limit(data, maximum) -> int | JSONResponse:
     if type(limit) is not int or not 0 < limit <= maximum:
         return failure(400, "invalid_token_limit")
     return limit
+
+
+def _responses_error(support):
+    return (
+        "unsupported_openai_search_request"
+        if support.responses_search
+        else "unsupported_grok_request"
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PreparedHTTP:
+    url: str
+    headers: dict
+    tls: ssl.SSLContext
+    support: Capabilities
+    data: dict
+    include_usage: bool
+    token_field: str
+    translated: dict | None
+
+    def payload(self, data, *, external_search):
+        if self.translated is None:
+            return data
+        # Search adds evidence after admission, invalidating the preflight translation.
+        if external_search:
+            return grok_responses.translate(data, self.token_field)
+        return self.translated
 
 
 async def _prepare_provider_payload(
@@ -877,9 +906,7 @@ def install(
                 issue = (
                     "unsupported_codex_request"
                     if target in cfg.accounts
-                    else "unsupported_openai_search_request"
-                    if caps.responses_search
-                    else "unsupported_grok_request"
+                    else _responses_error(caps)
                 )
         # A request that cannot be translated is ineligible regardless of budget.
         if issue:
@@ -1309,6 +1336,46 @@ def install(
             return rejected
         return data, headers
 
+    async def prepare_http(source_name, original, maximum, *, decision, delivery):
+        url, headers, tls, token_field = bindings[source_name]
+        budget = _token_limit(original, maximum)
+        if isinstance(budget, JSONResponse):
+            return budget
+        support = support_for(source_name, original["model"]).for_request(original)
+        url, data = await _prepare_provider_payload(
+            original,
+            support,
+            url,
+            token_field,
+            budget,
+            decision=decision,
+            delivery=delivery,
+        )
+        translated = None
+        include_usage = data.get("stream_options") == {"include_usage": True}
+        if support.protocol == "responses":
+            url = cfg.providers[source_name].base_url.rstrip("/") + "/responses"
+            try:
+                translated = grok_responses.translate(data, token_field)
+            except (TypeError, KeyError, AttributeError, ValueError):
+                return failure(400, _responses_error(support))
+        # Credential refresh can wait on both the identity provider and database.
+        # Revalidate all grants after it, immediately before the actual request.
+        try:
+            outgoing_headers = await resolve_headers(headers)
+        except (ValueError, httpx.HTTPError):
+            return failure(503, "provider_credentials_unavailable")
+        return PreparedHTTP(
+            url=url,
+            headers=outgoing_headers,
+            tls=tls,
+            support=support,
+            data=data,
+            include_usage=include_usage,
+            token_field=token_field,
+            translated=translated,
+        )
+
     async def execute(
         request,
         project,
@@ -1380,40 +1447,18 @@ def install(
             protocol = "codex"
             outgoing_headers = None
         else:
-            url, headers, tls, token_field = bindings[source_name]
-            budget = _token_limit(original, project.max_tokens)
-            if isinstance(budget, JSONResponse):
-                return budget
-            support = support_for(source_name, model).for_request(original)
-            url, data = await _prepare_provider_payload(
+            http = await prepare_http(
+                source_name,
                 original,
-                support,
-                url,
-                token_field,
-                budget,
+                project.max_tokens,
                 decision=decision,
                 delivery=call.delivery,
             )
-            responses = support.protocol == "responses"
-            include_usage = data.get("stream_options") == {"include_usage": True}
-            if responses:
-                url = cfg.providers[source_name].base_url.rstrip("/") + "/responses"
-                try:
-                    translated = grok_responses.translate(data, token_field)
-                except (TypeError, KeyError, AttributeError, ValueError):
-                    return failure(
-                        400,
-                        "unsupported_openai_search_request"
-                        if support.responses_search
-                        else "unsupported_grok_request",
-                    )
-            # Credential refresh can wait on both the identity provider and database.
-            # Revalidate all grants after it, immediately before the actual request.
-            try:
-                outgoing_headers = await resolve_headers(headers)
-            except (ValueError, httpx.HTTPError):
-                return failure(503, "provider_credentials_unavailable")
-            protocol = support.protocol
+            if isinstance(http, JSONResponse):
+                return http
+            data = http.data
+            protocol = http.support.protocol
+            outgoing_headers = http.headers
 
         admitted = await admit_call(
             call,
@@ -1438,23 +1483,17 @@ def install(
             return await call.codex(
                 data, pool, member, None if external_search else prepared, image_blocks
             )
-        if responses:
-            data = (
-                grok_responses.translate(data, token_field)
-                if external_search
-                else translated
-            )
         return await call.http(
-            data,
-            url=url,
+            http.payload(data, external_search=external_search),
+            url=http.url,
             headers=outgoing_headers,
-            tls=tls,
+            tls=http.tls,
             source_name=source_name,
             provider=cfg.providers[source_name],
-            support=support,
+            support=http.support,
             sockets=request.scope.get("connections"),
             transport=transport,
             decision=decision,
-            include_usage=include_usage,
+            include_usage=http.include_usage,
             policy=policy,
         )

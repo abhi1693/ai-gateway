@@ -651,9 +651,18 @@ def test_catalog_failure_never_sends_prompt_to_another_provider(tmp_path):
         )
 
 
-@pytest.mark.parametrize("stream", [True, False])
-def test_grok_oauth_routes_by_model_backend(stream):
+@pytest.mark.parametrize(
+    "stream,search", [(True, False), (False, False), (False, True)]
+)
+def test_grok_oauth_routes_by_model_backend(stream, search, monkeypatch):
+    import searxng
     from providers import GROK_PROXY
+
+    if search:
+        monkeypatch.setenv("SEARXNG_URL", "http://search:8080")
+        monkeypatch.setenv("API_SEARCH_PROVIDER", "searxng")
+        rows = [{"title": "Result", "url": "https://example.org", "content": "found"}]
+        monkeypatch.setattr(searxng, "search", AsyncMock(return_value=rows))
 
     def dispatch(request):
         assert request.headers["authorization"] == "Bearer synthetic"
@@ -684,7 +693,11 @@ def test_grok_oauth_routes_by_model_backend(stream):
                 },
             )
         assert request.url.path == "/v1/responses"
-        assert body["input"] == DATA["messages"]
+        if search:
+            assert "https://example.org" in body["input"][-1]["content"]
+            assert "tools" not in body
+        else:
+            assert body["input"] == DATA["messages"]
         assert body["store"] is False and body["max_output_tokens"] == 32
         assert "messages" not in body and "stream_options" not in body
         response = {
@@ -737,6 +750,7 @@ def test_grok_oauth_routes_by_model_backend(stream):
                 "provider": "grok",
                 "model": "grok-4.7",
                 "max_tokens": 32,
+                **({"web_search_options": {"provider": "searxng"}} if search else {}),
                 "stream": stream,
                 "stream_options": {"include_usage": True},
             },
