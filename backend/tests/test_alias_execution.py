@@ -1674,7 +1674,7 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
         entries = client.get("/v1/models", headers=AUTH).json()["data"]
         for entry in entries:
             result = client.get(base + entry["id"], headers=AUTH)
-            assert result.json().items() >= entry.items()
+            assert all(result.json()[k] == v for k, v in entry.items())
             if entry["is_alias"]:
                 body = result.json()
                 assert body["supported_endpoints"] == [CHAT, PREVIEW]
@@ -1690,7 +1690,15 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
                 )
                 assert "capabilities" not in entry
             else:
-                assert result.json() == entry
+                body = result.json()
+                assert "pricing" not in entry
+                assert body["supported_endpoints"] == [CHAT, PREVIEW]
+                assert "pricing" not in body["capabilities"][0]
+                if entry["id"] == "a/m":
+                    assert body["pricing"] == {
+                        "prompt": "0.000001",
+                        "completion": "0.000001",
+                    }
             assert result.headers["cache-control"] == "no-store"
         missing = client.get(base + "unknown", headers=AUTH)
         assert missing.status_code == 404
@@ -1749,12 +1757,19 @@ async def test_alias_metadata_restricts_features_and_limits(storage, monkeypatch
             "owned_by",
             "is_alias",
             "supported_endpoints",
+            "context_length",
+            "architecture",
+            "top_provider",
+            "reasoning_efforts",
             "pricing",
             "capabilities",
         }
+        assert data["context_length"] == 8192
+        assert data["top_provider"]["max_completion_tokens"] is None
+        assert data["reasoning_efforts"] == ["low"]
+        assert data["pricing"] is None
         assert sorted(data["capabilities"], key=lambda v: v["max_output_tokens"]) == [
             {
-                "pricing": None,
                 "context_window": 8192,
                 "max_output_tokens": limit,
                 "input_modalities": None,

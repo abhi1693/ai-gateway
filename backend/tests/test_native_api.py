@@ -543,3 +543,20 @@ async def test_counts_preserve_pending_generation_and_tool_schemas(storage):
     async with db.AsyncSession(storage) as s:
         token = await s.get(db.ApiToken, db.digest("air_test"))
         assert token.activity["pending"] == pending
+
+
+async def test_model_detail_native_endpoints(storage):
+    await setup_native(storage)
+    with TestClient(make(storage, upstream), headers=AUTH) as client:
+        chat = ["/v1/chat/completions", "/v1/chat/completions/validate"]
+        alias = client.get("/v1/models/test").json()
+        assert alias["supported_endpoints"] == chat
+        for model, endpoints in [
+            ("a/m", [OPENAI, OPENAI_COUNT]),
+            ("b/m", [CLAUDE, ANTHROPIC_COUNT]),
+        ]:
+            item = client.get("/v1/models/" + model).json()
+            assert item.keys() == alias.keys()
+            assert item["supported_endpoints"] == chat + endpoints
+            assert item["top_provider"]["max_completion_tokens"] == 4096
+            assert item["pricing"] and "pricing" not in item["capabilities"][0]

@@ -49,6 +49,14 @@ COUNT_FIELDS = {
 }
 
 
+def native_protocol(provider) -> Protocol | None:
+    if provider.openai_api:
+        return "responses"
+    if provider.anthropic_api:
+        return "messages"
+    return None
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Native:
     protocol: Protocol
@@ -61,9 +69,7 @@ class Native:
         return COUNT_PATHS[self.protocol] if self.count_only else self.protocol
 
     def matches(self, provider):
-        if self.protocol == "responses":
-            return provider.openai_api
-        return provider.anthropic_api
+        return self.protocol == native_protocol(provider)
 
     def outbound(self, model, limit):
         if self.count_only:

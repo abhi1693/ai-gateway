@@ -40,15 +40,17 @@ A model listing indicates access. `OPTIONS` shows policy and advertised capabili
 
 For [OpenAI model retrieval](https://developers.openai.com/api/reference/resources/models/methods/retrieve/) or [Anthropic model retrieval](https://platform.claude.com/docs/en/api/models/retrieve), use a gateway ID from the model list. For example, request `GET /v1/models/research` for an alias or `GET /v1/models/a/m` for a direct model. Encoded slashes also work.
 
-Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. Provider lifecycle and capability details are not forwarded.
+Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. The gateway filters capabilities by access policy and omits provider lifecycle data.
 
-For an alias, the single-model response also includes `supported_endpoints` and `capabilities`. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
+Single-model responses for direct models and aliases include `supported_endpoints` and `capabilities`. Direct text models on official OpenAI or Anthropic API connections also advertise the corresponding native generation and token-counting endpoints. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
+
+The top-level fields `context_length`, `architecture.input_modalities`, `architecture.output_modalities`, `top_provider.max_completion_tokens` and `reasoning_efforts` summarize values shared across all combinations. A summary is `null` when the value is unknown or varies. Check the individual combinations for details.
 
 - `context_window` covers input and output together. `max_output_tokens` is the smallest known ceiling across the project, alias, model output and context limits. A long prompt can reduce the available output.
 - `input_modalities`, `output_modalities` and `reasoning_efforts` describe advertised choices. An empty reasoning list means the caller cannot select a level.
 - `streaming`, `structured_output` and `web_search` reflect feature permissions and known support. A `null` field means support or a limit is unknown.
 
-Each combination includes [OpenRouter-style pricing](https://openrouter.ai/docs/api/api-reference/models/get-models) from the active gateway rate card. The top-level `pricing` repeats the shared rates when all combinations agree. Otherwise it is `null`. Read `capabilities[].pricing` for the individual options. A missing field or `null` means no reliable price is available. An explicit `"0"` means no metered charge for that unit.
+The lookup uses [OpenRouter-style pricing](https://openrouter.ai/docs/api/api-reference/models/get-models) from the active gateway rate card. When all combinations share a price, read it once from the top-level `pricing` field. When prices differ, top-level `pricing` is `null` and each combination has its own `pricing` field. If pricing is unknown for every combination, only the top-level `pricing: null` appears. An explicit `"0"` means no metered charge for that unit.
 
 ```json
 {

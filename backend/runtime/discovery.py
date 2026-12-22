@@ -31,6 +31,7 @@ from costs.catalog import catalog_pricing
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from models.discovery import discover_profile
+from native_api import COUNT_PATHS, native_protocol
 from pool import Account
 from settings import DecisionModel, FeaturePolicy
 
@@ -152,18 +153,37 @@ def summarize(profiles):
     }
 
 
-def alias_metadata(profiles, limit):
+def model_endpoints(variants, purpose, provider):
+    if not variants:
+        return []
+    if purpose == "decision":
+        return ["/v1/systemone"]
+    paths = ["/v1/chat/completions", "/v1/chat/completions/validate"]
+    if (
+        provider
+        and purpose == "chat"
+        and any(
+            v["output_modalities"] is None or "text" in v["output_modalities"]
+            for v in variants
+        )
+        and (protocol := native_protocol(provider))
+    ):
+        paths.extend([f"/v1/{protocol}", f"/v1/{COUNT_PATHS[protocol]}"])
+    return paths
+
+
+def model_metadata(profiles, limit, purpose, provider):
     """Only publish request-facing fields. Collapse indistinguishable paths."""
     variants = {}
     for shape, facts, policy, book in profiles:
-        if routing.limit_issue(policy, facts, 0, 0):
+        if policy and routing.limit_issue(policy, facts, 0, 0):
             continue
         params = shape.parameters
         unknown = shape.unconfirmed_features
         context = facts.get("context") or None
         output = min(
             limit,
-            policy.max_output_tokens or limit,
+            (policy and policy.max_output_tokens) or limit,
             facts.get("output") or limit,
             context or limit,
         )
@@ -187,16 +207,29 @@ def alias_metadata(profiles, limit):
             book, context, provider_search="provider" in shape.engines
         )
         variants[repr(variant)] = variant
-    shared = next(iter(variants.values()))["pricing"] if variants else None
-    if any(v["pricing"] != shared for v in variants.values()):
-        shared = None
+    # Canonical order keeps fallback priority private.
+    choices = [variants[key] for key in sorted(variants)]
+
+    def common(key):
+        if choices and all(v[key] == choices[0][key] for v in choices):
+            return choices[0][key]
+        return None
+
+    shared = common("pricing")
+    if shared is not None or all(v["pricing"] is None for v in choices):
+        for variant in choices:
+            del variant["pricing"]
     return {
         "pricing": shared,
-        "supported_endpoints": ["/v1/chat/completions", "/v1/chat/completions/validate"]
-        if variants
-        else [],
-        # Canonical order keeps fallback priority private.
-        "capabilities": [variants[key] for key in sorted(variants)],
+        "context_length": common("context_window"),
+        "architecture": {
+            "input_modalities": common("input_modalities"),
+            "output_modalities": common("output_modalities"),
+        },
+        "top_provider": {"max_completion_tokens": common("max_output_tokens")},
+        "reasoning_efforts": common("reasoning_efforts"),
+        "supported_endpoints": model_endpoints(choices, purpose, provider),
+        "capabilities": choices,
     }
 
 
@@ -589,27 +622,29 @@ def install(
 
         details = {}
         alias = cfg.aliases.get(model_id)
+        source, _, direct_model = (model_id or "").partition("/")
+        paths = []
         if alias and accessible(model_id, alias):
-            names = sorted(
-                {
-                    t.connection
-                    for t in visible(alias, model_id)
-                    if t.connection in selected
-                }
-            )
-            if names and (meter := request.scope.get("token_meter")):
-                try:
-                    details = await snapshots.get(meter, names, {})
-                except HTTPException:
-                    return failure(409, "workspace_changed")
+            paths = [
+                (t.connection, t)
+                for t in visible(alias, model_id)
+                if t.connection in selected
+            ]
+        elif not restricted and source in catalogs.get(direct_model, {}):
+            paths = [(source, None)]
+        if paths and (meter := request.scope.get("token_meter")):
+            try:
+                details = await snapshots.get(meter, sorted({n for n, _ in paths}), {})
+            except HTTPException:
+                return failure(409, "workspace_changed")
 
         def priced_paths():
             search = policies.api_search_provider(request.scope, cfg, alias)
             at = time.time()
-            for leaf in visible(alias, model_id):
-                name = leaf.connection
-                for model, sources in catalogs.items():
-                    if name not in sources or not leaf.allows(model):
+            for name, leaf in paths:
+                models = catalogs if leaf else (direct_model,)
+                for model in models:
+                    if name not in catalogs[model] or (leaf and not leaf.allows(model)):
                         continue
                     info = details.get(name, {}).get("insights", {}).get(model, {})
                     book = ledger.calculator(
@@ -681,8 +716,10 @@ def install(
             if not entries:
                 return failure(404, "model_not_found")
             entry = entries[0]
-            if entry["is_alias"]:
-                entry.update(alias_metadata(priced_paths(), project.max_tokens))
+            provider = None if entry["is_alias"] else cfg.providers.get(source)
+            entry.update(
+                model_metadata(priced_paths(), project.max_tokens, purpose, provider)
+            )
             if "x-api-key" in request.headers or "anthropic-version" in request.headers:
                 # The gateway catalog uses epoch zero for unknown creation times.
                 entry.update(
