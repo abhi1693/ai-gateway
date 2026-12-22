@@ -139,9 +139,19 @@ function SpeechForm({
     speed: string;
   }>();
   const [error, setError] = useState("");
+  const player = useRef<HTMLAudioElement>(null);
+  const [manualPlay, setManualPlay] = useState(false);
   const recording = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (audio) recording.current?.scrollIntoView({ block: "nearest" });
+    if (!audio || !player.current) return;
+    recording.current?.scrollIntoView({ block: "nearest" });
+    let active = true;
+    void player.current.play().catch(() => {
+      if (active) setManualPlay(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [audio]);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -156,6 +166,8 @@ function SpeechForm({
     if (!enabled || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
+    player.current?.pause();
+    setManualPlay(false);
     setBusy(true);
     setError("");
     try {
@@ -300,7 +312,7 @@ function SpeechForm({
         {error && <p role="alert">{error}</p>}
         <Button variant="primary" type="submit" disabled={!enabled}>
           <Icon icon={AudioLines} />
-          {busy ? "Generating…" : "Generate speech"}
+          {busy ? "Generating…" : "Generate and play"}
         </Button>
       </div>
       {audio && (
@@ -312,12 +324,21 @@ function SpeechForm({
               {audio.speed ? " · " + audio.speed + "×" : ""}
             </small>
           </div>
-          <audio aria-label="Generated speech" controls src={audio.url} />
+          <audio
+            ref={player}
+            onPlay={() => setManualPlay(false)}
+            aria-label="Generated speech"
+            controls
+            src={audio.url}
+          />
           <a href={audio.url} download={"speech." + audio.format}>
             <Icon icon={Download} />
             Download {audio.format.toUpperCase()}
           </a>
-          <small>Download before changing targets or leaving this view.</small>
+          <small aria-live="polite">
+            {manualPlay && "Playback didn’t start. Press Play to listen. "}
+            Download before changing targets or leaving this view.
+          </small>
         </div>
       )}
     </form>

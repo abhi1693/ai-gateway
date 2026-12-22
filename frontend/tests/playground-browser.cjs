@@ -83,13 +83,13 @@ async function run({ origin, workspace, cookies, job }) {
     await get("textbox", "Script").fill("Hello world");
     const speed = get("spinbutton", "Speed");
     await speed.fill("5");
-    assert(await button("Generate speech").isDisabled());
+    assert(await button("Generate and play").isDisabled());
     await speed.fill("");
     await p.setViewportSize({ width: 390, height: 844 });
-    await button("Generate speech").click();
+    await button("Generate and play").click();
     await link("Download WAV").waitFor();
     await p.waitForFunction(
-      () => document.querySelector(".pg-recording audio")?.readyState >= 2,
+      () => document.querySelector(".pg-recording audio")?.played.length > 0,
     );
     const [file] = await Promise.all([
       p.waitForEvent("download"),
@@ -100,6 +100,19 @@ async function run({ origin, workspace, cookies, job }) {
     assert(player.y >= 0 && player.y + player.height <= 844);
     await capture("speech-mobile", 390, 844);
     await capture("speech");
+    const audio = p.locator(".pg-recording audio");
+    await audio.evaluate((el) => {
+      el.play = () =>
+        Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+    });
+    await button("Generate and play").click();
+    const hint = p.getByText(/Press Play to listen/);
+    await hint.waitFor();
+    await audio.evaluate((el) => {
+      delete el.play;
+      return el.play();
+    });
+    await hint.waitFor({ state: "hidden" });
     await button("Back to chat").click();
     assert.equal(await prompt.inputValue(), "Do not send this");
     await p.goto(base + "/jobs");

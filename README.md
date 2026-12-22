@@ -133,7 +133,7 @@ This is a capability check. It does not reserve capacity, test a prompt, classif
 
 ### Text to speech
 
-In Playground, choose **Output format → Text to speech**, select a token and speech model or alias, then enter your script. Choose a listed voice or enter a provider voice ID. Select **Generate speech** to listen and download the audio. The script and recording stay out of chat history. Download the recording before changing targets or returning to chat.
+In Playground, choose **Output format → Text to speech**, select a token and speech model or alias, then enter your script. Choose a listed voice or enter a provider voice ID. Select **Generate and play** to start playback as soon as the recording is ready. If your browser blocks automatic playback, press Play on the audio player. The script and recording stay out of chat history. Download the recording before changing targets or returning to chat.
 
 Find a speech model or alias with `GET /v1/models?purpose=speech`. Send text and a voice to [`POST /v1/audio/speech`](docs/api-v1.md#text-to-speech) to receive MP3 or WAV bytes. Use the same model ID and purpose on the detail endpoint to check available formats and controls.
 
