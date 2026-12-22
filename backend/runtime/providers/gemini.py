@@ -17,6 +17,35 @@ class Gemini(Definition):
     requires_oauth_client = True
     oauth_description = "Sign in with Google using your Cloud project"
 
+    embedding_protocols = ("embed-content", "embeddings")
+    text_inputs_only = True
+    separate_vector_ids = True
+
+    def is_embedding(self, row):
+        methods = row.get("supportedGenerationMethods") or ()
+        name = str(row.get("id", "")).removeprefix("models/")
+        return (
+            "embedContent" in methods
+            or name.startswith("gemini-embedding-")
+            or super().is_embedding(row)
+        )
+
+    def dedicated_embeddings(self, provider):
+        return provider.base_url.rstrip("/") == self.url
+
+    async def supplemental_vectors(self, client, provider, models):
+        found = set()
+        await _google_limits(client, provider, models, {}, found)
+        return found
+
+    def embedding_request(self, provider, data):
+        body = dict(data)
+        if self.dedicated_embeddings(provider):
+            body["model"] = body["model"].removeprefix("models/")
+            body.pop("encoding_format", None)
+            body.pop("user", None)
+        return super().embedding_request(provider, body)
+
     async def check_access(self, response):
         if response.status_code not in (400, 401, 403):
             response.raise_for_status()
@@ -52,7 +81,7 @@ class Gemini(Definition):
             pass
 
 
-async def _google_limits(client, provider, models, facts):
+async def _google_limits(client, provider, models, facts, vectors=None):
     # The compatibility catalog owns availability. Only enrich its exact resource
     # names on Google's own host, never a user-supplied compatible destination.
     params = {"pageSize": 1000}
@@ -75,7 +104,13 @@ async def _google_limits(client, provider, models, facts):
                 await response.aclose()
             for row in body["models"]:
                 name = model_id(row["name"])
+                if name not in models:
+                    name = name.removeprefix("models/")
                 if name in models:
+                    if vectors is not None and "embedContent" in row.get(
+                        "supportedGenerationMethods", ()
+                    ):
+                        vectors.add(name)
                     for key, field in (
                         ("input", "inputTokenLimit"),
                         ("output", "outputTokenLimit"),

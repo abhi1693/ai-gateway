@@ -29,6 +29,25 @@ class OpenRouter(Definition, ReportedBilling):
 
     charge_basis = "OpenRouter credits"
 
+    def dedicated_embeddings(self, provider):
+        return provider.openrouter_api
+
+    async def list_embeddings(self, client, provider, facts=None):
+        async with client.stream(
+            "GET", provider.base_url.rstrip("/") + self.embedding_models_path
+        ) as response:
+            await self.check_access(response)
+            data = await decode(b"".join([part async for part in bounded(response)]))
+        found = {}
+        for row in data["data"]:
+            if row.get("active") is False:
+                continue
+            name = model_id(row["id"])
+            found[name] = "listed"
+            if facts is not None:
+                facts[name] = self.model_facts(row)
+        return found
+
     def reported_usd(self, usage, options):
         if usage.get("is_byok") is True:
             options["external_billing"] = True

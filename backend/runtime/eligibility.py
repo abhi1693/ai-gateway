@@ -9,6 +9,7 @@ import grok_responses
 import policies
 from pool import Limits
 from providers import Capabilities
+from providers.registry import catalog_adapter
 from settings import Settings
 
 
@@ -48,7 +49,12 @@ class CandidateChecks:
             or effective.decision
         ):
             return "Batch unsupported"
-        if "_embedding" in options:
+        if plan := options.get("_embedding"):
+            if (
+                plan.token_ids
+                and catalog_adapter(self.cfg.providers[name]).text_inputs_only
+            ):
+                return "Token ID inputs unsupported"
             if (name, model) in self.failed_targets:
                 return "Already failed"
             return self._availability(name, model)

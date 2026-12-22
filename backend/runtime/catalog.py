@@ -148,9 +148,12 @@ class OperationCatalog:
         self.credentials = credentials
         self.capabilities = capabilities
         self.binding = binding
+        self.adapter = catalog_adapter(provider)
         self.chat = Cache()
         self.vectors = set()
-        self.dedicated = Cache() if provider.openrouter_api else None
+        self.dedicated = (
+            Cache() if self.adapter.dedicated_embeddings(provider) else None
+        )
 
     async def refresh(self):
         models = await http_models(
@@ -164,7 +167,8 @@ class OperationCatalog:
                 contract = self.binding.resolve(name)
                 if contract and contract.operation == "embedding":
                     ids.add(name)
-        self.vectors = ids
+        self.dual = {m for m, caps in self.capabilities.items() if caps.embeddings}
+        self.vectors = ids | self.dual
         return (
             {m: state for m, state in models.items() if m not in ids} if ids else models
         )
@@ -173,7 +177,17 @@ class OperationCatalog:
         if embedding and self.dedicated:
             return await self.dedicated.get(self._embedding_models)
         chat = await self.chat.get(self.refresh)
-        return self.vectors if embedding and chat is not None else chat
+        if chat is None:
+            return None
+        if embedding:
+            return self.vectors
+        if (
+            self.dedicated
+            and self.adapter.separate_vector_ids
+            and self.dedicated.models
+        ):
+            return chat - (self.dedicated.models - self.dual)
+        return chat
 
     async def _embedding_models(self):
         return await http_models(

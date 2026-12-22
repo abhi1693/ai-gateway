@@ -22,6 +22,8 @@ from chat_protocol import (
 from fastapi.responses import JSONResponse, Response
 from providers import Capabilities
 from providers.anthropic import Anthropic
+from providers.embedding import EmbeddingExchange
+from providers.registry import catalog_adapter
 from settings import FeaturePolicy, Settings
 from upstream import ProviderCall
 
@@ -250,14 +252,18 @@ class ProviderDispatch:
             return await call.prepare_codex(original, self.pool, member)
         if embedding is not None:
             _, headers, tls, _ = self.bindings[source_name]
+            provider = self.cfg.providers[source_name]
+            adapter = catalog_adapter(provider)
+            body = {**embedding, "model": original["model"]}
+            call.embedding = EmbeddingExchange(adapter, body)
+            url, translated = adapter.embedding_request(provider, body)
             return await self.authorize_http(
                 PreparedHTTP(
-                    url=self.cfg.providers[source_name].base_url.rstrip("/")
-                    + "/embeddings",
+                    url=url,
                     headers=headers,
                     tls=tls,
                     support=Capabilities(protocol="embeddings"),
-                    data={**embedding, "model": original["model"]},
+                    data=translated,
                     include_usage=False,
                     token_field="",
                     translated=None,

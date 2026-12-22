@@ -108,6 +108,7 @@ class Capabilities:
     image_min_edge: int = 1
     image_max_pixels: int = image_inputs.MAX_PIXELS
     image_format: Literal["png", "jpeg", "webp"] | None = None
+    embeddings: bool = False
     # Some chat models have dedicated media workflows under the same model ID.
     image: Capabilities | None = None
     video: Capabilities | None = None

@@ -9,6 +9,15 @@ class Mistral(Definition):
     name: str = "Mistral AI"
     url: str = "https://api.mistral.ai/v1"
 
+    text_inputs_only = True
+
+    def embedding_request(self, provider, data):
+        body = dict(data)
+        if "dimensions" in body:
+            body["output_dimension"] = body.pop("dimensions")
+        body.pop("user", None)
+        return super().embedding_request(provider, body)
+
     def supports_chat(self, row):
         if not super().supports_chat(row):
             return False

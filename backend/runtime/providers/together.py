@@ -9,6 +9,12 @@ class Together(ListDefinition):
     name: str = "Together AI"
     url: str = "https://api.together.ai/v1"
 
+    def embedding_request(self, provider, data):
+        # Together returns floating point vectors. Encode them at delivery.
+        body = dict(data)
+        body.pop("encoding_format", None)
+        return super().embedding_request(provider, body)
+
     def supports_chat(self, row):
         if not super().supports_chat(row):
             return False

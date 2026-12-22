@@ -38,6 +38,7 @@ from contracts import unique_object
 from endpoints import provider_transport
 from execution import Execution
 from pool import ModelMissing
+from providers.embedding import EmbeddingExchange
 from providers.transport import bounded
 from token_policy import Meter
 from video_delivery import VideoError
@@ -63,6 +64,7 @@ class ProviderCall:
     delivery: content_files.Delivery | None = None
     blocked_image: str | None = None
     native: native_api.Native | None = None
+    embedding: EmbeddingExchange | None = None
 
     @property
     def public_model(self):

@@ -21,6 +21,7 @@ class EmbeddingPlan(NamedTuple):
     total: int
     longest: int
     dimensions: int | None
+    token_ids: bool
 
     def supported(self, binding, model):
         if self.dimensions is None or not binding:
@@ -101,7 +102,9 @@ def parse(raw):
         sizes = list(map(len, batch))
         if sum(sizes) > 300000:
             raise ValueError
-    plan = EmbeddingPlan(sum(sizes), max(sizes), data.get("dimensions"))
+    plan = EmbeddingPlan(
+        sum(sizes), max(sizes), data.get("dimensions"), not isinstance(batch[0], str)
+    )
     return data, {"model": model, "messages": [], "_embedding": plan}
 
 
@@ -145,7 +148,12 @@ def validate(body, data, model):
         ):
             raise ValueError
         vector = row.get("embedding")
-        size = _vector_size(vector, data.get("encoding_format", "float"))
+        encoding = data.get("encoding_format", "float")
+        if encoding == "base64" and isinstance(vector, list):
+            size = _vector_size(vector, "float")
+            vector = base64.b64encode(struct.pack(f"<{size}f", *vector)).decode("ascii")
+        else:
+            size = _vector_size(vector, encoding)
         if dim is not None and size != dim:
             raise ValueError
         dim = size
@@ -174,6 +182,11 @@ async def receive(upstream, mime, data, call):
     meter = call.meter
     from chat_output import capture_usage
 
+    if call.embedding:
+        if not isinstance(body, dict) or body.get("error"):
+            raise ValueError
+        data = call.embedding.original
+        body = await compute(call.embedding.adapter.embedding_response, body)
     capture_usage(body, meter)
     model = call.run.report["requested"] if call.run else call.model
     result = await compute(validate, body, data, model)

@@ -58,7 +58,19 @@ vectors = [item.embedding for item in result.data]
 
 The [OpenAI embeddings request](https://developers.openai.com/api/reference/resources/embeddings/methods/create/) accepts a nonempty string, an array of strings, a token ID array or an array of token ID arrays. Batches contain up to 2,048 inputs. Token arrays allow up to 8,192 IDs each and 300,000 IDs per request. The provider enforces its own text tokenizer and model limits. The gateway accepts optional `user`, `dimensions` and `encoding_format` fields. Providers may restrict dimensions or input types. Raw HTTP defaults to `float`. Use `base64` for encoded float32 vectors. Responses are buffered, limited to 64 MiB and ordered by input index.
 
-The gateway recognizes OpenAI embedding IDs, explicit embedding declarations from compatible providers and registered embedding offerings. Official OpenRouter connections use the [dedicated embedding catalog](https://openrouter.ai/api/v1/embeddings/models). Only models available through the connection and permitted by the token can serve requests.
+The gateway reads model types, tasks, capabilities, advertised endpoints and output modalities. A compatible server that returns opaque IDs without model metadata needs a matching registry entry or a supported discovery method. A chat endpoint alone does not establish embedding support.
+
+| Connection | Discovery and delivery |
+| --- | --- |
+| OpenAI and compatible APIs | Listed embedding IDs and registry offerings use the connection’s `/embeddings` endpoint. |
+| OpenRouter | Official connections use the [dedicated embedding catalog](https://openrouter.ai/api/v1/embeddings/models). |
+| Gemini | The gateway checks Google’s model methods against the visible catalog and uses [Google’s OpenAI compatibility endpoint](https://ai.google.dev/gemini-api/docs/openai) for text embeddings. |
+| Mistral, Together and Fireworks | The adapters recognize capability flags, model types and model kinds. Mistral receives [`output_dimension`](https://docs.mistral.ai/api/endpoint/embeddings) for a requested vector size. |
+| Ollama | For a configured `/v1` base the adapter checks `/api/show` and uses [`/api/embed`](https://docs.ollama.com/api/embed) with truncation disabled. |
+| LM Studio | The adapter matches [native embedding entries](https://lmstudio.ai/docs/developer/rest/list) and loaded IDs to the visible model list. |
+| vLLM | The adapter recognizes embedding tasks. For a server exposing only embedding inference, the OpenAPI document can identify the available operation. |
+
+Local metadata checks use the configured server and require the corresponding endpoints to be reachable through any reverse proxy. The gateway caches discovery separately from inference. Gemini, Ollama, LM Studio and Mistral accept text inputs through these adapters. The gateway converts floating point vectors to base64 when requested. Individual models can still restrict vector sizes.
 
 Use a dedicated alias with pinned targets that share a vector space. Failover can select another eligible target. Equal dimensions alone do not guarantee comparable vectors. Chat-specific classifiers, output validation, evaluations and required search are incompatible. The gateway uses input-only reservations based on UTF-8 byte counts for text or exact counts for supplied token IDs. Actual charges use reported usage and applicable rates. Batches are sent as one request.
 

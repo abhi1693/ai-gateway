@@ -9,6 +9,13 @@ class Fireworks(ListDefinition):
     name: str = "Fireworks AI"
     url: str = "https://api.fireworks.ai/inference/v1"
 
+    def is_embedding(self, row):
+        return (
+            row.get("supports_embeddings") is True
+            or row.get("supportsEmbeddings") is True
+            or super().is_embedding(row)
+        )
+
     def supports_chat(self, row):
         if not super().supports_chat(row):
             return False

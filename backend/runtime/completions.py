@@ -1005,10 +1005,11 @@ def install(
             return failure(503, "model_catalog_unavailable")
         if model not in catalog:
             return failure(404, "model_not_found")
-        if (plan := data.get("_embedding")) and not plan.supported(
-            registered.get(target), model
-        ):
-            return failure(400, "unsupported_embedding_dimensions")
+        if plan := data.get("_embedding"):
+            if plan.token_ids and services[target].text_inputs_only:
+                return failure(400, "unsupported_embedding_input")
+            if not plan.supported(registered.get(target), model):
+                return failure(400, "unsupported_embedding_dimensions")
         return target
 
     pipeline = CompletionPipeline(
