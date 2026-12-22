@@ -228,6 +228,7 @@ def model_metadata(profiles, limit, purpose, provider):
                 variant[key] = image[key]
         if purpose == "speech":
             variant["audio_formats"] = shape.audio_formats
+            variant["voices"] = shape.speech_voices
             variant["supported_parameters"] = shape.parameters
             if shape.speech_speed:
                 variant["speed_range"] = shape.speech_speed
@@ -739,6 +740,32 @@ def install(
                     is not None
                 )
 
+            def alias_models(key, alias):
+                for leaf in visible(alias, key):
+                    for model, sources in catalogs.items():
+                        if (
+                            leaf.connection in sources
+                            and leaf.allows(model)
+                            and eligible(leaf.connection, model, leaf.policy)
+                        ):
+                            yield leaf.connection, model
+
+            def voices_for(members):
+                # A failover alias can send the same voice ID to any candidate.
+                shared = None
+                for name, model in members:
+                    voices = (
+                        support_for(name, model)
+                        .for_request({"_speech": {}})
+                        .speech_voices
+                    )
+                    shared = (
+                        set(voices) if shared is None else shared.intersection(voices)
+                    )
+                    if not shared:
+                        break
+                return sorted(shared or ())
+
             entries = [
                 {
                     "id": qualified_model(source, model),
@@ -771,14 +798,17 @@ def install(
                 for key, r in sorted(cfg.aliases.items())
                 if (model_id is None or key == model_id)
                 and accessible(key, r)
-                and any(
-                    t.allows(model)
-                    and t.connection in sources
-                    and eligible(t.connection, model, t.policy)
-                    for t in visible(r, key)
-                    for model, sources in catalogs.items()
-                )
+                and any(alias_models(key, r))
             ]
+            if purpose == "speech":
+                for entry in entries:
+                    key = entry["id"]
+                    members = (
+                        alias_models(key, cfg.aliases[key])
+                        if entry["is_alias"]
+                        else [key.split("/", 1)]
+                    )
+                    entry["voices"] = voices_for(members)
             headers = {"Cache-Control": "no-store"}
             if model_id is None:
                 return JSONResponse(

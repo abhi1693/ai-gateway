@@ -31,12 +31,14 @@ import { OutputControls } from "./files/output-controls";
 import { Suggestions } from "./files/suggestions";
 import { outgoing, repeatsTurn } from "./request";
 import { useConversation } from "./conversation";
+import { SpeechStudio } from "./speech-studio";
 import { Welcome } from "./welcome";
 
 export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
   const [lines, setLines] = useState<Line[]>(() =>
     initial.chat ? resultLines(initial.chat) : (initial.messages ?? []),
   );
+  const [speechMode, setSpeechMode] = useState(false);
   const [draft, setDraft] = useState(initial.draft ?? "");
   const [opts, configure] = useState(initial.options);
   const [raw, setJSON] = useState<string | null>(null);
@@ -107,6 +109,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
     chat.clear();
   }
   function update(patch: Partial<Options>) {
+    if (patch.output === "speech") return setSpeechMode(true);
     changed();
     setSettingsChanged(true);
     configure((old) => ({ ...old, ...patch }));
@@ -227,6 +230,15 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
     value && value.status !== "completed" && value.status !== "running";
   const displayed = chat.live ?? lines;
   const mediaProps = { inputs, opts, targets, update, busy };
+  if (speechMode)
+    return (
+      <SpeechStudio
+        ctx={ctx}
+        token={targets.token}
+        scope={targets.scope}
+        back={() => setSpeechMode(false)}
+      />
+    );
   const headerTitle = value?.chat.title;
   const empty =
     !displayed.length && !mediaForm && !initial.from && !sending && !advanced;

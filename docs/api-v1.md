@@ -43,7 +43,7 @@ A model listing indicates access. `OPTIONS` shows policy and advertised capabili
 
 ## Text to speech
 
-Choose a target from `GET /v1/models?purpose=speech`. Use `GET /v1/models/{model_id}?purpose=speech` to check `audio_formats`, `supported_parameters` and optional `speed_range` on a single capability variant. A model that can answer a chat question with audio may have no speech synthesis API.
+Choose a target from `GET /v1/models?purpose=speech`. Each entry lists known `voices` from upstream metadata or provider presets. Aliases list IDs shared by all eligible candidates. An empty list means no shared ID is known. Custom voice IDs can still be supplied. Use `GET /v1/models/{model_id}?purpose=speech` to check `voices`, `audio_formats`, `supported_parameters` and optional `speed_range` on a single capability variant. A model that can answer a chat question with audio may have no speech synthesis API.
 
 ```python
 from pathlib import Path

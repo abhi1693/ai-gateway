@@ -1,5 +1,7 @@
 import { useState } from "react";
 import {
+  getGetPlaygroundSpeechCapabilitiesQueryKey,
+  useGetPlaygroundSpeechCapabilities,
   getGetPlaygroundCapabilitiesQueryKey,
   useGetPlaygroundCapabilities,
 } from "@/lib/api/generated";
@@ -28,15 +30,26 @@ export function useTargets(
   const listed = !!item;
   const params = { revision, token_id: token, target };
   const ready = selected && listed;
-  const check = useGetPlaygroundCapabilities(params, {
+  const speech = output === "speech";
+  const chat = useGetPlaygroundCapabilities(params, {
     query: {
       queryKey: [...getGetPlaygroundCapabilitiesQueryKey(params), owner],
-      enabled: ready,
+      enabled: ready && !speech,
       staleTime: 30000,
     },
   });
-  const capabilities = ready ? check.data : undefined;
+  const synthesis = useGetPlaygroundSpeechCapabilities(params, {
+    query: {
+      queryKey: [...getGetPlaygroundSpeechCapabilitiesQueryKey(params), owner],
+      enabled: ready && speech,
+      staleTime: 30000,
+    },
+  });
+  const check = speech ? synthesis : chat;
+  const speechVariants = ready && speech ? (synthesis.data ?? []) : [];
+  const capabilities = ready && !speech ? chat.data : undefined;
   const variants = capabilities?.variants ?? [];
+  const hasVariants = !!(speech ? speechVariants : variants).length;
   const pending = selected && (catalog.isLoading || (ready && check.isLoading));
   const error = !selected
     ? token
@@ -52,7 +65,7 @@ export function useTargets(
             ? "No matching targets. Check this token’s access, provider accounts and output format."
             : ready && check.isError
               ? problem(check.error)
-              : ready && !variants.length
+              : ready && !hasVariants
                 ? "No models are available for this target."
                 : "";
   return {
@@ -70,7 +83,8 @@ export function useTargets(
     variants,
     isAlias: item?.is_alias ?? false,
     choices: catalog.data ?? [],
-    ready: ready && !!variants.length && !error,
+    speechVariants,
+    ready: ready && hasVariants && !error,
   };
 }
 

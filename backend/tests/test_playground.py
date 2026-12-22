@@ -377,3 +377,60 @@ def test_catalog_picker_includes_only_authorized_alias_targets(storage):
             },
         ).json()
         assert choices(alias_only["id"]) == ["strict"]
+
+
+async def test_workspace_speech(storage):
+    from test_speech import wav
+
+    calls = []
+
+    def send(req):
+        if req.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "m",
+                            "type": "speech",
+                            "voices": [{"id": "sample"}, "sample", None],
+                            "response_formats": ["wav"],
+                        }
+                    ]
+                },
+            )
+        assert req.url.path == "/v1/audio/speech"
+        assert "cookie" not in req.headers and "x-csrf-token" not in req.headers
+        calls.append(json.loads(req.content))
+        return httpx.Response(200, content=wav(), headers={"content-type": "audio/wav"})
+
+    with signed_in(storage, handler=send) as (c, token):
+        targets = c.get(ROOT + "/targets", params={**token, "speech": True})
+        assert [row["id"] for row in targets.json()] == ["first/m"], targets.text
+        path = ROOT + "/speech"
+        detail = c.get(path + "/capabilities", params={**token, "target": "first/m"})
+        assert detail.json()[0]["voices"] == ["sample"], detail.text
+        body = {
+            **token,
+            "turn_id": secrets.token_hex(16),
+            "request": {
+                "model": "first/m",
+                "voice": "sample",
+                "input": "Read me",
+                "response_format": "wav",
+            },
+        }
+        assert c.post(path, json={**body, "revision": 0}).status_code == 409
+        reply = c.post(path, json=body)
+        assert reply.content == wav(), reply.text
+        assert reply.headers["cache-control"] == "no-store"
+        assert reply.headers["content-type"] == "audio/wav"
+        assert calls == [
+            {
+                "model": "m",
+                "voice_id": "sample",
+                "input": "Read me",
+                "response_format": "wav",
+            }
+        ]
+        assert c.get(CHATS).json()["items"] == []

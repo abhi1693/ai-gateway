@@ -178,6 +178,7 @@ class RequestProfile(NamedTuple):
     video_backend: str | None
     audio_formats: tuple[str, ...]
     speech_speed: tuple[float, float] | None = None
+    speech_voices: tuple[str, ...] = ()
 
 
 def _profile(flags, caps, facts, *, codex, alias, search_provider):

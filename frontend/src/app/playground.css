@@ -977,3 +977,42 @@
     display: none;
   }
 }
+
+.pg-speech {
+  flex: 1;
+}
+.pg-speech-scroll {
+  overflow: auto;
+}
+.pg-script,
+.pg-script form {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+.pg-script {
+  width: min(100%, var(--pg-width));
+  margin: auto;
+  padding: clamp(16px, 3vw, 32px);
+}
+.pg-script form > button {
+  justify-self: start;
+}
+.pg-speech-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: var(--space-3);
+}
+.pg-recording {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-4);
+}
+.pg-recording audio {
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 100%;
+}

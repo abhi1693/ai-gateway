@@ -39,6 +39,7 @@ export function useTargetCatalog(
     revision,
     token_id: token,
     ...(source ? { source } : {}),
+    ...(output === "speech" ? { speech: true } : {}),
     ...(output === "image"
       ? { image: true }
       : output === "video"

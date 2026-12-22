@@ -68,6 +68,7 @@ async def test_provider_speech(storage, service, model):
                                 "type": "enum",
                                 "values": ["wav", "pcm"],
                             },
+                            "voice": {"values": ["reader", "reader"]},
                             "speed": {"type": "range", "min": 0.5, "max": 1.5},
                         },
                     }
@@ -123,6 +124,21 @@ async def test_provider_speech(storage, service, model):
         detail = c.get("/v1/models/" + target + "?purpose=speech")
         assert detail.status_code == 200, detail.text
         assert detail.json()["supported_endpoints"] == [PATH]
+        voices = detail.json()["capabilities"][0]["voices"]
+        expected_voice = {
+            "openai": "marin",
+            "groq": "autumn",
+            "gemini": "Kore",
+            "mistral": "en_paul_neutral",
+            "xai": "eve",
+            "together": "af_heart",
+            "openrouter": "reader",
+        }.get(service)
+        if expected_voice:
+            assert expected_voice in voices
+        else:
+            assert voices == []
+        assert detail.json()["voices"] == sorted(set(voices))
         assert "wav" in detail.json()["capabilities"][0]["audio_formats"]
         if service == "openrouter":
             caps = detail.json()["capabilities"][0]
@@ -159,7 +175,11 @@ async def test_speech_alias_and_sdk(storage):
                 200,
                 json={
                     "data": [
-                        {"id": "m", "type": "speech"},
+                        {
+                            "id": "m",
+                            "type": "speech",
+                            "voices": ["shared", req.url.host],
+                        },
                         {"id": "chat", "output_modalities": ["text", "audio"]},
                     ]
                 },
@@ -170,6 +190,7 @@ async def test_speech_alias_and_sdk(storage):
 
     with TestClient(make(storage, send), headers=AUTH) as c:
         rows = c.get("/v1/models?purpose=speech").json()["data"]
+        assert next(row["voices"] for row in rows if row["id"] == "test") == ["shared"]
         assert {row["id"] for row in rows} == {"a/m", "b/m", "test"}
         assert "a/m" not in {r["id"] for r in c.get("/v1/models").json()["data"]}
         sdk = OpenAI(

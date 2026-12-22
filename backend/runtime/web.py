@@ -57,7 +57,7 @@ def mount_pages(api, account, require):
             return HTMLResponse(
                 html,
                 headers={
-                    "Content-Security-Policy": f"default-src 'none'; script-src 'self' {hashes}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                    "Content-Security-Policy": f"default-src 'none'; script-src 'self' {hashes}; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
                     "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",
                     "Referrer-Policy": "no-referrer",

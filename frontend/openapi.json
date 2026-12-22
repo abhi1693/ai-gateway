@@ -9158,6 +9158,37 @@
         "title": "SendChat",
         "type": "object"
       },
+      "SendSpeech": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/SpeechInput"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "token_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Token Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token_id",
+          "revision",
+          "turn_id",
+          "request"
+        ],
+        "title": "SendSpeech",
+        "type": "object"
+      },
       "SignedInAccount": {
         "additionalProperties": false,
         "properties": {
@@ -9235,6 +9266,112 @@
           "duration_ms"
         ],
         "title": "Span",
+        "type": "object"
+      },
+      "SpeechInput": {
+        "additionalProperties": false,
+        "properties": {
+          "input": {
+            "title": "Input",
+            "type": "string"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "response_format": {
+            "enum": [
+              "mp3",
+              "wav"
+            ],
+            "title": "Response Format",
+            "type": "string"
+          },
+          "speed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speed"
+          },
+          "voice": {
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "input",
+          "voice",
+          "response_format"
+        ],
+        "title": "SpeechInput",
+        "type": "object"
+      },
+      "SpeechVariant": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_formats": {
+            "items": {
+              "enum": [
+                "mp3",
+                "wav"
+              ],
+              "type": "string"
+            },
+            "title": "Audio Formats",
+            "type": "array"
+          },
+          "speed_range": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speed Range"
+          },
+          "supported_parameters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Parameters",
+            "type": "array"
+          },
+          "voices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Voices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "voices",
+          "audio_formats",
+          "supported_parameters"
+        ],
+        "title": "SpeechVariant",
         "type": "object"
       },
       "Spend": {
@@ -18361,6 +18498,116 @@
         "summary": "Rename"
       }
     },
+    "/api/workspace/playground/speech": {
+      "post": {
+        "operationId": "sendPlaygroundSpeech",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendSpeech"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "audio/mpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/wav": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Synthesize"
+      }
+    },
+    "/api/workspace/playground/speech/capabilities": {
+      "get": {
+        "operationId": "getPlaygroundSpeechCapabilities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Target",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpeechVariant"
+                  },
+                  "title": "Response Getplaygroundspeechcapabilities",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Speech Capabilities"
+      }
+    },
     "/api/workspace/playground/targets": {
       "get": {
         "operationId": "listPlaygroundTargets",
@@ -18402,6 +18649,16 @@
             "schema": {
               "default": false,
               "title": "Image",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "speech",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Speech",
               "type": "boolean"
             }
           },

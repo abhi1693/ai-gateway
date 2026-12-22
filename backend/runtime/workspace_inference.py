@@ -1,11 +1,14 @@
 """Authorize signed-in workspace access to token-metered inference."""
 
+from urllib.parse import quote
+
 import content_files
 import httpx
 from async_work import decode
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from jobs import PRIVATE
 from service import resolve_workspace_token
+from speech import PATH as SPEECH
 from token_policy import Policy
 
 
@@ -40,6 +43,8 @@ async def authorized_call(
     target=None,
     video=False,
     image=False,
+    speech=False,
+    speech_body=None,
     source=None,
 ):
     """Run target discovery and restarts through the normal gateway without a browser secret."""
@@ -48,7 +53,7 @@ async def authorized_call(
     )
 
     async def dispatch(scope, receive, send):
-        if target is not None:
+        if target is not None and not speech:
             scope["playground_search"] = True
         if restart_of is not None:
             # Only the authenticated session path supplies this ASGI scope.
@@ -60,14 +65,41 @@ async def authorized_call(
         base_url="http://internal",
         trust_env=False,
     ) as client:
-        if target is not None:
+        if speech_body is not None:
+            response = await client.post(
+                SPEECH,
+                json=speech_body,
+                headers={"Idempotency-Key": "playground-" + idempotency_key},
+            )
+            return Response(
+                response.content,
+                status_code=response.status_code,
+                headers={
+                    **PRIVATE,
+                    "X-Content-Type-Options": "nosniff",
+                    **{
+                        k: v
+                        for k, v in response.headers.items()
+                        if k in ("content-type", "x-ai-trace-id")
+                    },
+                },
+            )
+        if speech and target is not None:
+            if any(part in (".", "..") for part in target.split("/")):
+                raise HTTPException(400, "Invalid target.")
+            response = await client.get(
+                "/v1/models/" + quote(target, safe="/"), params={"purpose": "speech"}
+            )
+        elif target is not None:
             response = await client.options(
                 "/v1/chat/completions", params={"model": target}
             )
         elif restart_of is None:
-            if video and image:
+            if sum((video, image, speech)) > 1:
                 raise HTTPException(400, "Choose one output format.")
-            purpose = "video" if video else "image" if image else None
+            purpose = (
+                "speech" if speech else "video" if video else "image" if image else None
+            )
             response = await client.get(
                 "/v1/models",
                 params={"purpose": purpose} if purpose else None,

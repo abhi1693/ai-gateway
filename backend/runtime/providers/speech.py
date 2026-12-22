@@ -11,6 +11,9 @@ class SpeechAdapter:
     speech_options: ClassVar[tuple[str, ...]] = ()
     speech_protocols: ClassVar[tuple[str, ...]] = ("speech",)
 
+    def preset_voices(self, model):
+        return ()
+
     def dedicated_speech(self, provider):
         return False
 
@@ -38,6 +41,31 @@ class SpeechAdapter:
                 for k in ("type", "task", "kind", "pipeline_tag")
             )
         )
+
+    def voice_ids(self, row, mode, params):
+        voice = params.get("voice") if isinstance(params, dict) else None
+        values = (
+            voice.get("values", voice.get("enum")) if isinstance(voice, dict) else None
+        )
+        if not isinstance(values, list):
+            values = mode.get("voices", row.get("voices"))
+        voices = {}
+        if isinstance(values, list):
+            for value in values:
+                if isinstance(value, dict):
+                    value = (
+                        value.get("id") or value.get("voice_id") or value.get("name")
+                    )
+                if (
+                    isinstance(value, str)
+                    and value.strip()
+                    and value.isprintable()
+                    and len(value) <= 256
+                ):
+                    voices[value] = None
+                    if len(voices) == 256:
+                        break
+        return tuple(voices) or self.preset_voices(row["id"])
 
     def speech_capabilities(self, row):
         modes = row.get("output_modalities") or ()
@@ -76,6 +104,7 @@ class SpeechAdapter:
                 if not isinstance(formats, list) or f in formats
             ),
             speech_options=options,
+            speech_voices=self.voice_ids(row, mode, params),
             speech_speed=speed_range,
         )
 

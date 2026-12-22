@@ -97,6 +97,7 @@ class Capabilities:
     usage: bool | None = None
 
     speech_speed: tuple[float, float] = (0.25, 4.0)
+    speech_voices: tuple[str, ...] = ()
     speech_formats: tuple[str, ...] = ()
     speech_options: tuple[str, ...] = ()
     pcm_audio: bool = False

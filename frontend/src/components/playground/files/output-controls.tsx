@@ -34,6 +34,7 @@ export function OutputControls({ opts, inputs, update, busy }: MediaProps) {
         <option value="text" disabled={!inputs.supports("text")}>
           Text only
         </option>
+        <option value="speech">Text to speech</option>
         {Object.entries({ Media: media, Documents: documents }).map(
           ([group, choices]) => (
             <optgroup key={group} label={group}>

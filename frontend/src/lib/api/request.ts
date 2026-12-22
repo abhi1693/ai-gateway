@@ -52,7 +52,9 @@ export async function request<T>(
       response.status,
       typeof body?.detail === "string"
         ? body.detail
-        : "Request failed. Check the form and try again.",
+        : typeof body?.error?.message === "string"
+          ? body.error.message
+          : "Request failed. Check the form and try again.",
     );
   }
   if (
@@ -69,5 +71,11 @@ export async function request<T>(
     }
     return data;
   }
+  if (
+    ["audio/mpeg", "audio/wav"].includes(
+      response.headers.get("content-type") ?? "",
+    )
+  )
+    return (await response.blob()) as T;
   return undefined as T;
 }

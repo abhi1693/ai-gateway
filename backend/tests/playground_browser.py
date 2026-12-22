@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 from browser_support import run_browser
 from test_playground import PROVIDER, respond
+from test_speech import wav
 
 ARTICLE = """Here is a compact example.
 
@@ -44,7 +45,8 @@ def check_playground(origin, idp):
         ).raise_for_status()
         token = (
             client.post(
-                path + "/tokens", json={"name": "Studio", "policy": {"models": ["m"]}}
+                path + "/tokens",
+                json={"name": "Studio", "policy": {"models": ["m", "speaker"]}},
             )
             .raise_for_status()
             .json()["token"]
@@ -157,6 +159,31 @@ async def test_playground_browser(storage, monkeypatch):
                 text="data: "
                 + json.dumps({"type": "response.completed", "response": response})
                 + "\n\n",
+            )
+        if req.url.path == "/v1/models":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "m"},
+                        {
+                            "id": "speaker",
+                            "type": "speech",
+                            "voices": ["alpha", "beta"],
+                            "response_formats": ["wav"],
+                        },
+                    ]
+                },
+            )
+        if req.url.path == "/v1/audio/speech":
+            assert json.loads(req.content) == {
+                "input": "Hello world",
+                "model": "speaker",
+                "voice_id": "beta",
+                "response_format": "wav",
+            }
+            return httpx.Response(
+                200, content=wav(), headers={"content-type": "audio/wav"}
             )
         response = respond(req)
         if req.method != "POST":

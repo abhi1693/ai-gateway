@@ -99,4 +99,5 @@ def profile(caps):
         None,
         caps.speech_formats,
         caps.speech_speed if "speed" in caps.speech_options else None,
+        caps.speech_voices,
     )

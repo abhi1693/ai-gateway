@@ -26,6 +26,32 @@ class XAI(Definition, ReportedBilling):
 
     charge_basis = "xAI usage"
 
+    def preset_voices(self, model):
+        return (
+            "altair",
+            "zenith",
+            "perseus",
+            "helios",
+            "lux",
+            "kepler",
+            "rigel",
+            "cosmo",
+            "celeste",
+            "ursa",
+            "sirius",
+            "lumen",
+            "castor",
+            "naksh",
+            "atlas",
+            "aurora",
+            "liora",
+            "ara",
+            "eve",
+            "leo",
+            "rex",
+            "sal",
+        )
+
     def speech_request(self, provider, body):
         return provider.base_url.rstrip("/") + "/tts", {
             "text": body["input"],

@@ -2460,6 +2460,50 @@ export interface SendChat {
   validate_only?: boolean;
 }
 
+export type SpeechInputResponseFormat = typeof SpeechInputResponseFormat[keyof typeof SpeechInputResponseFormat];
+
+
+export const SpeechInputResponseFormat = {
+  mp3: 'mp3',
+  wav: 'wav',
+} as const;
+
+export interface SpeechInput {
+  input: string;
+  instructions?: string | null;
+  model: string;
+  response_format: SpeechInputResponseFormat;
+  speed?: number | null;
+  voice: string;
+}
+
+export interface SendSpeech {
+  request: SpeechInput;
+  revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  token_id: string;
+  /** @pattern ^[a-f0-9]{32}$ */
+  turn_id: string;
+}
+
+export type SpeechVariantAudioFormatsItem = typeof SpeechVariantAudioFormatsItem[keyof typeof SpeechVariantAudioFormatsItem];
+
+
+export const SpeechVariantAudioFormatsItem = {
+  mp3: 'mp3',
+  wav: 'wav',
+} as const;
+
+export interface SpeechVariant {
+  audio_formats: SpeechVariantAudioFormatsItem[];
+  speed_range?: number[] | null;
+  supported_parameters: string[];
+  voices: string[];
+}
+
 export interface Statement {
   connection_id?: string | null;
   /**
@@ -3687,6 +3731,20 @@ export type GetPlaygroundChatParams = {
   number?: number | null;
 };
 
+export type GetPlaygroundSpeechCapabilitiesParams = {
+  revision: number;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  token_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  target: string;
+};
+
 export type ListPlaygroundTargetsParams = {
   revision: number;
   /**
@@ -3696,6 +3754,7 @@ export type ListPlaygroundTargetsParams = {
   token_id: string;
   video?: boolean;
   image?: boolean;
+  speech?: boolean;
   source?: string | null;
 };
 
@@ -10693,6 +10752,187 @@ export const useRenamePlaygroundChat = <TError = HTTPValidationError,
       > => {
       return useMutation(getRenamePlaygroundChatMutationOptions(options), queryClient);
     }
+
+export const getSendPlaygroundSpeechUrl = () => {
+
+
+
+
+  return `/api/workspace/playground/speech`
+}
+
+/**
+ * @summary Synthesize
+ */
+export const sendPlaygroundSpeech = async (sendSpeech: SendSpeech, options?: Parameters<typeof request>[1]): Promise<Blob> => {
+
+  return request<Blob>(getSendPlaygroundSpeechUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(sendSpeech)
+  }
+);}
+
+
+
+
+
+export const getSendPlaygroundSpeechMutationKey = () => ['sendPlaygroundSpeech'] as const;
+
+export const getSendPlaygroundSpeechMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendPlaygroundSpeech>>, TError,SendPlaygroundSpeechMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendPlaygroundSpeech>>, TError,SendPlaygroundSpeechMutationVariables, TContext> => {
+
+const mutationKey = getSendPlaygroundSpeechMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendPlaygroundSpeech>>, SendPlaygroundSpeechMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  sendPlaygroundSpeech(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendPlaygroundSpeechMutationResult = NonNullable<Awaited<ReturnType<typeof sendPlaygroundSpeech>>>
+    export type SendPlaygroundSpeechMutationBody = SendSpeech
+    export type SendPlaygroundSpeechMutationError = HTTPValidationError
+    export type SendPlaygroundSpeechMutationVariables = {data: SendSpeech}
+
+    /** @summary Synthesize */
+export const useSendPlaygroundSpeech = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendPlaygroundSpeech>>, TError,SendPlaygroundSpeechMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof sendPlaygroundSpeech>>,
+        TError,
+        SendPlaygroundSpeechMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSendPlaygroundSpeechMutationOptions(options), queryClient);
+    }
+
+export const getGetPlaygroundSpeechCapabilitiesUrl = (params: GetPlaygroundSpeechCapabilitiesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/playground/speech/capabilities?${stringifiedParams}` : `/api/workspace/playground/speech/capabilities`
+}
+
+/**
+ * @summary Speech Capabilities
+ */
+export const getPlaygroundSpeechCapabilities = async (params: GetPlaygroundSpeechCapabilitiesParams, options?: Parameters<typeof request>[1]): Promise<SpeechVariant[]> => {
+
+  return request<SpeechVariant[]>(getGetPlaygroundSpeechCapabilitiesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPlaygroundSpeechCapabilitiesQueryKey = (params?: GetPlaygroundSpeechCapabilitiesParams,) => {
+    const queryKey = [
+    `/api/workspace/playground/speech/capabilities`, ...(params ? [params] : [])
+    ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, HTTPValidationError>;
+    }
+
+
+export const getGetPlaygroundSpeechCapabilitiesQueryOptions = <TData = Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError = HTTPValidationError>(params: GetPlaygroundSpeechCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPlaygroundSpeechCapabilitiesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>> = ({ signal }) => getPlaygroundSpeechCapabilities(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError> }
+}
+
+export type GetPlaygroundSpeechCapabilitiesQueryResult = NonNullable<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>>
+export type GetPlaygroundSpeechCapabilitiesQueryError = HTTPValidationError
+
+
+/** @summary Speech Capabilities */
+export function useGetPlaygroundSpeechCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundSpeechCapabilitiesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError> }
+/** @summary Speech Capabilities */
+export function useGetPlaygroundSpeechCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundSpeechCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError> }
+/** @summary Speech Capabilities */
+export function useGetPlaygroundSpeechCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundSpeechCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError> }
+/** @summary Speech Capabilities */
+export function useGetPlaygroundSpeechCapabilities<TData = Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError = HTTPValidationError>(
+ params: GetPlaygroundSpeechCapabilitiesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError, TData>>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError> } {
+
+  const queryOptions = getGetPlaygroundSpeechCapabilitiesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundSpeechCapabilities>>, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getListPlaygroundTargetsUrl = (params: ListPlaygroundTargetsParams,) => {
   const normalizedParams = new URLSearchParams();

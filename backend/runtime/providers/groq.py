@@ -13,6 +13,26 @@ class Groq(Definition):
 
     token_field: str = "max_completion_tokens"
 
+    def preset_voices(self, model):
+        return {
+            "canopylabs/orpheus-v1-english": (
+                "autumn",
+                "diana",
+                "hannah",
+                "austin",
+                "daniel",
+                "troy",
+            ),
+            "canopylabs/orpheus-arabic-saudi": (
+                "abdullah",
+                "fahad",
+                "sultan",
+                "lulwa",
+                "noura",
+                "aisha",
+            ),
+        }.get(model, ())
+
     def supports_chat(self, row):
         if not super().supports_chat(row):
             return False

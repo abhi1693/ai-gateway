@@ -75,6 +75,26 @@ async function run({ origin, workspace, cookies, job }) {
         (el) => el === document.activeElement,
       ),
     );
+    await pickOption(get("combobox", "Output format"), "speech");
+    await pickOption(get("combobox", "Target"), "first/speaker");
+    await pickOption(get("combobox", "Voice"), { label: "Custom voice ID" });
+    await get("textbox", "Voice ID").fill("private");
+    await pickOption(get("combobox", "Voice"), { label: "beta" });
+    await get("textbox", "Script").fill("Hello world");
+    await button("Generate speech").click();
+    await link("Download WAV").waitFor();
+    await p.waitForFunction(
+      () => document.querySelector(".pg-recording audio")?.readyState >= 2,
+    );
+    const [file] = await Promise.all([
+      p.waitForEvent("download"),
+      link("Download WAV").click(),
+    ]);
+    assert.equal(file.suggestedFilename(), "speech.wav");
+    await capture("speech-mobile", 390, 844);
+    await capture("speech");
+    await button("Back to chat").click();
+    assert.equal(await prompt.inputValue(), "Do not send this");
     await p.goto(base + "/jobs");
     await get("table", "jobs")
       .getByRole("link", { name: "Open job " + job.slice(0, 8) })

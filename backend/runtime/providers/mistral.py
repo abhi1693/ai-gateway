@@ -11,6 +11,40 @@ class Mistral(Definition):
     text_inputs_only = True
     speech_prefixes = ("voxtral-mini-tts",)
 
+    def preset_voices(self, model):
+        return (
+            "en_paul_neutral",
+            "en_paul_happy",
+            "en_paul_cheerful",
+            "en_paul_excited",
+            "en_paul_confident",
+            "en_paul_sad",
+            "en_paul_frustrated",
+            "en_paul_angry",
+            "gb_jane_neutral",
+            "gb_jane_confident",
+            "gb_jane_curious",
+            "gb_jane_confused",
+            "gb_jane_sarcasm",
+            "gb_jane_sad",
+            "gb_jane_shameful",
+            "gb_jane_jealousy",
+            "gb_jane_frustrated",
+            "gb_oliver_neutral",
+            "gb_oliver_cheerful",
+            "gb_oliver_excited",
+            "gb_oliver_confident",
+            "gb_oliver_curious",
+            "gb_oliver_sad",
+            "gb_oliver_angry",
+            "fr_marie_neutral",
+            "fr_marie_happy",
+            "fr_marie_excited",
+            "fr_marie_curious",
+            "fr_marie_sad",
+            "fr_marie_angry",
+        )
+
     def speech_request(self, provider, body):
         body["voice_id"] = body.pop("voice")
         return super().speech_request(provider, body)

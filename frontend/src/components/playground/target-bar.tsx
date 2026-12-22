@@ -11,7 +11,7 @@ export function TargetBar({
   data: Targets;
   busy: boolean;
   output: string;
-  change: () => void;
+  change?: () => void;
 }) {
   const {
     token,
@@ -26,14 +26,16 @@ export function TargetBar({
     pending,
   } = data;
   const prompt =
-    output === "image"
-      ? "Choose an image model or alias"
-      : output === "video"
-        ? "Choose a video model or alias"
-        : "Choose a model or alias";
+    output === "speech"
+      ? "Choose a speech model or alias"
+      : output === "image"
+        ? "Choose an image model or alias"
+        : output === "video"
+          ? "Choose a video model or alias"
+          : "Choose a model or alias";
   function update(id: string) {
     setTarget(id);
-    change();
+    change?.();
   }
   const placeholder = !selected
     ? "Choose a token first"
@@ -74,7 +76,7 @@ export function TargetBar({
             disabled={busy || !available.length}
             onChange={(e) => {
               setToken(e.currentTarget.value);
-              change();
+              change?.();
             }}
           >
             <option value="" disabled>

@@ -57,6 +57,29 @@ class TargetCapabilities(Strict):
     max_output_tokens: int
 
 
+class SpeechVariant(Strict):
+    voices: list[str]
+    audio_formats: list[Literal["mp3", "wav"]]
+    supported_parameters: list[str]
+    speed_range: list[float] | None = None
+
+
+class SpeechInput(Strict):
+    model: str
+    input: str
+    voice: str
+    response_format: Literal["mp3", "wav"]
+    speed: float | None = None
+    instructions: str | None = None
+
+
+class SendSpeech(Strict):
+    token_id: str = Field(min_length=1, max_length=80)
+    revision: int
+    turn_id: store.Identifier
+    request: SpeechInput
+
+
 class Completion:
     """Fold the gateway's normalized SSE frames into an inspectable completion."""
 
@@ -324,6 +347,7 @@ def install(api, session, engine, router, require):
         token_id: str = Query(min_length=1, max_length=80),
         video: bool = False,
         image: bool = False,
+        speech: bool = False,
         source: str | None = Query(None, pattern=r"^[a-zA-Z0-9_-]{1,48}$"),
         user=session,
     ):
@@ -336,6 +360,7 @@ def install(api, session, engine, router, require):
             revision,
             video=video,
             image=image,
+            speech=speech,
             source=source,
         )
         return sorted(
@@ -346,6 +371,52 @@ def install(api, session, engine, router, require):
                 for item in data["data"]
             ),
             key=lambda item: (not item.is_alias, item.id.casefold()),
+        )
+
+    @api.get(
+        ROOT + "/speech/capabilities",
+        operation_id="getPlaygroundSpeechCapabilities",
+        response_model=list[SpeechVariant],
+    )
+    async def speech_capabilities(
+        response: Response,
+        revision: int,
+        token_id: str = Query(min_length=1, max_length=80),
+        target: str = Query(min_length=1, max_length=512),
+        user=session,
+    ):
+        response.headers.update(PRIVATE)
+        data = await authorized_call(
+            engine, router, user, token_id, revision, speech=True, target=target
+        )
+        return [
+            {k: v for k, v in item.items() if k in SpeechVariant.model_fields}
+            for item in data["capabilities"]
+        ]
+
+    @api.post(
+        ROOT + "/speech",
+        operation_id="sendPlaygroundSpeech",
+        response_class=Response,
+        responses={
+            200: {
+                "content": {
+                    mime: {"schema": {"type": "string", "format": "binary"}}
+                    for mime in ("audio/mpeg", "audio/wav")
+                }
+            }
+        },
+        max_body_size=content_files.TEXT_LIMIT + 4096,
+    )
+    async def synthesize(body: SendSpeech, user=session):
+        return await authorized_call(
+            engine,
+            router,
+            user,
+            body.token_id,
+            body.revision,
+            idempotency_key=body.turn_id,
+            speech_body=body.request.model_dump(exclude_none=True),
         )
 
     @api.get(

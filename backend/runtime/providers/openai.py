@@ -29,6 +29,24 @@ class OpenAI(Definition):
     model_families = (GPTImage, Astra, SearchGPT, GPT55Pro)
     subscription_model = CodexModel
 
+    def preset_voices(self, model):
+        base = (
+            "alloy",
+            "ash",
+            "coral",
+            "echo",
+            "fable",
+            "onyx",
+            "nova",
+            "sage",
+            "shimmer",
+        )
+        return (
+            base
+            if model.startswith("tts-1")
+            else (*base, "ballad", "verse", "marin", "cedar")
+        )
+
     def speech_capabilities(self, row):
         caps = super().speech_capabilities(row)
         return (
