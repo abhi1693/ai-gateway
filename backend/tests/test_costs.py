@@ -13,7 +13,7 @@ from costs import budgets, ledger, totals
 from costs.models import CostBudget, CostCall, CostPeriod
 from costs.totals import CostFilters, report
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlmodel import select
 from test_alias_execution import AUTH, CHAT, DIRECT, PREVIEW, TRACE, make, provider
 from test_routing import seed
@@ -810,31 +810,72 @@ async def test_mandatory_reviewer_obeys_its_own_limit(storage):
     assert not calls
 
 
+async def test_database_usage_matches_meter_for_current_and_expired_buckets(storage):
+    import json
+
+    from token_policy import update_usage, window
+
+    now = 1_700_000_000.25
+    meter = SimpleNamespace(started=now, sent=True)
+    previous = {
+        "day": {"window": "2023-11-13", "tokens": 50},
+        "month": {
+            "window": window("month", now),
+            "tokens": 80,
+            "requests": 4,
+            "unreported": 1,
+        },
+        "requests": 12,
+        "quota": {"checked_at": 100},
+        "last_used": int(now) + 1,
+    }
+    async with db.AsyncSession(storage) as session:
+        for total in (0, 7):
+            for connection in (False, True):
+                actual = await session.scalar(
+                    text(
+                        "SELECT add_request_usage(CAST(:previous AS jsonb), :started, :tokens, :connection)"
+                    ),
+                    {
+                        "previous": json.dumps(previous),
+                        "started": now,
+                        "tokens": total,
+                        "connection": connection,
+                    },
+                )
+                expected = dict(previous)
+                with patch("token_policy.time", wraps=time) as clock:
+                    clock.time.return_value = now
+                    update_usage(expected, meter, total, count_request=connection)
+                assert actual == expected
+
+
 async def test_direct_settlement_reuses_usage_receipt(storage):
     events = []
     original_summary = ledger.summary
-    original_lock = journal.locked_activity
 
     def summarize(calls):
         if calls:
             events.append("totals")
         return original_summary(calls)
 
-    async def lock(session, meter):
-        events.append("lock")
-        return await original_lock(session, meter)
+    @event.listens_for(storage.sync_engine, "before_cursor_execute")
+    def observe(conn, cursor, sql, params, context, many):
+        if "settle_request(" in sql:
+            events.append("settle")
+        if "lock_settlement(" in sql:
+            events.append("separate lock")
 
     await seed(storage, Policy())
     with (
         TestClient(make(storage, provider([])), headers=AUTH) as client,
         patch.object(ledger, "receipt", wraps=ledger.receipt) as calculate,
         patch.object(ledger, "summary", summarize),
-        patch.object(journal, "locked_activity", lock),
     ):
         response = client.post(CHAT, json=DIRECT)
         assert response.status_code == 200, response.text
         calculate.assert_called_once()
-        assert events == ["totals", "lock"]
+        assert events == ["totals", "settle"]
     async with db.AsyncSession(storage) as session:
         charge = (await session.exec(select(CostCall))).one()
         trace = await session.get(db.RequestLog, charge.trace_id)
@@ -842,6 +883,43 @@ async def test_direct_settlement_reuses_usage_receipt(storage):
         assert charge.outcome == trace.data["outcome"]
         assert charge.state != "pending"
         assert charge.tokens == response.json()["usage"]["total_tokens"]
+
+
+async def test_combined_settlement_hands_off_new_pending_hold_once(storage):
+    await seed(storage, Policy())
+    pending = time.time() + 60
+    calls = []
+
+    async def send(request):
+        if request.method == "POST":
+            async with db.AsyncSession(storage) as session, session.begin():
+                await session.get(db.Workspace, "local", with_for_update=True)
+                token = await session.get(db.ApiToken, db.digest("air_test"))
+                token.activity = {**token.activity, "pending": pending}
+        return provider(calls)(request)
+
+    with (
+        TestClient(make(storage, send), headers=AUTH) as client,
+        patch.object(
+            journal, "locked_activity", wraps=journal.locked_activity
+        ) as staged,
+        patch.object(
+            journal, "settle_request", wraps=journal.settle_request
+        ) as combined,
+    ):
+        response = client.post(CHAT, json=DIRECT)
+        assert response.is_success, response.text
+        combined.assert_awaited_once()
+        staged.assert_awaited_once()
+    async with db.AsyncSession(storage) as session:
+        token = await session.get(db.ApiToken, db.digest("air_test"))
+        assert token.activity["pending"] == pending
+        assert token.activity["day"]["tokens"] == 10
+        connection = await session.get(db.ConnectionUsage, ("local", "a"))
+        assert connection.activity["month"]["requests"] == 1
+        assert (await session.exec(select(db.ModelMinute))).one().requests == 1
+        assert (await session.exec(select(CostCall))).one().tokens == 10
+        assert (await session.exec(select(db.AdmissionLease))).one().expires == 0
 
 
 async def test_metered_execution_feedback_and_idempotent_duplicate(storage):

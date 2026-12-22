@@ -114,6 +114,82 @@ class SettlementActivity(NamedTuple):
     circuit: db.ProviderCircuit | None
 
 
+# The minute sample must be conditional too. A declined settlement hands
+# the still-locked transaction back to Meter._persist without any writes.
+SETTLE_REQUEST = text(
+    """
+    WITH settled AS MATERIALIZED (
+        SELECT settle_request(
+            :owner_id, :token_id, :subject, :provider, :circuit_model,
+            :revision, :started, :summary, :monitor, :receipt
+        ) AS elapsed
+    ), measured AS (
+    """
+    + measurements.increment_sql("FROM settled WHERE elapsed IS NOT NULL")
+    + """
+    )
+    SELECT elapsed FROM settled
+    """
+).bindparams(
+    *(bindparam(key, type_=JSONB()) for key in ("summary", "monitor", "receipt"))
+)
+
+
+async def settle_request(session, meter, bill):
+    """Try one round trip for an ordinary, successful, final provider call."""
+    run = meter.run
+    obs = meter.observation
+    if (
+        not bill
+        or not meter.sent
+        or not meter.connection
+        or meter.report
+        or not obs.success
+        or not obs.finished
+        or obs.failure
+        or meter.persisted_intent
+        or meter.probe
+        or run.pin_key
+        or run.replayed
+        or (meter.breaker and meter.breaker.slow_call_ms)
+        or not getattr(meter, "intent", None)
+        or meter.intent.state != "pending"
+    ):
+        return False
+    sample = measurements.sample(meter)
+    if not sample:
+        return False
+    summary = run.snapshot(final=True)
+    item = await ledger.preview_settlement(meter, bill, summary)
+    locked = time.monotonic()
+    elapsed = await session.scalar(
+        SETTLE_REQUEST,
+        params={
+            **sample,
+            "owner_id": meter.owner,
+            "token_id": meter.identifier,
+            "subject": meter.identity,
+            "provider": meter.connection,
+            "circuit_model": meter.circuit_key[2] if meter.breaker else None,
+            "revision": meter.revision,
+            "started": meter.started,
+            "summary": summary,
+            "monitor": run.timeline.snapshot(),
+            "receipt": item.model_dump(
+                mode="json", include={"id", "trace_id", *SETTLE_FIELDS}
+            ),
+        },
+    )
+    if elapsed is None:
+        return False
+    run.timeline.mark("settlement_query", locked)
+    summary["elapsed_ms"] = item.elapsed_ms = elapsed
+    meter.intent = item
+    run.cost_ids[item.id] = meter.call
+    run.final_cost = True
+    return True
+
+
 async def locked_activity(s, meter):
     """Lock the owner before reading the latest counters and circuit state."""
     locked = time.monotonic()

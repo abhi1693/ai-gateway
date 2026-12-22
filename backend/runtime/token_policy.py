@@ -570,8 +570,9 @@ class Meter:
         final = bool(self.run and self.role == "answer" and self.run.status)
         async with db.AsyncSession(self.engine) as s, s.begin():
             await self._checkout(s)
-            revision, activity = await journal.locked_activity(s, self)
-            await self._persist(s, revision, activity, total, bill, final=final)
+            if not final or not await journal.settle_request(s, self, bill):
+                revision, activity = await journal.locked_activity(s, self)
+                await self._persist(s, revision, activity, total, bill, final=final)
         if final:
             self.run.settled = True
         if (

@@ -273,19 +273,31 @@ async def settle(s, meter, bill, *, outcome, controlled=True):
     settlement = await _settlement(s, meter, controlled)
     if settlement is None:
         return None
+    await _apply_receipt(settlement, meter, bill, outcome)
+    meter.run.cost_ids[settlement.item.id] = meter.call
+    if outcome is not None:
+        meter.run.final_cost = True
+    return settlement.parameters()
+
+
+async def preview_settlement(meter, bill, outcome):
+    """Leave the pending intent untouched until PostgreSQL accepts this path."""
+    item = meter.intent.model_copy()
+    await _apply_receipt(JournalSettlement(item), meter, bill, outcome)
+    return item
+
+
+async def _apply_receipt(settlement, meter, bill, outcome):
     item = settlement.item
     obs = meter.observation
     await settlement.apply(bill, meter.stats, obs.success)
     if obs.images:
         item.operation = "image"
-    meter.run.cost_ids[item.id] = meter.call
     if outcome is not None:
         if outcome.get("retries"):
             item.details = {**item.details, "recovered": True}
         item.outcome = outcome["outcome"]
         item.elapsed_ms = outcome["elapsed_ms"]
-        meter.run.final_cost = True
-    return settlement.parameters()
 
 
 async def finish(s, run):

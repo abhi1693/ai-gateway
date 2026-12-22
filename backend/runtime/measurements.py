@@ -69,7 +69,7 @@ class Observation:
             self.schema = None
 
 
-def _increment():
+def increment_sql(source=""):
     # PostgreSQL dialect INSERT ... ON CONFLICT statements don't participate
     # in SQLAlchemy's compilation cache. Compile a fixed shape once. Only
     # column names from our own mapped table appear in this SQL.
@@ -77,14 +77,14 @@ def _increment():
     columns = [c.name for c in table.columns]
     keys = [c.name for c in table.primary_key.columns]
     totals = [f"{c} = modelminute.{c} + excluded.{c}" for c in columns if c not in keys]
-    return text(
+    return (
         f"INSERT INTO modelminute ({', '.join(columns)}) "
-        f"VALUES ({', '.join(':sample_' + c for c in columns)}) "
+        f"SELECT {', '.join(':sample_' + c for c in columns)} {source} "
         f"ON CONFLICT ({', '.join(keys)}) DO UPDATE SET {', '.join(totals)}"
     )
 
 
-INCREMENT = _increment()
+INCREMENT = text(increment_sql())
 
 
 def sample(meter):

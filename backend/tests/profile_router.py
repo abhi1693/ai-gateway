@@ -160,6 +160,7 @@ async def test_profile(storage, monkeypatch):
             if (
                 ("FOR UPDATE" in statement and "workspace" in statement)
                 or "lock_settlement(" in statement
+                or "settle_request(" in statement
                 or ("register_request(" in statement and parameters["started"] is None)
             ):
                 lock_queries.append(duration_ms)
