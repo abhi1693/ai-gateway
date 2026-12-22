@@ -159,6 +159,18 @@ def apply(alias, data, project, *, task=None, supply_limit=True, search_provider
         )
         if canonical(generation_schema(fmt)) != canonical(alias.output_schema):
             raise HTTPException(400, "alias_schema_conflict")
+    fmt = validated_response_format(data)
+    if alias.structured_output == "deny" and fmt["type"] != "text":
+        raise HTTPException(403, "structured_output_disabled")
+    if (
+        alias.structured_output == "require"
+        and fmt["type"] == "text"
+        and alias.output_schema is None
+    ):
+        raise HTTPException(400, "structured_output_required")
+
+
+def validated_response_format(data):
     fmt = data.get("response_format", {"type": "text"})
     if not isinstance(fmt, dict) or fmt.get("type") not in (
         "text",
@@ -168,14 +180,7 @@ def apply(alias, data, project, *, task=None, supply_limit=True, search_provider
         raise HTTPException(400, "invalid_response_format")
     if fmt.get("type") == "json_schema" and generation_schema(fmt) is None:
         raise HTTPException(400, "invalid_response_format")
-    if alias.structured_output == "deny" and fmt["type"] != "text":
-        raise HTTPException(403, "structured_output_disabled")
-    if (
-        alias.structured_output == "require"
-        and fmt["type"] == "text"
-        and alias.output_schema is None
-    ):
-        raise HTTPException(400, "structured_output_required")
+    return fmt
 
 
 def generation_schema(fmt):

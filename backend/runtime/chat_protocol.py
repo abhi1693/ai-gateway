@@ -68,6 +68,34 @@ def is_alias(cfg, model, headers, data=None):
     )
 
 
+def normalize_chat_options(data, *, routed):
+    """Remove gateway-only fields and validate options before provider selection."""
+    task_id = data.pop("task_id", None)
+    task = data.pop("routing_task", None)
+    if "validation_schema" in data and (
+        not routed or not isinstance(data["validation_schema"], dict)
+    ):
+        raise HTTPException(400, "invalid_validation_schema")
+    schema = data.pop("validation_schema", None)
+    if task_id and not routed:
+        raise HTTPException(400, "task_id_requires_alias")
+    if task and not routed:
+        raise HTTPException(400, "routing_task_requires_intent_alias")
+
+    policies.validated_response_format(data)
+    if "stream_options" in data:
+        options = data["stream_options"]
+        if (
+            not isinstance(options, dict)
+            or options.keys() - {"include_usage"}
+            or type(options.get("include_usage", False)) is not bool
+        ):
+            raise HTTPException(400, "invalid_stream_options")
+        if not data.get("stream"):
+            del data["stream_options"]
+    return task_id, task, schema
+
+
 def chat_target(data, headers):
     """Strip gateway-only fields before policy checks and upstream translation."""
     model = data["model"]

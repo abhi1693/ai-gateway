@@ -1626,3 +1626,51 @@ async def test_empty_codex_turn_preserves_worker_error(turn_error, expected, cau
         )
     assert (error.value.code, error.value.cause) == (expected, cause)
     meter.observation.completed.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("options", "code"),
+    [
+        ({"validation_schema": {}, "task_id": "t"}, "invalid_validation_schema"),
+        ({"task_id": "t", "routing_task": "test"}, "task_id_requires_alias"),
+        ({"routing_task": "test"}, "routing_task_requires_intent_alias"),
+        (
+            {"response_format": {"type": "json_schema"}, "stream_options": None},
+            "invalid_response_format",
+        ),
+        ({"stream_options": {"include_usage": 1}}, "invalid_stream_options"),
+        ({"stream_options": {"unknown": False}}, "invalid_stream_options"),
+    ],
+)
+def test_direct_chat_option_errors_match_preflight(tmp_path, options, code):
+    def reject(_):
+        pytest.fail("Invalid chat options reached inference")
+
+    with TestClient(build(tmp_path, reject)) as client:
+        for path in (CHAT, CHAT + "/validate"):
+            response = client.post(path, headers=AUTH, json={**SERVER, **options})
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == code
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_alias_normalization_removes_gateway_only_fields(stream):
+    from chat_protocol import normalize_chat_options
+
+    data = {
+        **DATA,
+        "stream": stream,
+        "stream_options": {"include_usage": True},
+        "task_id": "t",
+        "routing_task": "classify",
+        "validation_schema": {"type": "object"},
+    }
+    assert normalize_chat_options(data, routed=True) == (
+        "t",
+        "classify",
+        {"type": "object"},
+    )
+    expected = {**DATA, "stream": stream}
+    if stream:
+        expected["stream_options"] = {"include_usage": True}
+    assert data == expected

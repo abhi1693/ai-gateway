@@ -41,6 +41,7 @@ from chat_protocol import (
     denied_feature,
     failure,
     is_alias,
+    normalize_chat_options,
     payload,
     qualified_model,
     rejection,
@@ -719,15 +720,11 @@ def install(
                 policy
                 and policy.aliases is not None
                 and not nested
-                and (not routed or decision or not policy.allows_alias(data["model"]))
+                and (not routed or not policy.allows_alias(data["model"]))
             ):
                 return failure(403, "alias_required")
             request.scope["execution_start"] = now
-            cfg_alias = (
-                cfg.published(data["model"])
-                if not decision and is_alias(cfg, data["model"], request.headers, data)
-                else None
-            )
+            cfg_alias = cfg.published(data["model"]) if routed else None
             if not (nested or decision or preview):
                 try:
                     await cache_runtime.prepare(request, data, cfg_alias)
@@ -759,6 +756,7 @@ def install(
                         stack,
                         data,
                         cfg_alias,
+                        routed=routed,
                     ),
                 )
                 if isinstance(response, Stream):
@@ -926,7 +924,17 @@ def install(
         return discovery.validation(data, None, 1)
 
     async def process(
-        request, decision, preview, project, policy, admission, stack, data, alias
+        request,
+        decision,
+        preview,
+        project,
+        policy,
+        admission,
+        stack,
+        data,
+        alias,
+        *,
+        routed,
     ):
         if not decision:
             selected_search = policies.api_search_provider(request.scope, cfg, alias)
@@ -939,37 +947,7 @@ def install(
                     "query"
                 ) or searxng.query(data["messages"])
             await content_files.prepare(data, request.scope)
-        task_id = data.pop("task_id", None)
-        task = data.pop("routing_task", None)
-        routed = not decision and is_alias(cfg, data["model"], request.headers, data)
-        if "validation_schema" in data and (
-            not routed or not isinstance(data["validation_schema"], dict)
-        ):
-            return failure(400, "invalid_validation_schema")
-        schema = data.pop("validation_schema", None)
-        if task_id and not routed:
-            return failure(400, "task_id_requires_alias")
-        if task and not routed:
-            return failure(400, "routing_task_requires_intent_alias")
-        if not decision:
-            fmt = data.get("response_format", {"type": "text"})
-            if (
-                not isinstance(fmt, dict)
-                or fmt.get("type") not in ("text", "json_schema", "json_object")
-                or (
-                    fmt.get("type") == "json_schema"
-                    and policies.generation_schema(fmt) is None
-                )
-            ):
-                return failure(400, "invalid_response_format")
-            if "stream_options" in data and (
-                not isinstance(data["stream_options"], dict)
-                or set(data["stream_options"]) - {"include_usage"}
-                or type(data["stream_options"].get("include_usage", False)) is not bool
-            ):
-                return failure(400, "invalid_stream_options")
-            if not data.get("stream"):
-                data.pop("stream_options", None)
+            task_id, task, schema = normalize_chat_options(data, routed=routed)
         if routed:
             if "x-ai-provider" in request.headers or "provider" in data:
                 return failure(400, "invalid_or_conflicting_routing_target")
