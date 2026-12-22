@@ -15,17 +15,9 @@ from sqlmodel import select
 
 from . import budgets, ledger, totals
 from .controls import USD, subjects
+from .corrections import PrivateRates, ProviderEvidence
 from .models import CostAdjustment, CostCall, CostStatement
-from .pricing import (
-    NON_METERED,
-    ZERO,
-    Pricing,
-    Receipt,
-    day_at,
-    decimal,
-    money,
-    price_book,
-)
+from .pricing import ZERO, Receipt, decimal, money
 
 
 class Evidence(Strict):
@@ -116,71 +108,6 @@ def snap(call):
     }
 
 
-def proposal(row, reason, evidence, overrides):
-    old = row.details
-    if row.state == "pending" or row.channel in NON_METERED:
-        raise HTTPException(409, "Only settled API calls can be reconciled.")
-    if evidence.reference and evidence.reference != old.get("reference"):
-        raise HTTPException(
-            409, "Generation reference does not match the recorded call."
-        )
-    if reason != "apply_private_rates":
-        charge = decimal(evidence.usd or "0")
-        if charge is None:
-            raise HTTPException(422, "Provide a valid USD charge.")
-        details = {
-            k: v for k, v in old.items() if k not in ("reason", "lines", "basis")
-        }
-        return Receipt(
-            "reported" if charge else "free",
-            charge,
-            {**details, "basis": "Provider evidence", "lines": []},
-        )
-    if row.state == "reported" or old.get("basis") in (
-        "OpenRouter credits",
-        "xAI usage",
-        "Provider evidence",
-    ):
-        raise HTTPException(409, "Repricing cannot replace a reported charge.")
-    override = overrides.get((row.connection_id, row.model))
-    if not override or not old.get("units") or row.reserved:
-        raise HTTPException(
-            409,
-            "Requires private rates, recorded quantities and a settled reservation.",
-        )
-    info = {
-        "values": override,
-        "sources": dict.fromkeys(override, "Override"),
-        "overrides": override,
-    }
-    replacements = price_book(None, info, row.created)
-    if old.get("options", {}).get("tier") == "batch":
-        replacements = [r for r in replacements if r.get("tier") == "batch"]
-    if not replacements:
-        raise HTTPException(409, "Set a private rate first.")
-    rates = [
-        r for r in old.get("rates", []) if r.get("source") != "Override"
-    ] + replacements
-    price = Pricing(
-        row.channel,
-        row.provider,
-        row.operation,
-        rates,
-        old.get("options", {}),
-        day_at(row.created),
-    )
-    result = price.calculate(old["units"])
-    if result.state in budgets.INCOMPLETE or not any(
-        line["source"] == "Override" for line in result.details["lines"]
-    ):
-        raise HTTPException(409, "The private rates do not fully cover this call.")
-    result.details = {
-        **{k: v for k, v in old.items() if k != "reason"},
-        **result.details,
-    }
-    return result
-
-
 async def update_journal(s, owner, by_trace):
     for trace, items in by_trace.items():
         log = await s.get(db.RequestLog, trace, with_for_update=True)
@@ -229,6 +156,62 @@ async def update_journal(s, owner, by_trace):
         flag_modified(log, "data")
 
 
+def _preview(row, bill):
+    return ProposedCharge(
+        id=row.id,
+        previous=money(row.usd),
+        updated=money(bill.amount),
+        state=bill.state,
+        delta=money(bill.amount - (row.usd or ZERO)),
+        released=money(row.reserved),
+        reason=bill.details.get("reason"),
+    )
+
+
+def _proposal(owner, body, changes):
+    previews = [_preview(row, bill) for row, bill in changes]
+    key = hashlib.sha256(
+        json.dumps(
+            [
+                owner,
+                body.model_dump(exclude={"confirm"}),
+                [x.model_dump() for x in previews],
+                [bill.details for _, bill in changes],
+            ],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    return Proposal(
+        calls=previews,
+        delta=money(sum(Decimal(x.delta) for x in previews)),
+        confirm=key,
+        applied=False,
+    )
+
+
+async def _apply(s, who, owner, reason, changes, now):
+    updated = defaultdict(list)
+    for row, bill in changes:
+        previous = snap(row)
+        await budgets.change(s, who, row, amount=bill.amount, state=bill.state)
+        row.details = bill.details
+        row.savings = bill.savings
+        row.revision += 1
+        s.add(
+            CostAdjustment(
+                call_id=row.id,
+                revision=row.revision,
+                created=now,
+                actor=who,
+                reason=reason,
+                previous=previous,
+                updated=snap(row),
+            )
+        )
+        updated[row.trace_id].append(row)
+    await update_journal(s, owner, updated)
+
+
 async def correct(engine, who, owner, body):
     async with db.AsyncSession(engine) as s, s.begin():
         modifying = bool(body.confirm)
@@ -242,80 +225,21 @@ async def correct(engine, who, owner, body):
         rows = (await s.exec(q.with_for_update() if modifying else q)).all()
         if len(rows) != len(requests):
             raise HTTPException(404, "Call not found.")
-        overrides = {}
-        if body.reason == "apply_private_rates":
-            for o in await s.exec(
-                select(db.ModelOverride).where(
-                    db.ModelOverride.owner == owner,
-                    db.ModelOverride.model.in_([r.model for r in rows]),
-                )
-            ):
-                if key := w.connection_ids.get(o.name):
-                    overrides[key, o.model] = o.data
-        now = int(time.time())
-        previews = []
-        changes = []
-        for row in rows:
-            evidence = requests[row.id]
-            if row.revision != evidence.revision:
-                raise HTTPException(
-                    409, "Charge changed. Preview the correction again."
-                )
-            if row.created < (now // totals.DAY - totals.RAW_DAYS) * totals.DAY:
-                raise HTTPException(409, "This call has passed the correction window.")
-            bill = proposal(row, body.reason, evidence, overrides)
-            previews.append(
-                ProposedCharge(
-                    id=row.id,
-                    previous=money(row.usd),
-                    updated=money(bill.amount),
-                    state=bill.state,
-                    delta=money(bill.amount - (row.usd or ZERO)),
-                    released=money(row.reserved),
-                    reason=bill.details.get("reason"),
-                )
-            )
-            changes.append((row, bill))
-        key = hashlib.sha256(
-            json.dumps(
-                [
-                    owner,
-                    body.model_dump(exclude={"confirm"}),
-                    [x.model_dump() for x in previews],
-                    [bill.details for _, bill in changes],
-                ],
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
-        if modifying:
-            if key != body.confirm:
-                raise HTTPException(409, "Proposal changed. Preview it again.")
-            updated = defaultdict(list)
-            for row, bill in changes:
-                previous = snap(row)
-                await budgets.change(s, who, row, amount=bill.amount, state=bill.state)
-                row.details = bill.details
-                row.savings = bill.savings
-                row.revision += 1
-                s.add(
-                    CostAdjustment(
-                        call_id=row.id,
-                        revision=row.revision,
-                        created=now,
-                        actor=who,
-                        reason=body.reason,
-                        previous=previous,
-                        updated=snap(row),
-                    )
-                )
-                updated[row.trace_id].append(row)
-            await update_journal(s, owner, updated)
-        return Proposal(
-            calls=previews,
-            delta=money(sum(Decimal(x.delta) for x in previews)),
-            confirm=key,
-            applied=modifying,
+        policy = (
+            await PrivateRates.load(s, w, rows)
+            if body.reason == "apply_private_rates"
+            else ProviderEvidence()
         )
+        now = int(time.time())
+        changes = [(row, policy.propose(row, requests[row.id], now)) for row in rows]
+        proposal = _proposal(owner, body, changes)
+        if not modifying:
+            return proposal
+        if proposal.confirm != body.confirm:
+            raise HTTPException(409, "Proposal changed. Preview it again.")
+        await _apply(s, who, owner, body.reason, changes, now)
+        proposal.applied = True
+        return proposal
 
 
 async def history(engine, who, owner, key):

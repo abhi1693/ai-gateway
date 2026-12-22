@@ -1127,3 +1127,78 @@ def test_answer_budget_counts_classifier_once_and_keeps_review_reserved():
     assert [call[3] for call in pending] == ["evaluator"]
     assert after.max_cost_usd == 0.75
     assert alias.max_cost_usd == 1
+
+
+async def test_private_rate_correction_requires_current_batch_preview(storage):
+    import pytest
+    from costs import reconcile
+    from fastapi import HTTPException
+
+    await seed(storage, Policy())
+    now = int(time.time())
+    async with db.AsyncSession(storage) as s, s.begin():
+        workspace = await s.get(db.Workspace, "local")
+        workspace.connection_ids = {"a": "c"}
+        row = call(
+            now,
+            state="unknown",
+            details={
+                "units": {"input": 100, "output": 0},
+                "options": {"tier": "batch"},
+            },
+        )
+        key = row.id
+        s.add(row)
+        s.add(
+            db.ModelOverride(
+                owner="local", name="a", model="m", checked=now, data={"input_usd": 10}
+            )
+        )
+
+    body = reconcile.Correction(
+        reason="apply_private_rates",
+        entries=[reconcile.Evidence(call_id=key, revision=1)],
+    )
+
+    async def submit():
+        return await reconcile.correct(storage, "owner", "local", body)
+
+    async def set_rate(amount):
+        async with db.AsyncSession(storage) as s, s.begin():
+            override = await s.get(db.ModelOverride, ("local", "a", "m"))
+            override.data = {
+                "input_usd": 10,
+                "rates": [
+                    {
+                        "medium": "text",
+                        "direction": "input",
+                        "unit": "token",
+                        "tier": "batch",
+                        "usd": amount,
+                    }
+                ],
+            }
+
+    with pytest.raises(HTTPException, match="Set a private rate"):
+        await submit()
+    await set_rate(2)
+    first = await submit()
+    assert D(first.delta) == D("0.0002")
+    body.confirm = first.confirm
+    await set_rate(3)
+    with pytest.raises(HTTPException, match="Proposal changed"):
+        await submit()
+    body.confirm = None
+    second = await submit()
+    assert D(second.delta) == D("0.0003")
+    body.confirm = second.confirm
+    assert (await submit()).calls == second.calls
+    async with db.AsyncSession(storage) as s, s.begin():
+        row = await s.get(CostCall, key)
+        assert row.revision == 2 and row.usd == D(second.delta)
+        row.state = "partial"
+        row.details = {**row.details, "basis": "Provider evidence"}
+    body.confirm = None
+    body.entries[0].revision = 2
+    with pytest.raises(HTTPException, match="cannot replace a reported charge"):
+        await submit()
