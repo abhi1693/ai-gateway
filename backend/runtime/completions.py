@@ -1140,6 +1140,38 @@ def install(
             )
         return None
 
+    async def prime_response(response, connection, meter):
+        if not isinstance(response, Stream) or connection in cfg.accounts:
+            return response
+        if await response.prime(meter):
+            return response
+        status = meter.observation.status
+        return failure(
+            status if status in (400, 422, 429, 504) else 502,
+            "provider_timeout" if status == 504 else "upstream_error",
+        )
+
+    async def finish_buffered(request, run, data, result, response, stack):
+        """Return the final response, or None when the evaluator vetoes the answer."""
+        if run.alias.evaluator:
+            if violation := run.budget_error(calls_needed=1):
+                return failure(429, violation)
+            start = time.monotonic()
+            try:
+                approved = await request.scope["review"](
+                    run.alias.evaluator, run.messages, result, run
+                )
+            finally:
+                run.phase("evaluation", start)
+            if violation := run.budget_error():
+                return failure(429, violation)
+            if not approved:
+                return None
+        if data.get("stream"):
+            include = data.get("stream_options") == {"include_usage": True}
+            return Stream(execution.buffered(result, include), stack)
+        return response
+
     async def run_alias(request, project, policy, admission, data, run, stack):
         root = run.alias
         run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
@@ -1190,15 +1222,7 @@ def install(
             )
             async with AsyncExitStack() as attempt_stack:
                 response = await execute(*args, attempt_stack, run=run)
-                if (
-                    isinstance(response, Stream)
-                    and choice.connection not in cfg.accounts
-                ) and not await response.prime(meter):
-                    status = meter.observation.status
-                    response = failure(
-                        status if status in (400, 422, 429, 504) else 502,
-                        "provider_timeout" if status == 504 else "upstream_error",
-                    )
+                response = await prime_response(response, choice.connection, meter)
                 attempt["status"] = response.status_code
                 if response.status_code != 200:
                     code = (await unpack(response))["error"]["code"]
@@ -1227,26 +1251,14 @@ def install(
                     run.status = response.status_code
             # Release the answer slot and settle token usage before the independent
             # evaluator starts. Evaluators can only veto, never choose a provider.
-            if not error and alias.evaluator:
-                if violation := run.budget_error(calls_needed=1):
-                    return failure(429, violation)
-                start = time.monotonic()
-                try:
-                    approved = await request.scope["review"](
-                        alias.evaluator, run.messages, result, run
-                    )
-                finally:
-                    run.phase("evaluation", start)
-                if violation := run.budget_error():
-                    return failure(429, violation)
-                if not approved:
-                    error = "evaluation_failed"
-                    attempt.update(success=False, validation=error)
             if not error:
-                if data.get("stream"):
-                    include = data.get("stream_options") == {"include_usage": True}
-                    return Stream(execution.buffered(result, include), stack)
-                return response
+                final = await finish_buffered(
+                    request, run, data, result, response, stack
+                )
+                if final is not None:
+                    return final
+                error = "evaluation_failed"
+                attempt.update(success=False, validation=error)
             if not run.escalate(choice, error):
                 break
         return last_failure or failure(502, "output_validation_failed")

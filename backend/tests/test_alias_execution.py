@@ -488,8 +488,8 @@ def test_monotonic():
     }
 
 
-@pytest.mark.parametrize("allow", [True, False])
-async def test_optional_evaluation_charged_and_scoped(storage, allow):
+@pytest.mark.parametrize("allow,stream", [(True, False), (True, True), (False, False)])
+async def test_optional_evaluation_charged_and_scoped(storage, allow, stream):
     await seed(
         storage,
         Policy(rpm=1, budget=100, connections=None if allow else ["provider/a"]),
@@ -499,27 +499,47 @@ async def test_optional_evaluation_charged_and_scoped(storage, allow):
         strategy="failover",
         targets=[{"connection": "a", "model": m} for m in ("m", "n")],
         evaluator={"connection": "b", "model": "m", "criteria": "No speculation."},
+        streaming=True,
         max_attempts=2,
     )
     calls = []
     with TestClient(
         make(
             storage,
-            provider(calls, VALID, '{"accepted":false}', VALID, '{"accepted":true}'),
+            provider(
+                calls, "vetoed answer", '{"accepted":false}', VALID, '{"accepted":true}'
+            ),
         )
     ) as c:
-        r = c.post(CHAT, headers=TRACE, json=DATA)
+        body = (
+            {**DATA, "stream": True, "stream_options": {"include_usage": True}}
+            if stream
+            else DATA
+        )
+        r = c.post(CHAT, headers=AUTH if stream else TRACE, json=body)
         if not allow:
             assert r.status_code == 403 and not calls
             return
         assert r.is_success, r.text
-        trace = r.json()["routing"]
-        assert [a["role"] for a in trace["auxiliary"]] == ["evaluator", "evaluator"]
-        assert (
-            trace["total_tokens"] == 40
-            and trace["attempts"][0]["validation"] == "evaluation_failed"
-        )
-        assert "No speculation." not in json.dumps(trace) and len(calls) == 4
+        assert len(calls) == 4
+        if stream:
+            assert "vetoed answer" not in r.text
+            answer, usage = [
+                json.loads(line[6:])
+                for line in r.iter_lines()
+                if line.startswith("data: {")
+            ]
+            assert answer["choices"][0]["delta"]["content"] == VALID
+            assert usage["usage"]["total_tokens"] == 10
+            assert r.text.rstrip().endswith("data: [DONE]")
+        else:
+            trace = r.json()["routing"]
+            assert [a["role"] for a in trace["auxiliary"]] == ["evaluator", "evaluator"]
+            assert (
+                trace["total_tokens"] == 40
+                and trace["attempts"][0]["validation"] == "evaluation_failed"
+            )
+            assert "No speculation." not in json.dumps(trace)
         assert (
             await analytics.report(storage, "local", "test", 7)
         ).metrics.evaluator_tokens == 20
