@@ -139,34 +139,35 @@ def in_band(meter, body):
     meter.observation.status = status
 
 
+_NON_TEXT_OUTPUT = (
+    "refusal",
+    "images",
+    "audio",
+    "videos",
+    "tool_calls",
+    "function_call",
+)
+
+
+def _empty_choice(choice):
+    if not isinstance(choice, dict) or choice.get("finish_reason") not in (
+        None,
+        "stop",
+    ):
+        return False
+    message = choice.get("message")
+    if not isinstance(message, dict) or any(message.get(k) for k in _NON_TEXT_OUTPUT):
+        return False
+    text = message.get("content")
+    return text is None or (isinstance(text, str) and not text.strip())
+
+
 def empty(body):
     """Do not mistake refusal, token exhaustion or media output for an outage."""
     choices = body.get("choices")
-    if not isinstance(choices, list):
-        return False
-    for choice in choices:
-        if not isinstance(choice, dict) or choice.get("finish_reason") not in (
-            None,
-            "stop",
-        ):
-            return False
-        message = choice.get("message")
-        if not isinstance(message, dict) or any(
-            message.get(k)
-            for k in (
-                "refusal",
-                "images",
-                "audio",
-                "videos",
-                "tool_calls",
-                "function_call",
-            )
-        ):
-            return False
-        text = message.get("content")
-        if text is not None and (not isinstance(text, str) or text.strip()):
-            return False
-    return True
+    return isinstance(choices, list) and all(
+        _empty_choice(choice) for choice in choices
+    )
 
 
 def retry(alias, meter, code, count):
@@ -186,7 +187,11 @@ def retry(alias, meter, code, count):
     ):
         # The token's unreported-usage hold already rules out another call.
         return False
-    cause = obs.failure
+    return _retry_failure(alias, meter, obs.failure)
+
+
+def _retry_failure(alias, meter, cause):
+    """Apply provider-specific retry rules after checking the attempt and token limits."""
     if cause == "rate_limit":
         return alias.retry_rate_limits and not meter.stats
     # A remote media job can outlive the HTTP exchange.

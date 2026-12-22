@@ -59,6 +59,53 @@ def test_in_band_failure_precedence(body, status, reason):
     assert meter.observation.failure == failover.classify(status, body) == reason
 
 
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"message": {"content": "answer"}},
+        {"message": {"refusal": "declined"}},
+        {"message": {"images": ["image"]}},
+        {"message": {"audio": {"data": "audio"}}},
+        {"message": {"videos": ["video"]}},
+        {"message": {"tool_calls": [{"id": "call"}]}},
+        {"message": {"function_call": {"name": "lookup"}}},
+        {"message": {}, "finish_reason": "length"},
+        {"message": {}, "finish_reason": "content_filter"},
+        {"message": {"content": []}},
+        {},
+    ],
+)
+def test_one_nonempty_or_invalid_choice_prevents_empty_response_retry(choice):
+    blank = {"message": {"content": "  "}, "finish_reason": "stop"}
+    assert not failover.empty({"choices": [blank, choice]})
+
+
+@pytest.mark.parametrize(
+    "cause,options,expected",
+    [
+        ("connection_error", {}, True),
+        ("connection_error", {"retry_on": []}, False),
+        ("server_error", {}, False),
+        ("timeout", {"retry_ambiguous": True}, False),
+        ("rate_limit", {"retry_rate_limits": True}, True),
+    ],
+)
+def test_media_retry_policy(cause, options, expected):
+    from types import SimpleNamespace
+
+    from settings import Alias
+
+    alias = Alias(**ROUTE, **options)
+    meter = SimpleNamespace(
+        observation=SimpleNamespace(dispatched=1, failure=cause),
+        run=SimpleNamespace(batch=False),
+        operation="video",
+        sent=False,
+        stats={},
+    )
+    assert failover.retry(alias, meter, "upstream_error", 0) is expected
+
+
 async def test_provider_failure_preserves_validation_attempts(storage):
     route = {
         **ROUTE,
