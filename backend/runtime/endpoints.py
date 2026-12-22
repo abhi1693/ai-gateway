@@ -12,7 +12,6 @@ from settings import Environment
 
 class Destinations(Environment):
     provider_private_hosts: list[str] = Field(default_factory=list)
-    provider_endpoint_allowlist: list[str] = Field(default_factory=list)
     pghost: str = "postgres"
     pgport: int = 5432
 
@@ -104,8 +103,7 @@ def approved_hosts(base_url, config):
     from providers import LocalEndpoints
 
     hosts = list(config.provider_private_hosts)
-    defaults = list(LocalEndpoints().local_provider_urls.values())
-    defaults.extend(config.provider_endpoint_allowlist)
+    defaults = LocalEndpoints().local_provider_urls.values()
     if any(base_url == v.rstrip("/") for v in defaults):
         hosts.append(httpx.URL(base_url).netloc.decode())
     return hosts

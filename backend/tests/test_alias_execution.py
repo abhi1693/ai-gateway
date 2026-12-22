@@ -854,16 +854,14 @@ async def test_preview_apply_export_and_conflict(storage, monkeypatch, capsys):
 
 def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(storage):
     from auth import Login
-    from test_workspace import ISSUER, ORIGIN, PROVIDER, URL, IdP
+    from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP
     from workspace import workspace_app
 
     calls = []
     idp = IdP()
     api = workspace_app(
         storage,
-        Login(
-            issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
-        ),
+        Login(issuer=ISSUER, origin=ORIGIN, client_id="client"),
         httpx.MockTransport(idp),
         router=Router(storage, transport=httpx.MockTransport(provider(calls))),
     )

@@ -11,7 +11,7 @@ from auth import Login, challenge
 from browser_sessions import COOKIE
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from providers import definition
+from providers import BUILTINS, definition
 from service import Router
 from settings import Provider, Settings
 from sqlmodel import select
@@ -21,7 +21,7 @@ from workspace import FeatureChange, workspace_app
 ORIGIN = "https://router.test"
 ISSUER = "https://login.test"
 URL = "https://provider.test/v1"
-PROVIDER = {"provider_id": definition(URL).id, "method": "api_key"}
+PROVIDER = {"provider_id": "mistral", "method": "api_key"}
 
 
 class IdP:
@@ -102,7 +102,6 @@ def app(storage, idp):
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client",
-        allowed_endpoints=[URL],
     )
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
 
@@ -217,15 +216,13 @@ async def test_browser_session_survives_recreation_and_respects_identity_boundar
         with start(cfg.model_copy(update=change)) as other:
             other.cookies.set(COOKIE, sid)
             assert other.get("/api/workspace").status_code == 401
-    revised = cfg.model_copy(
-        update={"extra_scopes": ["profile", "org:one"], "allowed_endpoints": [URL]}
-    )
+    revised = cfg.model_copy(update={"extra_scopes": ["profile", "org:one"]})
     with start(revised) as restarted:
         restarted.cookies.set(COOKIE, sid)
         restarted.headers["X-Workspace-ID"] = expected["owner"]
         refreshed = restarted.get("/api/workspace").json()
         assert refreshed["owner"] == expected["owner"]
-        assert refreshed["provider_catalog"] != expected["provider_catalog"]
+        assert refreshed["provider_catalog"] == expected["provider_catalog"]
         headers = {"origin": ORIGIN, "X-CSRF-Token": expected["csrf_token"]}
         assert restarted.post("/auth/logout", headers=headers).status_code == 303
     with start(cfg) as again:
@@ -335,17 +332,16 @@ async def test_catalog_constrains_auth_and_credential_destination(storage, monke
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client",
-        allowed_endpoints=["openai", "gemini", "xai"],
     )
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
     with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
         idp.login(client, "owner", register=True)
         config = client.get("/api/workspace").json()
-        assert {item["id"]: item["methods"] for item in config["provider_catalog"]} == {
-            "openai": ["oauth", "api_key"],
-            "gemini": ["api_key"],
-            "xai": ["oauth", "api_key"],
-        }
+
+        methods = {item["id"]: item["methods"] for item in config["provider_catalog"]}
+        assert set(methods) == {item.id for item in BUILTINS}
+        assert methods["openai"] == methods["xai"] == ["oauth", "api_key"]
+        assert methods["gemini"] == methods["anthropic"] == ["api_key"]
         choices = {item["id"]: item for item in config["provider_catalog"]}
         assert choices["openai"]["icon"] == "openai"
         assert choices["gemini"]["oauth_description"] is None
@@ -1065,9 +1061,7 @@ async def test_delegated_provider(storage, monkeypatch, kind):
         )
 
     transport = httpx.MockTransport(handle)
-    cfg = Login(
-        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[kind]
-    )
+    cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     api = workspace_app(storage, cfg, transport)
     with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
         idp.login(client, "user", register=True)
@@ -1167,9 +1161,7 @@ async def test_delegated_provider(storage, monkeypatch, kind):
 
 async def test_rename_provider_grants_and_rules(storage):
     idp = IdP()
-    cfg = Login(
-        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
-    )
+    cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
     with TestClient(api, base_url=ORIGIN, follow_redirects=False) as client:
         idp.login(client, "alice", register=True)
@@ -1240,9 +1232,7 @@ async def test_rename_provider_grants_and_rules(storage):
 @pytest.mark.parametrize("stream", [True, False])
 def test_token_scope_rotation_and_metering(storage, stream):
     idp = IdP()
-    cfg = Login(
-        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
-    )
+    cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
 
     def provider(request):
@@ -1428,6 +1418,7 @@ async def test_provider_choices_and_url_defaults(storage, monkeypatch):
     )
     monkeypatch.setenv("PROVIDER_PRIVATE_HOSTS", '["192.168.30.0/24"]')
     hosted = [
+        "anthropic",
         "deepseek",
         "groq",
         "mistral",
@@ -1441,7 +1432,6 @@ async def test_provider_choices_and_url_defaults(storage, monkeypatch):
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client",
-        allowed_endpoints=hosted + local,
     )
     idp = IdP()
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
@@ -1495,7 +1485,6 @@ async def test_openrouter_authorization(storage):
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client",
-        allowed_endpoints=["openrouter"],
     )
     callback = "/auth/providers/openrouter/callback"
 
@@ -1679,7 +1668,6 @@ async def test_fixed_provider_urls_reject_overrides(storage, monkeypatch):
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client",
-        allowed_endpoints=["openai", URL],
     )
     idp = IdP()
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
@@ -1689,7 +1677,7 @@ async def test_fixed_provider_urls_reject_overrides(storage, monkeypatch):
         headers = {"origin": ORIGIN, "X-CSRF-Token": info["csrf_token"]}
         for name, provider_id, url, method in [
             ("hosted", "openai", "https://api.openai.com/v1", "api_key"),
-            ("configured", definition(URL).id, URL, "keyless"),
+            ("configured", "anthropic", "https://api.anthropic.com/v1", "api_key"),
         ]:
             path = "/api/workspace/providers/" + name
             body = {"provider_id": provider_id, "method": method}
@@ -1734,7 +1722,6 @@ async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
         issuer=ISSUER,
         origin=ORIGIN,
         client_id="client",
-        allowed_endpoints=["vllm", "ollama"],
     )
     idp = IdP()
     api = workspace_app(storage, cfg, httpx.MockTransport(idp))
@@ -1836,7 +1823,6 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
             issuer=ISSUER,
             origin=ORIGIN,
             client_id="client",
-            allowed_endpoints=["ollama", "openai"],
         ),
         httpx.MockTransport(idp),
     )
@@ -2006,7 +1992,6 @@ async def test_connection_form_permissions_and_video_are_atomic(storage):
             issuer=ISSUER,
             origin=ORIGIN,
             client_id="client",
-            allowed_endpoints=["openai", "groq"],
         ),
         httpx.MockTransport(idp),
     )
@@ -2453,9 +2438,7 @@ async def test_upgrade_preserves_account_rules_and_reset_history(empty_database)
 
 def test_typesafe_decisions_are_explicit_scoped_and_metered(storage, monkeypatch):
     idp = IdP()
-    login = Login(
-        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=["typesafe"]
-    )
+    login = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     api = workspace_app(storage, login, httpx.MockTransport(idp))
     calls = []
     body = {

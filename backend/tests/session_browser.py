@@ -40,4 +40,4 @@ async def test_session_browser(storage, monkeypatch):
     def offline(request):
         raise AssertionError("Unexpected provider request")
 
-    await run_browser(storage, monkeypatch, [], offline, verify, setup=grant)
+    await run_browser(storage, monkeypatch, offline, verify, setup=grant)

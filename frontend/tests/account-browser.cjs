@@ -116,6 +116,15 @@ async function run({ origin, cookies, first }) {
     await p.waitForURL(origin + "/account/workspaces");
     await link("Providers").click();
     await link("OpenAI").waitFor();
+    await p
+      .getByRole("row")
+      .filter({ has: link("Anthropic (Claude)") })
+      .getByText("API key", { exact: true })
+      .waitFor();
+    assert.equal(
+      await p.getByText("Disabled here", { exact: true }).count(),
+      0,
+    );
     await shot("catalog-providers");
     await link("OpenAI").click();
     await link("Documentation").waitFor();

@@ -34,7 +34,7 @@ from test_routing import (
     seed_intent,
     update_alias,
 )
-from test_workspace import ISSUER, ORIGIN, PROVIDER, URL, IdP
+from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP
 from token_policy import Policy
 from workspace import workspace_app
 
@@ -166,9 +166,7 @@ def test_browser_scope_and_no_api_token_access(storage):
     idp = IdP()
     api = workspace_app(
         storage,
-        Login(
-            issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
-        ),
+        Login(issuer=ISSUER, origin=ORIGIN, client_id="client"),
         httpx.MockTransport(idp),
     )
     api.mount("/", Router(storage, transport=httpx.MockTransport(provider([]))))
@@ -997,9 +995,7 @@ def test_private_page_mapping_and_repeated_lifespan(storage, monkeypatch, tmp_pa
         (root / (slug + ".html")).write_text(slug)
     api = workspace_app(
         storage,
-        Login(
-            issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
-        ),
+        Login(issuer=ISSUER, origin=ORIGIN, client_id="client"),
         httpx.MockTransport(idp := IdP()),
     )
     for index in range(2):

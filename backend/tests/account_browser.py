@@ -210,7 +210,6 @@ async def test_account_browser(storage, monkeypatch):
     await run_browser(
         storage,
         monkeypatch,
-        ["openai", "openrouter", "gemini", "xai", "ollama"],
         offline,
         workspaces,
     )

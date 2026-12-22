@@ -46,7 +46,7 @@ def test_local_url_override_preserves_adapter_and_default(monkeypatch):
     monkeypatch.setenv(
         "LOCAL_PROVIDER_URLS", '{"vllm":"https://inference.internal/v1/"}'
     )
-    entries, _ = catalog(["vllm"])
+    entries, _ = catalog()
     assert isinstance(entries["vllm"], VLLM)
     assert entries["vllm"].url == url
     assert definition(url, "vllm").url == "http://vllm:8000/v1"
@@ -121,8 +121,9 @@ async def test_repeated_cursor_does_not_publish_partial_capabilities():
 
 
 def test_custom_catalog_choice_uses_local_fallback_without_brand_metadata():
-    _, choices = catalog(["https://custom.example/v1"])
-    custom = next(item for item in choices if item.id.startswith("custom-"))
+    custom = definition("https://custom.example/v1").connection_choice(
+        oauth_clients=set(), configured=False
+    )
     assert custom.icon == "server"
     assert custom.profile is None
     assert custom.oauth_description is None
@@ -132,7 +133,7 @@ def test_custom_catalog_choice_uses_local_fallback_without_brand_metadata():
 async def test_anthropic_workspace_key_and_native_model_pages():
     from catalog import connection, http_models
 
-    entries, choices = catalog(["anthropic"])
+    entries, choices = catalog()
     adapter = entries["anthropic"]
     choice = next(item for item in choices if item.id == adapter.id)
     assert choice.methods == ["api_key"]

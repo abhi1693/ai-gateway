@@ -42,7 +42,6 @@ class IdentitySettings(Environment):
     oidc_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] = (
         "none"
     )
-    provider_endpoint_allowlist: list[str] = Field(default_factory=list)
 
 
 class Login(Strict):
@@ -54,7 +53,6 @@ class Login(Strict):
     additional_origins: list[str] = Field(default_factory=list)
     method: Literal["none", "client_secret_basic", "client_secret_post"] = "none"
     secret: SecretStr = SecretStr("")
-    allowed_endpoints: list[str] = Field(default_factory=list)
 
     @classmethod
     def load(cls):
@@ -75,7 +73,6 @@ class Login(Strict):
             additional_origins=env.oidc_additional_origins,
             method=env.oidc_auth_method,
             secret=env.oidc_client_secret,
-            allowed_endpoints=env.provider_endpoint_allowlist,
         )
 
 

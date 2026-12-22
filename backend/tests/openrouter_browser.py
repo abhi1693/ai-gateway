@@ -51,7 +51,5 @@ async def test_openrouter_browser(storage, monkeypatch):
         catalog, "provider_transport", lambda *_: httpx.MockTransport(send)
     )
     # Exercise a non-callback HTTP host without exposing the server to the LAN.
-    await run_browser(
-        storage, monkeypatch, ["openrouter"], send, connect, host="127.0.0.2"
-    )
+    await run_browser(storage, monkeypatch, send, connect, host="127.0.0.2")
     assert exchanged == ["expired", "signed-grant", "replacement-grant"]

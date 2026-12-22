@@ -72,15 +72,14 @@ class Definition:
     decision_only: ClassVar[bool] = False
     oauth_description: ClassVar[str | None] = None
 
-    def connection_choice(self, *, enabled, oauth_clients, configured):
+    def connection_choice(self, *, oauth_clients, configured):
         methods = []
         if self.oauth and (not self.requires_oauth_client or self.id in oauth_clients):
             methods.append("oauth")
-        if enabled:
-            if self.url.startswith("https://") or self.local:
-                methods.append("api_key")
-            if self.local or self.id.startswith("custom-"):
-                methods.append("keyless")
+        if self.url.startswith("https://") or self.local:
+            methods.append("api_key")
+        if self.local or self.id.startswith("custom-"):
+            methods.append("keyless")
         return ProviderChoice(
             id=self.id,
             name=self.name,

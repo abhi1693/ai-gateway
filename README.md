@@ -24,7 +24,7 @@ Use Docker Compose v2 with Watch support. All deployment settings come from `.en
 * Generate `CREDENTIAL_ENCRYPTION_KEY` once with `openssl rand -base64 32 | tr '+/' '-_'`. Keep a separate backup. Losing this key makes saved provider credentials unreadable.
 * Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_ORIGIN`.
 * Use `OIDC_EXTRA_SCOPES` for provider-specific routing on both sign-in and registration. It accepts a JSON array of scope names. For example, ZITADEL accepts `["urn:zitadel:iam:org:id:<organization-id>"]`. The router always includes `openid`. Recreate the router after changes.
-* Set `PROVIDER_ENDPOINT_ALLOWLIST` to a JSON array of enabled API providers such as `["openai","gemini","xai"]`. Built-in destinations and authentication options live in `backend/runtime/providers/`. Existing exact endpoint URLs are also accepted. Only approve custom endpoints safe for all users. An empty list disables new HTTP provider connections. The OpenAI subscription option is independent of API access.
+* All built-in providers are available in **Provider accounts**. Each user connects their own credentials. Local servers still require private network approval.
 
 Users add providers after sign-in. The database starts with no workspaces or API tokens.
 
@@ -566,7 +566,7 @@ Local HTTP inference metrics are stored per workspace, connection, model and min
 
 ## TypeSafe decisions
 
-Include `"typesafe"` in `PROVIDER_ENDPOINT_ALLOWLIST` and recreate the router after changing the environment. In **Provider accounts → TypeSafe → Add API key**, save your TypeSafe API key. **Models → Workspace models** shows the Jev aliases and pinned versions from [your account catalog](https://docs.typesafe.ai/api/list-models). Use a router API token for the following requests.
+In **Provider accounts → TypeSafe → Add API key**, save your TypeSafe API key. **Models → Workspace models** shows the Jev aliases and pinned versions from [your account catalog](https://docs.typesafe.ai/api/list-models). Use a router API token for the following requests.
 
 ```sh
 curl -H "Authorization: Bearer $API_TOKEN" 'http://localhost:4501/v1/models?purpose=decision'
@@ -581,7 +581,7 @@ The router accepts [System One](https://docs.typesafe.ai/api/system-one) questio
 
 ## Provider catalog
 
-The picker lists the entries enabled in `PROVIDER_ENDPOINT_ALLOWLIST`. A choice is available to workspace users only after the operator allows its ID. Each user connects their own accounts. Enabling an entry does not create connections or install inference servers.
+The picker lists every built-in provider. Adding an account requires credentials or a configured keyless service. OAuth options that require client credentials appear only when configured.
 
 | ID | Provider | Authentication | API base |
 | --- | --- | --- | --- |
@@ -600,7 +600,7 @@ The picker lists the entries enabled in `PROVIDER_ENDPOINT_ALLOWLIST`. A choice 
 | `vllm` | vLLM | Keyless or API key | Editable, e.g. `http://vllm:8000/v1` |
 | `lmstudio` | LM Studio | Keyless or API key | Editable, e.g. `http://host.docker.internal:1234/v1` |
 
-For **Anthropic (Claude)**, add `anthropic` to `PROVIDER_ENDPOINT_ALLOWLIST` and recreate the router. In **Provider accounts → Anthropic (Claude) → Add API key**, enter a [workspace-scoped Developer API key](https://platform.claude.com/docs/en/manage-claude/api-keys). Organization-scoped keys require a workspace header that this adapter does not send. [Claude Pro and Max subscriptions](https://code.claude.com/docs/en/legal-and-compliance) do not authorize gateway inference. Anthropic bills API usage separately.
+In **Provider accounts → Anthropic (Claude) → Add API key**, enter a [workspace-scoped Developer API key](https://platform.claude.com/docs/en/manage-claude/api-keys). Organization-scoped keys require a workspace header that this adapter does not send. [Claude Pro and Max subscriptions](https://code.claude.com/docs/en/legal-and-compliance) do not authorize gateway inference. Anthropic bills API usage separately.
 
 Choose an ID returned by `GET /v1/models` for your connection and send it to `POST /v1/chat/completions`. The [compatibility endpoint](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) supports streaming and image inputs. It ignores `reasoning_effort` and does not support native prompt caching, audio or file inputs.
 
@@ -611,7 +611,7 @@ OpenAI device login is independently available. For [OpenRouter PKCE](https://op
 
 Starting again replaces the pending authorization. The backend keeps the PKCE verifier, exchanges the code once and encrypts the resulting API key. Reconnect to replace an expired grant. Revoke unused keys on OpenRouter after reconnecting or disconnecting. OAuth and API key connections use [the account-filtered catalog](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails).
 
-In **Provider accounts**, hosted providers and custom endpoints listed by URL in `PROVIDER_ENDPOINT_ALLOWLIST` have a read-only API base URL. Omit `base_url` when creating or updating these accounts through the API. A different URL returns HTTP 422. OAuth and subscription endpoints stay fixed.
+In **Provider accounts**, hosted providers have a read-only API base URL. Omit `base_url` when creating or updating these accounts through the API. A different URL returns HTTP 422. OAuth and subscription endpoints stay fixed.
 
 For Ollama, vLLM and LM Studio, you can enter or change the URL on each account, including when the operator prefills it through `LOCAL_PROVIDER_URLS`. Use an address reachable from the router container and include the API version path when needed. The router appends the catalog and inference paths. API keys require HTTPS. Changing the URL on a keyed account requires entering a new key.
 
@@ -621,7 +621,7 @@ Public endpoints require HTTPS. For private servers, approve only the inference 
 PROVIDER_PRIVATE_HOSTS=["ollama:11434","vllm:8000","host.docker.internal:1234","inference.lan:8080","192.168.20.0/24"]
 ```
 
-An exact URL in `PROVIDER_ENDPOINT_ALLOWLIST` or `LOCAL_PROVIDER_URLS` also approves that private endpoint. Plain HTTP requires a keyless connection on a private network. Use a Docker service name or a LAN address instead of localhost. User-entered URLs are checked on each request, including DNS resolution. The router blocks loopback, link-local metadata, and reserved infrastructure ports. Keep network egress rules in place as an additional boundary.
+An exact URL in `LOCAL_PROVIDER_URLS` also approves that private endpoint. Plain HTTP requires a keyless connection on a private network. Use a Docker service name or a LAN address instead of localhost. User-entered URLs are checked on each request, including DNS resolution. The router blocks loopback, link-local metadata, and reserved infrastructure ports. Keep network egress rules in place as an additional boundary.
 
 ## Networking and secrets
 
@@ -707,6 +707,6 @@ The browser check runs the static build with synthetic data in headless Chrome. 
 
 The router stores encrypted provider grants in PostgreSQL, scoped to the workspace and connection. Completed connections survive restarts. A pending login is session-bound and must be restarted if the process restarts. Disconnect removes the stored credentials and model rules. Revoke the grant on the provider’s security page to remove consent there too. The router never retries a failed OAuth request with a paid API key.
 
-* **xAI** — Enable `xai` in `PROVIDER_ENDPOINT_ALLOWLIST`. Choose **xAI (Grok) → OAuth** and approve the code on xAI’s site. This uses the [shared Grok Build public client](https://docs.openclaw.ai/providers/xai) and requires an eligible account. Discovery and chat use `https://cli-chat-proxy.grok.com/v1` and support models advertised with the chat, language or Responses backend. For Responses models, the router translates Chat Completions requests, streaming events and usage. Stop sequences, seed and frequency or presence penalties are unsupported on this adapter. API keys use `https://api.x.ai/v1`. If the proxy returns HTTP 426, check the stable version and the metadata worker logs. Remove an outdated `GROK_CLIENT_VERSION` pin or set an updated version in `.env` and recreate the router and worker. A failed request is never replayed to test the change.
-* **Gemini** — Enable `gemini` in the allowlist. Configure the Google consent screen and a [Web application OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server) with the exact redirect URI `http://localhost:4501/auth/providers/gemini/callback` or the equivalent on your public HTTPS origin. Register each origin used for Google authorization. Set `GEMINI_OAUTH_CLIENT_ID` and `GEMINI_OAUTH_CLIENT_SECRET` in the root `.env` and recreate the router. Restart Compose Watch to load updated settings. If either value is empty, Gemini offers API keys only.
+* **xAI** — Choose **xAI (Grok) → OAuth** and approve the code on xAI’s site. This uses the [shared Grok Build public client](https://docs.openclaw.ai/providers/xai) and requires an eligible account. Discovery and chat use `https://cli-chat-proxy.grok.com/v1` and support models advertised with the chat, language or Responses backend. For Responses models, the router translates Chat Completions requests, streaming events and usage. Stop sequences, seed and frequency or presence penalties are unsupported on this adapter. API keys use `https://api.x.ai/v1`. If the proxy returns HTTP 426, check the stable version and the metadata worker logs. Remove an outdated `GROK_CLIENT_VERSION` pin or set an updated version in `.env` and recreate the router and worker. A failed request is never replayed to test the change.
+* **Gemini** — Configure the Google consent screen and a [Web application OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server) with the exact redirect URI `http://localhost:4501/auth/providers/gemini/callback` or the equivalent on your public HTTPS origin. Register each origin used for Google authorization. Set `GEMINI_OAUTH_CLIENT_ID` and `GEMINI_OAUTH_CLIENT_SECRET` in the root `.env` and recreate the router. Restart Compose Watch to load updated settings. If either value is empty, Gemini offers API keys only.
 * Under **Google Gemini → OAuth**, enter a Cloud project ID with the [Generative Language API enabled](https://ai.google.dev/gemini-api/docs/oauth) and permission to consume quota. This uses the Gemini developer API with the project sent in `X-Goog-User-Project`. Charges may apply. Google grants the broad `cloud-platform` scope. The router uses S256 PKCE and offline access and sends bearer tokens only to the configured Gemini API. No host ADC, Vertex AI or Gemini consumer subscription is used.

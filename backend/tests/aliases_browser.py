@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 from browser_support import run_browser
-from test_playground import PROVIDER, URL, respond
+from test_playground import PROVIDER, respond
 
 import catalog
 
@@ -102,7 +102,7 @@ async def test_alias_authoring(storage, monkeypatch):
     monkeypatch.setattr(
         catalog, "provider_transport", lambda *_: httpx.MockTransport(upstream)
     )
-    await run_browser(storage, monkeypatch, [URL], upstream, check_aliases)
+    await run_browser(storage, monkeypatch, upstream, check_aliases)
     assert [(c["model"], c["messages"][-1]["content"]) for c in calls] == [
         ("m", "Browser alias check"),
         ("m", "Browser alias check"),

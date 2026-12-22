@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 from browser_support import run_browser
-from test_playground import PROVIDER, URL, respond
+from test_playground import PROVIDER, respond
 
 import catalog
 
@@ -127,7 +127,7 @@ async def test_caching_controls(storage, monkeypatch):
     monkeypatch.setattr(
         catalog, "provider_transport", lambda *_: httpx.MockTransport(upstream)
     )
-    await run_browser(storage, monkeypatch, [URL], upstream, check_cache)
+    await run_browser(storage, monkeypatch, upstream, check_cache)
     assert [body["model"] for body in calls] == ["m"] * 13
     assert [len(body["messages"]) for body in calls[2:8]] == [1, 3, 5, 5, 3, 5]
     assert [body["messages"][-1]["content"] for body in calls[8:]] == [

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 from browser_support import run_browser
-from test_playground import PROVIDER, URL, respond
+from test_playground import PROVIDER, respond
 
 ARTICLE = """Here is a compact example.
 
@@ -183,7 +183,7 @@ async def test_playground_browser(storage, monkeypatch):
             return httpx.Response(200, json=result)
         return response
 
-    await run_browser(storage, monkeypatch, [URL, "openai"], handler, check_playground)
+    await run_browser(storage, monkeypatch, handler, check_playground)
     source = [
         c for c in calls if c["messages"][-1]["content"] == "A job created by a client."
     ]

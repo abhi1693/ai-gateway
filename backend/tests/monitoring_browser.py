@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 from browser_support import run_browser
 from test_alias_execution import CHAT, DATA, SCHEMA, VALID, provider
-from test_workspace import PROVIDER, URL
+from test_workspace import PROVIDER
 
 
 def check_browser(origin, idp):
@@ -80,7 +80,5 @@ def check_browser(origin, idp):
 
 async def test_monitoring_browser(storage, monkeypatch):
     calls = []
-    await run_browser(
-        storage, monkeypatch, [URL], provider(calls, "{}", VALID), check_browser
-    )
+    await run_browser(storage, monkeypatch, provider(calls, "{}", VALID), check_browser)
     assert len(calls) == 2

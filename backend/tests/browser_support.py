@@ -13,7 +13,6 @@ from workspace import workspace_app
 async def run_browser(
     storage,
     monkeypatch,
-    allowed_endpoints,
     handler,
     check_browser,
     *,
@@ -39,7 +38,6 @@ async def run_browser(
                 issuer=ISSUER,
                 origin=origin,
                 client_id="browser",
-                allowed_endpoints=allowed_endpoints,
             ),
             httpx.MockTransport(authorize),
             router=router,

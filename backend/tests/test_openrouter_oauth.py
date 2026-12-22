@@ -37,7 +37,6 @@ def application(storage, idp, exchange=None, origin=LAN):
         origin=ORIGIN,
         additional_origins=[origin],
         client_id="browser",
-        allowed_endpoints=["openrouter"],
     )
     return workspace_app(storage, cfg, httpx.MockTransport(send))
 

@@ -13,7 +13,7 @@ from service import Router
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_account import SCOPE, create, remove
-from test_workspace import ISSUER, ORIGIN, PROVIDER, URL, IdP, Login
+from test_workspace import ISSUER, ORIGIN, PROVIDER, IdP, Login
 from workspace import workspace_app
 
 ROOT = "/api/workspace/playground"
@@ -74,9 +74,7 @@ def respond(request):
 @contextmanager
 def signed_in(storage, user="alice", handler=respond):
     idp = IdP()
-    cfg = Login(
-        issuer=ISSUER, origin=ORIGIN, client_id="client", allowed_endpoints=[URL]
-    )
+    cfg = Login(issuer=ISSUER, origin=ORIGIN, client_id="client")
     router = Router(storage, transport=httpx.MockTransport(handler))
     api = workspace_app(storage, cfg, httpx.MockTransport(idp), router=router)
     api.mount("/", router)

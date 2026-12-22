@@ -244,9 +244,7 @@ def workspace_app(
     api.add_middleware(RequestLog, observer=observer)
     login = login or Login.load()
     clients = provider_oauth.Clients()
-    entries, choices = catalog(
-        login.allowed_endpoints if login else [], clients.google_enabled
-    )
+    entries, choices = catalog(google=clients.google_enabled)
     connections = WorkspaceConnections(engine, entries, choices, pools)
     account, require = auth_routes(api, engine, login, transport)
     account_session = Depends(account)

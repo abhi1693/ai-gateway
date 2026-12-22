@@ -119,7 +119,5 @@ async def test_image_browser(storage, monkeypatch):
     monkeypatch.setattr(
         catalog, "provider_transport", lambda *_: httpx.MockTransport(send)
     )
-    await run_browser(
-        storage, monkeypatch, ["openai", "openrouter"], send, check_images
-    )
+    await run_browser(storage, monkeypatch, send, check_images)
     assert len(calls) == 1

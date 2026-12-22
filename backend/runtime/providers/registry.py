@@ -111,12 +111,10 @@ def catalog_adapter(provider):
     )
 
 
-def catalog(allowed, google=False):
-    entries = {item.id: item for item in BUILTINS if item.oauth == "subscription"}
+def catalog(*, google=False):
+    entries = {}
     overrides = LocalEndpoints().local_provider_urls
-    enabled = set()
-    for value in allowed:
-        item = _BY_ID.get(value) or definition(value)
+    for item in BUILTINS:
         if item.local and item.id in overrides:
             url = overrides[item.id].rstrip("/")
             if (
@@ -129,11 +127,9 @@ def catalog(allowed, google=False):
         if any(p.id != item.id and p.url == item.url for p in entries.values()):
             raise ValueError("Duplicate provider endpoint")
         entries[item.id] = item
-        enabled.add(item.id)
     oauth_clients = {"gemini"} if google else set()
     choices = [
         item.connection_choice(
-            enabled=item.id in enabled,
             oauth_clients=oauth_clients,
             configured=item.id in overrides,
         )
