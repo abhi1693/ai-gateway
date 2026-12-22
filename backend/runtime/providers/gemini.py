@@ -1,0 +1,87 @@
+import asyncio
+from dataclasses import dataclass
+from typing import Literal
+
+from async_work import decode
+
+from .base import Definition, model_id
+from .transport import ERRORS, CatalogError, bounded
+
+
+@dataclass(frozen=True)
+class Gemini(Definition):
+    id: str = "gemini"
+    name: str = "Google Gemini"
+    url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    oauth: Literal["google"] = "google"
+
+    async def check_access(self, response):
+        if response.status_code not in (400, 401, 403):
+            response.raise_for_status()
+            return
+        # Never forward upstream messages or metadata, which may contain identifiers.
+        body = await decode(b"".join([part async for part in bounded(response)]))
+        reasons = {
+            item.get("reason")
+            for item in body.get("error", {}).get("details", [])
+            if isinstance(item, dict)
+        }
+        if "API_KEY_SERVICE_BLOCKED" in reasons:
+            raise CatalogError(
+                "Google blocked model listing for this key (API_KEY_SERVICE_BLOCKED). Check that the key allows the Generative Language API, or replace it in Providers with a Gemini API key from Google AI Studio."
+            )
+        if "SERVICE_DISABLED" in reasons:
+            raise CatalogError(
+                "Enable the Generative Language API in the Google Cloud project for this connection, then refresh."
+            )
+        if "API_KEY_INVALID" in reasons:
+            raise CatalogError(
+                "Google rejected this API key. Update the Gemini connection in Providers."
+            )
+        response.raise_for_status()
+
+    async def enrich_catalog(self, client, provider, models, discovered, facts):
+        if facts is None or provider.base_url.rstrip("/") != self.url:
+            return
+        try:
+            await _google_limits(client, provider, models, facts)
+        except ERRORS:
+            # Some keys are restricted to the compatibility endpoint.
+            pass
+
+
+async def _google_limits(client, provider, models, facts):
+    # The compatibility catalog owns availability. Only enrich its exact resource
+    # names on Google's own host, never a user-supplied compatible destination.
+    params = {"pageSize": 1000}
+    auth = client.headers.get("authorization", "")
+    async with asyncio.timeout(5):
+        for _ in range(10):
+            request = client.build_request(
+                "GET",
+                provider.base_url.rstrip("/").removesuffix("/openai") + "/models",
+                params=params,
+            )
+            if not provider.oauth and auth.startswith("Bearer "):
+                del request.headers["authorization"]
+                request.headers["x-goog-api-key"] = auth[7:]
+            response = await client.send(request, stream=True)
+            try:
+                response.raise_for_status()
+                body = await decode(b"".join([c async for c in bounded(response)]))
+            finally:
+                await response.aclose()
+            for row in body["models"]:
+                name = model_id(row["name"])
+                if name in models:
+                    for key, field in (
+                        ("input", "inputTokenLimit"),
+                        ("output", "outputTokenLimit"),
+                    ):
+                        value = row.get(field)
+                        if type(value) is int and 0 < value <= 10**10:
+                            facts.setdefault(name, {})[key] = value
+            token = body.get("nextPageToken")
+            if not isinstance(token, str) or not token or len(token) > 2048:
+                return
+            params["pageToken"] = token

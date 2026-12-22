@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-import openai_images
 from model_facts import identity
+from providers.registry import builtin
 from sqlalchemy import text
 
 from .schema import offering_id
@@ -11,26 +11,10 @@ from .schema import offering_id
 
 def adapter(provider, channel, model, operation, protocols):
     """Operation implemented for this service, before private inventory checks."""
-    if channel == "subscription":
-        return operation == "chat" and (
-            (provider == "openai" and "codex" in protocols)
-            or (provider == "xai" and "responses" in protocols)
-        )
-    if operation == "decision":
-        return provider == "typesafe" and "systemone" in protocols
-    if operation == "image":
-        return "images" in protocols and (
-            provider == "openrouter"
-            or (
-                provider == "openai"
-                and openai_images.MODELS.fullmatch(model) is not None
-            )
-        )
-    if operation == "video":
-        return provider == "openrouter" and "videos" in protocols
-    if operation in ("chat", "audio"):
-        return "chat-completions" in protocols and provider != "typesafe"
-    return False
+    item = builtin(provider)
+    return item is not None and item.supports_operation(
+        channel, model, operation, protocols
+    )
 
 
 @dataclass(frozen=True, slots=True)

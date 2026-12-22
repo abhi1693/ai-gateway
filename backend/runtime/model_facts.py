@@ -1,11 +1,10 @@
 """Normalize only documented public fields. These hints never grant model access."""
 
-import math
 import re
-from decimal import Decimal, InvalidOperation
 
 from providers import BUILTINS, GROK_PROXY, definition
-from providers import modalities as advertised_modes
+from providers.facts import clean, common_facts, number
+from providers.registry import builtin
 from pydantic import Field
 from settings import Environment
 
@@ -43,87 +42,9 @@ AUTHORS = {
 PRICES = {"input_usd", "output_usd", "cache_read_usd", "cache_write_usd", "request_usd"}
 
 
-def number(value, multiplier=1):
-    if type(value) not in (str, int, float) or len(str(value)) > 48:
-        return None
-    try:
-        n = Decimal(str(value))
-        if n.is_finite() and 0 <= n <= 10**12 and n.as_tuple().exponent >= -30:
-            return float(n * multiplier)
-    except InvalidOperation:
-        pass
-    return None
-
-
-def clean(data):
-    return {
-        k: v
-        for k, v in data.items()
-        if v is not None
-        and (type(v) is bool or (type(v) in (float, int) and math.isfinite(v)))
-    }
-
-
-def modalities(source):
-    if not isinstance(source, dict):
-        return {}
-    return {
-        kind + "_" + mode: mode in modes
-        for kind in ("input", "output")
-        if (modes := advertised_modes(source, kind)) is not None
-        for mode in ("text", "image", "audio", "video", "file")
-    }
-
-
 def native(row, provider):
-    info = modalities(row)
-    for key, fields in {
-        "context": (
-            "context_length",
-            "max_context_length",
-            "context_window",
-            "max_model_len",
-            "contextWindow",
-        ),
-        "output": ("max_completion_tokens", "max_output_tokens", "maxOutputTokens"),
-    }.items():
-        for field in fields:
-            if type(row.get(field)) is int and 0 < row[field] <= 10**10:
-                info[key] = row[field]
-                break
-    caps = row.get("capabilities")
-    if isinstance(caps, dict):
-        for k in ("streaming", "web_search", "structured_outputs", "reasoning"):
-            if type(caps.get(k)) is bool:
-                info[k] = caps[k]
-    if provider == "openrouter":
-        params = row.get("supported_parameters")
-        if isinstance(params, list):
-            info.update(
-                reasoning="reasoning" in params or "reasoning_effort" in params,
-                web_search="web_search_options" in params,
-                structured_outputs="structured_outputs" in params,
-            )
-        top = row.get("top_provider")
-        if isinstance(top, dict) and type(top.get("max_completion_tokens")) is int:
-            info.setdefault("output", top["max_completion_tokens"])
-        prices = row.get("pricing")
-        if isinstance(prices, dict):
-            # A model may publish zero token prices and bill per request.
-            fee = number(prices.get("request", 0))
-            if fee is None:
-                return clean(info)
-            if fee:
-                info["request_usd"] = fee
-            for k, field in zip(
-                ("input_usd", "output_usd", "cache_read_usd", "cache_write_usd"),
-                ("prompt", "completion", "input_cache_read", "input_cache_write"),
-                strict=True,
-            ):
-                info[k] = number(prices.get(field), 1000000)
-    if provider == "typesafe":
-        info["streaming"] = False
-    return clean(info)
+    item = builtin(provider)
+    return item.model_facts(row) if item else common_facts(row)
 
 
 def public_catalog(body):

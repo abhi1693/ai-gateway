@@ -33,7 +33,6 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from policies import LIMIT_FIELDS
 from pool import Account
-from providers import HOSTED_MIN_TOKENS
 from settings import DecisionModel, FeaturePolicy
 
 MODEL_PURPOSES = ("chat", "decision", "image", "video")
@@ -127,13 +126,13 @@ def profile(fields, flags, caps, facts, *, codex, alias, model, search_provider=
         params.intersection_update(
             {"model", "messages", "modalities", "include_input", "image"}
         )
-        if caps.protocol == "openai_responses_image":
+        if caps.media_min_tokens is not None:
             params.update(("max_tokens", "max_completion_tokens"))
     elif not (image.image_editing or image.image_references):
         params.discard("image")
     if caps.video_only:
         params.intersection_update({"model", "messages", "modalities", "include_input"})
-        if caps.protocol == "openai_hosted":
+        if caps.media_min_tokens is not None:
             params.update(("max_tokens", "max_completion_tokens"))
         if caps.video_ratios or caps.video_durations:
             params.add("video")
@@ -214,12 +213,11 @@ def profile(fields, flags, caps, facts, *, codex, alias, model, search_provider=
             or alias.checks
             or alias.reasoning_effort
             or (
-                alias.max_output_tokens
-                and caps.protocol in ("video", "openai_images", "openrouter_images")
-            )
-            or (
                 alias.max_output_tokens is not None
-                and alias.max_output_tokens < HOSTED_MIN_TOKENS
+                and (
+                    caps.media_min_tokens is None
+                    or alias.max_output_tokens < caps.media_min_tokens
+                )
             )
             or alias.max_cost_usd is not None
         ):
@@ -430,10 +428,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             caps = caps.for_request({"modalities": [media]})
             if media not in (caps.outputs or ()):
                 return None
-            if (
-                caps.protocol in ("openai_hosted", "openai_responses_image")
-                and limit < HOSTED_MIN_TOKENS
-            ):
+            if caps.media_min_tokens is not None and limit < caps.media_min_tokens:
                 return None
         if caps.usage is False and (
             (policy and policy.budget)

@@ -17,9 +17,13 @@ The reviewed catalog is independent of provider credentials. Each workspace adds
 
 An exact match on a trusted provider can rule out a known incompatible operation. A model missing from the reviewed list can still be used when its connected account and adapter support it. A new public entry never grants access, creates a credential, changes an endpoint or installs an adapter.
 
+## Add a built-in adapter
+
+Create a module named after the provider ID in [the providers package](../backend/runtime/providers/). Subclass [Definition](../backend/runtime/providers/base.py) and register one instance in [BUILTINS](../backend/runtime/providers/registry.py). The inherited `list_models()` method uses the connection’s authenticated client, follows bounded pagination and returns the visible model IDs. The base class also handles chat filtering, operation support, capability discovery and model facts. Override only the behavior the provider needs. For example, [Mistral](../backend/runtime/providers/mistral.py) adds a chat filter and [Gemini](../backend/runtime/providers/gemini.py) adds access errors and token limits.
+
 ## Edit the catalog
 
-1. Check the provider and its sign-in options in `providers.yaml` and `backend/runtime/providers.py`. The adapter owns the name, upstream URL and implemented methods. All built-in adapters need a profile, including self-hosted services that have no universal inventory.
+1. Check `providers.yaml` and the provider’s module in [the providers package](../backend/runtime/providers/). The adapter owns the name, upstream URL and implemented methods. All built-in adapters need a profile, including self-hosted services that have no universal inventory.
 2. Edit or add a file under `models/`. Each file covers one provider. Quote review dates and aspect ratios. Use a new canonical ID when a release changes identity. A second service hosting the same release should reference it with `extends`.
 3. Check the facts against the provider's own service documentation. Do not infer prices from similarly named models, use zero for missing values, or assign a new review date to unverified rows.
 4. Run the offline check, review the diff and publish. A worker with the directory mounted checks for changed files automatically. Prepare changes outside the mounted directory when updating several interdependent files. Pin the active revision before copying them if needed.

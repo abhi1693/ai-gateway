@@ -1,47 +1,25 @@
-"""Provider catalog, endpoint defaults and protocol capabilities."""
+"""Shared request capabilities and advertised model metadata."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from hashlib import sha256
-from typing import Literal
-from urllib.parse import urlsplit
+from typing import Literal, get_args
 
 import content_files
 import image_inputs
-import openai_images
 import searxng
 from pydantic import Field
-from pydantic_settings import SettingsConfigDict
-from settings import OPENAI_BASE, OPENROUTER_BASE, Environment, Provider, Strict
+from settings import Strict
 
-Method = Literal["oauth", "api_key", "keyless"]
-LocalId = Literal["ollama", "vllm", "lmstudio"]
-HOSTED_MIN_TOKENS = 16
-
-
-class LocalEndpoints(Environment):
-    model_config = SettingsConfigDict(env_ignore_empty=True)
-    local_provider_urls: dict[LocalId, str] = Field(default_factory=dict)
-
-
-class ProviderChoice(Strict):
-    base_url: str | None = Field(
-        description="Fixed API base URL for non-local providers, optional default for local providers."
-    )
-    id: str
-    name: str
-    methods: list[Method]
-    local: bool = False
+ImageProtocol = Literal["openai_images", "openai_responses_image", "openrouter_images"]
+VideoProtocol = Literal["video", "openai_hosted"]
 
 
 class ImageProfile(Strict):
     """Capabilities of one delivery path, before workspace permission checks."""
 
-    image_backend: (
-        Literal["openai_images", "openai_responses_image", "openrouter_images"] | None
-    )
+    image_backend: ImageProtocol | None
     image_sizes: list[str]
     image_aspect_ratios: list[str] = Field(default_factory=list)
     image_qualities: list[str]
@@ -104,15 +82,7 @@ def modalities(row, kind):
 @dataclass(frozen=True)
 class Capabilities:
     efforts: tuple[str, ...] | None = None
-    protocol: Literal[
-        "chat",
-        "responses",
-        "video",
-        "openai_hosted",
-        "openai_images",
-        "openai_responses_image",
-        "openrouter_images",
-    ] = "chat"
+    protocol: Literal["chat", "responses"] | ImageProtocol | VideoProtocol = "chat"
     streaming: bool | None = None
     web_search: bool | None = None
     responses_search: bool = False
@@ -137,21 +107,16 @@ class Capabilities:
     image: Capabilities | None = None
     video: Capabilities | None = None
 
+    accepts_mask: bool = False
+    media_min_tokens: int | None = None
+
     @property
     def video_only(self):
-        return self.protocol in ("video", "openai_hosted")
+        return self.protocol in get_args(VideoProtocol)
 
     @property
     def image_only(self):
-        return self.protocol in (
-            "openai_images",
-            "openai_responses_image",
-            "openrouter_images",
-        )
-
-    @property
-    def accepts_mask(self):
-        return self.protocol in ("openai_images", "openai_responses_image")
+        return self.protocol in get_args(ImageProtocol)
 
     @property
     def image_inputs(self):
@@ -209,7 +174,7 @@ class Capabilities:
                 return "usage_reporting_unavailable"
             return image_inputs.unsupported_native(
                 request,
-                responses=self.protocol == "openai_responses_image",
+                min_tokens=self.media_min_tokens,
                 max_tokens=max_tokens,
             )
         return (
@@ -312,14 +277,14 @@ class Capabilities:
                 return "video_request_required"
             messages = request.get("messages", [])
             allowed = {"messages", "model", "modalities", "stream", "video"}
-            if self.protocol == "openai_hosted":
-                if max_tokens is not None and max_tokens < HOSTED_MIN_TOKENS:
+            if self.media_min_tokens is not None:
+                if max_tokens is not None and max_tokens < self.media_min_tokens:
                     return "invalid_token_limit"
                 allowed.update(("max_tokens", "max_completion_tokens"))
                 for key in ("max_tokens", "max_completion_tokens"):
                     if key in request and (
                         type(request[key]) is not int
-                        or request[key] < HOSTED_MIN_TOKENS
+                        or request[key] < self.media_min_tokens
                     ):
                         return "invalid_token_limit"
             if (
@@ -347,228 +312,3 @@ class Capabilities:
         elif self.web_search is False and "web_search_options" in request:
             return "web_search_not_supported"
         return None
-
-
-OPENAI_IMAGE = Capabilities(
-    protocol="openai_images",
-    inputs=("text", "image"),
-    outputs=("image",),
-    image_sizes=openai_images.SIZES,
-    image_qualities=openai_images.QUALITIES,
-    streaming=False,
-    web_search=False,
-    structured=False,
-    efforts=(),
-    usage=True,
-)
-OPENAI_IMAGE_TOOL = replace(
-    OPENAI_IMAGE,
-    protocol="openai_responses_image",
-    image_qualities=openai_images.EXTENDED_QUALITIES,
-)
-
-
-HOSTED_VIDEO = Capabilities(
-    protocol="openai_hosted",
-    inputs=("text",),
-    outputs=("video",),
-    video_ratios=("16:9", "9:16", "1:1"),
-    video_durations=(3, 4, 5, 6, 8, 10, 12, 15, 20, 30),
-    streaming=False,
-    web_search=False,
-    structured=False,
-    efforts=(),
-    usage=True,
-)
-
-
-@dataclass(frozen=True)
-class Definition:
-    id: str
-    name: str
-    url: str
-    oauth: Literal["subscription", "device", "google", "pkce"] | None = None
-    token_field: str = "max_tokens"
-    local: bool = False
-    models_path: str = "/models"
-
-    def capabilities(self, row, *, provider=None):
-        # Preserve unknown support for providers without capability metadata.
-        caps = row.get("capabilities")
-        flags = caps if isinstance(caps, dict) else {}
-        modes = {
-            "pcm_audio": self.id == "openrouter" and self.url == OPENROUTER_BASE,
-            "inputs": modalities(row, "input"),
-            "outputs": modalities(row, "output"),
-        }
-        # IDs come from the authenticated catalog. Never apply OpenAI's
-        # endpoint translations to custom base URLs or other providers.
-        if provider and provider.openai_api:
-            name = row["id"]
-            if openai_images.MODELS.fullmatch(name):
-                if name.startswith(("gpt-image-2.5-", "gpt-image-2.6-")):
-                    return replace(
-                        OPENAI_IMAGE, image_qualities=openai_images.EXTENDED_QUALITIES
-                    )
-                return OPENAI_IMAGE
-            astra = bool(re.fullmatch(r"gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?", name))
-            shell = flags.get("hosted_shell", astra) is True
-            # Chat Completions itself cannot return generated images.
-            if modes["outputs"] and "image" in modes["outputs"]:
-                modes["outputs"] = tuple(
-                    m for m in modes["outputs"] if m != "image"
-                ) or ("text",)
-            if shell or astra:
-                modes["inputs"] = modes["inputs"] or ("text", "image")
-                modes["outputs"] = modes["outputs"] or ("text",)
-            if astra and flags.get("image_generation") is not False:
-                modes["image"] = OPENAI_IMAGE_TOOL
-            if shell and provider.video_generation:
-                modes["video"] = HOSTED_VIDEO
-        params = row.get("supported_parameters")
-        if self.id == "openrouter" and isinstance(params, list):
-            return Capabilities(
-                efforts=reasoning_levels(row),
-                **modes,
-                structured="structured_outputs" in params
-                or "response_format" in params,
-            )
-        return Capabilities(
-            efforts=reasoning_levels(row),
-            **modes,
-            streaming=flags.get("streaming"),
-            web_search=flags.get("web_search"),
-            structured=flags.get("structured_outputs"),
-            usage=flags.get("usage_reporting"),
-        )
-
-    def supports_chat(self, row):
-        # Filter explicit non-chat capabilities. Model IDs remain provider-owned.
-        if row.get("type") in (
-            "embedding",
-            "transcription",
-            "speech",
-            "reranking",
-            "realtime",
-            "moderation",
-            "extraction",
-        ):
-            return False
-        if self.id == "mistral":
-            return (row.get("capabilities") or {}).get("completion_chat") is not False
-        if self.id == "openrouter":
-            return all(
-                "text" in (modalities(row, k) or ("text",)) for k in ("input", "output")
-            )
-        if self.id == "groq":
-            return row.get("active", True) and not row["id"].startswith(
-                ("whisper-", "playai-tts", "canopylabs/orpheus-")
-            )
-        if self.id == "together":
-            return (row.get("type") or "chat").lower() in (
-                "chat",
-                "language",
-                "code",
-                "multimodal",
-                "chat-completion",
-            )
-        if self.id == "fireworks":
-            return row.get("supports_chat", row.get("supportsChat", True)) and (
-                row.get("kind") or ""
-            ).lower() not in ("embedding", "image", "audio")
-        return True
-
-
-GROK_PROXY = "https://cli-chat-proxy.grok.com/v1"
-BUILTINS = (
-    Definition(
-        "openai",
-        "OpenAI",
-        OPENAI_BASE,
-        "subscription",
-        "max_completion_tokens",
-    ),
-    Definition(
-        "gemini",
-        "Google Gemini",
-        "https://generativelanguage.googleapis.com/v1beta/openai",
-        "google",
-    ),
-    Definition("xai", "xAI (Grok)", "https://api.x.ai/v1", "device"),
-    Definition("deepseek", "DeepSeek", "https://api.deepseek.com"),
-    Definition(
-        "groq",
-        "Groq",
-        "https://api.groq.com/openai/v1",
-        token_field="max_completion_tokens",
-    ),
-    Definition("mistral", "Mistral AI", "https://api.mistral.ai/v1"),
-    Definition(
-        "openrouter",
-        "OpenRouter",
-        OPENROUTER_BASE,
-        "pkce",
-        models_path="/models/user",
-    ),
-    Definition("fireworks", "Fireworks AI", "https://api.fireworks.ai/inference/v1"),
-    Definition("together", "Together AI", "https://api.together.ai/v1"),
-    Definition("typesafe", "TypeSafe", "https://api.typesafe.ai/v1"),
-    Definition("ollama", "Ollama", "http://ollama:11434/v1", local=True),
-    Definition("vllm", "vLLM", "http://vllm:8000/v1", local=True),
-    Definition(
-        "lmstudio", "LM Studio", "http://host.docker.internal:1234/v1", local=True
-    ),
-)
-
-
-def definition(url, provider_id=None):
-    if provider_id:
-        for item in BUILTINS:
-            if item.id == provider_id:
-                return item
-        return Definition(provider_id, urlsplit(url).netloc, url)
-    for item in BUILTINS:
-        if item.url == url.rstrip("/"):
-            return item
-    host = urlsplit(url).netloc
-    return Definition("custom-" + sha256(url.encode()).hexdigest()[:16], host, url)
-
-
-def catalog(allowed, google=False):
-    entries = {item.id: item for item in BUILTINS if item.oauth == "subscription"}
-    keys = {item.id: item for item in BUILTINS}
-    overrides = LocalEndpoints().local_provider_urls
-    enabled = set()
-    for value in allowed:
-        item = keys.get(value) or definition(value)
-        if item.local and item.id in overrides:
-            url = overrides[item.id].rstrip("/")
-            if (
-                any(p.id != item.id and p.url == url for p in BUILTINS)
-                or url == GROK_PROXY
-            ):
-                raise ValueError("Local provider endpoints must be distinct")
-            item = replace(item, url=url)
-        Provider(base_url=item.url, allow_private_http=item.url.startswith("http://"))
-        if any(p.id != item.id and p.url == item.url for p in entries.values()):
-            raise ValueError("Duplicate provider endpoint")
-        entries[item.id] = item
-        enabled.add(item.id)
-    choices = []
-    for item in entries.values():
-        methods = ["oauth"] if item.oauth and (item.oauth != "google" or google) else []
-        if item.id in enabled:
-            if item.url.startswith("https://") or item.local:
-                methods.append("api_key")
-            if item.local or item.id.startswith("custom-"):
-                methods.append("keyless")
-        choices.append(
-            ProviderChoice(
-                id=item.id,
-                name=item.name,
-                methods=methods,
-                local=item.local,
-                base_url=None if item.local and item.id not in overrides else item.url,
-            )
-        )
-    return entries, choices

@@ -366,7 +366,7 @@ def install(
     for provider_name, provider in cfg.providers.items():
         headers, tls = connection(provider, (keys or {}).get(provider_name))
         caches[provider_name] = Cache()
-        decision = definition(provider.base_url, provider.provider_id).id == "typesafe"
+        decision = definition(provider.base_url, provider.provider_id).decision_only
         if decision:
             decisions.add(provider_name)
         bindings[provider_name] = (

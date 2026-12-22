@@ -50,7 +50,7 @@ def prepare(cfg, d, prompt):
     if not prompt or not prompt.strip():
         raise HTTPException(400, "decision_prompt_required")
     p = cfg.providers.get(d.connection)
-    jev = p and definition(p.base_url, p.provider_id).id == "typesafe"
+    jev = p and definition(p.base_url, p.provider_id).decision_only
     model = f"{d.connection}/{d.model}"
     if jev:
         return "/v1/systemone", {

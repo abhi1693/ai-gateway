@@ -121,14 +121,14 @@ def chat_request(request):
 MAX_PROMPT = 32_000
 
 
-def unsupported_native(request, *, responses, max_tokens):
+def unsupported_native(request, *, min_tokens, max_tokens):
     allowed = {"model", "messages", "modalities", "image", "stream"}
-    if responses:
+    if min_tokens is not None:
         allowed.update(("max_tokens", "max_completion_tokens"))
         limit = request.get(
             "max_completion_tokens", request.get("max_tokens", max_tokens)
         )
-        if limit is not None and (type(limit) is not int or limit < 16):
+        if limit is not None and (type(limit) is not int or limit < min_tokens):
             return "invalid_token_limit"
     messages = request.get("messages", [])
     if (

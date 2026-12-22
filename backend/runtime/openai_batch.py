@@ -10,9 +10,8 @@ import httpx
 from async_work import compute, decode
 from contracts import unique_object
 from execution import BATCH_TIMEOUT
+from providers.transport import bounded
 from settings import OPENAI_BASE
-
-from catalog import bounded
 
 ENDPOINT = "/v1/chat/completions"
 POLL_SECONDS = 15

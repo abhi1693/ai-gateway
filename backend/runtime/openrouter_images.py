@@ -2,7 +2,7 @@
 
 import content_files
 import image_inputs
-from providers import Capabilities, modalities
+from providers.capabilities import Capabilities, modalities
 from settings import OPENROUTER_BASE
 
 IMAGES = OPENROUTER_BASE + "/images"

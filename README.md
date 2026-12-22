@@ -24,7 +24,7 @@ Use Docker Compose v2 with Watch support. All deployment settings come from `.en
 * Generate `CREDENTIAL_ENCRYPTION_KEY` once with `openssl rand -base64 32 | tr '+/' '-_'`. Keep a separate backup. Losing this key makes saved provider credentials unreadable.
 * Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_ORIGIN`.
 * Use `OIDC_EXTRA_SCOPES` for provider-specific routing on both sign-in and registration. It accepts a JSON array of scope names. For example, ZITADEL accepts `["urn:zitadel:iam:org:id:<organization-id>"]`. The router always includes `openid`. Recreate the router after changes.
-* Set `PROVIDER_ENDPOINT_ALLOWLIST` to a JSON array of enabled API providers such as `["openai","gemini","xai"]`. Built-in destinations and authentication options live in `backend/runtime/providers.py`. Existing exact endpoint URLs are also accepted. Only approve custom endpoints safe for all users. An empty list disables new HTTP provider connections. The OpenAI subscription option is independent of API access.
+* Set `PROVIDER_ENDPOINT_ALLOWLIST` to a JSON array of enabled API providers such as `["openai","gemini","xai"]`. Built-in destinations and authentication options live in `backend/runtime/providers/`. Existing exact endpoint URLs are also accepted. Only approve custom endpoints safe for all users. An empty list disables new HTTP provider connections. The OpenAI subscription option is independent of API access.
 
 Users add providers after sign-in. The database starts with no workspaces or API tokens.
 

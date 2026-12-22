@@ -596,8 +596,7 @@ class Settings(Strict):
                 provider = self.providers.get(name)
                 if name not in self.accounts and (
                     not provider
-                    or definition(provider.base_url, provider.provider_id).id
-                    == "typesafe"
+                    or definition(provider.base_url, provider.provider_id).decision_only
                 ):
                     raise ValueError("Choose a chat model for evaluation")
             if alias.decision and alias.decision.connection not in {
@@ -612,7 +611,7 @@ class Settings(Strict):
                 if not name or name in self.accounts:
                     continue
                 p = self.providers.get(name)
-                if not p or definition(p.base_url, p.provider_id).id == "typesafe":
+                if not p or definition(p.base_url, p.provider_id).decision_only:
                     raise ValueError("Aliases require chat connections")
         for project in self.projects.values():
             uses_codex = project.codex or "codex" in project.providers

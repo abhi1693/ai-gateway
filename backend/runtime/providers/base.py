@@ -1,0 +1,167 @@
+"""Default behavior for OpenAI-compatible catalogs and custom endpoints."""
+
+from dataclasses import dataclass
+from typing import ClassVar, Literal
+
+from async_work import compute, decode
+from settings import FEATURE_DEFAULTS
+
+from .capabilities import Capabilities, modalities, reasoning_levels
+from .facts import common_facts
+from .transport import bounded, collect_pages
+
+
+def model_id(value):
+    if (
+        not isinstance(value, str)
+        or not value.isprintable()
+        or value.startswith("/")
+        or not 1 <= len(value) <= 256
+    ):
+        raise ValueError
+    return value
+
+
+def image_facts(info, caps):
+    path = caps.image or caps
+    if "image" not in (path.outputs or ()):
+        return
+    info["output_image"] = True
+    info["input_text"] = "text" in (path.inputs or ("text",))
+    info["output_text"] = "text" in (caps.outputs or ())
+    info["input_image"] = path.image_inputs
+    info["image_profile"] = path.image_profile(
+        FEATURE_DEFAULTS.model_dump()
+    ).model_dump()
+
+
+@dataclass(frozen=True)
+class Definition:
+    id: str
+    name: str
+    url: str
+    oauth: Literal["subscription", "device", "google", "pkce"] | None = None
+    token_field: str = "max_tokens"
+    local: bool = False
+    models_path: str = "/models"
+
+    catalog_oauth: ClassVar[str | None] = None
+    subscription_protocol: ClassVar[str | None] = None
+    decision_only: ClassVar[bool] = False
+
+    def supports_operation(self, channel, model, operation, protocols):
+        if channel == "subscription":
+            return (
+                operation == "chat"
+                and self.subscription_protocol is not None
+                and self.subscription_protocol in protocols
+            )
+        return operation in ("chat", "audio") and "chat-completions" in protocols
+
+    async def list_models(self, client, provider, *, capabilities=None, facts=None):
+        """List models through an authenticated client bound to this connection."""
+        discovered = {}
+        collect = capabilities is not None or facts is not None
+
+        async def fetch(cursor):
+            async with client.stream(
+                "GET",
+                provider.base_url.rstrip("/") + self.models_path,
+                params={"after": cursor} if cursor else {},
+            ) as response:
+                await self.check_access(response)
+                data = await decode(
+                    b"".join([part async for part in bounded(response)])
+                )
+            return await compute(
+                self._index_page, data, provider, discovered if collect else None, facts
+            )
+
+        models = await collect_pages(fetch)
+        await self.enrich_catalog(client, provider, models, discovered, facts)
+        if capabilities is not None:
+            capabilities.clear()
+            capabilities.update(discovered)
+        return models
+
+    def _index_page(self, data, provider, discovered, facts):
+        page = self.parse_page(data, provider, discovered, facts)
+        rows = page["data"]
+        models = {model_id(row["id"]): "listed" for row in rows}
+        cursor = None
+        if page.get("has_more"):
+            cursor = (page.get("last_id") or rows[-1]["id"]) if rows else None
+            if not cursor:
+                raise ValueError
+        return models, cursor
+
+    def model_facts(self, row):
+        return common_facts(row)
+
+    def capabilities(self, row, *, provider=None):
+        # Preserve unknown support for providers without capability metadata.
+        caps = row.get("capabilities")
+        flags = caps if isinstance(caps, dict) else {}
+        return Capabilities(
+            inputs=modalities(row, "input"),
+            outputs=modalities(row, "output"),
+            efforts=reasoning_levels(row),
+            streaming=flags.get("streaming"),
+            web_search=flags.get("web_search"),
+            structured=flags.get("structured_outputs"),
+            usage=flags.get("usage_reporting"),
+        )
+
+    def supports_chat(self, row):
+        # Filter explicit non-chat capabilities. Model IDs remain provider-owned.
+        return row.get("type") not in (
+            "embedding",
+            "transcription",
+            "speech",
+            "reranking",
+            "realtime",
+            "moderation",
+            "extraction",
+        )
+
+    async def check_access(self, response):
+        response.raise_for_status()
+
+    async def enrich_catalog(self, client, provider, models, discovered, facts):
+        """Optionally add metadata or models from dedicated provider endpoints."""
+
+    def parse_page(self, data, provider, discovered, facts):
+        """Filter one catalog page while retaining the provider's pagination cursor."""
+        rows = data["data"]
+        if not isinstance(rows, list):
+            raise TypeError
+        # The last provider row may be filtered out of the chat catalog.
+        if rows and data.get("has_more") and not data.get("last_id"):
+            data["last_id"] = rows[-1]["id"]
+        supported = []
+        for row in rows:
+            if not self.supports_chat(row):
+                continue
+            name = model_id(row["id"])
+            supported.append({"id": name})
+            if discovered is None:
+                continue
+            caps = self.capabilities(row, provider=provider)
+            discovered[name] = caps
+            if facts is not None:
+                info = facts[name] = self.model_facts(row)
+                if (levels := reasoning_levels(row)) is not None:
+                    info["reasoning_efforts"] = list(levels)
+                image_facts(info, caps)
+                if caps.video:
+                    info["output_video"] = True
+        return {**data, "data": supported}
+
+
+class ListDefinition(Definition):
+    """Some compatible endpoints also return an unwrapped list of models."""
+
+    def parse_page(self, data, provider, discovered, facts):
+        if isinstance(data, list):
+            data = {"data": data}
+        return super().parse_page(data, provider, discovered, facts)

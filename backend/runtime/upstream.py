@@ -34,10 +34,9 @@ from contracts import unique_object
 from endpoints import provider_transport
 from execution import Execution
 from pool import ModelMissing
+from providers.transport import bounded
 from token_policy import Meter
 from video_delivery import VideoError
-
-from catalog import bounded
 
 
 def _completion(meta, message, usage):

@@ -16,10 +16,10 @@ from contracts import unique_object
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from provider_errors import diagnostic
+from providers.base import model_id
+from providers.transport import bounded
 from sqlalchemy.exc import SQLAlchemyError
 from usage import Usage
-
-from catalog import bounded, model_id
 
 
 def metadata(model):
