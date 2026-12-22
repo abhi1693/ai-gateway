@@ -479,3 +479,45 @@ async def test_public_price_projection_and_expiry(storage):
     assert partial["input"] == ("Provider", 3)
     assert partial["output"] == ("models.dev", 8)
     assert book(100 + CONFIG.metadata_price_seconds) == {}
+
+
+async def test_cancelled_sync_releases_lock_for_another_connection(
+    storage, monkeypatch
+):
+    from sqlalchemy import text
+
+    started = asyncio.Event()
+
+    async def wait_for_cancel(engine, now):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(worker, "_maintenance", wait_for_cancel)
+    async with storage.connect() as observer:
+        task = asyncio.create_task(worker.sync(storage, CONFIG))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            check = text("SELECT pg_try_advisory_xact_lock(47201852)")
+            assert not await observer.scalar(check)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert await observer.scalar(check)
+
+
+async def test_monitoring_failure_does_not_skip_cost_or_registry_refresh(
+    storage, monkeypatch
+):
+    from costs import totals
+
+    monitoring = AsyncMock(side_effect=ValueError("bad monitoring row"))
+    costs = AsyncMock()
+    registry = AsyncMock()
+    monkeypatch.setattr(worker.rollups, "refresh", monitoring)
+    monkeypatch.setattr(totals, "refresh", costs)
+    monkeypatch.setattr(worker, "synchronize", registry)
+    await worker.sync(storage, SyncSettings(metadata_public_sync=False))
+    monitoring.assert_awaited_once()
+    costs.assert_awaited_once()
+    registry.assert_awaited_once()

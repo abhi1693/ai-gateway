@@ -6,6 +6,7 @@ import logging
 import re
 import signal
 import time
+from contextlib import asynccontextmanager
 from decimal import Decimal
 
 import database as db
@@ -32,6 +33,17 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+REFRESH_ERRORS = (
+    httpx.HTTPError,
+    ValueError,
+    TypeError,
+    ArithmeticError,
+    LookupError,
+    AttributeError,
+    TimeoutError,
+    RecursionError,
+    SQLAlchemyError,
+)
 BASE = "https://openrouter.ai/api/v1/models"
 LOG = logging.getLogger("metadata")
 PRICE_URLS = {feed.url for feed in FEEDS.values()}
@@ -70,11 +82,13 @@ async def save(engine, key, data, now):
         )
 
 
+def _expired_minutes(now):
+    return delete(db.ModelMinute).where(db.ModelMinute.minute < now - 30 * 86400)
+
+
 async def pending(engine, now, settings):
     async with AsyncSession(engine) as s, s.begin():
-        await s.exec(
-            delete(db.ModelMinute).where(db.ModelMinute.minute < now - 30 * 86400)
-        )
+        await s.exec(_expired_minutes(now))
         await s.exec(
             delete(db.PublicFeed).where(
                 db.PublicFeed.key.like("endpoint/%"),
@@ -82,7 +96,13 @@ async def pending(engine, now, settings):
             )
         )
         times = dict(
-            (await s.exec(select(db.PublicFeed.key, db.PublicFeed.checked))).all()
+            (
+                await s.exec(
+                    select(db.PublicFeed.key, db.PublicFeed.checked).where(
+                        db.PublicFeed.key.like("endpoint/%")
+                    )
+                )
+            ).all()
         )
         ids = set(
             (
@@ -125,9 +145,145 @@ async def pending(engine, now, settings):
 
 async def prune(engine, now):
     async with engine.begin() as c:
-        await c.execute(
-            delete(db.ModelMinute).where(db.ModelMinute.minute < now - 30 * 86400)
+        await c.execute(_expired_minutes(now))
+
+
+@asynccontextmanager
+async def _sync_lock(engine):
+    # Keep the session lock across HTTP without holding a database transaction.
+    async with engine.connect() as conn:
+        await conn.execution_options(isolation_level="AUTOCOMMIT")
+        try:
+            acquired = await conn.scalar(text("SELECT pg_try_advisory_lock(47201852)"))
+        except BaseException:
+            await conn.invalidate()
+            raise
+        if not acquired:
+            yield None
+            return
+        try:
+            yield conn
+        finally:
+            try:
+                await complete(
+                    conn.execute(text("SELECT pg_advisory_unlock(47201852)"))
+                )
+            except BaseException:
+                await conn.invalidate()
+                raise
+
+
+async def _maintenance(engine, now):
+    from costs import totals
+
+    await job_store.cleanup(engine)
+    interrupted = await journal.cleanup(engine, now)
+    if interrupted:
+        LOG.warning("Expired %d unfinished request leases", interrupted)
+    for label, refresh, args in (
+        ("Monitoring", rollups.refresh, (interrupted,)),
+        ("Cost", totals.refresh, ()),
+    ):
+        try:
+            await refresh(engine, now, *args)
+        except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
+            LOG.warning("%s refresh failed (%s)", label, type(exc).__name__)
+    await synchronize(engine, now)
+
+
+async def _due_feeds(conn, now, settings):
+    feed = db.PublicFeed
+    times = dict(
+        (
+            await conn.execute(
+                select(feed.key, feed.checked).where(
+                    feed.key.in_([GROK_FEED, "openrouter", *FEEDS])
+                )
+            )
+        ).all()
+    )
+    jobs = []
+    # Fetch only the public release pointer for installations with Grok OAuth.
+    if (
+        not settings.grok_client_version
+        and times.get(GROK_FEED, 0) <= now - 6 * 3600
+        and await conn.scalar(
+            text("""
+            SELECT 1 FROM workspace
+            WHERE jsonb_path_exists(config::jsonb, '$.providers.* ? (@.oauth == "xai")')
+            LIMIT 1
+        """)
         )
+    ):
+        jobs.append((GROK_FEED, GROK_STABLE, grok_version))
+    if times.get("openrouter", 0) <= now - settings.metadata_catalog_seconds:
+        jobs.append(("openrouter", BASE, public_catalog))
+    jobs.extend(
+        (key, feed.url, feed.parse)
+        for key, feed in FEEDS.items()
+        if times.get(key, 0) <= now - settings.metadata_price_seconds
+    )
+    return jobs
+
+
+class _Refresh:
+    """One sync cycle, sharing the HTTP client and concurrency limit."""
+
+    def __init__(self, engine, client, settings, now, retry_after):
+        self.engine = engine
+        self.client = client
+        self.settings = settings
+        self.now = now
+        self.retry_after = retry_after
+        self.slots = asyncio.Semaphore(4)
+
+    async def fetch(self, key, url, parse):
+        async with self.slots:
+            try:
+                raw = await download(self.client, url)
+                endpoint = key.startswith("endpoint/")
+                if endpoint and raw["data"]["id"] != key[9:]:
+                    # Aliases can resolve to another public release. Keep the last match.
+                    delay = self.settings.metadata_endpoint_seconds
+                    self.retry_after[key[9:]] = self.now + delay
+                    LOG.warning(
+                        "Ignored endpoint statistics for a different model ID. Retrying in %d seconds.",
+                        delay,
+                    )
+                    return
+                data = await compute(parse, raw)
+                # Only an explicitly empty endpoint list is a valid empty snapshot.
+                if not data and not (endpoint and raw["data"]["endpoints"] == []):
+                    raise ValueError("empty catalog")
+                await save(self.engine, key, data, int(time.time()))
+            except REFRESH_ERRORS as exc:
+                LOG.warning(
+                    "Feed refresh failed (%s, %s)",
+                    key.split("/")[0],
+                    type(exc).__name__,
+                )
+
+    async def refresh_endpoints(self):
+        keys = [
+            key
+            for key in await pending(self.engine, self.now, self.settings)
+            if key not in self.retry_after
+        ]
+        if not keys:
+            return
+        # Rotate failures too, avoiding starvation during partial outages.
+        start = (self.now // 60 * 100) % len(keys)
+        batch = (keys[start:] + keys[:start])[:100]
+        for i in range(0, len(batch), 4):
+            await asyncio.gather(
+                *(
+                    self.fetch(
+                        "endpoint/" + key, BASE + "/" + key + "/endpoints", endpoints
+                    )
+                    for key in batch[i : i + 4]
+                )
+            )
+            await asyncio.sleep(0.35)
 
 
 async def sync(engine, settings, transport=None, *, retry_after=None):
@@ -137,145 +293,24 @@ async def sync(engine, settings, transport=None, *, retry_after=None):
     for name, due in list(retry_after.items()):
         if due <= now:
             del retry_after[name]
-    # The metadata process owns its own pool. This session only coordinates
-    # singleton refreshes and never holds an open transaction during HTTP.
-    async with engine.connect() as conn:
-        await conn.execution_options(isolation_level="AUTOCOMMIT")
-        try:
-            if not await conn.scalar(text("SELECT pg_try_advisory_lock(47201852)")):
-                return
-        except BaseException:
-            await conn.invalidate()
-            raise
-        try:
-            times = dict(
-                (
-                    await conn.execute(select(db.PublicFeed.key, db.PublicFeed.checked))
-                ).all()
-            )
-            await job_store.cleanup(engine)
-            if interrupted := await journal.cleanup(engine, now):
-                LOG.warning("Expired %d unfinished request leases", interrupted)
-            try:
-                await rollups.refresh(engine, now, interrupted)
-            except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
-                LOG.warning("Monitoring refresh failed (%s)", type(exc).__name__)
-            from costs import totals
-
-            try:
-                await totals.refresh(engine, now)
-            except (SQLAlchemyError, ValueError, TypeError, KeyError) as exc:
-                LOG.warning("Cost refresh failed (%s)", type(exc).__name__)
-            await synchronize(engine, now)
-            if not settings.metadata_public_sync:
-                await prune(engine, now)
-                return
-            async with httpx.AsyncClient(
-                transport=transport,
-                verify=TLS,
-                trust_env=False,
-                follow_redirects=False,
-                timeout=12,
-            ) as client:
-                slots = asyncio.Semaphore(4)
-
-                async def refresh(key, url, parse):
-                    async with slots:
-                        try:
-                            raw = await download(client, url)
-                            endpoint = key.startswith("endpoint/")
-                            if endpoint and raw["data"]["id"] != key[9:]:
-                                # An alias can resolve to another public release.
-                                # Leave the last matching data and its timestamp alone.
-                                retry_after[key[9:]] = (
-                                    now + settings.metadata_endpoint_seconds
-                                )
-                                LOG.warning(
-                                    "Ignored endpoint statistics for a different model ID. Retrying in %d seconds.",
-                                    settings.metadata_endpoint_seconds,
-                                )
-                                return
-                            data = await compute(parse, raw)
-                            # A virtual model can have no individual endpoints.
-                            # Cache that explicit answer for the usual interval.
-                            # Invalid entries and empty model feeds stay failures.
-                            if not data and not (
-                                endpoint and raw["data"]["endpoints"] == []
-                            ):
-                                raise ValueError("empty catalog")
-                            await save(engine, key, data, int(time.time()))
-                        except (
-                            httpx.HTTPError,
-                            ValueError,
-                            TypeError,
-                            ArithmeticError,
-                            LookupError,
-                            AttributeError,
-                            TimeoutError,
-                            RecursionError,
-                            SQLAlchemyError,
-                        ) as exc:
-                            LOG.warning(
-                                "Feed refresh failed (%s, %s)",
-                                key.split("/")[0],
-                                type(exc).__name__,
-                            )
-
-                jobs = []
-                # Only fetch a public release pointer for installations using
-                # Grok OAuth. Never pass a user URL, account ID or access token.
-                if (
-                    not settings.grok_client_version
-                    and times.get(GROK_FEED, 0) <= now - 6 * 3600
-                    and await conn.scalar(
-                        text("""
-                        SELECT 1 FROM workspace
-                        WHERE jsonb_path_exists(config::jsonb, '$.providers.* ? (@.oauth == "xai")')
-                        LIMIT 1
-                    """)
-                    )
-                ):
-                    jobs.append(refresh(GROK_FEED, GROK_STABLE, grok_version))
-                if (
-                    times.get("openrouter", 0)
-                    <= now - settings.metadata_catalog_seconds
-                ):
-                    jobs.append(refresh("openrouter", BASE, public_catalog))
-                jobs.extend(
-                    refresh(key, feed.url, feed.parse)
-                    for key, feed in FEEDS.items()
-                    if times.get(key, 0) <= now - settings.metadata_price_seconds
-                )
-                await asyncio.gather(*jobs)
-                keys = [
-                    key
-                    for key in await pending(engine, now, settings)
-                    if key not in retry_after
-                ]
-                # Rotate failures too, avoiding starvation during partial outages.
-                if keys:
-                    start = (now // 60 * 100) % len(keys)
-                    batch = (keys[start:] + keys[:start])[:100]
-                    for i in range(0, len(batch), 4):
-                        await asyncio.gather(
-                            *(
-                                refresh(
-                                    "endpoint/" + key,
-                                    BASE + "/" + key + "/endpoints",
-                                    endpoints,
-                                )
-                                for key in batch[i : i + 4]
-                            )
-                        )
-                        await asyncio.sleep(0.35)
-        finally:
-            try:
-                await complete(
-                    conn.execute(text("SELECT pg_advisory_unlock(47201852)"))
-                )
-            except BaseException:
-                await conn.invalidate()
-                raise
+    async with _sync_lock(engine) as conn:
+        if conn is None:
+            return
+        await _maintenance(engine, now)
+        if not settings.metadata_public_sync:
+            await prune(engine, now)
+            return
+        jobs = await _due_feeds(conn, now, settings)
+        async with httpx.AsyncClient(
+            transport=transport,
+            verify=TLS,
+            trust_env=False,
+            follow_redirects=False,
+            timeout=12,
+        ) as client:
+            cycle = _Refresh(engine, client, settings, now, retry_after)
+            await asyncio.gather(*(cycle.fetch(*job) for job in jobs))
+            await cycle.refresh_endpoints()
 
 
 async def serve(engine):
@@ -287,17 +322,7 @@ async def serve(engine):
         start = time.monotonic()
         try:
             await sync(engine, settings, retry_after=retry_after)
-        except (
-            httpx.HTTPError,
-            ValueError,
-            TypeError,
-            ArithmeticError,
-            LookupError,
-            AttributeError,
-            TimeoutError,
-            RecursionError,
-            SQLAlchemyError,
-        ) as exc:
+        except REFRESH_ERRORS as exc:
             LOG.warning("Sync failed (%s)", type(exc).__name__)
         await asyncio.sleep(max(5, 60 - time.monotonic() + start))
 
