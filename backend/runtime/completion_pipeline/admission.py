@@ -129,7 +129,11 @@ class CallAdmission:
                 job, meter, call.model, routed_answer=routed_answer
             )
             priced = original
-            if source_name != "codex" and not decision:
+            if (
+                source_name != "codex"
+                and not decision
+                and not scope.get("native_request")
+            ):
                 data, headers, priced = await prompt_cache.prepare(
                     self.cfg.providers[meter.connection],
                     protocol,

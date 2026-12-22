@@ -13,6 +13,8 @@ import content_files
 import failover
 import grok_responses
 import httpx
+import native_api
+import native_output
 import openai_batch
 import openai_images
 import openai_video
@@ -59,6 +61,7 @@ class ProviderCall:
     stack: AsyncExitStack
     delivery: content_files.Delivery | None = None
     blocked_image: str | None = None
+    native: native_api.Native | None = None
 
     @property
     def public_model(self):
@@ -459,6 +462,10 @@ class ProviderCall:
                 else "empty_response"
             )
             raise ValueError
+        if self.native:
+            return await native_output.receive(
+                upstream, mime, data, protocol, meter, stack
+            )
         if data.get("audio", {}).get("format") == "pcm16":
             if mime != "text/event-stream":
                 return failure(502, "invalid_provider_stream")

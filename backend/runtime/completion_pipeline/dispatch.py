@@ -3,7 +3,7 @@
 import ssl
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import claude_messages
 import grok_responses
@@ -142,7 +142,9 @@ class ProviderDispatch:
     calls: CallAdmission
     transport: object
 
-    async def prepare_http(self, source_name, original, maximum, *, decision, delivery):
+    async def prepare_http(
+        self, source_name, original, maximum, *, decision, delivery, native=None
+    ):
         url, headers, tls, token_field = self.bindings[source_name]
         budget = token_limit(original, maximum)
         if isinstance(budget, JSONResponse):
@@ -159,7 +161,15 @@ class ProviderDispatch:
         )
         translated = None
         include_usage = data.get("stream_options") == {"include_usage": True}
-        if support.protocol == "messages":
+        if native:
+            support = replace(support, protocol=native.protocol)
+            url = (
+                self.cfg.providers[source_name].base_url.rstrip("/")
+                + "/"
+                + native.protocol
+            )
+            translated = native.outbound(data["model"], budget)
+        elif support.protocol == "messages":
             url = self.cfg.providers[source_name].base_url.rstrip("/") + "/messages"
             try:
                 translated = await compute(claude_messages.translate, data, token_field)
@@ -179,6 +189,8 @@ class ProviderDispatch:
             return failure(503, "provider_credentials_unavailable")
         if support.protocol == "messages":
             outgoing_headers = {**outgoing_headers, **Anthropic.catalog_headers}
+            if native and native.version:
+                outgoing_headers["anthropic-version"] = native.version
         return PreparedHTTP(
             url=url,
             headers=outgoing_headers,
@@ -200,6 +212,17 @@ class ProviderDispatch:
         ):
             return failure(400, "batch_unsupported")
         flags = self.cfg.features.get(member, self.default_policy).effective(model)
+        native = request.scope.get("native_request")
+        if (
+            native
+            and not flags["reasoning_effort"]
+            and (
+                native.body.get("reasoning")
+                or native.body.get("thinking", {}).get("type")
+                in ("enabled", "adaptive")
+            )
+        ):
+            return failure(403, "reasoning_effort_disabled")
         if denied := denied_feature(data, flags):
             return failure(403, denied)
         if unsupported := self.support_for(member, model).unsupported(
@@ -220,6 +243,7 @@ class ProviderDispatch:
             project.max_tokens,
             decision=decision,
             delivery=call.delivery,
+            native=call.native,
         )
 
     def reserve_source(self, member, admission, stack):
@@ -262,6 +286,7 @@ class ProviderDispatch:
             stack,
             request.scope.get("delivery"),
             blocked_image=image_blocks.get(source_name),
+            native=request.scope.get("native_request"),
         )
         # Only translate a copy. Policies, pricing and output measurement must
         # see the original chat fields, even for Responses-based providers.

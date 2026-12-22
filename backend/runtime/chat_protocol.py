@@ -10,6 +10,7 @@ import codex_chat
 import console
 import content_files
 import image_inputs
+import native_api
 import policies
 import routing
 import searxng
@@ -180,6 +181,10 @@ def failure(
     message = content_files.FILE_ERRORS.get(code) or codex_chat.ERROR_MESSAGES.get(
         code, code.replace("_", " ")
     )
+    if code == "native_connection_required":
+        message = "Use a direct connection for this provider. Prefix the model with the connection name or set X-AI-Provider."
+    if code == "invalid_native_request":
+        message = "Check the native request fields. Use inline inputs and client-side tools. Stored responses and hosted tools are unavailable."
     if code == "forced_tool_choice_not_supported":
         message = (
             'This model cannot force a tool call. Set tool_choice to "auto" or omit it.'
@@ -274,9 +279,35 @@ async def _read_payload(request, decision, allow_tools):
             ):
                 raise OverflowError
             body.extend(chunk)
+    if protocol := request.scope.get("native_protocol"):
+        try:
+            native, view = await compute(
+                _native_payload,
+                body,
+                protocol,
+                request.headers.get("anthropic-version"),
+            )
+        except content_files.FileProblem:
+            raise
+        except (
+            KeyError,
+            AttributeError,
+            IndexError,
+            ValueError,
+            TypeError,
+            RecursionError,
+        ):
+            return failure(400, "invalid_native_request")
+        request.scope["native_request"] = native
+        return view
     if len(body) >= LARGE:
         return await compute(parse, body, decision, allow_tools)
     return parse(body, decision, allow_tools)
+
+
+def _native_payload(body, protocol, version):
+    native, view = native_api.parse(body, protocol, version)
+    return native, validate_payload(view, len(body), decision=False, allow_tools=True)
 
 
 def parse(body, decision=False, allow_tools=False):
@@ -292,6 +323,10 @@ def parse(body, decision=False, allow_tools=False):
         )
     ):
         raise OverflowError
+    return validate_payload(data, len(body), decision, allow_tools)
+
+
+def validate_payload(data, size, decision, allow_tools):
     tools = allow_tools and not decision and isinstance(data, dict) and "tools" in data
     if tools and (not isinstance(data["tools"], list) or not data["tools"]):
         raise ValueError
@@ -378,7 +413,7 @@ def parse(body, decision=False, allow_tools=False):
             "name",
         }:
             raise ValueError
-    content_files.validate(data, len(body))
+    content_files.validate(data, size)
     if "web_search_options" in data and not searxng.valid(data["web_search_options"]):
         raise ValueError
     json.dumps(data, ensure_ascii=False, allow_nan=False).encode()

@@ -22,7 +22,7 @@ FINISH = {
 PRIVATE = {"thinking", "redacted_thinking"}
 
 
-def _usage(raw, meter):
+def capture_native_usage(raw, meter):
     if not raw:
         return {}
     counts = {}
@@ -69,7 +69,7 @@ def _finish(reason, tools):
 
 
 def result(body, data, meter):
-    usage = _usage(body.get("usage"), meter)
+    usage = capture_native_usage(body.get("usage"), meter)
     if body["type"] != "message" or body["role"] != "assistant":
         raise ValueError
     texts, tools = [], []
@@ -188,14 +188,14 @@ class MessagesStream:
                 raise ValueError
             message = event["message"]
             self.started = True
-            self.usage.update(_usage(message.get("usage"), self.meter))
+            self.usage.update(capture_native_usage(message.get("usage"), self.meter))
             if self.meter:
                 self.meter.observation.reported_model = model_id(message["model"])
             return self.chunk({"role": "assistant"})
         if self.finish:
             raise ValueError
         if kind == "message_delta" and self.block is None:
-            self.usage.update(_usage(event.get("usage"), self.meter))
+            self.usage.update(capture_native_usage(event.get("usage"), self.meter))
             self.finish = _finish(event["delta"]["stop_reason"], self.tools)
             return {**self.chunk({}, self.finish), **searxng.evidence(self.meter)}
         if event["index"] != self.index:

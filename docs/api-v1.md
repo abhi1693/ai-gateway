@@ -4,7 +4,7 @@ A client owns a logical job, its idempotency key and application acceptance. The
 
 ## Calling an alias
 
-Every endpoint below requires one `Authorization: Bearer …` header with a workspace API token. Use HTTPS outside loopback. Keep the token in the calling service. Use `Content-Type: application/json` for POST. Successful JSON responses and controlled errors have `Cache-Control: no-store`.
+Supply one workspace API token in `Authorization: Bearer …`. The Messages route also accepts the token in `x-api-key` instead. Use HTTPS outside loopback. Keep the token in the calling service. Use `Content-Type: application/json` for POST. Successful JSON responses and controlled errors have `Cache-Control: no-store`.
 
 | Operation | Result |
 | --- | --- |
@@ -31,9 +31,45 @@ Pass the discovered `id` unchanged. A direct ID is `<account>/<model>` with `is_
 
 Clients can group choices by `is_alias`. Internal aliases are omitted from the listing.
 
-Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Tool calls and multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
+Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Direct Claude chat supports client-side function calls. Multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Native SDK endpoints
+
+Use the official Python clients with a gateway token and direct IDs from `GET /v1/models`. Set `GATEWAY_ORIGIN` to your gateway origin without a path. Set `OPENAI_TARGET` and `ANTHROPIC_TARGET` to the respective `connection/model` IDs. The OpenAI client needs the `/v1` suffix. The Anthropic client adds it automatically.
+
+```python
+import os
+from anthropic import Anthropic
+from openai import OpenAI
+
+origin = os.environ["GATEWAY_ORIGIN"].rstrip("/")
+token = os.environ["GATEWAY_TOKEN"]
+
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    result = client.responses.create(
+        model=os.environ["OPENAI_TARGET"], input="hi", max_output_tokens=256
+    )
+    print(result.output_text)
+
+with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
+    result = client.messages.create(
+        model=os.environ["ANTHROPIC_TARGET"],
+        messages=[{"role": "user", "content": "hi"}],
+        max_tokens=256,
+    )
+    print(result.content)
+```
+
+| Route | Upstream | Behavior |
+| --- | --- | --- |
+| `POST /v1/responses` | OpenAI Responses | Accepts a string or inline input items. The gateway sets `store: false` and applies the project output limit when omitted. |
+| `POST /v1/messages` | Anthropic Messages | Requires `messages` and `max_tokens`. Accepts `anthropic-version` values `2023-06-01` and `2026-10-21`, defaulting to the latter. |
+
+Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
+
+Use direct API-key connections to the matching official provider. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, stored conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
 
 ## Web search
 

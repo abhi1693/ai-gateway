@@ -523,6 +523,16 @@ def install(
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
 
+    @api.post("/v1/messages", max_body_size=content_files.WIRE_LIMIT)
+    async def messages(request: Request):
+        request.scope["native_protocol"] = "messages"
+        return await inference(request, decision=False)
+
+    @api.post("/v1/responses", max_body_size=content_files.WIRE_LIMIT)
+    async def responses(request: Request):
+        request.scope["native_protocol"] = "responses"
+        return await inference(request, decision=False)
+
     @api.post("/v1/chat/completions", max_body_size=content_files.WIRE_LIMIT)
     async def complete(request: Request):
         return await inference(request, decision=False)
@@ -547,7 +557,10 @@ def install(
             and (not routed or not policy.allows_alias(model))
         ):
             raise HTTPException(403, "alias_required")
-        if "tools" in data:
+        native = request.scope.get("native_request")
+        if native and routed:
+            raise HTTPException(400, "native_connection_required")
+        if not native and "tools" in data:
             try:
                 target = None if routed else chat_target(data.copy(), request.headers)
             except ValueError:
@@ -557,7 +570,7 @@ def install(
         scope = request.scope
         scope["execution_start"] = started
         alias = cfg.published(model) if routed else None
-        if not (nested or decision or preview):
+        if not (nested or decision or preview or native):
             await cache_runtime.prepare(request, data, alias)
         alias = policies.tighten(alias, data)
         timeout = (
@@ -899,6 +912,13 @@ def install(
             return failure(400, "invalid_or_conflicting_routing_target")
         if target is None:
             return failure(400, "provider_or_alias_required")
+        native = request.scope.get("native_request")
+        if native and (
+            target not in project.providers
+            or target not in cfg.providers
+            or not native.matches(cfg.providers[target])
+        ):
+            return failure(400, "native_connection_required")
         model = data["model"]
         before = time.monotonic()
         try:

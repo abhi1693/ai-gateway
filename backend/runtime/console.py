@@ -18,6 +18,8 @@ log = logging.getLogger("router")
 _context = ContextVar("request_log", default=None)
 _API_PATHS = {
     "/v1/models",
+    "/v1/messages",
+    "/v1/responses",
     "/v1/chat/completions",
     "/v1/chat/completions/validate",
     "/v1/feedback",

@@ -29,6 +29,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "anthropic>=2.25.0",
     "openai>=3.73.0",
     "pytest",
     "pytest-asyncio",

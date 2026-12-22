@@ -87,8 +87,10 @@ class CachedGateway:
     projects: frozenset[str]
 
 
-async def resolve(engine, headers):
+async def resolve(engine, headers, *, messages=False):
     values = headers.getlist("authorization")
+    if messages:
+        values.extend("Bearer " + key for key in headers.getlist("x-api-key"))
     if len(values) != 1 or not values[0].startswith("Bearer air_"):
         return None
     return await resolve_credential(
@@ -179,7 +181,11 @@ class Router:
     async def __call__(self, scope, receive, send):
         start = time.monotonic()
         try:
-            result = await resolve(self.engine, Headers(scope=scope))
+            result = await resolve(
+                self.engine,
+                Headers(scope=scope),
+                messages=scope["type"] == "http" and scope["path"] == "/v1/messages",
+            )
         except SQLAlchemyError:
             return await deny(scope, receive, send, 503, "configuration_unavailable")
         finally:

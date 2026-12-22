@@ -583,6 +583,8 @@ The router accepts [System One](https://docs.typesafe.ai/api/system-one) questio
 
 ## Provider catalog
 
+The [native SDK endpoints](docs/api-v1.md#native-sdk-endpoints) accept OpenAI Responses at `POST /v1/responses` and Anthropic Messages at `POST /v1/messages` for direct API-key connections. Both support streaming.
+
 The picker lists every built-in provider. Adding an account requires credentials or a configured keyless service. OAuth options that require client credentials appear only when configured.
 
 | ID | Provider | Authentication | API base |
