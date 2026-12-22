@@ -2,8 +2,7 @@
 
 from dataclasses import dataclass
 
-from model_facts import identity
-from providers.registry import builtin
+from providers.registry import builtin, connection_target
 from sqlalchemy import text
 
 from .schema import offering_id
@@ -62,21 +61,12 @@ class Binding:
             )
 
 
-def service(config, name, provider):
-    from providers import definition
-
-    p = config["providers"].get(name)
-    item = definition(p["base_url"], p.get("provider_id")) if p else None
-    local = bool(item and item.local)
-    return provider or (item.id if local else "custom"), local
-
-
 async def bindings(session, row, revision=None):
     paths = {
-        name: identity(row.config, name)
+        name: connection_target(row.config, name)
         for name in (*row.config["providers"], *row.config["accounts"])
     }
-    known = sorted({p for p, _ in paths.values() if p})
+    known = sorted({path.provider for path in paths.values() if path.provider})
     index = {}
     if known:
         result = await session.exec(
@@ -107,10 +97,12 @@ async def bindings(session, row, revision=None):
     # An untrusted endpoint never gains a trusted provider's rates or parser.
     return {
         name: Binding(
-            row.connection_ids.get(name),
-            *path,
-            index,
-            *service(row.config, name, path[0]),
+            connection_id=row.connection_ids.get(name),
+            provider=path.provider,
+            subscription=path.subscription,
+            index=index,
+            service=path.service,
+            local=path.local_id is not None,
         )
         for name, path in paths.items()
     }

@@ -3,8 +3,7 @@
 import re
 
 from models.facts import clean, common_facts, number
-from providers import BUILTINS, GROK_PROXY, definition
-from providers.registry import builtin
+from providers.registry import builtin, connection_target
 from pydantic import Field
 from settings import Environment
 
@@ -95,24 +94,8 @@ def endpoints(body):
 
 
 def identity(raw, name):
-    if name in raw["accounts"]:
-        return "openai", raw["accounts"][name].get("auth", "chatgpt") == "chatgpt"
-    p = raw["providers"][name]
-    item = definition(p["base_url"], p.get("provider_id"))
-    if p.get("oauth") == "xai":
-        return (
-            ("xai", True)
-            if p.get("provider_id") in (None, "xai")
-            and p["base_url"].rstrip("/") == GROK_PROXY
-            else (None, False)
-        )
-    if (
-        item.local
-        or item.url.rstrip("/") != p["base_url"].rstrip("/")
-        or item not in BUILTINS
-    ):
-        return None, False
-    return item.id, False
+    target = connection_target(raw, name)
+    return target.provider, target.subscription
 
 
 def reference_id(provider, model):

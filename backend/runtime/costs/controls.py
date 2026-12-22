@@ -5,10 +5,9 @@ from typing import Annotated, Literal
 
 import database as db
 from fastapi import HTTPException
-from model_facts import identity
 from model_registry.choices import model_choices
-from model_registry.resolve import service
 from providers import BUILTINS
+from providers.registry import connection_target
 from pydantic import Field, model_validator
 from settings import Strict
 from sqlalchemy import delete
@@ -85,7 +84,7 @@ async def subjects(s, who, owner):
             workspace={owner: "This workspace"},
             connection={v: k for k, v in row.connection_ids.items()},
             service={
-                v: service(row.config, k, identity(row.config, k)[0])[0]
+                v: connection_target(row.config, k).service
                 for k, v in row.connection_ids.items()
                 if k in row.config["accounts"] or k in row.config["providers"]
             },

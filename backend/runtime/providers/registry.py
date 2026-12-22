@@ -1,6 +1,6 @@
 """Built-in provider registration, endpoint resolution and connection choices."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Literal
 from urllib.parse import urlsplit
@@ -57,12 +57,49 @@ def builtin(provider_id):
     return _BY_ID.get(provider_id)
 
 
+def _configured_builtin(url, provider_id):
+    return _BY_ID.get(provider_id) if provider_id else _BY_URL.get(url.rstrip("/"))
+
+
 def definition(url, provider_id=None):
-    item = _BY_ID.get(provider_id) if provider_id else _BY_URL.get(url.rstrip("/"))
+    item = _configured_builtin(url, provider_id)
     if item is not None:
         return item
     identifier = provider_id or "custom-" + sha256(url.encode()).hexdigest()[:16]
     return Definition(identifier, urlsplit(url).netloc, url)
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionTarget:
+    """Only trusted origins have a public provider ID. Local services retain their billing label."""
+
+    provider: str | None
+    subscription: bool = False
+    local_id: str | None = None
+
+    @property
+    def service(self):
+        return self.provider or self.local_id or "custom"
+
+
+def connection_target(config, name):
+    if name in config["accounts"]:
+        account = config["accounts"][name]
+        return ConnectionTarget("openai", account.get("auth", "chatgpt") == "chatgpt")
+
+    settings = config["providers"][name]
+    url = settings["base_url"].rstrip("/")
+    provider_id = settings.get("provider_id")
+    item = _configured_builtin(url, provider_id)
+    if item and item.local:
+        return ConnectionTarget(None, local_id=item.id)
+    if oauth := _BY_OAUTH.get(settings.get("oauth")):
+        if provider_id in (None, oauth.id) and url == oauth.oauth_url:
+            return ConnectionTarget(oauth.id, subscription=True)
+        return ConnectionTarget(None)
+    if item and url == item.url.rstrip("/"):
+        return ConnectionTarget(item.id)
+    return ConnectionTarget(None)
 
 
 def catalog_adapter(provider):

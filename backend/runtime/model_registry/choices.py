@@ -1,11 +1,9 @@
 """Catalog IDs visible to an account or a single workspace, without live discovery."""
 
 import database as db
-from model_facts import identity
+from providers.registry import connection_target
 from sqlalchemy import func, text
 from sqlmodel import select
-
-from .resolve import service
 
 
 async def model_choices(s, who, owner, *, configs=None):
@@ -23,7 +21,7 @@ async def model_choices(s, who, owner, *, configs=None):
     services = {}
     for wid, config in configs:
         for name in (*config["accounts"], *config["providers"]):
-            services[wid, name] = service(config, name, identity(config, name)[0])[0]
+            services[wid, name] = connection_target(config, name).service
     found = {}
     snapshots = await s.exec(
         select(

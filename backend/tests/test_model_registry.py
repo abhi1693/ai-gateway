@@ -740,3 +740,38 @@ async def test_workspace_media_is_per_connection_and_per_rule(storage):
     )
     assert not accounts["three"].image.image_references
     assert "video" not in accounts["three"].operations
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "url", "oauth", "expected"),
+    [
+        (None, OPENAI_BASE + "/", None, ("openai", False, "openai", False)),
+        ("openai", "https://proxy.example/v1", None, (None, False, "custom", False)),
+        ("custom", OPENAI_BASE, None, (None, False, "custom", False)),
+        ("ollama", "http://private:11434/v1", None, (None, False, "ollama", True)),
+        (None, GROK_PROXY, "xai", ("xai", True, "xai", False)),
+        ("openai", GROK_PROXY, "xai", (None, False, "custom", False)),
+    ],
+)
+async def test_binding_trust_and_billing_service(
+    storage, provider_id, url, oauth, expected
+):
+    from types import SimpleNamespace
+
+    config = {
+        "accounts": {},
+        "providers": {
+            "x": {"provider_id": provider_id, "base_url": url, "oauth": oauth}
+        },
+    }
+    row = SimpleNamespace(config=config, connection_ids={"x": "stable"})
+    async with AsyncSession(storage) as session:
+        binding = (await bindings(session, row))["x"]
+    assert binding.connection_id == "stable"
+    assert (
+        binding.provider,
+        binding.subscription,
+        binding.service,
+        binding.local,
+    ) == expected
+    assert identity(config, "x") == expected[:2]
