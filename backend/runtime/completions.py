@@ -48,7 +48,7 @@ from chat_protocol import (
 from costs import auxiliary, budgets, ledger
 from costs import messages as cost_messages
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pool import matches
 from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
@@ -1172,44 +1172,53 @@ def install(
             return Stream(execution.buffered(result, include), stack)
         return response
 
+    async def select_attempt(request, run, root, policy, admission, data, last_failure):
+        """Return a prepared attempt, a terminal response, or None if retries ran out."""
+        retry = bool(run.report["attempts"])
+        run.alias = root
+        execution.select_deadline(request.scope, root)
+        if error := run.budget_error(calls_needed=run.answer_calls):
+            return last_failure or failure(429, error)
+        if error := run.search_budget_error(data):
+            return failure(429, error)
+        meter = request.scope["new_meter"]() if retry else run.meter
+        choice = await choose(
+            root,
+            run.project,
+            policy,
+            meter,
+            admission,
+            data,
+            request.scope["assess"],
+            run,
+            dimensions=request.scope.get("image_dimensions", ()),
+        )
+        if choice is None:
+            return None if retry else failure(503, "no_eligible_model")
+        outgoing = {**data, "model": choice.model}
+        if error := await prepare_attempt(request, run, root, choice, meter, outgoing):
+            return failure(429, error)
+        return choice, outgoing
+
     async def run_alias(request, project, policy, admission, data, run, stack):
         root = run.alias
         run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
+
         last_failure = None
         # Allow a bounded number of admission races independently of the
         # dispatch ceiling. Every retry still passes the normal grant and budget checks.
-        for index in range(14):
+        for _ in range(14):
             if sum(bool(a.get("dispatched")) for a in run.report["attempts"]) >= 7:
                 break
-            alias = run.alias = root
-            execution.select_deadline(request.scope, root)
-            if error := run.budget_error(calls_needed=run.answer_calls):
-                return last_failure or failure(429, error)
-            if error := run.search_budget_error(data):
-                return failure(429, error)
-            meter = request.scope["new_meter"]() if index else run.meter
-            choice = await choose(
-                alias,
-                project,
-                policy,
-                meter,
-                admission,
-                data,
-                request.scope["assess"],
-                run,
-                dimensions=request.scope.get("image_dimensions", ()),
+            selected = await select_attempt(
+                request, run, root, policy, admission, data, last_failure
             )
-            if choice is None:
-                if last_failure is not None:
-                    return last_failure
-                if index:
-                    break
-                return failure(503, "no_eligible_model")
-            outgoing = {**data, "model": choice.model}
-            if error := await prepare_attempt(
-                request, run, root, choice, meter, outgoing
-            ):
-                return failure(429, error)
+            if selected is None:
+                break
+            if isinstance(selected, Response):
+                return selected
+            choice, outgoing = selected
+            meter = run.meter
             alias = run.alias
             attempt = run.report["attempts"][-1]
             args = (
