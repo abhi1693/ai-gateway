@@ -308,6 +308,76 @@ async def _openrouter_videos(client, provider, models, discovered, facts):
             }
 
 
+def _xai_page(data, item, discovered, facts):
+    rows = data if isinstance(data, list) else data.get("models", data.get("data"))
+    supported = []
+    for row in rows:
+        backend = (
+            row.get("api_backend")
+            or row.get("apiBackend")
+            or row.get("backend")
+            or "chat"
+        ).lower()
+        if backend not in {"chat", "language", "responses"}:
+            continue
+        name = model_id(row.get("id") or row.get("model"))
+        levels = reasoning_levels(row)
+        caps = item.capabilities(row)
+        if backend == "responses":
+            caps = Capabilities(
+                protocol="responses",
+                efforts=levels,
+                inputs=tuple(
+                    m
+                    for m in ("text", "image")
+                    if caps.inputs is None or m in caps.inputs
+                ),
+                outputs=("text",),
+            )
+        if caps != Capabilities():
+            discovered[name] = caps
+        if facts is not None and (
+            levels is not None or "image" in (caps.outputs or ())
+        ):
+            info = facts.setdefault(name, {})
+            image_facts(info, caps)
+            if levels is not None:
+                info["reasoning_efforts"] = list(levels)
+        supported.append({"id": name})
+    return {**(data if isinstance(data, dict) else {}), "data": supported}
+
+
+def _chat_page(data, item, provider, discovered, facts):
+    if item.id in ("together", "fireworks") and isinstance(data, list):
+        data = {"data": data}
+    rows = data["data"]
+    if not isinstance(rows, list):
+        raise TypeError
+    # The last provider row may be filtered out of the chat catalog.
+    if rows and data.get("has_more") and not data.get("last_id"):
+        data["last_id"] = rows[-1]["id"]
+    supported = []
+    for row in rows:
+        if not item.supports_chat(row):
+            continue
+        name = model_id(row["id"])
+        supported.append({"id": name})
+        if discovered is None:
+            continue
+        caps = item.capabilities(row, provider=provider)
+        discovered[name] = caps
+        if facts is not None:
+            from model_facts import native
+
+            info = facts[name] = native(row, item.id)
+            if (levels := reasoning_levels(row)) is not None:
+                info["reasoning_efforts"] = list(levels)
+            image_facts(info, caps)
+            if caps.video:
+                info["output_video"] = True
+    return {**data, "data": supported}
+
+
 async def http_models(
     provider, transport=None, credentials=None, capabilities=None, facts=None
 ):
@@ -347,80 +417,14 @@ async def http_models(
                         {model_id(row["name"]): {"streaming": False} for row in rows}
                     )
                 return {"data": [{"id": row["name"]} for row in rows]}
-            if item.id in ("together", "fireworks") and isinstance(data, list):
-                data = {"data": data}
             if provider.oauth == "xai":
-                rows = (
-                    data
-                    if isinstance(data, list)
-                    else data.get("models", data.get("data"))
-                )
-                supported = []
-                for row in rows:
-                    backend = (
-                        row.get("api_backend")
-                        or row.get("apiBackend")
-                        or row.get("backend")
-                        or "chat"
-                    ).lower()
-                    if backend not in {"chat", "language", "responses"}:
-                        continue
-                    name = model_id(row.get("id") or row.get("model"))
-                    levels = reasoning_levels(row)
-                    caps = item.capabilities(row)
-                    if backend == "responses":
-                        caps = Capabilities(
-                            protocol="responses",
-                            efforts=levels,
-                            inputs=tuple(
-                                m
-                                for m in ("text", "image")
-                                if caps.inputs is None or m in caps.inputs
-                            ),
-                            outputs=("text",),
-                        )
-                    if caps != Capabilities():
-                        discovered[name] = caps
-                    if facts is not None and (
-                        levels is not None or "image" in (caps.outputs or ())
-                    ):
-                        info = facts.setdefault(name, {})
-                        image_facts(info, caps)
-                        if levels is not None:
-                            info["reasoning_efforts"] = list(levels)
-                    supported.append({"id": name})
-                data = {
-                    **(data if isinstance(data, dict) else {}),
-                    "data": supported,
-                }
-            else:
-                rows = data["data"]
-                if not isinstance(rows, list):
-                    raise TypeError
-                if rows and data.get("has_more") and not data.get("last_id"):
-                    data["last_id"] = rows[-1]["id"]
-                data["data"] = []
-                for row in rows:
-                    if item.supports_chat(row):
-                        name = model_id(row["id"])
-                        data["data"].append({"id": name})
-                        if facts is not None:
-                            from model_facts import native
-
-                            facts[name] = native(row, item.id)
-                            if (levels := reasoning_levels(row)) is not None:
-                                facts[name]["reasoning_efforts"] = list(levels)
-                        if (
-                            capabilities is not None
-                            or facts is not None
-                            or provider.openai_api
-                        ):
-                            discovered[name] = item.capabilities(row, provider=provider)
-                            if facts is not None:
-                                image_facts(facts[name], discovered[name])
-                            if facts is not None and discovered[name].video:
-                                facts[name]["output_video"] = True
-            return data
+                return _xai_page(data, item, discovered, facts)
+            collect = (
+                capabilities is not None or facts is not None or provider.openai_api
+            )
+            return _chat_page(
+                data, item, provider, discovered if collect else None, facts
+            )
 
         models = await pages(fetch, False)
         if provider.openrouter_api:

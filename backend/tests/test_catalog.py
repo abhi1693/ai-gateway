@@ -229,3 +229,46 @@ async def test_openrouter_media_catalogs_preserve_chat_models(video_status):
         assert facts["vendor/clip"]["output_video"]
     else:
         assert "vendor/clip" not in models
+
+
+async def test_chat_page_uses_filtered_last_row_as_cursor():
+    provider = Provider(base_url="https://example.org/v1")
+
+    def handler(request):
+        if request.url.params:
+            assert request.url.params["after"] == "vector"
+            return httpx.Response(200, json={"data": [{"id": "second"}]})
+        rows = [{"id": "first"}, {"id": "vector", "type": "embedding"}]
+        return httpx.Response(200, json={"data": rows, "has_more": True})
+
+    facts = {}
+    models = await catalog.http_models(
+        provider, httpx.MockTransport(handler), facts=facts
+    )
+    assert set(models) == set(facts) == {"first", "second"}
+
+
+@pytest.mark.parametrize("wrapper", [None, "models", "data"])
+async def test_xai_catalog_filters_backends_and_records_response_efforts(wrapper):
+    from providers import GROK_PROXY
+
+    provider = Provider(base_url=GROK_PROXY, oauth="xai")
+    rows = [
+        {"model": "chat", "backend": "language"},
+        {"id": "vector", "api_backend": "embedding"},
+        {
+            "id": "reasoner",
+            "apiBackend": "Responses",
+            "supportedReasoningEfforts": ["high"],
+        },
+    ]
+    payload = {wrapper: rows} if wrapper else rows
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    caps, facts = {}, {}
+    models = await catalog.http_models(
+        provider, transport, capabilities=caps, facts=facts
+    )
+    assert set(models) == {"chat", "reasoner"}
+    assert caps["reasoner"].protocol == "responses"
+    assert caps["reasoner"].efforts == ("high",)
+    assert facts["reasoner"]["reasoning_efforts"] == ["high"]
