@@ -43,6 +43,17 @@ const catalog = [
   id,
   name,
   methods,
+  icon: id,
+  profile:
+    id === "groq"
+      ? {
+          kind: "host",
+          description: "Inference for language and speech models.",
+          docs: "https://docs.example.org/models",
+          homepage: "https://example.org",
+          status: "https://status.example.org",
+        }
+      : null,
   base_url,
   local,
 }));
@@ -741,7 +752,15 @@ async function capture(browser, width, height) {
   assert.deepEqual(catalogReads.at(-1), ["personal", "research"]);
   await go("/providers/connections");
   await snap("provider-directory", link("Manage Groq accounts"));
-  await link("Manage Groq accounts").click();
+  const groq = link("Manage Groq accounts");
+  await groq.getByText("Inference host").waitFor();
+  assert(await groq.locator("img").evaluate((img) => img.naturalWidth > 0));
+  await groq.click();
+  await text("Inference for language and speech models.").waitFor();
+  assert.equal(
+    await link("Documentation").getAttribute("href"),
+    "https://docs.example.org/models",
+  );
   await snap("09-connections", supported);
   assert.deepEqual(catalogReads.at(-1), ["east", "west"]);
   assert(

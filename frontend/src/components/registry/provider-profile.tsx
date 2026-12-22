@@ -11,7 +11,7 @@ import { ProviderActions } from "@/components/providers/provider-actions";
 import { page, type CatalogContext } from "./format";
 import { ModelTable } from "./model-table";
 import { ActivityTable } from "./activity-table";
-import { External } from "./external";
+import { ProviderSummary } from "@/components/providers/provider-summary";
 import { kinds, methods, offersFor } from "./catalog";
 
 export function ProviderProfile({
@@ -52,12 +52,7 @@ export function ProviderProfile({
         filters={{ provider: p.id, group: "model" }}
         showTop
       />
-      <p className="catalog-intro">{p.description}</p>
-      <div className="catalog-sources">
-        <External href={p.docs}>Documentation</External>
-        <External href={p.homepage}>Website</External>
-        {p.status && <External href={p.status}>Service status</External>}
-      </div>
+      <ProviderSummary profile={p} />
       {offers.length || (!ctx.workspace && hasLocal) ? (
         <>
           <ModelTable ctx={ctx} provider={p.id} />

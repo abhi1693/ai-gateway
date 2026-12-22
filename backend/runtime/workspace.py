@@ -28,6 +28,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from model_registry import api as registry_api
+from model_registry.schema import Profile
 from providers import ProviderChoice, catalog, definition
 from pydantic import Field, SecretStr, TypeAdapter, ValidationError
 from settings import (
@@ -429,10 +430,14 @@ def workspace_app(
         "/api/workspace", operation_id="getWorkspace", response_model=WorkspaceInfo
     )
     async def config(user=session):
-        data = await db.mutate(engine, user["owner"], "show")
+        data = await db.mutate(engine, user["owner"], "show", include_profiles=True)
         return await compute(workspace_response, data, user["csrf"])
 
     def workspace_response(data, csrf):
+        by_id = {
+            item.id: Profile.model_validate(item.profile)
+            for item in data.pop("provider_profiles")
+        }
         for provider in data["providers"].values():
             url = provider["base_url"]
             if provider["oauth"]:
@@ -446,7 +451,10 @@ def workspace_app(
             feature_defaults=FEATURE_DEFAULTS,
             searxng_configured=bool(searxng.endpoint()),
             csrf_token=csrf,
-            provider_catalog=choices,
+            provider_catalog=[
+                choice.model_copy(update={"profile": by_id.get(choice.id)})
+                for choice in choices
+            ],
         )
         return JSONResponse(info.model_dump(), headers={"Cache-Control": "no-store"})
 

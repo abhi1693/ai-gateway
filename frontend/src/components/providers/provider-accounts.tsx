@@ -11,6 +11,7 @@ import { DetailHeader, DetailSection } from "@/ui/templates/detail";
 import { ProviderModels } from "./provider-models";
 import { PublishedModels } from "./published-models";
 import { Table } from "@/ui/organisms/table";
+import { ProviderSummary } from "./provider-summary";
 import { ProviderIcon } from "./provider-icon";
 import { href, type Connection } from "./connections";
 import { authMethods, authLabel, base, type Group } from "./directory";
@@ -32,7 +33,7 @@ export function ProviderAccounts({
     <>
       <DetailHeader
         title={group.name}
-        icon={<ProviderIcon id={id} />}
+        icon={<ProviderIcon id={choice?.icon ?? id} />}
         back={{ href: base, label: "Provider accounts" }}
         actions={<ProviderActions group={group} />}
       >
@@ -46,6 +47,11 @@ export function ProviderAccounts({
         )}
         {catalog && <Link href={"/providers/" + id}>Provider catalog</Link>}
       </DetailHeader>
+      {choice?.profile && (
+        <div className="catalog-view">
+          <ProviderSummary profile={choice.profile} />
+        </div>
+      )}
       {catalog && (
         <CostSummary filters={{ provider: id, group: "connection" }} showTop />
       )}

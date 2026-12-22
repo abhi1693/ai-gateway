@@ -58,13 +58,10 @@ export function providerGroups(data: WorkspaceInfo) {
 }
 
 export function methodDescription(
-  id: string,
+  provider: ProviderChoice,
   method: keyof typeof methodLabels,
 ) {
   if (method === "keyless") return "Connect without a credential";
   if (method === "api_key") return "Use an API key over HTTPS";
-  if (id === "openrouter") return "Authorize a new key on OpenRouter";
-  if (id === "gemini") return "Sign in with Google using your Cloud project";
-  if (id === "xai") return "Use your Grok subscription";
-  return "Use your ChatGPT subscription";
+  return provider.oauth_description ?? "Sign in with " + provider.name;
 }

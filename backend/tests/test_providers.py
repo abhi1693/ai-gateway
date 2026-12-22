@@ -118,3 +118,12 @@ async def test_repeated_cursor_does_not_publish_partial_capabilities():
         with pytest.raises(ValueError):
             await adapter.list_models(client, provider, capabilities=caps)
     assert set(caps) == {"previous"}
+
+
+def test_custom_catalog_choice_uses_local_fallback_without_brand_metadata():
+    _, choices = catalog(["https://custom.example/v1"])
+    custom = next(item for item in choices if item.id.startswith("custom-"))
+    assert custom.icon == "server"
+    assert custom.profile is None
+    assert custom.oauth_description is None
+    assert custom.methods == ["api_key", "keyless"]

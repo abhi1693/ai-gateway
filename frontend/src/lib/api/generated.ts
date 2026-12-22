@@ -2131,6 +2131,28 @@ export interface Policy {
   rpm?: number | null;
 }
 
+export type ProfileKind = typeof ProfileKind[keyof typeof ProfileKind];
+
+
+export const ProfileKind = {
+  direct: 'direct',
+  host: 'host',
+  gateway: 'gateway',
+  local: 'local',
+} as const;
+
+export interface Profile {
+  /**
+     * @minLength 1
+     * @maxLength 1500
+     */
+  description: string;
+  docs: string;
+  homepage: string;
+  kind: ProfileKind;
+  status?: string | null;
+}
+
 export type ProgressStatus = typeof ProgressStatus[keyof typeof ProgressStatus];
 
 
@@ -2172,10 +2194,14 @@ export const ProviderChoiceMethodsItem = {
 export interface ProviderChoice {
   /** Fixed API base URL for non-local providers, optional default for local providers. */
   base_url: string | null;
+  /** Bundled provider icon key. Never a remote URL. */
+  icon: string;
   id: string;
   local?: boolean;
   methods: ProviderChoiceMethodsItem[];
   name: string;
+  oauth_description?: string | null;
+  profile?: Profile | null;
 }
 
 export interface ProviderInfo {

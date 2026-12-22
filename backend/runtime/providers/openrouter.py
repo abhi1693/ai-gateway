@@ -19,6 +19,7 @@ class OpenRouter(Definition):
     name: str = "OpenRouter"
     url: str = OPENROUTER_BASE
     oauth: Literal["pkce"] = "pkce"
+    oauth_description = "Authorize a new key on OpenRouter"
     models_path: str = "/models/user"
 
     def model_facts(self, row):

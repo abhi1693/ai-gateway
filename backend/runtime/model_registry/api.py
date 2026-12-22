@@ -16,6 +16,7 @@ from .local import LocalModel, local_inventories, local_listings
 from .measurements import Activity, workspace_activity
 from .resolve import adapter, bindings
 from .schema import Channel, Facts, Profile
+from .store import provider_profiles
 from .workflows import AccountModel, MediaWorkflow, media_paths, private_access
 
 LOCAL_MODELS = TypeAdapter(list[LocalModel])
@@ -210,15 +211,7 @@ def install(api, engine, account_session, workspace_session, choices):
                 return Response(
                     cached[1], media_type="application/json", headers=headers
                 )
-            profiles = (
-                await session.exec(
-                    text("""
-                SELECT id,name,profile FROM catalogprovider
-                WHERE revision=:rev ORDER BY lower(name)
-            """),
-                    params={"rev": revision},
-                )
-            ).all()
+            profiles = await provider_profiles(session)
             rows = (
                 await session.exec(
                     text("""

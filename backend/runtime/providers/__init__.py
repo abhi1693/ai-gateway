@@ -1,6 +1,6 @@
 """Provider definitions, endpoint defaults and protocol capabilities."""
 
-from .base import Definition
+from .base import Definition, Method, ProviderChoice
 from .capabilities import (
     Capabilities,
     ImageProfile,
@@ -12,8 +12,6 @@ from .registry import (
     BUILTINS,
     LocalEndpoints,
     LocalId,
-    Method,
-    ProviderChoice,
     catalog,
     definition,
 )

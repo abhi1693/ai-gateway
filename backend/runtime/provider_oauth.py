@@ -17,7 +17,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from model_facts import GROK_BASELINE, GROK_FEED, SyncSettings, grok_version
-from providers import BUILTINS, GROK_PROXY
+from providers.registry import builtin
 from pydantic import Field, SecretStr
 from settings import AccountDefaults, Environment, Name, Provider, Strict
 from sqlalchemy import delete, func
@@ -94,8 +94,8 @@ class OpenRouterCode(OpenRouterAttempt):
 def destination(kind):
     if kind not in TOKEN and kind != "openrouter":
         raise ValueError
-    item = next(p for p in BUILTINS if p.id == kind)
-    return item, GROK_PROXY if kind == "xai" else item.url
+    item = builtin(kind)
+    return item, item.oauth_url or item.url
 
 
 async def exchange(url, transport, **params):

@@ -13,8 +13,9 @@ class XAI(Definition):
     name: str = "xAI (Grok)"
     url: str = "https://api.x.ai/v1"
     oauth: Literal["device"] = "device"
+    oauth_description = "Use your Grok subscription"
 
-    catalog_oauth = "xai"
+    oauth_url = GROK_PROXY
     subscription_protocol = "responses"
 
     def parse_page(self, data, provider, discovered, facts):

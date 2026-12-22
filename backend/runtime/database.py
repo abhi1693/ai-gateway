@@ -730,6 +730,7 @@ async def mutate(
     owner,
     action,
     *,
+    include_profiles=False,
     label="",
     name="",
     model="",
@@ -749,7 +750,12 @@ async def mutate(
     async with AsyncSession(db) as s, s.begin():
         row = await require_workspace(s, owner, lock=True)
         if action == "show":
-            return await describe(s, row)
+            data = await describe(s, row)
+            if include_profiles:
+                from model_registry.store import provider_profiles
+
+                data["provider_profiles"] = await provider_profiles(s)
+            return data
         if action in ("rename", "revoke"):
             return await _mutate_token(s, owner, action, name, label)
         raw = json.loads(json.dumps(row.config))

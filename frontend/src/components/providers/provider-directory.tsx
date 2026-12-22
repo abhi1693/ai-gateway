@@ -5,6 +5,7 @@ import { ChevronRight } from "lucide-react";
 import type { ProviderChoice, WorkspaceInfo } from "@/lib/api/generated";
 import { Button, Link, Badge } from "@/ui/atoms";
 import { SearchField } from "@/ui/molecules/fields";
+import { kinds } from "@/components/registry/catalog";
 import { ProviderIcon } from "./provider-icon";
 import { authMethods, authLabel, groupHref, providerGroups } from "./directory";
 
@@ -20,9 +21,12 @@ export function ProviderDirectory({
   const visible = providerGroups(data).filter(
     (group) =>
       (!choose || group.choice?.methods.length) &&
-      [group.name, group.id, ...group.accounts.map((a) => a.name)].some((x) =>
-        x.toLowerCase().includes(needle),
-      ),
+      [
+        group.name,
+        group.id,
+        group.choice?.profile?.description ?? "",
+        ...group.accounts.map((a) => a.name),
+      ].some((x) => x.toLowerCase().includes(needle)),
   );
   const sections = [
     { title: "Configured", groups: visible.filter((g) => g.accounts.length) },
@@ -62,8 +66,13 @@ export function ProviderDirectory({
                 {groups.map(({ name, id, choice, accounts }) => {
                   const row = (
                     <>
-                      <ProviderIcon id={id} />
-                      <span className="directory-name">{name}</span>
+                      <ProviderIcon id={choice?.icon ?? id} />
+                      <span className="directory-name">
+                        {name}
+                        {choice?.profile && (
+                          <small>{kinds[choice.profile.kind]}</small>
+                        )}
+                      </span>
                       <span className="directory-methods">
                         {!choose && accounts.length
                           ? accounts.map((a) => a.name).join(", ")

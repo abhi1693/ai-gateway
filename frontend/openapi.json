@@ -7447,6 +7447,54 @@
         "title": "Price",
         "type": "object"
       },
+      "Profile": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "docs": {
+            "title": "Docs",
+            "type": "string"
+          },
+          "homepage": {
+            "title": "Homepage",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "direct",
+              "host",
+              "gateway",
+              "local"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "kind",
+          "description",
+          "docs",
+          "homepage"
+        ],
+        "title": "Profile",
+        "type": "object"
+      },
       "Progress": {
         "additionalProperties": false,
         "properties": {
@@ -7605,6 +7653,11 @@
             "description": "Fixed API base URL for non-local providers, optional default for local providers.",
             "title": "Base Url"
           },
+          "icon": {
+            "description": "Bundled provider icon key. Never a remote URL.",
+            "title": "Icon",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -7629,13 +7682,35 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "oauth_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oauth Description"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Profile"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "base_url",
           "id",
           "name",
-          "methods"
+          "methods",
+          "icon"
         ],
         "title": "ProviderChoice",
         "type": "object"

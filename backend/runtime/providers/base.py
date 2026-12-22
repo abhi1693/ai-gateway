@@ -4,11 +4,28 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal
 
 from async_work import compute, decode
-from settings import FEATURE_DEFAULTS
+from pydantic import Field
+from settings import FEATURE_DEFAULTS, Strict
 
 from .capabilities import Capabilities, modalities, reasoning_levels
 from .facts import common_facts
+from .profile import Profile
 from .transport import bounded, collect_pages
+
+Method = Literal["oauth", "api_key", "keyless"]
+
+
+class ProviderChoice(Strict):
+    base_url: str | None = Field(
+        description="Fixed API base URL for non-local providers, optional default for local providers."
+    )
+    id: str
+    name: str
+    methods: list[Method]
+    icon: str = Field(description="Bundled provider icon key. Never a remote URL.")
+    oauth_description: str | None = None
+    profile: Profile | None = None
+    local: bool = False
 
 
 def model_id(value):
@@ -45,9 +62,30 @@ class Definition:
     local: bool = False
     models_path: str = "/models"
 
-    catalog_oauth: ClassVar[str | None] = None
+    oauth_url: ClassVar[str | None] = None
+    requires_oauth_client: ClassVar[bool] = False
     subscription_protocol: ClassVar[str | None] = None
     decision_only: ClassVar[bool] = False
+    oauth_description: ClassVar[str | None] = None
+
+    def connection_choice(self, *, enabled, oauth_clients, configured):
+        methods = []
+        if self.oauth and (not self.requires_oauth_client or self.id in oauth_clients):
+            methods.append("oauth")
+        if enabled:
+            if self.url.startswith("https://") or self.local:
+                methods.append("api_key")
+            if self.local or self.id.startswith("custom-"):
+                methods.append("keyless")
+        return ProviderChoice(
+            id=self.id,
+            name=self.name,
+            icon="server" if self.id.startswith("custom-") else self.id,
+            methods=methods,
+            oauth_description=self.oauth_description if "oauth" in methods else None,
+            local=self.local,
+            base_url=None if self.local and not configured else self.url,
+        )
 
     def supports_operation(self, channel, model, operation, protocols):
         if channel == "subscription":

@@ -79,7 +79,7 @@ export function Connect({
         <>
           <DetailHeader
             heading={heading}
-            icon={<ProviderIcon id={provider.id} />}
+            icon={<ProviderIcon id={provider.icon ?? provider.id} />}
             title={
               editing ? "Edit " + editing : "Add " + provider.name + " account"
             }
@@ -117,6 +117,9 @@ export function Connect({
                 <span>{authLabel(provider, method)}</span>
               )}
           </DetailHeader>
+          {!editing && provider.profile && (
+            <p className="detail-note">{provider.profile.description}</p>
+          )}
           <section className={method ? "connect-full" : "connect-panel"}>
             {!method ? (
               <>
@@ -130,7 +133,7 @@ export function Connect({
                       {m === "api_key" ? <KeyRound /> : <Link2 />}
                       <span className="provider-label">
                         {authLabel(provider, m)}
-                        <small>{methodDescription(provider.id, m)}</small>
+                        <small>{methodDescription(provider, m)}</small>
                       </span>
                       <ArrowRight />
                     </Button>

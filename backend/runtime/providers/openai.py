@@ -52,6 +52,7 @@ class OpenAI(Definition):
     name: str = "OpenAI"
     url: str = OPENAI_BASE
     oauth: Literal["subscription"] = "subscription"
+    oauth_description = "Use your ChatGPT subscription"
     token_field: str = "max_completion_tokens"
 
     subscription_protocol = "codex"

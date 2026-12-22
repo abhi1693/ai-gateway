@@ -346,6 +346,16 @@ async def test_catalog_constrains_auth_and_credential_destination(storage, monke
             "gemini": ["api_key"],
             "xai": ["oauth", "api_key"],
         }
+        choices = {item["id"]: item for item in config["provider_catalog"]}
+        assert choices["openai"]["icon"] == "openai"
+        assert choices["gemini"]["oauth_description"] is None
+        assert "Grok" in choices["xai"]["oauth_description"]
+        profiles = client.get("/api/account/catalog").json()["providers"]
+        for profile in profiles:
+            if profile["id"] in choices:
+                published = choices[profile["id"]]["profile"]
+                assert published["description"]
+                assert all(published[key] == profile[key] for key in published)
         headers = {"origin": ORIGIN, "X-CSRF-Token": config["csrf_token"]}
         path = "/api/workspace/providers/myaccount"
         data = {"provider_id": "gemini", "method": "api_key"}

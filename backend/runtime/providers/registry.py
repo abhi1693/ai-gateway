@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
-from settings import Environment, Provider, Strict
+from settings import Environment, Provider
 
 from .base import Definition
 from .deepseek import DeepSeek
@@ -22,25 +22,14 @@ from .openrouter import OpenRouter
 from .together import Together
 from .typesafe import TypeSafe
 from .vllm import VLLM
-from .xai import GROK_PROXY, XAI
+from .xai import XAI
 
-Method = Literal["oauth", "api_key", "keyless"]
 LocalId = Literal["ollama", "vllm", "lmstudio"]
 
 
 class LocalEndpoints(Environment):
     model_config = SettingsConfigDict(env_ignore_empty=True)
     local_provider_urls: dict[LocalId, str] = Field(default_factory=dict)
-
-
-class ProviderChoice(Strict):
-    base_url: str | None = Field(
-        description="Fixed API base URL for non-local providers, optional default for local providers."
-    )
-    id: str
-    name: str
-    methods: list[Method]
-    local: bool = False
 
 
 BUILTINS = (
@@ -60,7 +49,8 @@ BUILTINS = (
 )
 _BY_ID = {item.id: item for item in BUILTINS}
 _BY_URL = {item.url: item for item in BUILTINS}
-_BY_OAUTH = {item.catalog_oauth: item for item in BUILTINS if item.catalog_oauth}
+_BY_OAUTH = {item.id: item for item in BUILTINS if item.oauth_url}
+_OAUTH_URLS = {item.oauth_url for item in _BY_OAUTH.values()}
 
 
 def builtin(provider_id):
@@ -92,7 +82,7 @@ def catalog(allowed, google=False):
             url = overrides[item.id].rstrip("/")
             if (
                 any(p.id != item.id and p.url == url for p in BUILTINS)
-                or url == GROK_PROXY
+                or url in _OAUTH_URLS
             ):
                 raise ValueError("Local provider endpoints must be distinct")
             item = replace(item, url=url)
@@ -101,21 +91,13 @@ def catalog(allowed, google=False):
             raise ValueError("Duplicate provider endpoint")
         entries[item.id] = item
         enabled.add(item.id)
-    choices = []
-    for item in entries.values():
-        methods = ["oauth"] if item.oauth and (item.oauth != "google" or google) else []
-        if item.id in enabled:
-            if item.url.startswith("https://") or item.local:
-                methods.append("api_key")
-            if item.local or item.id.startswith("custom-"):
-                methods.append("keyless")
-        choices.append(
-            ProviderChoice(
-                id=item.id,
-                name=item.name,
-                methods=methods,
-                local=item.local,
-                base_url=None if item.local and item.id not in overrides else item.url,
-            )
+    oauth_clients = {"gemini"} if google else set()
+    choices = [
+        item.connection_choice(
+            enabled=item.id in enabled,
+            oauth_clients=oauth_clients,
+            configured=item.id in overrides,
         )
+        for item in entries.values()
+    ]
     return entries, choices

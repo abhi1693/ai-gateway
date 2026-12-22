@@ -14,6 +14,8 @@ class Gemini(Definition):
     name: str = "Google Gemini"
     url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     oauth: Literal["google"] = "google"
+    requires_oauth_client = True
+    oauth_description = "Sign in with Google using your Cloud project"
 
     async def check_access(self, response):
         if response.status_code not in (400, 401, 403):

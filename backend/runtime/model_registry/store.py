@@ -101,6 +101,19 @@ def prepare(directory):
     )
 
 
+async def provider_profiles(session):
+    """Read only the active, reviewed provider profiles, without model listings."""
+    return (
+        await session.exec(
+            text("""
+        SELECT p.id, p.name, p.profile
+        FROM catalogprovider p JOIN catalogstate s ON s.revision = p.revision
+        ORDER BY lower(p.name)
+    """)
+        )
+    ).all()
+
+
 async def publish(conn, package, now, *, expected=None, allow_removals=False):
     state = (
         await conn.execute(
