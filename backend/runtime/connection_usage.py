@@ -12,6 +12,28 @@ from token_policy import update_usage, usage
 
 import catalog
 
+_SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
+_DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ms|[dhms])")
+
+
+def reset_time(value, now):
+    if not value or len(value) > 48:
+        return None
+    parts = []
+    offset = 0
+    while offset < len(value):
+        match = _DURATION_PART.match(value, offset)
+        if not match:
+            return None
+        parts.append(float(match[1]) * _SECONDS[match[2]])
+        offset = match.end()
+    seconds = sum(parts)
+    return int(now + seconds) if seconds <= 366 * 86400 else None
+
+
+def _header_count(value):
+    return int(value) if re.fullmatch("[0-9]{1,15}", value) else None
+
 
 class UsageWindow(Strict):
     label: str
@@ -20,6 +42,26 @@ class UsageWindow(Strict):
     resets_at: int | None = None
     limit: int | None = None
     remaining: int | None = None
+
+    @classmethod
+    def from_headers(cls, headers, unit, now):
+        limit = _header_count(headers.get(f"x-ratelimit-limit-{unit}", ""))
+        remaining = _header_count(headers.get(f"x-ratelimit-remaining-{unit}", ""))
+        reset = reset_time(headers.get(f"x-ratelimit-reset-{unit}", ""), now)
+        if limit is None and remaining is None and reset is None:
+            return None
+        return cls(
+            label=unit.title(), limit=limit, remaining=remaining, resets_at=reset
+        )
+
+    @classmethod
+    def from_subscription(cls, label, item):
+        return cls(
+            label=label,
+            minutes=number(item.get("windowDurationMins")),
+            used_percent=number(item.get("usedPercent")),
+            resets_at=number(item.get("resetsAt")),
+        )
 
 
 class Quota(Strict):
@@ -55,19 +97,12 @@ def subscription_quota(result):
     buckets = dict(result.get("rateLimitsByLimitId") or {})
     if main:
         buckets.setdefault(main.get("limitId") or "codex", main)
-    windows = []
-    for key, bucket in buckets.items():
-        for slot in ("primary", "secondary"):
-            item = bucket.get(slot)
-            if item:
-                windows.append(
-                    UsageWindow(
-                        label=bucket.get("limitName") or key,
-                        minutes=number(item.get("windowDurationMins")),
-                        used_percent=number(item.get("usedPercent")),
-                        resets_at=number(item.get("resetsAt")),
-                    )
-                )
+    windows = [
+        UsageWindow.from_subscription(bucket.get("limitName") or key, item)
+        for key, bucket in buckets.items()
+        for slot in ("primary", "secondary")
+        if (item := bucket.get(slot))
+    ]
     credits = result.get("rateLimitResetCredits") or {}
     return Quota(
         source="subscription",
@@ -79,50 +114,30 @@ def subscription_quota(result):
     )
 
 
+def cache_quota(account, report):
+    account.usage_report = report
+    account.usage_until = time.monotonic() + (15 if report else 5)
+
+
 async def read_quota(account):
     # Separate from routing observations and the reset-credit ledger.
     async with account.usage_lock:
         if time.monotonic() >= account.usage_until:
             try:
-                account.usage_report = subscription_quota(await account.rpc(READ))
+                report = subscription_quota(await account.rpc(READ))
             except catalog.ERRORS:
-                account.usage_report = None
-            account.usage_until = time.monotonic() + (15 if account.usage_report else 5)
+                report = None
+            cache_quota(account, report)
         return account.usage_report
-
-
-def reset_time(value, now):
-    units = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
-    if len(value) > 48 or not re.fullmatch(
-        r"(?:[0-9]+(?:\.[0-9]+)?(?:ms|[dhms]))+", value
-    ):
-        return None
-    seconds = sum(
-        float(n) * units[u] for n, u in re.findall(r"([0-9.]+)(ms|[dhms])", value)
-    )
-    return int(now + seconds) if seconds <= 366 * 86400 else None
 
 
 def header_quota(headers, model):
     now = time.time()
-    windows = []
-    for unit in ("requests", "tokens"):
-
-        def count(field, unit=unit):
-            value = headers.get(f"x-ratelimit-{field}-{unit}", "")
-            return int(value) if re.fullmatch("[0-9]{1,15}", value) else None
-
-        limit, remaining = count("limit"), count("remaining")
-        reset = reset_time(headers.get(f"x-ratelimit-reset-{unit}", ""), now)
-        if any(v is not None for v in (limit, remaining, reset)):
-            windows.append(
-                UsageWindow(
-                    label=unit.title(),
-                    limit=limit,
-                    remaining=remaining,
-                    resets_at=reset,
-                )
-            )
+    windows = [
+        window
+        for unit in ("requests", "tokens")
+        if (window := UsageWindow.from_headers(headers, unit, now))
+    ]
     if windows:
         return Quota(
             source="headers", checked_at=int(now), model=model, windows=windows

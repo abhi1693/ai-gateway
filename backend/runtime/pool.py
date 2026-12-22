@@ -156,12 +156,11 @@ class Account:
                     else None
                 )
             else:
-                from connection_usage import subscription_quota
+                from connection_usage import cache_quota, subscription_quota
 
                 result = await self.rpc(READ)
                 self.limits = Limits.parse(result)
-                self.usage_report = subscription_quota(result)
-                self.usage_until = time.monotonic() + 15
+                cache_quota(self, subscription_quota(result))
         except (
             OSError,
             WebSocketException,
