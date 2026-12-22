@@ -7,7 +7,7 @@ defaults:
   operation: chat
   inputs: [text, image]
   outputs: [text]
-  protocols: [chat-completions]
+  protocols: [messages]
 models:
   - model: anthropic/claude-fable-5-2
     name: Claude Fable 5.2

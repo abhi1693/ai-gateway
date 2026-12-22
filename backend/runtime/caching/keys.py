@@ -70,7 +70,7 @@ def _text(content):
 def text_only(data):
     return (
         not data.keys()
-        & {"web_search_options", "output_file", "image", "video", "audio"}
+        & {"web_search_options", "output_file", "image", "video", "audio", "tools"}
         and data.get("modalities", ["text"]) == ["text"]
         and all(_text(message["content"]) for message in data.get("messages", ()))
     )

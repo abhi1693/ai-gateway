@@ -3,12 +3,28 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+import claude_messages
 import content_files
 import grok_responses
 import policies
 from pool import Limits
 from providers import Capabilities
 from settings import Settings
+
+
+def can_translate(protocol, data, model, limit):
+    """Use dispatch's translators for dry runs and alias filtering."""
+    if protocol == "messages":
+        translate = claude_messages.translate
+    elif protocol == "responses":
+        translate = grok_responses.translate
+    else:
+        return True
+    try:
+        translate({**data, "model": model, "max_tokens": limit}, "max_tokens")
+    except (TypeError, KeyError, AttributeError, ValueError, RecursionError):
+        return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,14 +69,8 @@ class CandidateChecks:
             return None
         if unsupported:
             return "Unsupported request"
-        if caps.protocol == "responses":
-            try:
-                grok_responses.translate(
-                    {**options, "model": model, "max_tokens": self.max_tokens},
-                    "max_tokens",
-                )
-            except (TypeError, KeyError, AttributeError, ValueError):
-                return "Unsupported request"
+        if not can_translate(caps.protocol, options, model, self.max_tokens):
+            return "Unsupported request"
         return None
 
     def _availability(self, name, model):

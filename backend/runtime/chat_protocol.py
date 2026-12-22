@@ -5,6 +5,7 @@ import json
 import re
 from typing import NamedTuple
 
+import claude_messages
 import codex_chat
 import console
 import content_files
@@ -249,9 +250,9 @@ def is_json_request(request):
     )
 
 
-async def payload(request, decision=False) -> dict | JSONResponse:
+async def payload(request, decision=False, *, allow_tools=False) -> dict | JSONResponse:
     try:
-        return await _read_payload(request, decision)
+        return await _read_payload(request, decision, allow_tools)
     except OverflowError:
         return failure(413, "request_too_large")
     except content_files.FileProblem as exc:
@@ -260,7 +261,7 @@ async def payload(request, decision=False) -> dict | JSONResponse:
         return failure(400, "invalid_request")
 
 
-async def _read_payload(request, decision):
+async def _read_payload(request, decision, allow_tools):
     body = bytearray()
     async with asyncio.timeout(15):
         async for chunk in request.stream():
@@ -270,11 +271,11 @@ async def _read_payload(request, decision):
                 raise OverflowError
             body.extend(chunk)
     if len(body) >= LARGE:
-        return await compute(parse, body, decision)
-    return parse(body, decision)
+        return await compute(parse, body, decision, allow_tools)
+    return parse(body, decision, allow_tools)
 
 
-def parse(body, decision=False):
+def parse(body, decision=False, allow_tools=False):
     if len(body) > INPUT_LIMIT and (decision or len(body) > content_files.WIRE_LIMIT):
         raise OverflowError
     data = json.loads(body, object_pairs_hook=unique_object)
@@ -287,9 +288,13 @@ def parse(body, decision=False):
         )
     ):
         raise OverflowError
+    tools = allow_tools and not decision and isinstance(data, dict) and "tools" in data
+    if tools and (not isinstance(data["tools"], list) or not data["tools"]):
+        raise ValueError
+    fields = FIELDS | claude_messages.TOOL_FIELDS if tools else FIELDS
     if (
         not isinstance(data, dict)
-        or data.keys() - (DECISION_FIELDS if decision else FIELDS)
+        or data.keys() - (DECISION_FIELDS if decision else fields)
         or not isinstance(data.get("model"), str)
     ):
         raise ValueError
@@ -340,6 +345,25 @@ def parse(body, decision=False):
     if not isinstance(messages, list) or not messages or len(messages) > MAX_MESSAGES:
         raise ValueError
     for message in messages:
+        if tools and isinstance(message, dict):
+            if message.get("role") == "tool":
+                if set(message) != {"role", "content", "tool_call_id"} or not all(
+                    isinstance(v, str) for v in message.values()
+                ):
+                    raise ValueError
+                continue
+            if message.get("role") == "assistant" and "tool_calls" in message:
+                calls = message["tool_calls"]
+                if message.get("content") is None:
+                    message["content"] = ""
+                if (
+                    not isinstance(calls, list)
+                    or not calls
+                    or not isinstance(message["content"], str)
+                    or message.keys() - {"role", "content", "tool_calls"}
+                ):
+                    raise ValueError
+                continue
         if not isinstance(message, dict) or message.get("role") not in ROLES:
             raise ValueError
         if "name" in message and not isinstance(message["name"], str):

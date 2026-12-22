@@ -7,6 +7,7 @@ from collections import Counter
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 
+import claude_output
 import codex_chat
 import content_files
 import failover
@@ -230,10 +231,9 @@ class ProviderCall:
         policy,
     ):
         meter = self.meter
-        responses = support.protocol == "responses"
         hide_usage = False
         if (
-            not responses
+            support.protocol not in ("responses", "messages")
             and meter
             and data.get("stream")
             and (policy.budget or support.usage is True)
@@ -258,7 +258,7 @@ class ProviderCall:
                 transport=outbound,
                 tls=tls,
                 decision=decision,
-                responses=responses,
+                protocol=support.protocol,
                 video=support.protocol if support.video_only else None,
                 image=support.protocol if support.image_only else None,
                 openai=provider.openai_api,
@@ -332,7 +332,7 @@ class ProviderCall:
         transport,
         tls,
         decision,
-        responses,
+        protocol,
         include_usage,
         hide_usage,
         video=None,
@@ -356,7 +356,7 @@ class ProviderCall:
                     or decision
                     or image
                     or video
-                    or responses
+                    or protocol == "responses"
                     or data.get("stream")
                 ):
                     return failure(400, "batch_unsupported")
@@ -385,7 +385,7 @@ class ProviderCall:
                     upstream,
                     data,
                     decision,
-                    responses,
+                    protocol,
                     include_usage,
                     hide_usage,
                     image,
@@ -427,7 +427,7 @@ class ProviderCall:
         upstream,
         data,
         decision,
-        responses,
+        protocol,
         include_usage,
         hide_usage,
         image,
@@ -468,7 +468,18 @@ class ProviderCall:
                 message.get("content") or ""
             )
             return await self.result(result, size, checked_media=True)
-        if responses and mime == "text/event-stream":
+        if (
+            protocol == "messages"
+            and data.get("stream")
+            and mime == "text/event-stream"
+        ):
+            return Stream(
+                claude_output.stream(
+                    upstream, data, self.public_model, meter, include_usage
+                ),
+                stack,
+            )
+        if protocol == "responses" and mime == "text/event-stream":
             if data.get("stream"):
                 return Stream(
                     grok_responses.stream(
@@ -506,7 +517,7 @@ class ProviderCall:
                 else "invalid_provider_response",
             )
         return await self._receive_json(
-            upstream, data, decision, responses, image, openai
+            upstream, data, decision, protocol, image, openai
         )
 
     async def _http_error(self, upstream, openai):
@@ -538,13 +549,25 @@ class ProviderCall:
             provider_error=detail,
         )
 
-    async def _receive_json(self, upstream, data, decision, responses, image, openai):
+    async def _receive_json(self, upstream, data, decision, protocol, image, openai):
+        responses = protocol == "responses"
         model, meter = self.model, self.meter
         raw = b"".join([part async for part in bounded(upstream)])
         if meter and not raw.strip():
             meter.observation.failure = "empty_response"
             raise ValueError
         body = await decode(raw, object_pairs_hook=unique_object)
+        if (
+            protocol == "messages"
+            and not data.get("stream")
+            and isinstance(body, dict)
+            and "error" not in body
+        ):
+            try:
+                result = claude_output.result(body, data, meter)
+            except (KeyError, AttributeError) as exc:
+                raise ValueError from exc
+            return await self.result(result, len(raw))
         usage = capture_usage(body, meter)
         if meter and isinstance(body, dict):
             if body.get("error"):

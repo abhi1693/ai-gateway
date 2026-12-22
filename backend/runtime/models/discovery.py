@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
 
+import claude_messages
 import codex_chat
 import grok_responses
 import image_inputs
@@ -37,6 +38,10 @@ class RequestFields(ABC):
             if not set(caps.outputs) & {"image", "audio", "video"}:
                 params.discard("modalities")
         self.select(params)
+        if caps.protocol == "messages":
+            params -= claude_messages.UNSUPPORTED
+            if not alias:
+                params.update(claude_messages.TOOL_FIELDS)
         if caps.protocol == "responses":
             params -= grok_responses.UNSUPPORTED
         if not alias:

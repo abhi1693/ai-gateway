@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import claude_messages
 import grok_responses
 import httpx
 import image_inputs
@@ -19,6 +20,7 @@ from chat_protocol import (
 )
 from fastapi.responses import JSONResponse, Response
 from providers import Capabilities
+from providers.anthropic import Anthropic
 from settings import FeaturePolicy, Settings
 from upstream import ProviderCall
 
@@ -59,6 +61,11 @@ class PreparedHTTP:
         if self.translated is None:
             return data
         # Search adds evidence after admission, invalidating the preflight translation.
+        if self.support.protocol == "messages":
+            # Prompt cache policy can add a breakpoint after preflight.
+            if external_search or data["messages"] is not self.data["messages"]:
+                return claude_messages.translate(data, self.token_field)
+            return self.translated
         if external_search:
             return grok_responses.translate(data, self.token_field)
         return self.translated
@@ -150,7 +157,13 @@ class ProviderDispatch:
         )
         translated = None
         include_usage = data.get("stream_options") == {"include_usage": True}
-        if support.protocol == "responses":
+        if support.protocol == "messages":
+            url = self.cfg.providers[source_name].base_url.rstrip("/") + "/messages"
+            try:
+                translated = await compute(claude_messages.translate, data, token_field)
+            except (TypeError, KeyError, AttributeError, ValueError, RecursionError):
+                return failure(400, "unsupported_anthropic_request")
+        elif support.protocol == "responses":
             url = self.cfg.providers[source_name].base_url.rstrip("/") + "/responses"
             try:
                 translated = grok_responses.translate(data, token_field)
@@ -162,6 +175,8 @@ class ProviderDispatch:
             outgoing_headers = await resolve_headers(headers)
         except (ValueError, httpx.HTTPError):
             return failure(503, "provider_credentials_unavailable")
+        if support.protocol == "messages":
+            outgoing_headers = {**outgoing_headers, **Anthropic.catalog_headers}
         return PreparedHTTP(
             url=url,
             headers=outgoing_headers,

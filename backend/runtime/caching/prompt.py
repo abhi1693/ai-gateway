@@ -7,6 +7,7 @@ from typing import Protocol
 
 from async_work import compute
 from costs import ledger
+from providers.anthropic import Anthropic
 from settings import Provider
 
 from .keys import digest, text_only
@@ -55,7 +56,20 @@ class OpenRouter:
         return Hint("prefix", payload={"prompt_cache_key": key})
 
 
-ADAPTERS: tuple[PromptCacheAdapter, ...] = (OpenRouter(), OpenAI())
+class Claude:
+    def supports(self, provider, model):
+        return (
+            provider.provider_id in (None, "anthropic")
+            and provider.base_url.rstrip("/") == Anthropic.url
+            and model.startswith("claude-")
+        )
+
+    def apply(self, key, session):
+        # Claude accepts explicit breakpoints only, never a session key.
+        return Hint("none")
+
+
+ADAPTERS: tuple[PromptCacheAdapter, ...] = (OpenRouter(), OpenAI(), Claude())
 
 
 def prefix(messages):
@@ -67,13 +81,13 @@ def prefix(messages):
     return instructions
 
 
-def write_covered(meter, info, payload):
+def write_covered(meter, info, payload, expected_provider):
     binding = meter.registry.get(meter.connection)
     pricing = ledger.calculator(
         binding, payload["model"], info, "chat", payload, "chat", time.time()
     )
     return (
-        pricing.provider == "openrouter"
+        pricing.provider == expected_provider
         and pricing.channel == "api"
         and pricing.quote(
             ledger.input_bound(payload),
@@ -115,7 +129,10 @@ def plan(adapter, provider, meter, info, original):
     hint = adapter.apply(key, bool(session))
     if not flow.effective.writes:
         return hint
-    if not provider.openrouter_api or not CLAUDE.fullmatch(original["model"]):
+    native = isinstance(adapter, Claude)
+    if not native and (
+        not provider.openrouter_api or not CLAUDE.fullmatch(original["model"])
+    ):
         hint.reason = "unsupported_write"
         return hint
     index = next(
@@ -141,7 +158,14 @@ def plan(adapter, provider, meter, info, original):
             }
         ],
     }
-    if write_covered(meter, info, {**original, **hint.payload, "messages": messages}):
+    if write_covered(
+        meter,
+        info,
+        {**original, **hint.payload, "messages": messages},
+        "anthropic" if native else "openrouter",
+    ):
+        if native:
+            hint.kind = "prefix"
         hint.payload["messages"] = messages
         hint.write = True
     else:
@@ -162,7 +186,7 @@ async def prepare(provider, protocol, meter, info, original, data, headers):
         or run.batch
         or run.report.get("benchmark")
         or not text_only(original)
-        or protocol != "chat"
+        or protocol not in ("chat", "messages")
         or not flow.effective.prompt
         or flow.options.prompt_bypass
     ):

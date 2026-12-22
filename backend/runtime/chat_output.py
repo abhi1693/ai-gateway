@@ -318,6 +318,7 @@ def _starts_answer(choice):
     delta = choice["delta"]
     return bool(
         (delta.get("content") or "").strip()
+        or delta.get("tool_calls")
         or delta.get("refusal")
         or choice.get("finish_reason") in _EMPTY_FINISH_REASONS
     )

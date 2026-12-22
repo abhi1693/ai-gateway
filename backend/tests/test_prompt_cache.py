@@ -30,6 +30,7 @@ async def install(
     storage,
     *,
     openai=False,
+    anthropic=False,
     hints=HINTS,
     price=False,
     custom=False,
@@ -65,6 +66,11 @@ async def install(
             ),
             "provider_id": "openai" if openai else "openrouter",
         }
+        if anthropic:
+            one = {
+                "base_url": "https://api.anthropic.com/v1",
+                "provider_id": "anthropic",
+            }
         row.config = {
             **row.config,
             "providers": {
@@ -347,3 +353,47 @@ async def test_prompt_cache_accepts_all_text_content_parts(storage):
     assert len(calls) == 2
     assert calls[0][1]["prompt_cache_key"] == calls[1][1]["prompt_cache_key"]
     assert calls[1][1]["messages"][-1]["content"] == "second"
+
+
+@pytest.mark.parametrize(
+    "price,bypass,write",
+    [(True, False, True), (False, False, False), (True, True, False)],
+)
+async def test_claude_breakpoint_and_usage(storage, price, bypass, write):
+    model = "claude-test"
+    await install(storage, anthropic=True, model=model, price=price)
+    calls = []
+
+    def send(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": model}]})
+        assert request.url.path == "/v1/messages"
+        calls.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "type": "message",
+                "role": "assistant",
+                "model": model,
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "usage": {
+                    "input_tokens": 50,
+                    "cache_read_input_tokens": 30,
+                    "cache_creation_input_tokens": 20,
+                    "output_tokens": 2,
+                },
+            },
+        )
+
+    with TestClient(make(storage, send)) as c:
+        headers = {**TRACE, "X-AI-Prompt-Cache": "bypass"} if bypass else TRACE
+        result = request(c, headers=headers).json()
+        assert result["model"] == "test"
+        assert result["usage"]["total_tokens"] == 102
+        assert ("cache_control" in calls[0]["system"][-1]) == write
+        assert "prompt_cache_key" not in calls[0]
+        if price:
+            async with AsyncSession(storage) as s:
+                item = (await s.exec(select(CostCall))).one()
+                assert item.usd == Decimal("0.000264")

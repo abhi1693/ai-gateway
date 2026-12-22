@@ -14,7 +14,6 @@ import content_files
 import discovery
 import eligibility
 import execution
-import grok_responses
 import intent
 import jobs
 import journal
@@ -545,6 +544,13 @@ def install(
             and (not routed or not policy.allows_alias(model))
         ):
             raise HTTPException(403, "alias_required")
+        if "tools" in data:
+            try:
+                target = None if routed else chat_target(data.copy(), request.headers)
+            except ValueError:
+                target = None
+            if target not in services or services[target].id != "anthropic":
+                raise HTTPException(400, "unsupported_tools")
         scope = request.scope
         scope["execution_start"] = started
         alias = cfg.published(model) if routed else None
@@ -577,7 +583,7 @@ def install(
             )
             if retry_after is not None:
                 return failure(429, "project_limit", retry_after)
-            data = await payload(request, decision)
+            data = await payload(request, decision, allow_tools=True)
             if isinstance(data, JSONResponse):
                 return data
             try:
@@ -727,20 +733,19 @@ def install(
             max_tokens=project.max_tokens,
             dimensions=request.scope.get("image_dimensions", ()),
         )
-        if not issue:
+        if not issue and target in cfg.accounts:
             try:
-                if target in cfg.accounts:
-                    await compute(codex_chat.translate, data, model)
-                elif caps.protocol == "responses":
-                    grok_responses.translate(
-                        {**data, "max_tokens": limit}, "max_tokens"
-                    )
+                await compute(codex_chat.translate, data, model)
             except (ValueError, TypeError, KeyError, RecursionError):
-                issue = (
-                    "unsupported_codex_request"
-                    if target in cfg.accounts
-                    else responses_error(caps)
-                )
+                issue = "unsupported_codex_request"
+        elif not issue and not eligibility.can_translate(
+            caps.protocol, data, model, limit
+        ):
+            issue = (
+                "unsupported_anthropic_request"
+                if caps.protocol == "messages"
+                else responses_error(caps)
+            )
         # A request that cannot be translated is ineligible regardless of budget.
         if issue:
             return discovery.validation(data, None, 0, issue=issue)

@@ -850,7 +850,6 @@ def test_grok_oauth_routes_by_model_backend(stream, search, monkeypatch):
 @pytest.mark.parametrize(
     ("name", "base"),
     [
-        ("anthropic", "https://api.anthropic.com/v1"),
         ("deepseek", "https://api.deepseek.com"),
         ("groq", "https://api.groq.com/openai/v1"),
         ("mistral", "https://api.mistral.ai/v1"),
@@ -1877,59 +1876,3 @@ async def test_codex_turn_failure_classification(
     assert response.status_code == observation.status == status
     assert observation.failure == cause
     assert b"partial answer" not in response.body
-
-
-def test_claude_stream_with_workspace_key():
-    def dispatch(request):
-        assert request.headers["authorization"] == "Bearer workspace-key"
-        if request.method == "GET":
-            return httpx.Response(200, json={"data": [{"id": "claude-test"}]})
-        assert str(request.url) == "https://api.anthropic.com/v1/chat/completions"
-        assert "anthropic-version" not in request.headers
-        body = json.loads(request.content)
-        assert body["model"] == "claude-test" and body["stream"]
-        return httpx.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            content=(
-                b'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}\n\n'
-                b'data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}\n\n'
-                b"data: [DONE]\n\n"
-            ),
-        )
-
-    cfg = Settings(
-        providers={
-            "work": {
-                "provider_id": "anthropic",
-                "base_url": "https://api.anthropic.com/v1",
-            }
-        },
-        projects={"app": {"providers": ["work"]}},
-    )
-    app = gateway(
-        cfg,
-        {AUTH["Authorization"]: "app"},
-        transport=httpx.MockTransport(dispatch),
-        keys={"work": "workspace-key"},
-    )
-    with TestClient(app) as client:
-        response = client.post(
-            CHAT,
-            headers=AUTH,
-            json={
-                "model": "work/claude-test",
-                "messages": [{"role": "user", "content": "hi"}],
-                "stream": True,
-                "stream_options": {"include_usage": True},
-            },
-        )
-        assert response.status_code == 200, response.text
-        events = [
-            json.loads(line[6:])
-            for line in response.text.splitlines()
-            if line.startswith("data: ") and line != "data: [DONE]"
-        ]
-        assert events[0]["choices"][0]["delta"]["content"] == "Hi"
-        assert events[-1]["usage"]["total_tokens"] == 3
-        assert response.text.endswith("data: [DONE]\n\n")

@@ -481,6 +481,8 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                         "default": None if alias.task_only else "latest_user_message",
                         "classifier_only": True,
                     }
+            if not alias and any("tools" in shape[0] for shape in profiles):
+                contract["message_roles"].append("tool")
             return describe(
                 "POST",
                 **contract,

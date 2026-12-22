@@ -1,0 +1,385 @@
+"""Gateway contracts for native Messages. No provider network access."""
+
+import json
+
+import httpx
+import pytest
+from claude_messages import translate
+from fastapi.testclient import TestClient
+from settings import Settings
+from test_completions import AUTH, CHAT, gateway
+
+MODEL = "claude-test"
+REQUEST = {"model": "work/" + MODEL, "messages": [{"role": "user", "content": "hi"}]}
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+]
+USAGE = {
+    "input_tokens": 3,
+    "cache_creation_input_tokens": 7,
+    "cache_read_input_tokens": 10,
+    "output_tokens": 2,
+}
+TEXT = {"type": "text", "text": "Hello"}
+TOOL = {
+    "type": "tool_use",
+    "id": "toolu_1",
+    "name": "lookup",
+    "input": {"city": "Oslo"},
+}
+MESSAGE = {
+    "role": "assistant",
+    "type": "message",
+    "model": MODEL,
+    "usage": USAGE,
+    "content": [TEXT],
+    "stop_reason": "end_turn",
+}
+
+
+def client_for(reply, calls):
+    def send(request):
+        assert request.headers["authorization"] == "Bearer workspace-key"
+        assert request.headers["anthropic-version"] == "2026-10-21"
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": MODEL,
+                            "capabilities": {
+                                "thinking": {
+                                    "types": {"adaptive": {"supported": True}}
+                                },
+                                "effort": {
+                                    "supported": True,
+                                    "high": {"supported": True},
+                                },
+                                "structured_outputs": {"supported": True},
+                            },
+                        }
+                    ]
+                },
+            )
+        assert str(request.url) == "https://api.anthropic.com/v1/messages"
+        calls.append(json.loads(request.content))
+        return reply
+
+    cfg = Settings(
+        providers={
+            "work": {
+                "base_url": "https://api.anthropic.com/v1",
+                "provider_id": "anthropic",
+            }
+        },
+        projects={"app": {"providers": ["work"]}},
+    )
+    return TestClient(
+        gateway(
+            cfg,
+            {AUTH["Authorization"]: "app"},
+            transport=httpx.MockTransport(send),
+            keys={"work": "workspace-key"},
+        ),
+        headers=AUTH,
+    )
+
+
+def test_native_chat():
+    calls = []
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    reply = {
+        **MESSAGE,
+        "content": [
+            {"type": "thinking", "thinking": "secret", "signature": "private"},
+            TEXT,
+        ],
+    }
+    with client_for(httpx.Response(200, json=reply), calls) as client:
+        r = client.post(
+            CHAT,
+            json={
+                **REQUEST,
+                "messages": [
+                    {"role": "developer", "content": "rules"},
+                    *REQUEST["messages"],
+                ],
+                "stop": "END",
+                "max_completion_tokens": 52,
+                "reasoning_effort": "high",
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "example", "schema": schema},
+                },
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert calls == [
+            {
+                "model": MODEL,
+                "messages": [
+                    {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+                ],
+                "system": [{"type": "text", "text": "rules"}],
+                "stop_sequences": ["END"],
+                "max_tokens": 52,
+                "thinking": {"type": "adaptive"},
+                "output_config": {
+                    "effort": "high",
+                    "format": {"type": "json_schema", "schema": schema},
+                },
+            }
+        ]
+        assert r.json()["choices"][0]["message"] == {
+            "role": "assistant",
+            "content": "Hello",
+        }
+        assert "secret" not in r.text
+        assert r.json()["usage"] == {
+            "prompt_tokens": 20,
+            "completion_tokens": 2,
+            "total_tokens": 22,
+            "prompt_tokens_details": {"cached_tokens": 10, "cache_write_tokens": 7},
+        }
+
+
+def test_image():
+    body = translate(
+        {
+            "model": MODEL,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "data:image/png;base64,YWJj"},
+                        }
+                    ],
+                }
+            ],
+            "max_tokens": 2,
+        },
+        "max_tokens",
+    )
+    assert body["messages"][0]["content"] == [
+        {
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": "YWJj"},
+        }
+    ]
+
+
+def test_function_call_round_trip():
+    calls = []
+    reply = {**MESSAGE, "content": [TOOL], "stop_reason": "tool_use"}
+    with client_for(httpx.Response(200, json=reply), calls) as client:
+        r = client.post(
+            CHAT,
+            json={
+                **REQUEST,
+                "tools": TOOLS,
+                "tool_choice": "required",
+                "parallel_tool_calls": False,
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert (
+            calls[0]["tools"][0]["input_schema"] == TOOLS[0]["function"]["parameters"]
+        )
+        assert calls[0]["tool_choice"] == {
+            "type": "any",
+            "disable_parallel_tool_use": True,
+        }
+        choice = r.json()["choices"][0]
+        assert choice["finish_reason"] == "tool_calls"
+        message = choice["message"]
+        assert (
+            json.loads(message["tool_calls"][0]["function"]["arguments"])
+            == TOOL["input"]
+        )
+    with client_for(httpx.Response(200, json=MESSAGE), calls) as client:
+        r = client.post(
+            CHAT,
+            json={
+                **REQUEST,
+                "tools": TOOLS,
+                "messages": [
+                    *REQUEST["messages"],
+                    message,
+                    {"role": "tool", "tool_call_id": "toolu_1", "content": "sunny"},
+                ],
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert calls[-1]["messages"][-2:] == [
+            {"role": "assistant", "content": [TOOL]},
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_1",
+                        "content": "sunny",
+                    }
+                ],
+            },
+        ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"seed": 1},
+        {"reasoning_effort": "low"},
+        {"tools": [{"type": "web_search"}]},
+        {"temperature": 0.2},
+        {"response_format": {"type": "json_object"}},
+    ],
+)
+def test_unsupported_before_dispatch(extra):
+    calls = []
+    with client_for(None, calls) as client:
+        assert client.post(CHAT, json={**REQUEST, **extra}).status_code == 400
+        assert not calls
+
+
+@pytest.mark.parametrize(
+    "tool,include,interrupted",
+    [
+        (False, True, False),
+        (False, False, False),
+        (True, True, False),
+        (False, True, True),
+    ],
+)
+def test_messages_stream(tool, include, interrupted):
+    events = [
+        {
+            "type": "message_start",
+            "message": {
+                **MESSAGE,
+                "content": [],
+                "usage": {**USAGE, "output_tokens": 0},
+            },
+        },
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "secret"},
+        },
+        {"type": "content_block_stop", "index": 0},
+        {"type": "ping"},
+        {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {**TOOL, "input": {}}
+            if tool
+            else {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {"type": "input_json_delta", "partial_json": "{}"}
+            if tool
+            else {"type": "text_delta", "text": "hello"},
+        },
+        {"type": "content_block_stop", "index": 1},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "tool_use" if tool else "end_turn"},
+            "usage": {"output_tokens": 5},
+        },
+    ]
+    if not interrupted:
+        events.append({"type": "message_stop"})
+    wire = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+    calls = []
+    with client_for(
+        httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=wire
+        ),
+        calls,
+    ) as client:
+        body = {**REQUEST, "stream": True, "stream_options": {"include_usage": include}}
+        if tool:
+            body["tools"] = TOOLS
+        r = client.post(CHAT, json=body)
+        assert r.status_code == 200, r.text
+        assert "stream_options" not in calls[0] and calls[0]["stream"]
+        assert "secret" not in r.text
+        if interrupted:
+            assert "upstream_error" in r.text and "[DONE]" not in r.text
+            return
+        assert r.text.endswith("data: [DONE]\n\n")
+        chunks = [
+            json.loads(line[6:])
+            for line in r.text.splitlines()
+            if line.startswith("data: {")
+        ]
+        if include:
+            assert chunks.pop()["usage"]["total_tokens"] == 25
+        assert all("usage" not in chunk for chunk in chunks)
+        if tool:
+            assert chunks[1]["choices"][0]["delta"]["tool_calls"][0]["id"] == "toolu_1"
+            assert (
+                chunks[2]["choices"][0]["delta"]["tool_calls"][0]["function"][
+                    "arguments"
+                ]
+                == "{}"
+            )
+        else:
+            assert chunks[1]["choices"][0]["delta"]["content"] == "hello"
+
+
+def test_discovery_and_preflight_use_native_options():
+    calls = []
+    with client_for(None, calls) as client:
+        options = client.options(CHAT, params={"model": REQUEST["model"]}).json()
+        assert "tool" in options["message_roles"]
+        assert "tools" in options["common_parameters"]
+        assert "temperature" not in options["common_parameters"]
+        for extra, valid in [
+            ({"tools": TOOLS}, True),
+            ({"temperature": 0}, False),
+            ({"tools": [{}]}, False),
+        ]:
+            preview = client.post(CHAT + "/validate", json={**REQUEST, **extra}).json()
+            assert preview["valid"] is valid, preview
+        assert not calls
+
+
+@pytest.mark.parametrize(
+    "reason,finish",
+    [
+        ("max_tokens", "length"),
+        ("refusal", "content_filter"),
+        ("stop_sequence", "stop"),
+    ],
+)
+def test_stop_reasons(reason, finish):
+    with client_for(
+        httpx.Response(200, json={**MESSAGE, "stop_reason": reason}), []
+    ) as client:
+        result = client.post(CHAT, json=REQUEST).json()
+        assert result["choices"][0]["finish_reason"] == finish
+
+
+def test_unrequested_tool_rejected():
+    reply = {**MESSAGE, "content": [TOOL], "stop_reason": "tool_use"}
+    with client_for(httpx.Response(200, json=reply), []) as client:
+        result = client.post(CHAT, json=REQUEST)
+        assert result.status_code == 502
+        assert "Oslo" not in result.text

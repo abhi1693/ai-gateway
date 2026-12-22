@@ -1,4 +1,4 @@
-"""Expose only the Claude features available through Chat Completions."""
+"""Native Messages capabilities for Anthropic Claude models."""
 
 from typing import ClassVar
 
@@ -8,15 +8,31 @@ from .facts import common_facts
 
 
 class Claude(Model):
-    protocols: ClassVar = {"chat": "chat-completions"}
+    protocols: ClassVar = {"chat": "messages"}
+
+    def request_capabilities(self, caps):
+        return caps if caps.protocol == "messages" else self.capabilities({})
 
     def capabilities(self, row, *, video_enabled=False):
         flags = row.get("capabilities") or {}
         image = flags.get("image_input") or {}
+        thinking = (flags.get("thinking") or {}).get("types") or {}
+        effort = flags.get("effort") or {}
+        levels = ()
+        if (thinking.get("adaptive") or {}).get("supported") and effort.get(
+            "supported"
+        ):
+            levels = tuple(
+                k
+                for k in ("low", "medium", "high", "xhigh", "max")
+                if (effort.get(k) or {}).get("supported") is True
+            )
         return Capabilities(
+            protocol="messages",
             inputs=("text",) if image.get("supported") is False else ("text", "image"),
             outputs=("text",),
-            efforts=(),  # The compatibility endpoint ignores reasoning_effort.
+            efforts=levels,
+            structured=(flags.get("structured_outputs") or {}).get("supported"),
             streaming=True,
             usage=True,
             web_search=False,
@@ -24,12 +40,19 @@ class Claude(Model):
 
     def model_facts(self, row):
         caps = self.capabilities(row)
-        return common_facts(
+        info = common_facts(
             {
                 "context_length": row.get("max_input_tokens"),
                 "max_output_tokens": row.get("max_tokens"),
                 "input_modalities": list(caps.inputs),
                 "output_modalities": list(caps.outputs),
-                "capabilities": {"streaming": True, "web_search": False},
+                "capabilities": {
+                    "streaming": True,
+                    "web_search": False,
+                    "structured_outputs": caps.structured,
+                },
             }
         )
+        if caps.efforts:
+            info.update(reasoning=True, reasoning_efforts=list(caps.efforts))
+        return info

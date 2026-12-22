@@ -1,4 +1,4 @@
-"""Claude Developer API with OpenAI-compatible chat and native model discovery."""
+"""Claude Developer API with native Messages and model discovery."""
 
 from dataclasses import dataclass
 from typing import ClassVar
