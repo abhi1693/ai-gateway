@@ -5,6 +5,7 @@ import json
 
 import content_files
 from async_work import compute
+from audio_delivery import finalize_wav
 from contracts import unique_object
 from fastapi.responses import Response
 from providers.transport import bounded
@@ -68,6 +69,8 @@ async def receive(upstream, mime, call):
     raw = await call.speech_adapter.speech_audio(raw, mime, fmt, call.meter)
     if not raw or len(raw) > content_files.BYTES_LIMIT:
         raise ValueError
+    if fmt == "wav":
+        raw = await compute(finalize_wav, raw)
     encoded = await compute(base64.b64encode, raw)
     await content_files.worker(
         {"op": "extract", "files": [(fmt, encoded.decode("ascii"))]}

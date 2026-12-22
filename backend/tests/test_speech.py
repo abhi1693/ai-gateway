@@ -32,6 +32,12 @@ def wav():
     return out.getvalue()
 
 
+def streaming_wav():
+    raw = wav()
+    unknown = b"\xff" * 4
+    return raw[:4] + unknown + raw[8:40] + unknown + raw[44:]
+
+
 @pytest.mark.parametrize(
     "service,model",
     [
@@ -117,7 +123,11 @@ async def test_provider_speech(storage, service, model):
             if service == "mistral":
                 expected["voice_id"] = expected.pop("voice")
             assert data == expected
-        return httpx.Response(200, content=wav(), headers={"Content-Type": "audio/wav"})
+        return httpx.Response(
+            200,
+            content=streaming_wav() if service == "openai" else wav(),
+            headers={"Content-Type": "audio/wav"},
+        )
 
     with TestClient(make(storage, send), headers=AUTH) as c:
         target = "a/" + model
@@ -271,3 +281,19 @@ async def test_dual_speech_catalog_and_alias_policy(storage):
             res.status_code == 400
             and res.json()["error"]["code"] == "incompatible_speech_alias"
         )
+
+
+def test_streaming_wav_skips_metadata_and_rejects_partial_frames():
+    from audio_delivery import finalize_wav
+
+    raw = streaming_wav()
+    metadata = b"JUNK\x05\x00\x00\x00data!\x00"
+    result = finalize_wav(raw[:36] + metadata + raw[36:])
+    assert int.from_bytes(result[4:8], "little") == len(result) - 8
+    with wave.open(io.BytesIO(result)) as audio:
+        assert audio.readframes(audio.getnframes()) == PCM
+    assert finalize_wav(wav()) == wav()
+    with pytest.raises(ValueError):
+        finalize_wav(raw[:-1])
+    with pytest.raises(ValueError):
+        finalize_wav(raw[:44])

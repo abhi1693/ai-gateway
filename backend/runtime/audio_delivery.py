@@ -20,3 +20,39 @@ def pcm_wav(parts):
         wav.setframerate(24000)
         wav.writeframes(raw)
     return out.getvalue()
+
+
+def finalize_wav(raw):
+    """Resolve streaming RIFF lengths only when both sizes are unknown."""
+    unknown = b"\xff" * 4
+    if raw[:12] != b"RIFF" + unknown + b"WAVE":
+        return raw
+    offset = 12
+    alignment = 0
+    while offset + 8 <= len(raw):
+        kind = raw[offset : offset + 4]
+        length = raw[offset + 4 : offset + 8]
+        start = offset + 8
+        size = int.from_bytes(length, "little")
+        if kind == b"data":
+            remaining = len(raw) - start
+            if (
+                length != unknown
+                or not alignment
+                or not remaining
+                or remaining % alignment
+            ):
+                raise ValueError
+            return b"".join(
+                (
+                    raw[:4],
+                    (len(raw) - 8).to_bytes(4, "little"),
+                    raw[8 : offset + 4],
+                    remaining.to_bytes(4, "little"),
+                    raw[start:],
+                )
+            )
+        if kind == b"fmt " and size >= 16:
+            alignment = int.from_bytes(raw[start + 12 : start + 14], "little")
+        offset = start + size + (size % 2)
+    raise ValueError
