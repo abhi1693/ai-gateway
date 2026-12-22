@@ -697,6 +697,32 @@ def install(
     async def systemone(request: Request):
         return await inference(request, decision=True)
 
+    async def prepare_inference(
+        request, data, policy, started, *, nested, decision, preview
+    ):
+        model = data["model"]
+        routed = not decision and is_alias(cfg, model, request.headers, data)
+        if (
+            policy
+            and policy.aliases is not None
+            and not nested
+            and (not routed or not policy.allows_alias(model))
+        ):
+            raise HTTPException(403, "alias_required")
+        scope = request.scope
+        scope["execution_start"] = started
+        alias = cfg.published(model) if routed else None
+        if not (nested or decision or preview):
+            await cache_runtime.prepare(request, data, alias)
+        alias = policies.tighten(alias, data)
+        timeout = (
+            30
+            if preview
+            else execution.timeout_seconds(alias, batch=scope.get("batch_job"))
+        )
+        scope["execution_deadline"] = started + timeout
+        return routed, alias
+
     async def inference(request, *, decision, preview=False):
         if "x-ai-processing" in request.headers:
             return failure(400, "processing_requires_job")
@@ -718,34 +744,18 @@ def install(
             data = await payload(request, decision)
             if isinstance(data, JSONResponse):
                 return data
-            routed = not decision and is_alias(
-                cfg, data["model"], request.headers, data
-            )
-            if (
-                policy
-                and policy.aliases is not None
-                and not nested
-                and (not routed or not policy.allows_alias(data["model"]))
-            ):
-                return failure(403, "alias_required")
-            request.scope["execution_start"] = now
-            cfg_alias = cfg.published(data["model"]) if routed else None
-            if not (nested or decision or preview):
-                try:
-                    await cache_runtime.prepare(request, data, cfg_alias)
-                except HTTPException as exc:
-                    return failure(exc.status_code, exc.detail)
-            if data.keys() & policies.LIMIT_FIELDS:
-                try:
-                    cfg_alias = policies.tighten(cfg_alias, data)
-                except HTTPException as exc:
-                    return failure(400, exc.detail)
-            budget = cfg_alias.deadline_ms if cfg_alias else None
-            if request.scope.get("batch_job") and not budget:
-                budget = execution.BATCH_TIMEOUT * 1000
-            request.scope["execution_deadline"] = now + (
-                (budget or 3600000) / 1000 if not preview else 30
-            )
+            try:
+                routed, cfg_alias = await prepare_inference(
+                    request,
+                    data,
+                    policy,
+                    now,
+                    nested=nested,
+                    decision=decision,
+                    preview=preview,
+                )
+            except HTTPException as exc:
+                return failure(exc.status_code, exc.detail)
             try:
                 response = await execution.watched(
                     request.scope,

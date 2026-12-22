@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import time
 from collections import Counter, OrderedDict
@@ -164,6 +165,12 @@ def dedupe_key(meter, headers):
 BATCH_TIMEOUT = 25 * 3600  # Provider window plus upload and result retrieval.
 
 
+def timeout_seconds(alias, *, batch):
+    if alias and alias.deadline_ms:
+        return alias.deadline_ms / 1000
+    return BATCH_TIMEOUT if batch else 3600
+
+
 class Execution:
     def __init__(
         self, request, alias, data, task, schema, *, project=None, task_id=None
@@ -237,13 +244,7 @@ class Execution:
         self.validation_attempts = 0
         self.next_step = 0
         self.assessment = None
-        self.lease_seconds = 60 + (
-            (alias.deadline_ms + 999) // 1000
-            if alias and alias.deadline_ms
-            else BATCH_TIMEOUT
-            if self.batch
-            else 3600
-        )
+        self.lease_seconds = 60 + math.ceil(timeout_seconds(alias, batch=self.batch))
         self.status = 0
         self.abort = None
         self.operations = 0
@@ -770,9 +771,8 @@ async def buffered(result, include_usage):
 def select_deadline(scope, alias):
     # Keep the original clock across attempts. An unused fallback must not
     # shorten the primary's lifetime, including a stream after its first byte.
-    default = BATCH_TIMEOUT if scope.get("batch_job") else 3600
-    deadline = scope["execution_start"] + (
-        alias.deadline_ms / 1000 if alias.deadline_ms else default
+    deadline = scope["execution_start"] + timeout_seconds(
+        alias, batch=scope.get("batch_job")
     )
     if deadline == scope["execution_deadline"]:
         return

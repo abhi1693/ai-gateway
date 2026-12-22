@@ -577,6 +577,29 @@ async def test_shared_lease_and_release_across_replicas(storage):
         assert (await other.post(CHAT, json=DATA)).is_success
 
 
+@pytest.mark.parametrize(
+    "batch,deadline_ms,lease_seconds",
+    [(False, None, 3660), (True, None, 90060), (True, 1501, 62), (False, 1000, 61)],
+)
+def test_execution_lease_covers_deadline(batch, deadline_ms, lease_seconds):
+    from types import SimpleNamespace
+
+    from execution import Execution
+    from fastapi import Request
+
+    request = Request(
+        {
+            "type": "http",
+            "headers": [],
+            "batch_job": batch,
+            "token_meter": SimpleNamespace(revision=1),
+        }
+    )
+    alias = Alias(targets=[{"connection": "a", "model": "m"}], deadline_ms=deadline_ms)
+    run = Execution(request, alias, DATA, None, None)
+    assert run.lease_seconds == lease_seconds
+
+
 async def test_deadline_cancels_and_accounts_before_output(storage):
     await seed(storage, Policy(budget=100))
     await update_alias(storage, deadline_ms=350)
