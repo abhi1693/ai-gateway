@@ -272,3 +272,24 @@ async def test_xai_catalog_filters_backends_and_records_response_efforts(wrapper
     assert caps["reasoner"].protocol == "responses"
     assert caps["reasoner"].efforts == ("high",)
     assert facts["reasoner"]["reasoning_efforts"] == ["high"]
+
+
+async def test_disabled_model_stays_hidden_in_inventory_snapshot():
+    import json
+    from types import SimpleNamespace
+
+    from insights import inventory_payload
+
+    account = Account("personal", "ws://test")
+    account.rpc = AsyncMock(
+        return_value={"data": [{"id": "secret", "hidden": True, "isDefault": True}]}
+    )
+    cfg = Settings(
+        accounts={"personal": {}}, projects={"app": {"providers": ["codex"]}}
+    )
+    row = SimpleNamespace(disabled={"personal": ["secret"]})
+    facts = {}
+    items = await catalog.inventory(cfg, row, [account], facts=facts)
+    assert items[0]["models"] == {"secret": "hidden"}
+    snapshot = json.loads(inventory_payload(items, facts))["personal"]
+    assert snapshot == {"models": {}, "facts": {}, "defaults": []}

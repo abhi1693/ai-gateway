@@ -145,7 +145,7 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None, *, name
         if row:
             blocked = row.disabled.get(name.split("/", 1)[1], [])
             for model in blocked:
-                if model in models:
+                if model in models and models[model] != "hidden":
                     models[model] = "disabled"
         return {"source": name, "models": models, "defaults": defaults}
 
