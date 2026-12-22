@@ -44,9 +44,13 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
             )
         calls.append(req.url.path)
         if req.url.path == CHAT:
+            chat = json.loads(req.content)
+            assert chat["max_completion_tokens"] > 0 and "max_tokens" not in chat
             return provider([])(req)
         assert req.url.path == "/v1/responses"
         body = json.loads(req.content)
+        assert body["max_output_tokens"] > 0
+        assert "max_completion_tokens" not in body and "max_tokens" not in body
         assert body["tools"] == [{"type": "web_search"}]
         assert body["input"] == payload["messages"] and body["store"] is False
         assert "web_search_options" not in body

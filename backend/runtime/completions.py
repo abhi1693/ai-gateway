@@ -206,7 +206,9 @@ def install(
             + ("/systemone" if decision else "/chat/completions"),
             headers,
             tls,
-            provider.token_field,
+            services[provider_name].token_field
+            if provider.openai_api
+            else provider.token_field,
         )
 
     default_policy = FeaturePolicy()
