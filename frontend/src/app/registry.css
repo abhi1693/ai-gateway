@@ -317,6 +317,15 @@
   height: 100%;
   object-fit: contain;
 }
+.catalog-model-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.catalog-model-identity .catalog-name {
+  min-width: 0;
+}
+.catalog-view .catalog-model-identity .provider-icon,
 .catalog-view .catalog-services .provider-icon {
   width: 20px;
   height: 20px;

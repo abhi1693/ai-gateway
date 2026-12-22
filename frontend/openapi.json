@@ -8312,6 +8312,10 @@
             "title": "Canonical Id",
             "type": "string"
           },
+          "creator": {
+            "title": "Creator",
+            "type": "string"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -8357,6 +8361,7 @@
         "required": [
           "id",
           "canonical_id",
+          "creator",
           "name",
           "description",
           "offerings"

@@ -1961,6 +1961,7 @@ export interface PublishedOffering {
 
 export interface RegisteredModel {
   canonical_id: string;
+  creator: string;
   description: string;
   family?: string | null;
   id: string;

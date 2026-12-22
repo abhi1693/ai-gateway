@@ -8,6 +8,7 @@ export type Row = {
   href: string;
   subtitle: string;
   family?: string | null;
+  creator?: string;
   providers: string[];
   paths: Path[];
   context: number;

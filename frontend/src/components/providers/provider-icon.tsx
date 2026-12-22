@@ -1,5 +1,11 @@
 import { Image } from "@/ui/atoms";
-import { Server } from "lucide-react";
+import { Box, Server } from "lucide-react";
+import bfl from "@lobehub/icons-static-svg/icons/bfl.svg";
+import google from "@lobehub/icons-static-svg/icons/google-color.svg";
+import meta from "@lobehub/icons-static-svg/icons/meta-color.svg";
+import minimax from "@lobehub/icons-static-svg/icons/minimax-color.svg";
+import moonshot from "@lobehub/icons-static-svg/icons/moonshot.svg";
+import zai from "@lobehub/icons-static-svg/icons/zai.svg";
 import deepseek from "@lobehub/icons-static-svg/icons/deepseek-color.svg";
 import groq from "@lobehub/icons-static-svg/icons/groq-text.svg";
 import mistral from "@lobehub/icons-static-svg/icons/mistral-color.svg";
@@ -28,16 +34,36 @@ const icons: Record<string, { src: string }> = {
   ollama,
   vllm,
   lmstudio,
+  "black-forest-labs": bfl,
+  google,
+  meta,
+  minimax,
+  moonshot,
+  zai,
 };
 
-export function ProviderIcon({ id }: { id: string }) {
+function BrandIcon({
+  id,
+  fallback: Fallback,
+}: {
+  id: string;
+  fallback: typeof Box;
+}) {
   return (
     <span className="provider-icon">
       {Object.hasOwn(icons, id) ? (
         <Image width="29" height="29" alt="" src={icons[id].src} />
       ) : (
-        <Server />
+        <Fallback />
       )}
     </span>
   );
+}
+
+export function ProviderIcon({ id }: { id: string }) {
+  return <BrandIcon id={id} fallback={Server} />;
+}
+
+export function ModelIcon({ creator }: { creator?: string }) {
+  return <BrandIcon id={creator ?? ""} fallback={Box} />;
 }

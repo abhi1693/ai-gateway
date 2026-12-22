@@ -163,7 +163,13 @@ async function run({ origin, cookies, first }) {
       .getByRole("searchbox", { name: "Search models" })
       .fill("gpt-image-2");
     await p.getByRole("heading", { name: /^[0-9]+ models?$/ }).waitFor();
-    await link("GPT Image 2").click();
+    const imageModel = link("GPT Image 2");
+    const logo = imageModel
+      .locator("xpath=ancestor::td")
+      .locator(".provider-icon img");
+    await logo.evaluate((img) => img.decode());
+    await imageModel.click();
+    await p.getByText("Family · GPT Image", { exact: true }).waitFor();
     await link("OpenRouter").waitFor();
     const workspaceAccess = link("Open a workspace to check access");
     assert.equal(await workspaceAccess.count(), 1);

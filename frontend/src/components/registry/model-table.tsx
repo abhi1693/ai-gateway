@@ -6,7 +6,7 @@ import { workspaceHref } from "@/lib/navigation";
 import type { LocalModel } from "@/lib/api/generated";
 import { Button, Link, Select, Label } from "@/ui/atoms";
 import { Table } from "@/ui/organisms/table";
-import { ProviderIcon } from "@/components/providers/provider-icon";
+import { ModelIcon, ProviderIcon } from "@/components/providers/provider-icon";
 import { modelKey } from "@/components/model-link";
 import {
   blank,
@@ -91,6 +91,7 @@ export function ModelTable({
         id: model.id,
         name: model.name,
         family: model.family,
+        creator: model.creator,
         href: page(ctx, "models", model.id),
         subtitle: model.canonical_id,
         offerings: offers,
@@ -244,16 +245,19 @@ export function ModelTable({
                 ...m.offerings.map((o) => o.upstream_id),
               ].join(" "),
             render: (m) => (
-              <div className="catalog-name">
-                <Link href={m.href}>{m.name}</Link>
-                <small>{m.subtitle}</small>
-                {m.offerings.some((o) => o.facts.retirement) && (
-                  <small className="catalog-retiring">
-                    {m.offerings.every((o) => o.facts.retirement)
-                      ? "Scheduled for retirement"
-                      : "Some listings retiring"}
-                  </small>
-                )}
+              <div className="catalog-model-identity">
+                <ModelIcon creator={m.creator} />
+                <div className="catalog-name">
+                  <Link href={m.href}>{m.name}</Link>
+                  <small>{m.subtitle}</small>
+                  {m.offerings.some((o) => o.facts.retirement) && (
+                    <small className="catalog-retiring">
+                      {m.offerings.every((o) => o.facts.retirement)
+                        ? "Scheduled for retirement"
+                        : "Some listings retiring"}
+                    </small>
+                  )}
+                </div>
               </div>
             ),
           },

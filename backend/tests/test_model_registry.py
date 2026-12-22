@@ -255,6 +255,12 @@ def test_authenticated_catalog_is_workspace_independent(storage):
         assert response.headers["cache-control"] == "no-store"
         document = api.ModelRegistry.model_validate(response.json())
         assert document.models and document.providers
+        assert all(m.creator == m.canonical_id.split("/")[0] for m in document.models)
+        image = next(
+            m for m in document.models if m.canonical_id == "openai/gpt-image-2"
+        )
+        assert image.creator == "openai" and image.family == "GPT Image"
+        assert any(o.provider == "openrouter" for o in image.offerings)
         offers = {o.id: o for m in document.models for o in m.offerings}
         assert {path.method for path in offers[STANDARD].media} == {
             "openai_hosted",

@@ -3,7 +3,7 @@
 import { Summary as CostSummary } from "@/components/costs/summary";
 import { DetailHeader } from "@/ui/templates/detail";
 import { Link } from "@/ui/atoms";
-import { ProviderIcon } from "@/components/providers/provider-icon";
+import { ModelIcon, ProviderIcon } from "@/components/providers/provider-icon";
 import {
   access,
   page,
@@ -27,8 +27,10 @@ export function ModelProfile({
       <DetailHeader
         back={{ href: page(ctx, "models"), label: "All models" }}
         title={model.name}
+        icon={<ModelIcon creator={model.creator} />}
       >
         <code>{model.canonical_id}</code>
+        {model.family && <span>Family · {model.family}</span>}
         {model.released && <span>Released {reviewed(model.released)}</span>}
         {!ctx.workspace && model.offerings.some((o) => o.implemented) && (
           <Link href="/account/workspaces">

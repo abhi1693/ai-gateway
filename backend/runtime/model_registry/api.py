@@ -44,6 +44,7 @@ class PublishedOffering(Strict):
 class RegisteredModel(Strict):
     id: str
     canonical_id: str
+    creator: str
     name: str
     description: str
     family: str | None = None
@@ -79,6 +80,7 @@ def document(revision, published, profiles, rows, choices):
             models[r.model_id] = RegisteredModel(
                 id=r.model_id,
                 canonical_id=r.canonical_id,
+                creator=r.canonical_id.partition("/")[0],
                 name=r.name,
                 description=r.description,
                 family=r.family,
