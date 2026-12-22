@@ -88,6 +88,25 @@ def test_strategy(strategy, winner):
     assert rows[0].status == "selected" and rows[0].score > rows[1].score
 
 
+def test_exclusions_precede_capability_and_cost_checks():
+    def unexpected(*args):
+        pytest.fail("Excluded candidates must not reach capability or cost checks")
+
+    rows = scores(
+        config(),
+        disabled={"a": {"m"}},
+        policy=Policy(models=["other"]),
+        attempted={("a", "m", None), ("b", "m", None)},
+        capabilities=unexpected,
+        financial=unexpected,
+    )
+    assert {row.connection: row.reason for row in rows} == {
+        "a": "Model disabled",
+        "b": "Model not granted",
+    }
+    assert all(row.status == "excluded" for row in rows)
+
+
 def test_constraints_and_missing_values():
     cfg = config(
         strategy="custom",

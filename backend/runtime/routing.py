@@ -3,6 +3,8 @@
 import asyncio
 import json
 import time
+from collections.abc import Container
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 from weakref import WeakValueDictionary
@@ -368,6 +370,90 @@ def current_values(info):
     }
 
 
+def _feature_issue(data, flags, values):
+    for feature, used in requested(data).items():
+        if not used:
+            continue
+        if not flags[feature]:
+            if feature in image_inputs.FEATURES:
+                return feature + "_disabled"
+            return feature.replace("_", " ").capitalize() + " blocked"
+        key = {
+            "structured_output": "structured_outputs",
+            "reasoning_effort": "reasoning",
+        }.get(feature, feature)
+        if key == "web_search" and searxng.requested(data):
+            continue
+        if values.get(key) is False:
+            return key.replace("_", " ").capitalize() + " unsupported"
+    return ""
+
+
+def _limit_issue(alias, values, inputs, outputs):
+    if (
+        alias.min_quality is not None
+        and values.get("intelligence_index", -1) < alias.min_quality
+    ):
+        return "Quality unknown or below minimum"
+    context = values.get("context")
+    if alias.min_context and (context is None or context < alias.min_context):
+        return "Context limit unknown or too small"
+    if (
+        (context and context < inputs + outputs)
+        or values.get("input", inputs) < inputs
+        or values.get("output", outputs) < outputs
+    ):
+        return "Request exceeds model limits"
+    return ""
+
+
+def _record_metrics(metrics, values, stats, assessment, flags):
+    for field, value in (
+        ("quality", values.get("intelligence_index")),
+        ("latency", stats.get("duration_ms")),
+        ("throughput", stats.get("output_per_second")),
+        ("reliability", stats.get("success_pct")),
+    ):
+        if value is not None:
+            metrics[field] = value
+    if assessment:
+        feature = {
+            "reasoning": ("reasoning_effort", "reasoning"),
+            "extraction": ("structured_output", "structured_outputs"),
+            "research": ("web_search", "web_search"),
+        }.get(assessment.task)
+        if feature and flags[feature[0]] and values.get(feature[1]) is True:
+            metrics["capability_match"] = 1
+
+
+def _cost_issue(
+    c, alias, info, data, inputs, outputs, binding, financial, protocol, codex
+):
+    protocol = (
+        "codex"
+        if codex
+        else protocol or (info.get("image_profile") or {}).get("image_backend")
+    )
+    pricing = ledger.calculator(
+        binding, c.model, info, ledger.operation(data), data, protocol, time.time()
+    )
+    cost = (
+        Decimal(0)
+        if c.subscription
+        else pricing.quote(inputs, outputs, unbounded=codex)
+    )
+    if financial and (rejection := financial(c, cost, pricing.issue)):
+        return rejection
+    if cost is not None:
+        c.metrics["cost"] = float(cost)
+    if alias.max_cost_usd is not None:
+        if cost is None:
+            return "Cost unknown or stale"
+        if cost > Decimal(str(alias.max_cost_usd)):
+            return "Estimated cost above limit"
+    return ""
+
+
 def evaluate(
     c,
     alias,
@@ -400,21 +486,8 @@ def evaluate(
         return "Web operations unobservable"
     flags = cfg.features.get(c.connection, FeaturePolicy()).effective(model)
     values = current_values(info)
-    for feature, used in requested(data).items():
-        if not used:
-            continue
-        if not flags[feature]:
-            if feature in image_inputs.FEATURES:
-                return feature + "_disabled"
-            return feature.replace("_", " ").capitalize() + " blocked"
-        key = {
-            "structured_output": "structured_outputs",
-            "reasoning_effort": "reasoning",
-        }.get(feature, feature)
-        if key == "web_search" and searxng.requested(data):
-            continue
-        if values.get(key) is False:
-            return key.replace("_", " ").capitalize() + " unsupported"
+    if issue := _feature_issue(data, flags, values):
+        return issue
     codex = c.connection in cfg.accounts
     if (
         alias.require_search
@@ -427,68 +500,22 @@ def evaluate(
         and (not codex or "web_search_options" not in data)
     ):
         return "Requires a verifiable web search"
-    if (
-        alias.min_quality is not None
-        and values.get("intelligence_index", -1) < alias.min_quality
-    ):
-        return "Quality unknown or below minimum"
-    context = values.get("context")
-    if alias.min_context and (context is None or context < alias.min_context):
-        return "Context limit unknown or too small"
-    if (
-        (context and context < inputs + outputs)
-        or values.get("input", inputs) < inputs
-        or values.get("output", outputs) < outputs
-    ):
-        return "Request exceeds model limits"
+    if issue := _limit_issue(alias, values, inputs, outputs):
+        return issue
     stats = info.get("windows", {}).get("24h", {})
-    metrics = c.metrics
     if stats.get("success_pct") == 0 and alias.strategy in (
         "fastest",
         "highest_throughput",
     ):
         return "No successful requests in 24h"
-    for field, value in (
-        ("quality", values.get("intelligence_index")),
-        ("latency", stats.get("duration_ms")),
-        ("throughput", stats.get("output_per_second")),
-        ("reliability", stats.get("success_pct")),
-    ):
-        if value is not None:
-            metrics[field] = value
-    if assessment:
-        feature = {
-            "reasoning": ("reasoning_effort", "reasoning"),
-            "extraction": ("structured_output", "structured_outputs"),
-            "research": ("web_search", "web_search"),
-        }.get(assessment.task)
-        if feature and flags[feature[0]] and values.get(feature[1]) is True:
-            metrics["capability_match"] = 1
-    if replay:
-        return performance_issue(alias, metrics)
-    protocol = (
-        "codex"
-        if codex
-        else protocol or (info.get("image_profile") or {}).get("image_backend")
-    )
-    pricing = ledger.calculator(
-        binding, model, info, ledger.operation(data), data, protocol, time.time()
-    )
-    cost = (
-        Decimal(0)
-        if c.subscription
-        else pricing.quote(inputs, outputs, unbounded=codex)
-    )
-    if financial and (rejection := financial(c, cost, pricing.issue)):
-        return rejection
-    if cost is not None:
-        metrics["cost"] = float(cost)
-    if alias.max_cost_usd is not None:
-        if "cost" not in metrics:
-            return "Cost unknown or stale"
-        if cost > Decimal(str(alias.max_cost_usd)):
-            return "Estimated cost above limit"
-    return performance_issue(alias, metrics)
+    _record_metrics(c.metrics, values, stats, assessment, flags)
+    if not replay:
+        issue = _cost_issue(
+            c, alias, info, data, inputs, outputs, binding, financial, protocol, codex
+        )
+        if issue:
+            return issue
+    return performance_issue(alias, c.metrics)
 
 
 def performance_issue(alias, metrics):
@@ -502,6 +529,129 @@ def performance_issue(alias, metrics):
     ):
         return "Success rate unavailable or below limit"
     return ""
+
+
+def _codex_error(leaves, cfg, catalogs, data):
+    if any(t.connection in cfg.accounts and t.connection in catalogs for t in leaves):
+        try:
+            codex_chat.translate(data, "validation")
+        except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
+            return True
+    return False
+
+
+@dataclass
+class _RequestOptions:
+    """Cache schema validation only for this ranking request."""
+
+    root_validates: bool
+    schema_valid: bool | None = None
+
+    def prepare(self, effective, data, project, search_provider):
+        options_data = dict(data)
+        effort = effective.reasoning_effort
+        issue = None
+        if project:
+            try:
+                policies.apply(
+                    effective,
+                    options_data,
+                    project,
+                    task=True,
+                    search_provider=search_provider,
+                )
+            except HTTPException as e:
+                issue = e.detail
+        # A child can opt into validating the caller's generation schema.
+        # Compile it at most once per ranking, even across hundreds of paths.
+        if (
+            not issue
+            and (effective.validate_output or effective.structured_output == "require")
+            and not self.root_validates
+            and (schema := policies.generation_schema(data.get("response_format")))
+            is not None
+        ):
+            if self.schema_valid is None:
+                try:
+                    policies.validator(effective, schema)
+                    self.schema_valid = True
+                except (ValueError, TypeError, RecursionError, ArithmeticError):
+                    self.schema_valid = False
+            if not self.schema_valid:
+                issue = "unsupported_validation_schema"
+        if effort and options_data.setdefault("reasoning_effort", effort) != effort:
+            issue = "Unsupported reasoning effort"
+        if issue == "alias_effort_conflict":
+            issue = "Unsupported reasoning effort"
+        reserve = (
+            searxng.RESERVE
+            if searxng.requested(options_data) and not searxng.requested(data)
+            else 0
+        )
+        return options_data, issue, reserve
+
+
+@dataclass
+class _Eligibility:
+    catalogs: dict
+    registered: dict
+    disabled: dict
+    granted_models: set[str] | None
+    attempted: Container[tuple[str, str, str | None]]
+    next_step: int
+
+    def models_for(self, leaf, replay):
+        if replay and (
+            list(leaf.path) != replay.alias_path
+            or list(leaf.positions) != replay.positions
+            or leaf.connection != replay.connection
+            or not leaf.allows(replay.model)
+        ):
+            return set(), ()
+        eligible = set(self.catalogs.get(leaf.connection) or ())
+        pinned = replay.model if replay else leaf.model
+        # Preserve one exclusion row for a missing or empty catalog.
+        return eligible, (pinned,) if pinned else sorted(eligible or {""})
+
+    def issue(self, c, eligible):
+        name, model = c.connection, c.model
+        if name not in self.catalogs:
+            return "Connection not granted"
+        if self.catalogs[name] is None:
+            return "Catalog unavailable"
+        if model not in eligible or (
+            name in self.registered and not self.registered[name].compatible(model)
+        ):
+            return "Model unavailable"
+        if model in self.disabled.get(name, ()):
+            return "Model disabled"
+        if self.granted_models is not None and model not in self.granted_models:
+            return "Model not granted"
+        if (name, model, c.reasoning_effort) in self.attempted or (
+            c.step is not None and c.step < self.next_step
+        ):
+            return "Already attempted"
+        return ""
+
+    def request_issue(
+        self, c, eligible, issue, capabilities, data, effective, codex_unsupported
+    ):
+        if reason := self.issue(c, eligible) or issue:
+            return reason
+        if capabilities and (
+            issue := capabilities(c.connection, c.model, data, effective)
+        ):
+            return issue
+        return "Unsupported Codex request options" if codex_unsupported else ""
+
+
+def _primary_required(alias, cfg, leaf, next_step):
+    return any(
+        node.require_primary and position != (next_step if depth == 0 else 0)
+        for depth, (node, position) in enumerate(
+            zip((alias, *(cfg.aliases[k] for k in leaf.path[1:])), leaf.positions)
+        )
+    )
 
 
 def rank(
@@ -530,67 +680,34 @@ def rank(
 ):
     rows = []
     leaves = alias_graph.leaves(cfg, alias, alias_name)
-    codex_error = False
-    checked_request_schema = None
-    if any(t.connection in cfg.accounts and t.connection in catalogs for t in leaves):
-        try:
-            codex_chat.translate(data, "validation")
-        except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
-            codex_error = True
+    codex_error = _codex_error(leaves, cfg, catalogs, data)
+    request = _RequestOptions(
+        alias.validate_output or alias.structured_output == "require"
+    )
+    eligibility = _Eligibility(
+        catalogs,
+        registered or {},
+        disabled or {},
+        set(policy.models) if policy and policy.models is not None else None,
+        attempted,
+        next_step,
+    )
     for leaf in leaves:
         name = leaf.connection
-        if replay and (
-            list(leaf.path) != replay.alias_path
-            or list(leaf.positions) != replay.positions
-            or name != replay.connection
-            or not leaf.allows(replay.model)
-        ):
+        eligible, options = eligibility.models_for(leaf, replay)
+        if not options:
             continue
         effective = leaf.policy
         item = details.get(name, {})
-        models = catalogs.get(name)
-        eligible = set(models or ())
-        options = (
-            [replay.model]
-            if replay
-            else [leaf.model]
-            if leaf.model
-            else sorted(eligible or {""})
-        )
         index = leaf.positions[0]
-        options_data = dict(data)
-        effort = effective.reasoning_effort
-        issue = None
-        if project:
-            try:
-                policies.apply(
-                    effective,
-                    options_data,
-                    project,
-                    task=True,
-                    search_provider=search_provider,
-                )
-            except HTTPException as e:
-                issue = e.detail
-        # A child can opt into validating the caller's generation schema.
-        # Compile it at most once per ranking, even across hundreds of paths.
-        if (
-            not issue
-            and (effective.validate_output or effective.structured_output == "require")
-            and not (alias.validate_output or alias.structured_output == "require")
-            and (schema := policies.generation_schema(data.get("response_format")))
-            is not None
-        ):
-            if checked_request_schema is None:
-                try:
-                    policies.validator(effective, schema)
-                    checked_request_schema = True
-                except (ValueError, TypeError, RecursionError, ArithmeticError):
-                    checked_request_schema = False
-            if not checked_request_schema:
-                issue = "unsupported_validation_schema"
-        if effort and options_data.setdefault("reasoning_effort", effort) != effort:
-            issue = "Unsupported reasoning effort"
+        options_data, issue, reserve = request.prepare(
+            effective, data, project, search_provider
+        )
+        if _primary_required(alias, cfg, leaf, next_step):
+            issue = "Primary required"
+        codex_unsupported = name in cfg.accounts and (
+            codex_error or options_data.keys() - codex_chat.FIELDS
+        )
         out = options_data.get(
             "max_tokens", options_data.get("max_completion_tokens", outputs)
         )
@@ -608,49 +725,16 @@ def rank(
             rows.append(c)
             if len(rows) > 16384:
                 raise HTTPException(400, "alias_catalog_too_large")
-            if name not in catalogs:
-                reason = "Connection not granted"
-            elif models is None:
-                reason = "Catalog unavailable"
-            elif model not in eligible or (
-                registered
-                and name in registered
-                and not registered[name].compatible(model)
-            ):
-                reason = "Model unavailable"
-            elif model in (disabled or {}).get(name, ()):
-                reason = "Model disabled"
-            elif policy and policy.models is not None and model not in policy.models:
-                reason = "Model not granted"
-            elif (name, model, c.reasoning_effort) in attempted or (
-                alias.strategy in SEQUENTIAL and index < next_step
-            ):
-                reason = "Already attempted"
-            elif any(
-                node.require_primary and position != (next_step if depth == 0 else 0)
-                for depth, (node, position) in enumerate(
-                    zip(
-                        (alias, *(cfg.aliases[k] for k in leaf.path[1:])),
-                        leaf.positions,
-                    )
-                )
-            ):
-                reason = "Primary required"
-            elif issue:
-                reason = (
-                    "Unsupported reasoning effort"
-                    if issue == "alias_effort_conflict"
-                    else issue
-                )
-            elif capabilities and (
-                problem := capabilities(name, model, options_data, effective)
-            ):
-                reason = problem
-            elif name in cfg.accounts and (
-                codex_error or options_data.keys() - codex_chat.FIELDS
-            ):
-                reason = "Unsupported Codex request options"
-            else:
+            reason = eligibility.request_issue(
+                c,
+                eligible,
+                issue,
+                capabilities,
+                options_data,
+                effective,
+                codex_unsupported,
+            )
+            if not reason:
                 reason = evaluate(
                     c,
                     effective,
@@ -658,16 +742,10 @@ def rank(
                     item,
                     item.get("insights", {}).get(model, {}),
                     options_data,
-                    inputs
-                    + (
-                        searxng.RESERVE
-                        if searxng.requested(options_data)
-                        and not searxng.requested(data)
-                        else 0
-                    ),
+                    inputs + reserve,
                     out,
                     assessment,
-                    (registered or {}).get(name),
+                    eligibility.registered.get(name),
                     financial,
                     protocol_for(name, model, options_data) if protocol_for else None,
                     replay=replay is not None,
@@ -697,47 +775,57 @@ def order(alias, cfg, rows, assessment, capacity, depth=0):
         elif target.catalog and alias.strategy in ROTATING | SEQUENTIAL:
             score(alias, group, assessment, capacity)
     if alias.strategy in ROTATING | SEQUENTIAL:
-        result = []
-        for index, group in branches.items():
-            for row in group:
-                if row.status == "eligible" and not row.reason:
-                    row.reason = {
-                        "direct": "Direct target",
-                        "failover": "Primary" if not index else f"Fallback {index}",
-                        "round_robin": "Round-robin",
-                        "weighted_round_robin": f"Weight {alias.targets[index].weight}",
-                    }.get(alias.strategy, "Controlled rollout")
-                result.append(row)
+        result = _ordered_targets(alias, branches)
     else:
-        # Rank all directly offered models together. A nested alias competes
-        # as one branch so its own ordering and weights remain intact.
-        heads = [
-            row
-            for i, group in branches.items()
-            for row in (group[:1] if alias.targets[i].alias else group)
-        ]
-        score(alias, heads, assessment, capacity)
-        result = []
-        for head in heads:
-            index = head.positions[depth]
-            if not alias.targets[index].alias:
-                result.append(head)
-                continue
-            group = branches[index]
-            if head.performance_fallback:
-                # Rotation within this branch can select another child.
-                for item in group[1:]:
-                    item.performance_fallback = True
-            if head.status == "excluded" and len(group) > 1:
-                for item in group[1:]:
-                    if item.status == "eligible":
-                        item.status = "excluded"
-                        item.reason = head.reason
-            result.extend(group)
+        result = _ranked_targets(alias, branches, assessment, capacity, depth)
     return sorted(result, key=lambda row: row.status == "excluded")
 
 
-def score(alias, rows, assessment, capacity):
+def _ordered_targets(alias, branches):
+    result = []
+    for index, group in branches.items():
+        for row in group:
+            if row.status == "eligible" and not row.reason:
+                row.reason = {
+                    "direct": "Direct target",
+                    "failover": "Primary" if not index else f"Fallback {index}",
+                    "round_robin": "Round-robin",
+                    "weighted_round_robin": f"Weight {alias.targets[index].weight}",
+                }.get(alias.strategy, "Controlled rollout")
+            result.append(row)
+    return result
+
+
+def _ranked_targets(alias, branches, assessment, capacity, depth):
+    # Rank all directly offered models together. A nested alias competes
+    # as one branch so its own ordering and weights remain intact.
+    heads = [
+        row
+        for i, group in branches.items()
+        for row in (group[:1] if alias.targets[i].alias else group)
+    ]
+    score(alias, heads, assessment, capacity)
+    result = []
+    for head in heads:
+        index = head.positions[depth]
+        if not alias.targets[index].alias:
+            result.append(head)
+            continue
+        group = branches[index]
+        if head.performance_fallback:
+            # Rotation within this branch can select another child.
+            for item in group[1:]:
+                item.performance_fallback = True
+        if head.status == "excluded" and len(group) > 1:
+            for item in group[1:]:
+                if item.status == "eligible":
+                    item.status = "excluded"
+                    item.reason = head.reason
+        result.extend(group)
+    return result
+
+
+def _apply_metric_requirement(alias, rows):
     required = METRIC.get(alias.strategy)
     use_fallback = bool(alias.fallback_model) and not any(
         c.status == "eligible" and required in c.metrics for c in rows
@@ -750,22 +838,16 @@ def score(alias, rows, assessment, capacity):
             else:
                 c.status = "excluded"
                 c.reason = required.capitalize() + " unknown or stale"
-    weights = (
-        alias.weights.model_dump()
-        if alias.weights
-        else ({METRIC[alias.strategy]: 100} if alias.strategy in METRIC else BALANCED)
-    )
-    if assessment:
-        weights = assessment.weights.model_dump()
-    valid = [c for c in rows if c.status == "eligible"]
+    return use_fallback
+
+
+def _score_metrics(valid, weights):
     bounds = {}
     for k in weights:
         values = [c.metrics[k] for c in valid if k in c.metrics]
         if values:
             bounds[k] = (min(values), max(values))
     for c in valid:
-        if use_fallback:
-            continue
         score = 0
         for k, weight in weights.items():
             if k not in c.metrics:
@@ -778,6 +860,20 @@ def score(alias, rows, assessment, capacity):
         c.score = round(score, 8)
         missing = [k for k, w in weights.items() if w and k not in c.metrics]
         c.reason = "Missing " + ", ".join(missing) if missing else "Meets limits"
+
+
+def score(alias, rows, assessment, capacity):
+    use_fallback = _apply_metric_requirement(alias, rows)
+    weights = (
+        alias.weights.model_dump()
+        if alias.weights
+        else ({METRIC[alias.strategy]: 100} if alias.strategy in METRIC else BALANCED)
+    )
+    if assessment:
+        weights = assessment.weights.model_dump()
+    valid = [c for c in rows if c.status == "eligible"]
+    if not use_fallback:
+        _score_metrics(valid, weights)
     routine = assessment and assessment.task == "routine"
     preferred = alias.routine_tiebreak if routine else None
 
