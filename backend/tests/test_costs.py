@@ -1044,6 +1044,7 @@ def test_workspace_limit_is_shared_between_screens_and_enforced_across_tokens(
     import httpx
     from test_account import SCOPE, create
     from test_playground import SEND, respond, signed_in, submission
+    from test_workspace import PROVIDER
 
     import catalog
 
@@ -1061,7 +1062,7 @@ def test_workspace_limit_is_shared_between_screens_and_enforced_across_tokens(
         query = {"include_models": True}
         for endpoint in (account, workspace):
             choices = c.get(endpoint, params=query).json()["models_by_provider"]
-            assert "m" in choices["custom"]
+            assert "m" in choices[PROVIDER["provider_id"]]
             assert (
                 "m" not in other.get(endpoint, params=query).json()["subjects"]["model"]
             )
