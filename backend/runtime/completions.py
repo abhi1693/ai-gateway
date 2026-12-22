@@ -796,102 +796,110 @@ def install(
             )
             return await _watch_inference(request, stack, operation)
 
-    def cache_destination(choice, data):
+    def cache_destination(choice, data, *, caps=None):
         name = choice.connection
         binding = registered.get(name)
-        protocol = (
-            "codex"
-            if name in cfg.accounts
-            else support_for(name, choice.model).for_request(data).protocol
-        )
+        if name in cfg.accounts:
+            protocol = "codex"
+        else:
+            if caps is None:
+                caps = support_for(name, choice.model).for_request(data)
+            protocol = caps.protocol
         return (binding.connection_id if binding else None, protocol)
 
-    async def reuse_response(run, data, policy, stack, direct=None):
-        """Validate just the stored path. A replay never selects or rotates a route."""
-        flow = run.reuse
-        if not flow:
+    async def replay_alias(run, route, data, policy, outgoing):
+        """Check only the stored path without selecting or rotating a route."""
+        name, model = route.connection, route.model
+        models = await lookup(name)
+        if not models or model not in models:
             return None
+        details = await snapshots.get(run.meter, [name], {})
+        rows = await compute(
+            routing.rank,
+            run.alias,
+            cfg,
+            {name: models},
+            details,
+            data,
+            run.input_tokens,
+            run.project.max_tokens,
+            replay=route,
+            policy=policy,
+            disabled=disabled,
+            registered=registered,
+            alias_name=run.report["requested"],
+            project=run.project,
+            search_provider=run.search_provider,
+        )
+        if not rows or rows[0].status == "excluded":
+            return None
+        choice = rows[0]
+        candidate = copy.copy(run)
+        try:
+            await compute(candidate.apply_branch, cfg, run.alias, choice, outgoing)
+        except HTTPException:
+            return None
+        return choice, candidate
 
-        async def validate(route, binding):
-            name, model = route.connection, route.model
-            if name not in routing.grants(cfg, run.project):
+    async def validate_replay(run, data, policy, direct, route, binding):
+        name, model = route.connection, route.model
+        if name not in routing.grants(cfg, run.project):
+            return None
+        outgoing = {**data, "model": model}
+        if run.alias:
+            replay = await replay_alias(run, route, data, policy, outgoing)
+            if replay is None:
                 return None
-            candidate = copy.copy(run)
-            outgoing = {**data, "model": model}
-            if run.alias:
-                models = await lookup(name)
-                if not models or model not in models:
-                    return None
-                details = await snapshots.get(run.meter, [name], {})
-                rows = await compute(
-                    routing.rank,
-                    run.alias,
-                    cfg,
-                    {name: models},
-                    details,
-                    data,
-                    run.input_tokens,
-                    run.project.max_tokens,
-                    replay=route,
-                    policy=policy,
-                    disabled=disabled,
-                    registered=registered,
-                    alias_name=run.report["requested"],
-                    project=run.project,
-                    search_provider=run.search_provider,
-                )
-                if not rows or rows[0].status == "excluded":
-                    return None
-                choice = rows[0]
-                try:
-                    await compute(
-                        candidate.apply_branch, cfg, run.alias, choice, outgoing
-                    )
-                except HTTPException:
-                    return None
-            else:
-                if not direct or name != direct.connection or model != direct.model:
-                    return None
-                choice = direct
-            effective = flow.policy_for(cfg, choice.alias_path)
-            caps = support_for(name, model).for_request(outgoing)
-            budget = (policy and policy.budget) or (
-                candidate.alias
-                and (
-                    candidate.alias.max_total_tokens
-                    or candidate.alias.max_tokens_per_call
-                )
+            choice, candidate = replay
+        else:
+            if not direct or name != direct.connection or model != direct.model:
+                return None
+            choice, candidate = direct, run
+        flow = run.reuse
+        effective = flow.policy_for(cfg, choice.alias_path)
+        caps = support_for(name, model).for_request(outgoing)
+        budget = (policy and policy.budget) or (
+            candidate.alias
+            and (
+                candidate.alias.max_total_tokens or candidate.alias.max_tokens_per_call
             )
-            if (
-                not effective.response
-                or not cache_keys.text_only(outgoing)
-                or denied_feature(
-                    outgoing, cfg.features.get(name, default_policy).effective(model)
-                )
-                or caps.unsupported(
-                    outgoing, bool(budget), max_tokens=run.project.max_tokens
-                )
-            ):
-                return None
-            expected = await compute(
-                cache_keys.binding,
-                run,
-                flow.key,
-                choice,
-                cache_destination(choice, outgoing),
-                effective,
-                outgoing,
+        )
+        if (
+            not effective.response
+            or not cache_keys.text_only(outgoing)
+            or denied_feature(
+                outgoing, cfg.features.get(name, default_policy).effective(model)
             )
-            if expected != binding:
-                return None
+            or caps.unsupported(
+                outgoing, bool(budget), max_tokens=run.project.max_tokens
+            )
+        ):
+            return None
+        expected = await compute(
+            cache_keys.binding,
+            run,
+            flow.key,
+            choice,
+            cache_destination(choice, outgoing, caps=caps),
+            effective,
+            outgoing,
+        )
+        if expected != binding:
+            return None
+        if run.alias:
+            # A rejected cache entry must leave the live route unchanged.
             run.alias = candidate.alias
             run.alias_path, run.alias_limits = (
                 candidate.alias_path,
                 candidate.alias_limits,
             )
-            return choice, effective
+        return choice, effective
 
-        return await flow.lookup(run, data, stack, validate, cfg)
+    async def reuse_response(run, data, policy, stack, direct=None):
+        if not run.reuse:
+            return None
+        validate = partial(validate_replay, run, data, policy, direct)
+        return await run.reuse.lookup(run, data, stack, validate, cfg)
 
     async def preview_direct(request, project, policy, target, data, decision):
         limit = _token_limit(data, project.max_tokens)

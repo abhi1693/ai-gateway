@@ -180,6 +180,24 @@ async def test_response_cache_schema_order_and_nested_limits(storage):
         assert len(calls) == 2
 
 
+async def test_stale_binding_preserves_nested_route_for_live_request(
+    storage, monkeypatch
+):
+    from caching import keys
+
+    await setup(storage, {"test": {**ROOT, "cache": ON}, "workers": NORMAL})
+    calls = []
+    with TestClient(make(storage, recorder(calls, "old", "fresh"))) as c:
+        with monkeypatch.context() as patch:
+            patch.setattr(keys, "binding", lambda *args: "0" * 64)
+            post(c, "MISS")
+        fresh = post(c, "MISS").json()
+        assert fresh["routing"]["attempts"][0]["alias_path"] == ["test", "workers"]
+        assert fresh["choices"][0]["message"]["content"] == "fresh"
+        assert post(c, "HIT").json()["choices"] == fresh["choices"]
+        assert calls == [("a", "m"), ("b", "m")]
+
+
 async def test_response_cache_explicit_bypasses_and_direct_models(storage):
     await setup(
         storage,
