@@ -40,6 +40,17 @@ from video_delivery import VideoError
 from catalog import bounded
 
 
+def _completion(meta, message, usage):
+    answer = {
+        **meta,
+        "object": "chat.completion",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+    }
+    if usage:
+        answer["usage"] = usage
+    return answer
+
+
 @dataclass(slots=True)
 class ProviderCall:
     model: str
@@ -157,63 +168,51 @@ class ProviderCall:
                     ),
                     stack,
                 )
-            parts = [first]
-            async for part in source:
-                parts.append(part)
-            text = "".join(p for p in parts if isinstance(p, str))
-            images = [p for p in parts if isinstance(p, dict)]
-            message = {"role": "assistant", "content": text}
-            if images:
-                message["images"] = images
-            result = {
-                **meta,
-                "object": "chat.completion",
-                "web_search_calls": len(searches),
-                "choices": [
-                    {
-                        "index": 0,
-                        "message": message,
-                        "finish_reason": "stop",
-                    }
-                ],
-            }
-            if meter:
-                result["web_operations"] = dict(Counter(meter.operations.values()))
-            if usage:
-                result["usage"] = usage
-            size = len(text) + sum(len(i["image_url"]["url"]) for i in images)
-            return await self.result(result, size, checked_media=True)
+            return await self._codex_result(first, source, meta, usage, searches)
         except ModelMissing:
             return failure(503, "codex_model_not_listed")
         except codex_chat.Unavailable:
             return failure(503, "codex_unavailable")
         except TimeoutError:
-            if meter:
-                meter.observation.status = 504
-                meter.observation.failure = "timeout"
-            return failure(504, "provider_timeout")
+            return self._codex_failure(504, "provider_timeout", "timeout")
         except codex_chat.Rejection as exc:
-            if meter:
-                meter.observation.status = exc.status
-                meter.observation.failure = exc.cause
-            return failure(
-                exc.status,
-                exc.code,
-                meter.retry_after if meter and exc.status == 429 else None,
+            return self._codex_failure(exc.status, exc.code, exc.cause)
+        except StopAsyncIteration:
+            return self._codex_failure(502, "codex_turn_failed", "empty_response")
+        except (OSError, codex_chat.WebSocketException):
+            dispatched = meter and meter.observation.dispatched
+            return self._codex_failure(
+                502,
+                "codex_turn_failed",
+                "interrupted" if dispatched else "connection_error",
             )
-        except (StopAsyncIteration, *codex_chat.ERRORS) as exc:
-            if meter:
-                meter.observation.status = 502
-                meter.observation.failure = (
-                    "empty_response"
-                    if isinstance(exc, StopAsyncIteration)
-                    else "invalid_response"
-                    if not isinstance(exc, (OSError, codex_chat.WebSocketException))
-                    else "interrupted"
-                    if meter.observation.dispatched
-                    else "connection_error"
-                )
-            return failure(502, "codex_turn_failed")
+        except codex_chat.ERRORS:
+            return self._codex_failure(502, "codex_turn_failed", "invalid_response")
+
+    def _codex_failure(self, status, code, cause):
+        meter = self.meter
+        if meter:
+            meter.observation.status = status
+            meter.observation.failure = cause
+        return failure(
+            status, code, meter.retry_after if meter and status == 429 else None
+        )
+
+    async def _codex_result(self, first, source, meta, usage, searches):
+        parts = [first]
+        async for part in source:
+            parts.append(part)
+        text = "".join(p for p in parts if isinstance(p, str))
+        images = [p for p in parts if isinstance(p, dict)]
+        message = {"role": "assistant", "content": text}
+        if images:
+            message["images"] = images
+        result = _completion(meta, message, usage)
+        result["web_search_calls"] = len(searches)
+        if self.meter:
+            result["web_operations"] = dict(Counter(self.meter.operations.values()))
+        size = len(text) + sum(len(i["image_url"]["url"]) for i in images)
+        return await self.result(result, size, checked_media=True)
 
     async def http(
         self,
@@ -321,23 +320,8 @@ class ProviderCall:
         )
 
     async def _media_result(self, field, item, usage, size):
-        answer = {
-            **metadata(self.model),
-            "object": "chat.completion",
-            "choices": [
-                {
-                    "index": 0,
-                    "finish_reason": "stop",
-                    "message": {
-                        "role": "assistant",
-                        "content": None,
-                        field: [item],
-                    },
-                }
-            ],
-        }
-        if usage:
-            answer["usage"] = usage
+        message = {"role": "assistant", "content": None, field: [item]}
+        answer = _completion(metadata(self.model), message, usage)
         return await self.result(answer, size, checked_media=True)
 
     async def _send_http(

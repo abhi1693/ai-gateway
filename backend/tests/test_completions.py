@@ -1844,3 +1844,35 @@ async def test_video_completion_preserves_clip_and_optional_usage(
         assert body["usage"] == usage
     else:
         assert "usage" not in body
+
+
+@pytest.mark.parametrize(
+    ("error", "dispatched", "status", "cause"),
+    [
+        (None, True, 502, "empty_response"),
+        (ValueError(), True, 502, "invalid_response"),
+        (OSError(), False, 502, "connection_error"),
+        (OSError(), True, 502, "interrupted"),
+        (TimeoutError(), True, 504, "timeout"),
+    ],
+)
+async def test_codex_turn_failure_classification(
+    monkeypatch, error, dispatched, status, cause
+):
+    async def generate(*args, **kwargs):
+        if error is None:
+            return
+        if dispatched:
+            yield "partial answer"
+        raise error
+
+    monkeypatch.setattr("codex_chat.generate", generate)
+    observation = SimpleNamespace(dispatched=dispatched, token=lambda: None)
+    meter = SimpleNamespace(observation=observation, stats={}, searches=set())
+    async with AsyncExitStack() as stack:
+        call = ProviderCall(DATA["model"], meter, None, stack)
+        response = await call.codex(DATA, None, None, ({}, {}), None)
+
+    assert response.status_code == observation.status == status
+    assert observation.failure == cause
+    assert b"partial answer" not in response.body
