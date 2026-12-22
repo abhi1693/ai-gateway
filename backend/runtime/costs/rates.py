@@ -1,0 +1,208 @@
+"""Monetary precision, rate snapshots and selector precedence."""
+
+from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
+from itertools import combinations
+
+ZERO = Decimal(0)
+UNIT = Decimal("0.000000000001")
+DIVISOR = {"token": 1_000_000, "character": 1_000_000, "search": 1000}
+SECONDS_PER_UNIT = {"hour": 3600, "minute": 60, "second": 1}
+PRICE_FIELDS = ("input", "output", "cache_read", "cache_write", "request")
+REVIEW_TTL = 30 * 86400
+COMPLETE = {"reported", "estimated", "free"}
+NON_METERED = {"local", "subscription"}
+
+
+def decimal(value):
+    if type(value) not in (int, float, str, Decimal) or len(str(value)) > 64:
+        return None
+    try:
+        n = Decimal(str(value))
+        if n.is_finite() and 0 <= n <= 10**12 and (not n or n >= UNIT):
+            return n if n else ZERO
+    except (ValueError, InvalidOperation):
+        pass
+    return None
+
+
+def usd(value, *, upper=False):
+    with localcontext() as ctx:
+        ctx.prec = 40
+        return value.quantize(UNIT, rounding=ROUND_CEILING if upper else ctx.rounding)
+
+
+def money(value):
+    return format(value, "f") if value is not None else None
+
+
+def price_book(contract, insight, at):
+    """Keep a small, immutable copy. Stale/missing metadata grants no rate."""
+    rows = []
+    if contract and contract.reviewed + REVIEW_TTL > at:
+        rows.extend(
+            {**r, "source": "Registry", "checked": contract.reviewed}
+            for r in contract.prices
+        )
+    public = insight.get("public_prices")
+    if (
+        public
+        and at < public["expires"]
+        and public["source"] not in insight.get("stale", ())
+    ):
+        source = public["source"]
+        for r in public["rates"]:
+            snapshot = {**r, "source": source, "checked": insight["times"][source]}
+            if r.get("tier"):
+                snapshot["variant"] = True
+            rows.append(snapshot)
+    for direction in PRICE_FIELDS:
+        key = direction + "_usd"
+        source = insight.get("sources", {}).get(key)
+        value = insight.get("values", {}).get(key)
+        if (
+            value is None
+            or source in insight.get("stale", ())
+            or (public and source == public["source"])
+            or (source == "Registry" and contract)
+        ):
+            continue
+        if decimal(value) is not None:
+            rows.append(
+                {
+                    "medium": "text",
+                    "direction": direction,
+                    "unit": "request" if direction == "request" else "token",
+                    "usd": value,
+                    "source": source or "Provider",
+                    "checked": insight.get("times", {}).get(source),
+                }
+            )
+    rows.extend(
+        {**r, "source": "Override", "checked": insight.get("times", {}).get("Override")}
+        for r in (insight.get("overrides") or {}).get("rates") or []
+    )
+    return rows
+
+
+# Order determines which missing option a quote reports first.
+OPTION_SELECTORS = ("tier", "quality", "resolution")
+SELECTORS = ("starts", "ends", "min_context", "max_context", *OPTION_SELECTORS)
+
+
+def in_range(rate, day, inputs):
+    if (rate.get("starts") or "") > day or (rate.get("ends") and rate["ends"] <= day):
+        return False
+    low, high = rate.get("min_context"), rate.get("max_context")
+    if low is not None and (inputs is None or inputs < low):
+        return False
+    return high is None or (inputs is not None and inputs <= high)
+
+
+def applies(rate, day, inputs, options):
+    return in_range(rate, day, inputs) and all(
+        not rate.get(key) or rate[key] == options.get(key) for key in OPTION_SELECTORS
+    )
+
+
+TOKEN_UNITS = {"input": ("token",), "output": ("token",), "cache_read": ("token",)}
+TIME_UNITS = ("second", "minute", "hour")
+PRIVATE_UNITS = {
+    "text": {**TOKEN_UNITS, "cache_write": ("token",), "request": ("request",)},
+    "image": {
+        **TOKEN_UNITS,
+        "input": ("token", "image"),
+        "output": ("token", "image", "megapixel"),
+        "request": ("request", "image"),
+    },
+    "audio": {**TOKEN_UNITS, "output": ("token", *TIME_UNITS)},
+    "video": {**TOKEN_UNITS, "output": TIME_UNITS, "request": ("request",)},
+    "reasoning": {"output": ("token",)},
+    "web_search": {"request": ("search",)},
+    "container": {"request": ("request",)},
+}
+
+
+def specificity(r):
+    return sum(r.get(k) is not None for k in SELECTORS)
+
+
+def overlap(a, b):
+    if any(a.get(k) and b.get(k) and a[k] != b[k] for k in OPTION_SELECTORS):
+        return False
+    for low, high in ((a, b), (b, a)):
+        if low.get("starts") and high.get("ends") and low["starts"] >= high["ends"]:
+            return False
+        if (
+            low.get("min_context") is not None
+            and high.get("max_context") is not None
+            and low["min_context"] > high["max_context"]
+        ):
+            return False
+    return True
+
+
+def valid_private_rates(prices):
+    rows = [p.model_dump(exclude_none=True) for p in prices]
+    if any(
+        r.get("variable")
+        or r["unit"] not in PRIVATE_UNITS[r["medium"]].get(r["direction"], ())
+        for r in rows
+    ):
+        return False
+    for a, b in combinations(rows, 2):
+        if a["medium"] != b["medium"] or not overlap(a, b):
+            continue
+        if a["direction"] == b["direction"] and specificity(a) == specificity(b):
+            return False
+        if a["medium"] in ("image", "video") and {a["direction"], b["direction"]} == {
+            "request",
+            "output",
+        }:
+            return False
+    return True
+
+
+def rates_for(rows, day, inputs, options):
+    """A more specific selector wins within a source. Fail closed on ambiguity."""
+    rates = {}
+    order = {}
+    # A published tier replaces a whole unit's schedule. If the provider
+    # omits a long-context price, don't silently apply the standard tier.
+    replaced = {
+        (r["source"], r["medium"], r["direction"])
+        for r in rows
+        if r.get("variant") and r.get("tier") == options.get("tier")
+    }
+    for r in rows:
+        if not applies(r, day, inputs, options):
+            continue
+        key = (r["medium"], r["direction"])
+        if not r.get("variant") and (r["source"], *key) in replaced:
+            continue
+        weight = (
+            {"Registry": 0, "OpenRouter": 2, "Provider": 3, "Override": 4}.get(
+                r["source"], 1
+            ),
+            specificity(r),
+        )
+        if key in order and weight < order[key]:
+            continue
+        if weight == order.get(key):
+            rates[key] = None
+        else:
+            rates[key] = (
+                None if r.get("variable") or decimal(r.get("usd")) is None else r
+            )
+        order[key] = weight
+    return rates
+
+
+# Receipt keys are persisted. Only the image count uses a plural name.
+MEDIA_COUNTS = {"image": "images", "audio": "audio", "video": "video"}
+
+
+def token_sides(operation, prices):
+    # A decision can be input-only. An ambiguous output rate still needs checking.
+    if operation == "decision" and ("text", "output") not in prices:
+        return ("input",)
+    return ("input", "output")
