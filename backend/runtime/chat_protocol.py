@@ -180,6 +180,10 @@ def failure(
     message = content_files.FILE_ERRORS.get(code) or codex_chat.ERROR_MESSAGES.get(
         code, code.replace("_", " ")
     )
+    if code == "forced_tool_choice_not_supported":
+        message = (
+            'This model cannot force a tool call. Set tool_choice to "auto" or omit it.'
+        )
     error = {"message": message, "type": code, "code": code}
     error.update(cost_messages.explanation(code, cost_reason, reset_at))
     if provider_status is not None:

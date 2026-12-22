@@ -1,10 +1,16 @@
 """Native Messages capabilities for Anthropic Claude models."""
 
+import re
 from typing import ClassVar
 
 from .base import Model
 from .capabilities import Capabilities
 from .facts import common_facts
+
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use
+_NO_FORCED_TOOLS = re.compile(
+    r"claude-(?:(?:fable|mythos)-5-[12]|(?:opus|sonnet)-5-[56])(?:-\d{8})?"
+)
 
 
 class Claude(Model):
@@ -29,6 +35,7 @@ class Claude(Model):
             )
         return Capabilities(
             protocol="messages",
+            forced_tools=not _NO_FORCED_TOOLS.fullmatch(self.id),
             inputs=("text",) if image.get("supported") is False else ("text", "image"),
             outputs=("text",),
             efforts=levels,

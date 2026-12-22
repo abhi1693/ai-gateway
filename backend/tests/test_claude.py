@@ -43,7 +43,7 @@ MESSAGE = {
 }
 
 
-def client_for(reply, calls):
+def client_for(reply, calls, model=MODEL):
     def send(request):
         assert request.headers["authorization"] == "Bearer workspace-key"
         assert request.headers["anthropic-version"] == "2026-10-21"
@@ -53,7 +53,7 @@ def client_for(reply, calls):
                 json={
                     "data": [
                         {
-                            "id": MODEL,
+                            "id": model,
                             "capabilities": {
                                 "thinking": {
                                     "types": {"adaptive": {"supported": True}}
@@ -402,3 +402,32 @@ def test_native_rejection_explains_billing_without_echoing_provider():
     assert error["provider_error"] == {"code": "insufficient_quota"}
     assert "credits" in error["message"]
     assert "private" not in response.text
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["claude-fable-5-2", "claude-mythos-5-1", "claude-opus-5-6", "claude-sonnet-5-5"],
+)
+def test_forced_tool_restrictions(model):
+    calls = []
+    data = {**REQUEST, "tools": TOOLS, "model": "work/" + model}
+    with client_for(
+        httpx.Response(200, json={**MESSAGE, "model": model}), calls, model
+    ) as client:
+        for choice in (
+            "required",
+            {"type": "function", "function": {"name": "lookup"}},
+        ):
+            payload = {**data, "tool_choice": choice}
+            assert (
+                client.post(CHAT + "/validate", json=payload).json()["valid"] is False
+            )
+            response = client.post(CHAT, json=payload)
+            assert response.status_code == 400
+            assert (
+                response.json()["error"]["code"] == "forced_tool_choice_not_supported"
+            )
+            assert "auto" in response.json()["error"]["message"]
+        assert not calls
+        assert client.post(CHAT, json=data).is_success
+        assert calls[0]["tool_choice"] == {"type": "auto"}

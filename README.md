@@ -610,7 +610,7 @@ Choose an ID from the gateway’s `GET /v1/models` and send it to `POST /v1/chat
 
 Put system and developer instructions first. Claude accepts text and images. Use `json_schema` for structured output. On models that advertise adaptive thinking, use a listed `reasoning_effort`. The gateway omits private thinking blocks from replies. [API version 2026-10-21](https://platform.claude.com/docs/en/api/migration-2026-10-21) excludes sampling controls such as `temperature` and `top_p`.
 
-Direct Claude chat requests can include function definitions in `tools`. Your client executes the requested functions. Send the definitions again with the assistant’s `tool_calls` and a `role: "tool"` result for each matching `tool_call_id`. Aliases and jobs do not accept client tools.
+Direct Claude chat requests can include function definitions in `tools`. Your client executes the requested functions. Send the definitions again with the assistant’s `tool_calls` and a `role: "tool"` result for each matching `tool_call_id`. For models that [reject forced tool calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use), leave out `tool_choice` or use `"auto"`. Aliases and jobs do not accept client tools.
 
 OpenAI device login is independently available. For [OpenRouter PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth), choose **Provider accounts → OpenRouter → Add with OAuth**. Enter an account name and select **Continue with OpenRouter**. Choose a credit limit and expiry when approving the key.
 

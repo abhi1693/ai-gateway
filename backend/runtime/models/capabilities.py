@@ -89,6 +89,7 @@ class Capabilities:
     web_search: bool | None = None
     responses_search: bool = False
     search_only: bool = False
+    forced_tools: bool | None = None
     structured: bool | None = None
     usage: bool | None = None
 
@@ -203,6 +204,11 @@ class Capabilities:
         return None
 
     def _unsupported_options(self, request, budget):
+        choice = request.get("tool_choice")
+        if self.forced_tools is False and (
+            choice == "required" or isinstance(choice, dict)
+        ):
+            return "forced_tool_choice_not_supported"
         if (
             "reasoning_effort" in request
             and self.efforts is not None
