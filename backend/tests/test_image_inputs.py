@@ -13,11 +13,12 @@ import job_store
 import pytest
 import replay_checks
 import routing
+from chat_protocol import image_output_blocks
 from evaluation import Trial
 from fastapi.testclient import TestClient
 from PIL import Image
 from service import Router
-from settings import OPENAI_BASE, Settings
+from settings import OPENAI_BASE, Alias, Settings
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_completions import AUTH, CHAT, gateway
 from test_openai_images import ASTRA, FLARE, TARGET, client, png, request
@@ -105,6 +106,19 @@ def test_image_evaluation_requires_delivery_and_respects_text_assertions():
         assert not replay_checks.accepted(response, case, [])
     del message["images"]
     assert not replay_checks.accepted(response, case, [])
+
+
+def test_automatic_image_output_respects_alias_restrictions():
+    alias = Alias(
+        targets=[{"connection": "studio", "model": "m"}],
+        image_references=False,
+    )
+    data = {"messages": [{"role": "user", "content": [picture(SOURCE), picture(LOGO)]}]}
+    flags = {"image_generation": True, "image_editing": True, "image_references": True}
+    assert image_output_blocks("studio", data, flags, decision=False, alias=None) == {}
+    assert image_output_blocks("studio", data, flags, decision=False, alias=alias) == {
+        "studio": "image_references_disabled"
+    }
 
 
 @pytest.mark.parametrize(

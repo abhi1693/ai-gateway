@@ -8,6 +8,7 @@ from typing import NamedTuple
 import codex_chat
 import console
 import content_files
+import image_inputs
 import policies
 import routing
 import searxng
@@ -339,12 +340,25 @@ def parse(body, decision=False):
 
 
 def denied_feature(data, flags):
-    requested = routing.requested(data)
+    return _disabled_feature(routing.requested(data), flags)
+
+
+def image_output_blocks(member, data, flags, *, decision, alias):
+    """Block implicit image output at delivery while allowing vision-to-text."""
+    if decision or "image" in data.get("modalities", ()):
+        return {}
+    requested = image_inputs.requested({**data, "modalities": ["image"]})
+    reason = _disabled_feature(requested, flags, alias)
+    return {member: reason} if reason else {}
+
+
+def _disabled_feature(requested, flags, alias=None):
     return next(
         (
             name + "_disabled"
             for name, used in requested.items()
-            if used and not flags[name]
+            if used
+            and (not flags[name] or alias is not None and not getattr(alias, name))
         ),
         None,
     )

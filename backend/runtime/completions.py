@@ -38,6 +38,7 @@ from chat_protocol import (
     chat_target,
     denied_feature,
     failure,
+    image_output_blocks,
     is_alias,
     normalize_chat_options,
     payload,
@@ -1267,14 +1268,6 @@ def install(
             or not batch_supported(member, model, data)
         ):
             return failure(400, "batch_unsupported")
-        # A chat or Codex turn can emit an image even in Automatic mode.
-        # Keep vision-to-text working, but enforce output policy on delivery.
-        implicit_images = (
-            image_inputs.requested({**data, "modalities": ["image"]})
-            if not decision and "image" not in data.get("modalities", ())
-            else {}
-        )
-        image_blocks = {}
         flags = cfg.features.get(member, default_policy).effective(model)
         if denied := denied_feature(data, flags):
             return failure(403, denied)
@@ -1285,12 +1278,9 @@ def install(
             dimensions=request.scope.get("image_dimensions", ()),
         ):
             return failure(400, unsupported)
-        for feature, used in implicit_images.items():
-            if used and (
-                not flags[feature] or routed and not getattr(run.alias, feature)
-            ):
-                image_blocks[member] = feature + "_disabled"
-                break
+        image_blocks = image_output_blocks(
+            member, data, flags, decision=decision, alias=run.alias if routed else None
+        )
         meter = run.meter if run else request.scope.get("token_meter")
         if member in cfg.accounts:
             source_name = "codex"
