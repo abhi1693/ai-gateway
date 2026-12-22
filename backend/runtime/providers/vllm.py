@@ -12,6 +12,26 @@ class VLLM(LocalDefinition):
     url: str = "http://vllm:8000/v1"
     local: bool = True
 
+    def dedicated_transcriptions(self, provider):
+        return provider.base_url.rstrip("/").endswith("/v1")
+
+    async def list_transcriptions(self, client, provider):
+        discovered = {}
+        models = await self.list_models(client, provider, capabilities=discovered)
+        found = {
+            name: models[name]
+            for name, caps in discovered.items()
+            if caps.transcription and name in models
+        }
+        if not found and models:
+            base = provider.base_url.rstrip("/").removesuffix("/v1")
+            try:
+                if await self.only_endpoint(client, base, "/v1/audio/transcriptions"):
+                    return models
+            except ERRORS:
+                pass
+        return found
+
     def dedicated_speech(self, provider):
         return provider.base_url.rstrip("/").endswith("/v1")
 

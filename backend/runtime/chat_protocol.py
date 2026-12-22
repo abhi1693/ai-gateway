@@ -17,6 +17,8 @@ import policies
 import routing
 import searxng
 import speech
+import transcription
+import uploads
 from async_work import LARGE, compute
 from contracts import unique_object
 from costs import messages as cost_messages
@@ -313,8 +315,13 @@ async def _read_payload(request, decision, allow_tools):
     )
     stream = bounded_body(request, limit)
     async with asyncio.timeout(15):
+        if request.scope.get("transcription_request"):
+            request.scope["audio_upload"], view = await uploads.multipart(
+                request.headers, stream, transcription.fields, max_files=1
+            )
+            return view
         if is_edit_upload(request):
-            body = await image_edits.multipart(request.headers, stream)
+            body = await uploads.multipart(request.headers, stream, image_edits.fields)
         else:
             body = bytearray()
             async for chunk in stream:

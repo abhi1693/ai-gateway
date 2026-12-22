@@ -31,6 +31,7 @@ import { OutputControls } from "./files/output-controls";
 import { Suggestions } from "./files/suggestions";
 import { outgoing, repeatsTurn } from "./request";
 import { useConversation } from "./conversation";
+import { useDictation } from "./dictation";
 import { SpeechStudio } from "./speech-studio";
 import { Welcome } from "./welcome";
 
@@ -78,7 +79,23 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
     [inputs.reset, raw],
   );
   const chat = useConversation(ctx, initial.chat ?? null, onSaved);
-  const { value, busy, clearValidation } = chat;
+  const { value, clearValidation } = chat;
+  const mic = useDictation(
+    ctx,
+    targets,
+    chat.busy || inputs.reading,
+    (text) => {
+      chat.clear();
+      setDraft(
+        (previous) =>
+          previous + (previous && !/\s$/.test(previous) ? " " : "") + text,
+      );
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus(),
+      );
+    },
+  );
+  const busy = chat.busy || mic.active;
   useEffect(() => {
     clearValidation(null);
   }, [clearValidation, inputs.files, inputs.photos]);
@@ -440,6 +457,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
                     )}
                   </>
                 )}
+                {mic.notice}
                 {(issue || chat.error) && (
                   <div className="pg-notice" role="alert">
                     {issue || chat.error}
@@ -463,6 +481,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
                   icon={Braces}
                   onClick={() => open("Request")}
                 />
+                {!advanced && !sending && mic.control}
               </>
             }
           />

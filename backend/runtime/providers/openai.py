@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -18,6 +19,13 @@ class OpenAI(Definition):
     id: str = "openai"
     name: str = "OpenAI"
     url: str = OPENAI_BASE
+    transcription_models = (
+        "whisper-1",
+        "gpt-transcribe",
+        "gpt-4o-transcribe",
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-transcribe-diarize",
+    )
     speech_prefixes = ("tts-1", "gpt-4o-mini-tts")
     speech_options = ("instructions", "speed")
 
@@ -28,6 +36,20 @@ class OpenAI(Definition):
     model_type = GPT
     model_families = (GPTImage, Astra, SearchGPT, GPT55Pro)
     subscription_model = CodexModel
+
+    def is_transcription(self, row):
+
+        return super().is_transcription(row) or bool(
+            re.fullmatch(
+                r"gpt-(?:4o-(?:mini-)?)?transcribe(?:-diarize)?-\d{4}-\d{2}-\d{2}",
+                row["id"],
+            )
+        )
+
+    def transcription_request(self, provider, body):
+        if "transcribe-diarize" in body["model"]:
+            body = {**body, "chunking_strategy": "auto"}
+        return super().transcription_request(provider, body)
 
     def preset_voices(self, model):
         base = (

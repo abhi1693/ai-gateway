@@ -82,7 +82,7 @@ class _UsageCharges:
         )
 
     def _add_timed_media(self, medium):
-        side = "output"
+        side = "input" if self.operation == "transcription" else "output"
         if medium == "video" and ("video", "request") in self.prices:
             side = "request"
         rate = self.prices.get((medium, side))
@@ -118,7 +118,9 @@ class _UsageCharges:
     def add_tokens(self):
         # Some native media endpoints charge per result, without token charges.
         native = (
-            self.options.get("native_image")
+            self.operation == "transcription"
+            and ("audio", "input") in self.prices
+            or self.options.get("native_image")
             or self.operation == "video"
             and not self.options.get("hosted")
         )
@@ -233,6 +235,8 @@ class _UsageCharges:
         if ("text", "request") in self.prices:
             self.add("text", "request", 1, "request")
         self._add_images()
+        if self.operation == "transcription":
+            self._add_timed_media("audio")
         if self.operation == "audio" or (
             self.operation == "video" and not self.options.get("hosted")
         ):

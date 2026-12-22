@@ -1085,3 +1085,35 @@
     max-width: none;
   }
 }
+
+.pg-compose-controls .pg-mic {
+  margin-left: auto;
+}
+.pg-compose-controls .pg-mic + .pg-send.primary {
+  margin-left: 0;
+}
+.pg-dictation span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.pg-dictation time {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 480px) {
+  .pg-compose-controls:has(.pg-mic) .pg-settings-shortcut {
+    display: none;
+  }
+  .pg-compose-controls:has(.pg-mic) .ui-select {
+    max-width: min(124px, calc(100% - 168px));
+  }
+}
+
+.pg-dictation [role="status"] {
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+.pg-compose-controls .pg-mic.danger {
+  color: var(--error);
+}

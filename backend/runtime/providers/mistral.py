@@ -9,6 +9,12 @@ class Mistral(Definition):
     name: str = "Mistral AI"
     url: str = "https://api.mistral.ai/v1"
     text_inputs_only = True
+    transcription_models = (
+        "voxtral-mini-latest",
+        "voxtral-mini-2507",
+        "voxtral-mini-2602",
+        "voxtral-mini-transcribe-26-02",
+    )
     speech_prefixes = ("voxtral-mini-tts",)
 
     def preset_voices(self, model):

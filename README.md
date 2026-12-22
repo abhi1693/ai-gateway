@@ -131,6 +131,14 @@ For a target, `common_parameters` lists fields permitted across the returned can
 
 This is a capability check. It does not reserve capacity, test a prompt, classify intent, or charge token usage. Target lookups may refresh model catalogs. Only available catalogs contribute to the result. Quotas, alias limits, prompt size, model availability and final authorization can still affect dispatch. The endpoints require a bearer token and return `Cache-Control: no-store`. They do not enable cross-origin browser access.
 
+### Speech to text
+
+In the Playground prompt box, select the microphone beside Send. Allow microphone access, speak, then press **Stop and transcribe**. This sends the recording for transcription and appends the text to your draft. Review it before pressing Send. Your chat target stays selected. Cancel during recording to discard the clip.
+
+Dictation uses the current target if it supports transcription, then prefers a permitted alias, a model on the same provider account, or the first available transcription model. Ties use catalog order. The recording indicator shows the chosen target.
+
+Recording requires HTTPS or localhost and a supported browser. Clips are limited to 5 MiB. The selected provider must support the browser's recording format. API clients can upload files directly to [`POST /v1/audio/transcriptions`](docs/api-v1.md#speech-to-text).
+
 ### Text to speech
 
 In Playground, choose **Output format → Text to speech**, select a token and speech model or alias, then enter your script. Choose a listed voice or enter a provider voice ID. Select **Generate and play** to start playback as soon as the recording is ready. If your browser blocks automatic playback, press Play on the audio player. The script and recording stay out of chat history. Download the recording before changing targets or returning to chat.

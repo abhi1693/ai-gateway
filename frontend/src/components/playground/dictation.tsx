@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState } from "react";
+import { Mic, Square, X } from "lucide-react";
+import { IconButton } from "@/ui/atoms";
+import {
+  listPlaygroundTargets,
+  sendPlaygroundTranscription,
+} from "@/lib/api/generated";
+import type { Context } from "@/components/workspace/context";
+import { newKey, problem } from "../inference";
+import type { Targets } from "./targets";
+
+const formats = [
+  ["audio/webm", "webm"],
+  ["audio/mp4", "m4a"],
+  ["audio/ogg", "ogg"],
+] as const;
+const limit = 5 * 1024 ** 2;
+
+function release(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop();
+}
+
+async function record(
+  signal: AbortSignal,
+  ready: (recorder: MediaRecorder) => void,
+) {
+  if (
+    !navigator.mediaDevices?.getUserMedia ||
+    typeof MediaRecorder === "undefined"
+  )
+    throw new Error(
+      "Recording requires microphone support on HTTPS or localhost.",
+    );
+  const format = formats.find(([mime]) => MediaRecorder.isTypeSupported(mime));
+  if (!format)
+    throw new Error("This browser cannot record a supported audio format.");
+  const [mimeType, extension] = format;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  try {
+    signal.throwIfAborted();
+    const recorder = new MediaRecorder(stream, {
+      mimeType,
+      audioBitsPerSecond: 64000,
+    });
+    const chunks: Blob[] = [];
+    let size = 0;
+    return await new Promise<File>((resolve, reject) => {
+      const stop = () => {
+        if (recorder.state === "recording") recorder.stop();
+      };
+      signal.addEventListener("abort", stop, { once: true });
+      recorder.ondataavailable = ({ data }) => {
+        chunks.push(data);
+        size += data.size;
+        if (size >= limit - 65536) stop();
+      };
+      recorder.onerror = () =>
+        reject(new Error("Recording failed. Check your microphone."));
+      recorder.onstop = () => {
+        signal.removeEventListener("abort", stop);
+        if (!size || size > limit)
+          reject(new Error("Try again with a recording under 5 MiB."));
+        else
+          resolve(
+            new File(chunks, "recording." + extension, { type: mimeType }),
+          );
+      };
+      recorder.start(500);
+      ready(recorder);
+    });
+  } finally {
+    release(stream);
+  }
+}
+
+export function useDictation(
+  ctx: Context,
+  targets: Targets,
+  disabled: boolean,
+  append: (text: string) => void,
+) {
+  const pending = useRef<AbortController | null>(null);
+  const [recorder, setRecorder] = useState<MediaRecorder>();
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [seconds, setSeconds] = useState(0);
+  const token = targets.token;
+  const active = !!status;
+  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (!recorder) return;
+    const start = Date.now();
+    const timer = setInterval(
+      () => setSeconds(Math.floor((Date.now() - start) / 1000)),
+      500,
+    );
+    return () => clearInterval(timer);
+  }, [recorder]);
+
+  function cancel() {
+    pending.current?.abort();
+    pending.current = null;
+    setStatus("");
+    setRecorder(undefined);
+    setError("");
+  }
+  async function start() {
+    if (pending.current || disabled) return;
+    setError("");
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
+    const options = { ...ctx.options, signal };
+    const params = { token_id: token, revision: ctx.data.revision };
+    try {
+      setStatus("Checking transcription models…");
+      const rows = await listPlaygroundTargets(
+        {
+          ...params,
+          transcription: true,
+          ...(targets.scope ? { source: targets.scope } : {}),
+        },
+        options,
+      );
+      if (signal.aborted) return;
+      const account = targets.choices.find(
+        (item) => item.id === targets.target && !item.is_alias,
+      )?.owned_by;
+      const model = (
+        rows.find((row) => row.id === targets.target) ??
+        rows.find((row) => row.is_alias) ??
+        rows.find((row) => row.owned_by === account) ??
+        rows[0]
+      )?.id;
+      if (!model) {
+        setError(
+          "No transcription model or alias is available for this token and scope.",
+        );
+        return;
+      }
+      setStatus("Waiting for microphone access…");
+      const file = await record(signal, (device) => {
+        setRecorder(device);
+        setSeconds(0);
+        setStatus("Recording · " + model);
+      });
+      if (signal.aborted) return;
+      setRecorder(undefined);
+      setStatus("Transcribing…");
+      const result = await sendPlaygroundTranscription(
+        { file, model },
+        { ...params, turn_id: newKey() },
+        options,
+      );
+      if (signal.aborted) return;
+      if (result.text.trim()) append(result.text.trim());
+      else setError("No speech detected. Try again.");
+    } catch (e) {
+      if (!signal.aborted)
+        setError(
+          e instanceof DOMException
+            ? "Microphone unavailable. Check your browser permissions and input device."
+            : e instanceof Error
+              ? e.message
+              : problem(e),
+        );
+    } finally {
+      if (!signal.aborted) {
+        pending.current = null;
+        setStatus("");
+        setRecorder(undefined);
+      }
+    }
+  }
+  return {
+    active,
+    control: (
+      <IconButton
+        className="pg-mic"
+        label={recorder ? "Stop and transcribe" : "Dictate prompt"}
+        icon={recorder ? Square : Mic}
+        variant={recorder ? "danger" : "quiet"}
+        disabled={disabled || !targets.selected || (!recorder && active)}
+        onClick={() => {
+          if (recorder) {
+            if (recorder.state === "recording") recorder.stop();
+          } else void start();
+        }}
+      />
+    ),
+    notice: (active || error) && (
+      <div className="pg-notice pg-dictation">
+        <span role={error ? "alert" : "status"}>{error || status}</span>
+        {recorder && (
+          <time>
+            {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+          </time>
+        )}
+        <IconButton
+          label={error ? "Dismiss dictation error" : "Cancel dictation"}
+          icon={X}
+          variant="quiet"
+          onClick={cancel}
+        />
+      </div>
+    ),
+  };
+}

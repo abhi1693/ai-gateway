@@ -30,6 +30,23 @@ class OpenRouter(Definition, ReportedBilling):
 
     charge_basis = "OpenRouter credits"
 
+    def dedicated_transcriptions(self, provider):
+        return provider.openrouter_api
+
+    async def list_transcriptions(self, client, provider):
+        from .embedding import metadata
+
+        page = await metadata(
+            client,
+            "GET",
+            provider.base_url.rstrip("/") + "/audio/transcriptions/models",
+        )
+        return {
+            model_id(row["id"]): "listed"
+            for row in page["data"]
+            if row.get("active") is not False
+        }
+
     def dedicated_speech(self, provider):
         return provider.openrouter_api
 

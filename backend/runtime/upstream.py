@@ -23,6 +23,7 @@ import openrouter_audio
 import openrouter_video
 import searxng
 import speech
+import transcription
 from async_work import compute, decode, json_response
 from chat_output import (
     Stream,
@@ -40,6 +41,7 @@ from execution import Execution
 from pool import ModelMissing
 from providers.embedding import EmbeddingExchange
 from providers.speech import SpeechAdapter
+from providers.transcription import TranscriptionAdapter
 from providers.transport import bounded
 from token_policy import Meter
 from video_delivery import VideoError
@@ -65,6 +67,9 @@ class ProviderCall:
     delivery: content_files.Delivery | None = None
     blocked_image: str | None = None
     native: native_api.Native | None = None
+    transcription_adapter: TranscriptionAdapter | None = None
+    audio_upload: tuple[str, bytes, str] | None = None
+    transcription_format: str = "json"
     speech_adapter: SpeechAdapter | None = None
     embedding: EmbeddingExchange | None = None
 
@@ -263,6 +268,7 @@ class ProviderCall:
                 data,
                 url=url,
                 headers=headers,
+                provider=provider,
                 transport=outbound,
                 tls=tls,
                 decision=decision,
@@ -343,6 +349,7 @@ class ProviderCall:
         protocol,
         include_usage,
         hide_usage,
+        provider=None,
         video=None,
         image=None,
         openai=False,
@@ -372,21 +379,33 @@ class ProviderCall:
             if video:
                 return await self._video(client, headers, data, video)
             async with asyncio.timeout(310 if image else 120):
-                payload = await compute(
-                    json.dumps,
-                    data,
-                    ensure_ascii=False,
-                    allow_nan=False,
-                    separators=(",", ":"),
-                )
+                if protocol == "transcription":
+                    options = await compute(
+                        self.transcription_adapter.transcription_options,
+                        provider,
+                        data,
+                        self.audio_upload,
+                        headers,
+                    )
+                else:
+                    payload = await compute(
+                        json.dumps,
+                        data,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                        separators=(",", ":"),
+                    )
+                    options = {
+                        "content": payload.encode(),
+                        "headers": {**headers, "Content-Type": "application/json"},
+                    }
                 if meter:
                     meter.dispatch()
                 upstream = await stack.enter_async_context(
                     client.stream(
                         "POST",
                         url,
-                        content=payload.encode(),
-                        headers={**headers, "Content-Type": "application/json"},
+                        **options,
                     )
                 )
                 return await self.receive(
@@ -467,6 +486,8 @@ class ProviderCall:
                 else "empty_response"
             )
             raise ValueError
+        if protocol == "transcription":
+            return await transcription.receive(upstream, mime, self)
         if protocol == "speech":
             return await speech.receive(upstream, mime, self)
         if protocol == "embeddings":

@@ -8,7 +8,14 @@ const { readFileSync } = require("node:fs");
 
 async function run({ origin, workspace, cookies, job }) {
   const base = origin + "/w/" + workspace;
-  const browser = await chromium.launch({ headless: true, channel: "chrome" });
+  const browser = await chromium.launch({
+    headless: true,
+    channel: "chrome",
+    args: [
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
   });
@@ -115,6 +122,41 @@ async function run({ origin, workspace, cookies, job }) {
     await hint.waitFor({ state: "hidden" });
     await button("Back to chat").click();
     assert.equal(await prompt.inputValue(), "Do not send this");
+    await choose();
+    await prompt.fill("Please summarize");
+    await capture("microphone");
+    await button("Dictate prompt").click();
+
+    await button("Stop and transcribe").waitFor();
+    await p.waitForFunction(() =>
+      document
+        .querySelector(".pg-dictation time")
+        ?.textContent?.match(/0:0[1-9]/),
+    );
+    assert(await button("Send message").isDisabled());
+    assert.equal(await get("combobox", "Transcription model").count(), 0);
+    await p.getByText("Recording · first/listener", { exact: true }).waitFor();
+    await capture("recording");
+    await button("Stop and transcribe").click();
+    await p.waitForFunction(
+      () =>
+        document.querySelector(".pg-input")?.value ===
+        "Please summarize Microphone transcript",
+    );
+    assert.equal(
+      await get("combobox", "Target").getAttribute("data-value"),
+      "first/m",
+    );
+    await capture("dictated");
+    await capture("dictated-mobile", 390, 844);
+    await button("Dictate prompt").click();
+    await button("Stop and transcribe").waitFor();
+    await button("Cancel dictation").click();
+    assert.equal(
+      await prompt.inputValue(),
+      "Please summarize Microphone transcript",
+    );
+    await p.setViewportSize({ width: 1440, height: 900 });
     await p.goto(base + "/jobs");
     await get("table", "jobs")
       .getByRole("link", { name: "Open job " + job.slice(0, 8) })

@@ -16,6 +16,12 @@ class XAI(Definition, ReportedBilling):
     id: str = "xai"
     name: str = "xAI (Grok)"
     url: str = "https://api.x.ai/v1"
+    transcription_path = "/stt"
+    transcription_models = (
+        "grok-voice-transcribe-2.0",
+        "grok-voice-transcribe",
+        "grok-stt",
+    )
     speech_prefixes = ("grok-tts",)
 
     oauth: Literal["device"] = "device"

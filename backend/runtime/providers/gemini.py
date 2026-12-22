@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -60,6 +62,59 @@ class Gemini(Definition):
             "Sadaltager",
             "Sulafat",
         )
+
+    def is_transcription(self, row):
+        return row["id"].removeprefix("models/") in (
+            "gemini-transcribe-1",
+            "gemini-3.5-transcribe",
+        ) or super().is_transcription(row)
+
+    def transcription_request(self, provider, body):
+        return provider.base_url.rstrip("/").removesuffix(
+            "/openai"
+        ) + "/interactions", body
+
+    def transcription_options(self, provider, data, file, headers):
+        _, raw, mime = file
+        body = {
+            "model": data["model"].removeprefix("models/"),
+            "store": False,
+            "input": [
+                {
+                    "type": "audio",
+                    "mime_type": mime,
+                    "data": base64.b64encode(raw).decode("ascii"),
+                }
+            ],
+        }
+        if "language" in data:
+            body["generation_config"] = {
+                "transcription_config": {"language_codes": [data["language"]]}
+            }
+        return {
+            "content": json.dumps(body).encode(),
+            "headers": {
+                **self.speech_headers(provider, headers),
+                "Content-Type": "application/json",
+            },
+        }
+
+    def transcript(self, body):
+        if body.get("status") != "completed":
+            raise ValueError
+        try:
+            texts = [
+                part["text"]
+                for step in body["steps"]
+                if step["type"] == "model_output"
+                for part in step["content"]
+                if part["type"] == "text"
+            ]
+            if not texts:
+                raise ValueError
+            return "".join(texts)
+        except (KeyError, TypeError) as exc:
+            raise ValueError from exc
 
     def is_speech(self, row):
         return bool(

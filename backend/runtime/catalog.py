@@ -102,6 +102,8 @@ async def http_models(
             follow_redirects=False,
         ) as client,
     ):
+        if purpose == "transcription":
+            return await item.list_transcriptions(client, provider)
         if purpose == "speech":
             return await item.list_speech(client, provider, capabilities)
         if purpose == "embedding":
@@ -152,6 +154,10 @@ class OperationCatalog:
         self.binding = binding
         self.adapter = catalog_adapter(provider)
         self.chat = Cache()
+        self.transcriptions = set()
+        self.transcription_catalog = (
+            Cache() if self.adapter.dedicated_transcriptions(provider) else None
+        )
         self.speech_ids = set()
         self.speech_catalog = (
             Cache() if self.adapter.dedicated_speech(provider) else None
@@ -176,9 +182,14 @@ class OperationCatalog:
                     ids.add(name)
         self.dual = {m for m, caps in self.capabilities.items() if caps.embeddings}
         self.vectors = ids | self.dual
+        self.transcriptions = {
+            name
+            for name, caps in self.capabilities.items()
+            if caps.transcription and is_visible(models, name)
+        }
         self.speech_ids = set()
         for name, caps in self.capabilities.items():
-            if caps.protocol == "speech":
+            if caps.protocol in ("speech", "transcription"):
                 ids.add(name)
             if (caps.protocol == "speech" or caps.speech) and is_visible(models, name):
                 self.speech_ids.add(name)
@@ -196,6 +207,8 @@ class OperationCatalog:
         )
 
     async def get(self, *, purpose="chat"):
+        if purpose == "transcription" and self.transcription_catalog:
+            return await self.transcription_catalog.get(self._transcription_models)
         if purpose == "speech" and self.speech_catalog:
             return await self.speech_catalog.get(self._speech_models)
         if purpose == "embedding" and self.embedding_catalog:
@@ -205,8 +218,17 @@ class OperationCatalog:
             return None
         if purpose == "speech":
             return self.speech_ids
+        if purpose == "transcription":
+            return self.transcriptions
         if purpose == "embedding":
             return self.vectors
+        if (
+            self.transcription_catalog
+            and self.adapter.local
+            and self.transcription_catalog.models
+        ):
+            # A dedicated audio-only vLLM schema can be the only operation hint.
+            chat = chat - (self.transcription_catalog.models - self.transcriptions)
         if (
             self.embedding_catalog
             and self.adapter.separate_vector_ids
@@ -214,6 +236,11 @@ class OperationCatalog:
         ):
             return chat - (self.embedding_catalog.models - self.dual)
         return chat
+
+    async def _transcription_models(self):
+        return await http_models(
+            self.provider, self.transport, self.credentials, purpose="transcription"
+        )
 
     async def _embedding_models(self):
         return await http_models(

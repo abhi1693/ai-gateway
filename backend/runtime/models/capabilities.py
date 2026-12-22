@@ -84,7 +84,9 @@ def modalities(row, kind):
 class Capabilities:
     efforts: tuple[str, ...] | None = None
     protocol: (
-        Literal["chat", "responses", "messages", "embeddings", "speech"]
+        Literal[
+            "chat", "responses", "messages", "embeddings", "speech", "transcription"
+        ]
         | ImageProtocol
         | VideoProtocol
     ) = "chat"
@@ -96,6 +98,7 @@ class Capabilities:
     structured: bool | None = None
     usage: bool | None = None
 
+    transcription: bool = False
     speech_speed: tuple[float, float] = (0.25, 4.0)
     speech_voices: tuple[str, ...] = ()
     speech_formats: tuple[str, ...] = ()
@@ -154,7 +157,23 @@ class Capabilities:
             image_preserve_unmasked=mask and bool(self.image_sizes),
         )
 
+    @classmethod
+    def transcriber(cls):
+        return cls(
+            protocol="transcription",
+            transcription=True,
+            usage=False,
+            inputs=("audio",),
+            outputs=("text",),
+        )
+
     def for_request(self, request):
+        if (
+            "_transcription" in request
+            and self.protocol != "transcription"
+            and self.transcription
+        ):
+            return self.transcriber()
         if self.speech and "_speech" in request:
             return self.speech
         if self.image and "image" in request.get("modalities", ()):
@@ -175,6 +194,12 @@ class Capabilities:
             return variant.unsupported(
                 request, budget, max_tokens=max_tokens, dimensions=dimensions
             )
+        if "_transcription" in request:
+            if self.protocol != "transcription":
+                return "unsupported_transcription"
+            return "usage_reporting_unavailable" if budget else None
+        if self.protocol == "transcription":
+            return "transcription_request_required"
         if "_speech" in request:
             if (
                 self.protocol != "speech"

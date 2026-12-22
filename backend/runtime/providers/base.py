@@ -12,6 +12,7 @@ from settings import FEATURE_DEFAULTS, Strict
 from .embedding import EmbeddingAdapter
 from .profile import Profile
 from .speech import SpeechAdapter
+from .transcription import TranscriptionAdapter
 from .transport import bounded, collect_pages
 
 Method = Literal["oauth", "api_key", "keyless"]
@@ -55,7 +56,7 @@ def image_facts(info, caps):
 
 
 @dataclass(frozen=True)
-class Definition(EmbeddingAdapter, SpeechAdapter):
+class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
     id: str
     name: str
     url: str
@@ -104,6 +105,12 @@ class Definition(EmbeddingAdapter, SpeechAdapter):
         return self.model(name)
 
     def supports_operation(self, channel, model, operation, protocols):
+        if operation == "transcription":
+            return (
+                channel != "subscription"
+                and not self.decision_only
+                and "transcriptions" in protocols
+            )
         if operation == "speech":
             return (
                 channel != "subscription"
@@ -194,26 +201,33 @@ class Definition(EmbeddingAdapter, SpeechAdapter):
             data["last_id"] = rows[-1]["id"]
         supported = []
         for row in rows:
+            transcription = not self.decision_only and self.is_transcription(row)
+            synthesis = not self.decision_only and self.is_speech(row)
             speech = None
-            if not self.decision_only and self.is_speech(row):
+            if transcription or synthesis:
                 if row.get("active") is False:
                     continue
-                name = model_id(row["id"])
-                caps = self.speech_capabilities(row)
-                if self.also_chat(row) and self.supports_chat(row):
-                    speech = caps if caps.speech_formats else None
-                else:
-                    if not caps.speech_formats:
+                if synthesis:
+                    speech = self.speech_capabilities(row)
+                    if not speech.speech_formats:
+                        speech = None
+                if not (self.also_chat(row) and self.supports_chat(row)):
+                    if not (speech or transcription):
                         continue
+                    name = model_id(row["id"])
                     supported.append({"id": name})
                     if discovered is not None:
-                        discovered[name] = caps
+                        discovered[name] = (
+                            replace(speech, transcription=transcription)
+                            if speech
+                            else Capabilities.transcriber()
+                        )
                     if facts is not None:
-                        facts[name] = {
-                            **self.model_facts(row),
-                            "input_text": True,
-                            "output_audio": True,
-                        }
+                        info = facts[name] = self.model_facts(row)
+                        if transcription:
+                            info.update(input_audio=True, output_text=True)
+                        if speech:
+                            info.update(input_text=True, output_audio=True)
                     continue
             vector = self.is_embedding(row)
             if vector and row.get("active") is False:
@@ -235,6 +249,8 @@ class Definition(EmbeddingAdapter, SpeechAdapter):
                     facts[name] = self.model_facts(row)
                 continue
             caps = self.capabilities(row, provider=provider)
+            if transcription:
+                caps = replace(caps, transcription=True)
             if speech:
                 caps = replace(caps, speech=speech)
             if vector:

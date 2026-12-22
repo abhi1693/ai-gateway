@@ -3755,8 +3755,28 @@ export type ListPlaygroundTargetsParams = {
   video?: boolean;
   image?: boolean;
   speech?: boolean;
+  transcription?: boolean;
   source?: string | null;
 };
+
+export type SendPlaygroundTranscriptionParams = {
+  revision: number;
+  /** @pattern ^[a-f0-9]{32}$ */
+  turn_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  token_id: string;
+};
+
+export type SendPlaygroundTranscriptionBody = {
+  file: Blob | File;
+  language?: string;
+  model: string;
+};
+
+export type SendPlaygroundTranscription200 = {[key: string]: string};
 
 export type DeleteModelRuleParams = {
   model: string;
@@ -11042,6 +11062,92 @@ export function useListPlaygroundTargets<TData = Awaited<ReturnType<typeof listP
 
 
 
+
+export const getSendPlaygroundTranscriptionUrl = (params: SendPlaygroundTranscriptionParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspace/playground/transcriptions?${stringifiedParams}` : `/api/workspace/playground/transcriptions`
+}
+
+/**
+ * @summary Transcribe
+ */
+export const sendPlaygroundTranscription = async (sendPlaygroundTranscriptionBody: SendPlaygroundTranscriptionBody,
+    params: SendPlaygroundTranscriptionParams, options?: Parameters<typeof request>[1]): Promise<SendPlaygroundTranscription200> => {
+    const formData = new FormData();
+formData.append(`file`, sendPlaygroundTranscriptionBody.file);
+if(sendPlaygroundTranscriptionBody.language !== undefined) {
+ formData.append(`language`, sendPlaygroundTranscriptionBody.language);
+ }
+formData.append(`model`, sendPlaygroundTranscriptionBody.model);
+
+  return request<SendPlaygroundTranscription200>(getSendPlaygroundTranscriptionUrl(params),
+  {
+    ...options,
+    method: 'POST'
+    ,
+    body: formData
+  }
+);}
+
+
+
+
+
+export const getSendPlaygroundTranscriptionMutationKey = () => ['sendPlaygroundTranscription'] as const;
+
+export const getSendPlaygroundTranscriptionMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendPlaygroundTranscription>>, TError,SendPlaygroundTranscriptionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendPlaygroundTranscription>>, TError,SendPlaygroundTranscriptionMutationVariables, TContext> => {
+
+const mutationKey = getSendPlaygroundTranscriptionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendPlaygroundTranscription>>, SendPlaygroundTranscriptionMutationVariables> = (props) => {
+          const {data,params} = props ?? {};
+
+          return  sendPlaygroundTranscription(data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendPlaygroundTranscriptionMutationResult = NonNullable<Awaited<ReturnType<typeof sendPlaygroundTranscription>>>
+    export type SendPlaygroundTranscriptionMutationBody = SendPlaygroundTranscriptionBody
+    export type SendPlaygroundTranscriptionMutationError = HTTPValidationError
+    export type SendPlaygroundTranscriptionMutationVariables = {data: SendPlaygroundTranscriptionBody;params: SendPlaygroundTranscriptionParams}
+
+    /** @summary Transcribe */
+export const useSendPlaygroundTranscription = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendPlaygroundTranscription>>, TError,SendPlaygroundTranscriptionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof sendPlaygroundTranscription>>,
+        TError,
+        SendPlaygroundTranscriptionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSendPlaygroundTranscriptionMutationOptions(options), queryClient);
+    }
 
 export const getDeleteProviderUrl = (name: string,) => {
 

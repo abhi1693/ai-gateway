@@ -26,6 +26,7 @@ import routing
 import searxng
 import speech
 import timeline
+import transcription
 from async_work import compute, json_response
 from caching import keys as cache_keys
 from caching import runtime as cache_runtime
@@ -38,6 +39,7 @@ from chat_protocol import (
     is_alias,
     is_edit_upload,
     is_json_request,
+    media_type,
     normalize_chat_options,
     payload,
     rejection,
@@ -244,7 +246,7 @@ def install(
 
     async def lookup(source, *, purpose="chat"):
         if source in cfg.accounts:
-            if purpose in ("speech", "embedding"):
+            if purpose in ("speech", "embedding", "transcription"):
                 return set()
             return await pool.visible_models(source) if pool else None
         return await caches[source].get(purpose=purpose)
@@ -295,6 +297,9 @@ def install(
             )
             return CodexModel(model).account_capabilities(account)
         caps = capabilities[name].get(model, Capabilities())
+        dedicated = caches[name].transcription_catalog
+        if dedicated and model in (dedicated.models or ()):
+            caps = replace(caps, transcription=True)
         if voice := caches[name].speech_caps.get(model):
             caps = replace(caps, speech=voice)
         return (
@@ -565,6 +570,11 @@ def install(
         request.scope["image_endpoint"] = request.scope["route"].path
         return await image_generation.response(await inference(request, decision=False))
 
+    @api.post(transcription.PATH, max_body_size=content_files.WIRE_LIMIT)
+    async def transcribe(request: Request):
+        request.scope["transcription_request"] = True
+        return await inference(request, decision=False)
+
     @api.post(speech.PATH, max_body_size=content_files.TEXT_LIMIT)
     async def synthesize(request: Request):
         request.scope["speech_request"] = True
@@ -640,6 +650,7 @@ def install(
             or native
             or scope.get("embedding_request")
             or scope.get("speech_request")
+            or scope.get("transcription_request")
             or scope.get("image_endpoint")
         ):
             await cache_runtime.prepare(request, data, alias)
@@ -659,7 +670,10 @@ def install(
         if name is None:
             return failure(401, "invalid_api_key")
         project, policy = policies.request_project(cfg, name, request.scope)
-        if not is_json_request(request) and not is_edit_upload(request):
+        if request.scope.get("transcription_request"):
+            if media_type(request) != "multipart/form-data":
+                return failure(415, "expected_multipart")
+        elif not is_json_request(request) and not is_edit_upload(request):
             if request.scope.get("image_endpoint") == image_edits.PATH:
                 return failure(415, "expected_json_or_multipart")
             return failure(415, "expected_json")
@@ -950,7 +964,7 @@ def install(
         routed,
     ):
         if not decision:
-            if "_embedding" in data or "_speech" in data:
+            if policies.specialist(data) != "chat":
                 if "_speech" in data:
                     data["include_input"] = False
                     await content_files.prepare(data, request.scope)

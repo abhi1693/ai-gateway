@@ -10,6 +10,7 @@ from jobs import PRIVATE
 from service import resolve_workspace_token
 from speech import PATH as SPEECH
 from token_policy import Policy
+from transcription import PATH as TRANSCRIPTIONS
 
 
 async def workspace_credential(engine, router, user, token_id, revision):
@@ -45,6 +46,8 @@ async def authorized_call(
     image=False,
     speech=False,
     speech_body=None,
+    transcription=False,
+    upload=None,
     source=None,
 ):
     """Run target discovery and restarts through the normal gateway without a browser secret."""
@@ -65,12 +68,15 @@ async def authorized_call(
         base_url="http://internal",
         trust_env=False,
     ) as client:
-        if speech_body is not None:
-            response = await client.post(
-                SPEECH,
-                json=speech_body,
-                headers={"Idempotency-Key": "playground-" + idempotency_key},
-            )
+        if speech_body is not None or upload is not None:
+            headers = {"Idempotency-Key": "playground-" + idempotency_key}
+            if upload is not None:
+                headers["Content-Type"] = upload.headers.get("content-type", "")
+                response = await client.post(
+                    TRANSCRIPTIONS, content=upload.stream(), headers=headers
+                )
+            else:
+                response = await client.post(SPEECH, json=speech_body, headers=headers)
             return Response(
                 response.content,
                 status_code=response.status_code,
@@ -95,11 +101,19 @@ async def authorized_call(
                 "/v1/chat/completions", params={"model": target}
             )
         elif restart_of is None:
-            if sum((video, image, speech)) > 1:
+            purposes = [
+                name
+                for name, enabled in (
+                    ("speech", speech),
+                    ("video", video),
+                    ("image", image),
+                    ("transcription", transcription),
+                )
+                if enabled
+            ]
+            if len(purposes) > 1:
                 raise HTTPException(400, "Choose one output format.")
-            purpose = (
-                "speech" if speech else "video" if video else "image" if image else None
-            )
+            purpose = next(iter(purposes), None)
             response = await client.get(
                 "/v1/models",
                 params={"purpose": purpose} if purpose else None,

@@ -50,7 +50,7 @@ def conditions(data, protocol):
     """Only allowlisted options and counts. Never copy the request into a receipt."""
     image = data.get("image") if isinstance(data.get("image"), dict) else {}
     video = data.get("video") if isinstance(data.get("video"), dict) else {}
-    options = {}
+    options = {"audio": 1} if protocol == "transcription" else {}
     for key, value in (
         ("resolution", image.get("size") or video.get("resolution")),
         ("quality", image.get("quality")),

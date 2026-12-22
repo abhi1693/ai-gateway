@@ -247,15 +247,37 @@ class ProviderDispatch:
         return flags
 
     async def prepare(
-        self, call, source_name, member, original, project, decision, *, embedding=None
+        self,
+        call,
+        source_name,
+        member,
+        original,
+        project,
+        decision,
+        *,
+        embedding=None,
+        audio_upload=None,
     ):
         if source_name == "codex":
             return await call.prepare_codex(original, self.pool, member)
-        if embedding is not None or "_speech" in original:
+        if embedding is not None or "_speech" in original or audio_upload is not None:
             _, headers, tls, _ = self.bindings[source_name]
             provider = self.cfg.providers[source_name]
             adapter = catalog_adapter(provider)
-            if embedding is not None:
+            if audio_upload is not None:
+                protocol = "transcription"
+                call.transcription_adapter = adapter
+                call.audio_upload = audio_upload
+                call.transcription_format = original["_transcription"]
+                url, translated = adapter.transcription_request(
+                    provider,
+                    {
+                        key: original[key]
+                        for key in ("model", "language")
+                        if key in original
+                    },
+                )
+            elif embedding is not None:
                 protocol = "embeddings"
                 body = {**embedding, "model": original["model"]}
                 call.embedding = EmbeddingExchange(adapter, body)
@@ -357,6 +379,7 @@ class ProviderDispatch:
             project,
             decision,
             embedding=request.scope.get("embedding_body"),
+            audio_upload=request.scope.get("audio_upload"),
         )
         if isinstance(prepared, JSONResponse):
             return prepared

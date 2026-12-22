@@ -348,6 +348,7 @@ def install(api, session, engine, router, require):
         video: bool = False,
         image: bool = False,
         speech: bool = False,
+        transcription: bool = False,
         source: str | None = Query(None, pattern=r"^[a-zA-Z0-9_-]{1,48}$"),
         user=session,
     ):
@@ -361,6 +362,7 @@ def install(api, session, engine, router, require):
             video=video,
             image=image,
             speech=speech,
+            transcription=transcription,
             source=source,
         )
         return sorted(
@@ -393,6 +395,47 @@ def install(api, session, engine, router, require):
             {k: v for k, v in item.items() if k in SpeechVariant.model_fields}
             for item in data["capabilities"]
         ]
+
+    @api.post(
+        ROOT + "/transcriptions",
+        operation_id="sendPlaygroundTranscription",
+        response_model=dict[str, str],
+        max_body_size=content_files.WIRE_LIMIT,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "multipart/form-data": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["model", "file"],
+                            "properties": {
+                                "file": {"type": "string", "format": "binary"},
+                                "model": {"type": "string"},
+                                "language": {"type": "string"},
+                            },
+                        }
+                    }
+                },
+            }
+        },
+    )
+    async def transcribe(
+        request: Request,
+        revision: int,
+        turn_id: store.Identifier,
+        token_id: str = Query(min_length=1, max_length=80),
+        user=session,
+    ):
+        return await authorized_call(
+            engine,
+            router,
+            user,
+            token_id,
+            revision,
+            idempotency_key=turn_id,
+            upload=request,
+        )
 
     @api.post(
         ROOT + "/speech",

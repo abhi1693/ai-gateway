@@ -148,6 +148,8 @@ def check_rules(
 
 
 def operation(data):
+    if "_transcription" in data:
+        return "transcription"
     if "_embedding" in data:
         return "embedding"
     return next(

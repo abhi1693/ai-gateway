@@ -13,6 +13,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
 | `POST /v1/images/edits` | Edit a source image with optional references and a mask where supported. |
 | `POST /v1/images/generations` | Generate one inline image from a prompt using a permitted model or alias. |
+| `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
@@ -41,6 +42,24 @@ Clients can group choices by `is_alias`. Internal aliases are omitted from the l
 Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Direct Claude chat supports client-side function calls. Multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Speech to text
+
+List authorized targets with `GET /v1/models?purpose=transcription`. Retrieve details with `GET /v1/models/{model_id}?purpose=transcription`. Pass the returned ID as `model`. Use multipart form data with one non-empty `file` of at most 5 MiB. An optional lowercase two- or three-letter `language` code gives the provider a language hint.
+
+```sh
+curl "$GATEWAY_ORIGIN/v1/audio/transcriptions" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -F "model=$TRANSCRIPTION_MODEL" \
+  -F "language=en" \
+  -F "file=@recording.wav"
+```
+
+The default `response_format=json` returns `{"text":"Hello world"}`. Choose `response_format=text` for UTF-8 text. Streaming, timestamps, URL inputs and speaker labels are outside this endpoint's current scope. The gateway accepts WAV, MP3, FLAC, M4A, MP4, MPEG, MPGA, OGG, WebM, AAC and Opus uploads. The selected provider must support the recording's container and codec. The gateway forwards audio without transcoding and replaces the original filename.
+
+[OpenAI](https://developers.openai.com/api/docs/guides/speech-to-text), [Groq](https://console.groq.com/docs/speech-to-text), [Mistral](https://docs.mistral.ai/api/endpoint/audio/transcriptions), Together and compatible servers use multipart transcription requests. [OpenRouter](https://openrouter.ai/blog/announcements/announcing-audio-apis/) uses a dedicated transcription catalog. [Gemini](https://ai.google.dev/gemini-api/docs/transcription) uses inline audio with the Interactions API and storage disabled. [xAI](https://docs.grok.com/developers/models/speech-to-text) uses the configured provider's `/stt` route. [vLLM](https://docs.vllm.ai/en/latest/serving/online_serving/speech_to_text/) can also advertise a dedicated transcription server through its OpenAPI schema.
+
+Chat audio input alone does not qualify a model. Custom servers can declare `type: transcription` or list `/v1/audio/transcriptions` in `supported_endpoints`. Aliases with incompatible chat policies are excluded. The gateway bypasses response caching and keeps recordings and transcripts out of chat history and trace summaries. Usage can be unknown. Enforced budgets can block calls when the gateway cannot establish an upper bound.
 
 ## Text to speech
 

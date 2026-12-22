@@ -46,7 +46,12 @@ def check_playground(origin, idp):
         token = (
             client.post(
                 path + "/tokens",
-                json={"name": "Studio", "policy": {"models": ["m", "speaker"]}},
+                json={
+                    "name": "Studio",
+                    "policy": {
+                        "models": ["m", "speaker", "listener", "other-listener"]
+                    },
+                },
             )
             .raise_for_status()
             .json()["token"]
@@ -166,6 +171,8 @@ async def test_playground_browser(storage, monkeypatch):
                 json={
                     "data": [
                         {"id": "m"},
+                        {"id": "listener", "type": "transcription"},
+                        {"id": "other-listener", "type": "transcription"},
                         {
                             "id": "speaker",
                             "type": "speech",
@@ -178,6 +185,14 @@ async def test_playground_browser(storage, monkeypatch):
                         },
                     ]
                 },
+            )
+        if req.url.path == "/v1/audio/transcriptions":
+            assert b"audio.webm" in req.content and b"\x1a\x45\xdf\xa3" in req.content
+            assert b"listener" in req.content and b"private.wav" not in req.content
+            assert "cookie" not in req.headers and "x-csrf-token" not in req.headers
+            return httpx.Response(
+                200,
+                json={"text": "Microphone transcript"},
             )
         if req.url.path == "/v1/audio/speech":
             assert json.loads(req.content) == {

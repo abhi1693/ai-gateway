@@ -8,6 +8,11 @@ class Groq(Definition):
     id: str = "groq"
     name: str = "Groq"
     url: str = "https://api.groq.com/openai/v1"
+    transcription_models = (
+        "whisper-large-v3",
+        "whisper-large-v3-turbo",
+        "distil-whisper-large-v3-en",
+    )
     speech_prefixes = ("canopylabs/orpheus-",)
     speech_formats = ("wav",)
 

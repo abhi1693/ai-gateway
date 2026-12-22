@@ -15,6 +15,7 @@ import intent
 import policies
 import routing
 import speech
+import transcription
 from async_work import compute
 from chat_protocol import (
     DECISION_FIELDS,
@@ -39,7 +40,15 @@ from native_api import COUNT_PATHS, native_protocol
 from pool import Account
 from settings import DecisionModel, FeaturePolicy
 
-MODEL_PURPOSES = ("chat", "decision", "image", "video", "embedding", "speech")
+MODEL_PURPOSES = (
+    "chat",
+    "decision",
+    "image",
+    "video",
+    "embedding",
+    "speech",
+    "transcription",
+)
 
 
 async def lookup_catalogs(sources, lookup):
@@ -160,6 +169,8 @@ def summarize(profiles):
 def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
+    if purpose == "transcription":
+        return [transcription.PATH]
     if purpose == "speech":
         return [speech.PATH]
     if purpose == "embedding":
@@ -209,7 +220,9 @@ def model_metadata(profiles, limit, purpose, provider):
         }
         variant = {
             "context_window": context,
-            "max_output_tokens": None if purpose in ("embedding", "speech") else output,
+            "max_output_tokens": None
+            if purpose in ("embedding", "speech", "transcription")
+            else output,
             "input_modalities": shape.input_modalities,
             "output_modalities": shape.output_modalities,
             "reasoning_efforts": shape.reasoning_efforts,
@@ -232,6 +245,10 @@ def model_metadata(profiles, limit, purpose, provider):
             variant["supported_parameters"] = shape.parameters
             if shape.speech_speed:
                 variant["speed_range"] = shape.speech_speed
+        if purpose == "transcription":
+            variant["supported_parameters"] = shape.parameters
+            variant["response_formats"] = ["json", "text"]
+            variant["max_file_bytes"] = content_files.BYTES_LIMIT
         if purpose == "embedding":
             variant["dimensions"] = facts.get("dimensions")
         variant["pricing"] = catalog_pricing(
@@ -683,7 +700,7 @@ def install(
                     if name not in catalogs[model] or (leaf and not leaf.allows(model)):
                         continue
                     info = details.get(name, {}).get("insights", {}).get(model, {})
-                    if purpose in ("embedding", "speech"):
+                    if purpose in ("embedding", "speech", "transcription"):
                         if leaf and not policies.non_chat_compatible(
                             leaf.policy, purpose
                         ):
@@ -692,9 +709,9 @@ def install(
                             registered.get(name),
                             model,
                             info,
-                            "audio" if purpose == "speech" else "embedding",
+                            "audio" if purpose == "speech" else purpose,
                             {},
-                            "speech" if purpose == "speech" else "embeddings",
+                            "embeddings" if purpose == "embedding" else purpose,
                             at,
                         )
                         binding = registered.get(name)
@@ -702,16 +719,15 @@ def install(
                         facts = routing.current_values(info)
                         if contract and contract.dimensions:
                             facts["dimensions"] = contract.dimensions
-                        yield (
-                            speech.profile(
+                        if purpose == "speech":
+                            shape = speech.profile(
                                 support_for(name, model).for_request({"_speech": {}})
                             )
-                            if purpose == "speech"
-                            else embeddings.profile(),
-                            facts,
-                            leaf.policy if leaf else None,
-                            book,
-                        )
+                        elif purpose == "transcription":
+                            shape = transcription.profile()
+                        else:
+                            shape = embeddings.profile()
+                        yield shape, facts, leaf.policy if leaf else None, book
                         continue
                     book = ledger.calculator(
                         registered.get(name), model, info, "chat", {}, "chat", at
@@ -723,7 +739,7 @@ def install(
 
         def listing():
             def eligible(name, model, alias=None):
-                if purpose in ("speech", "embedding"):
+                if purpose in ("speech", "embedding", "transcription"):
                     return not alias or policies.non_chat_compatible(alias, purpose)
                 if purpose not in ("image", "video"):
                     return True
@@ -775,7 +791,7 @@ def install(
                     "is_alias": False,
                     **(
                         {}
-                        if purpose in ("speech", "embedding")
+                        if purpose in ("speech", "embedding", "transcription")
                         else advertised_efforts(model, sources[source])
                     ),
                 }
