@@ -173,6 +173,32 @@ async function run({ origin, workspace, cookies, job }) {
       "Please summarize Microphone transcript",
     );
     await p.setViewportSize({ width: 1440, height: 900 });
+    await p.evaluate(() =>
+      Object.defineProperty(window, "isSecureContext", {
+        value: false,
+        configurable: true,
+      }),
+    );
+    const [picker] = await Promise.all([
+      p.waitForEvent("filechooser"),
+      button("Dictate prompt").click(),
+    ]);
+    await picker.setFiles({
+      name: "voice.wav",
+      mimeType: "audio/wav",
+      buffer: readFileSync(await file.path()),
+    });
+    await p.getByText(/HTTP sends audio unencrypted/).waitFor();
+    assert.equal(
+      await prompt.inputValue(),
+      "Please summarize Microphone transcript",
+    );
+    await button("Transcribe").click();
+    await p.waitForFunction(
+      () =>
+        document.querySelector(".pg-input")?.value ===
+        "Please summarize Microphone transcript File transcript",
+    );
     await p.goto(base + "/jobs");
     await get("table", "jobs")
       .getByRole("link", { name: "Open job " + job.slice(0, 8) })

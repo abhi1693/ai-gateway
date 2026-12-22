@@ -187,12 +187,13 @@ async def test_playground_browser(storage, monkeypatch):
                 },
             )
         if req.url.path == "/v1/audio/transcriptions":
-            assert b"audio.webm" in req.content and b"\x1a\x45\xdf\xa3" in req.content
+            upload = b"audio.wav" in req.content
+            assert (wav() if upload else b"\x1a\x45\xdf\xa3") in req.content
             assert b"listener" in req.content and b"private.wav" not in req.content
             assert "cookie" not in req.headers and "x-csrf-token" not in req.headers
             return httpx.Response(
                 200,
-                json={"text": "Microphone transcript"},
+                json={"text": "File transcript" if upload else "Microphone transcript"},
             )
         if req.url.path == "/v1/audio/speech":
             assert json.loads(req.content) == {

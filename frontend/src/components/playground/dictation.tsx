@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, Square, X } from "lucide-react";
-import { IconButton } from "@/ui/atoms";
+import { Button, IconButton } from "@/ui/atoms";
 import {
   listPlaygroundTargets,
   sendPlaygroundTranscription,
@@ -58,13 +58,6 @@ async function record(
   signal: AbortSignal,
   ready: (recorder: MediaRecorder) => void,
 ) {
-  if (
-    !navigator.mediaDevices?.getUserMedia ||
-    typeof MediaRecorder === "undefined"
-  )
-    throw new Error(
-      "Recording requires microphone support on HTTPS or localhost.",
-    );
   const format = formats.find(([mime]) => MediaRecorder.isTypeSupported(mime));
   if (!format)
     throw new Error("This browser cannot record a supported audio format.");
@@ -113,13 +106,15 @@ export function useDictation(
   disabled: boolean,
   append: (text: string) => void,
 ) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [clip, setClip] = useState<File>();
   const pending = useRef<AbortController | null>(null);
   const [recorder, setRecorder] = useState<MediaRecorder>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [seconds, setSeconds] = useState(0);
   const token = targets.token;
-  const active = !!status;
+  const active = !!status || !!clip;
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     if (!recorder) return;
@@ -132,14 +127,16 @@ export function useDictation(
   }, [recorder]);
 
   function cancel() {
+    setClip(undefined);
     pending.current?.abort();
     pending.current = null;
     setStatus("");
     setRecorder(undefined);
     setError("");
   }
-  async function start() {
+  async function start(upload?: File) {
     if (pending.current || disabled) return;
+    setClip(undefined);
     setError("");
     const controller = new AbortController();
     pending.current = controller;
@@ -172,12 +169,14 @@ export function useDictation(
         );
         return;
       }
-      setStatus("Waiting for microphone access…");
-      const file = await record(signal, (device) => {
-        setRecorder(device);
-        setSeconds(0);
-        setStatus("Recording · " + model);
-      });
+      if (!upload) setStatus("Waiting for microphone access…");
+      const file =
+        upload ??
+        (await record(signal, (device) => {
+          setRecorder(device);
+          setSeconds(0);
+          setStatus("Recording · " + model);
+        }));
       if (signal.aborted) return;
       setRecorder(undefined);
       setStatus("Transcribing…");
@@ -209,22 +208,63 @@ export function useDictation(
   return {
     active,
     control: (
-      <IconButton
-        className="pg-mic"
-        label={recorder ? "Stop and transcribe" : "Dictate prompt"}
-        icon={recorder ? Square : Mic}
-        variant={recorder ? "danger" : "quiet"}
-        disabled={disabled || !targets.selected || (!recorder && active)}
-        onClick={() => {
-          if (recorder) {
-            if (recorder.state === "recording") recorder.stop();
-          } else void start();
-        }}
-      />
+      <>
+        <input
+          ref={picker}
+          hidden
+          type="file"
+          accept="audio/*"
+          capture="user"
+          aria-label="Audio for dictation"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (!file) return;
+            if (!file.size || file.size > limit) {
+              setError("Choose a non-empty audio clip up to 5 MiB.");
+              return;
+            }
+            setClip(file);
+          }}
+        />
+        <IconButton
+          className="pg-mic"
+          label={recorder ? "Stop and transcribe" : "Dictate prompt"}
+          icon={recorder ? Square : Mic}
+          variant={recorder ? "danger" : "quiet"}
+          disabled={disabled || !targets.selected || (!recorder && active)}
+          onClick={() => {
+            if (recorder) {
+              if (recorder.state === "recording") recorder.stop();
+            } else if (
+              !window.isSecureContext ||
+              !navigator.mediaDevices?.getUserMedia ||
+              typeof MediaRecorder === "undefined" ||
+              !formats.some(([mime]) => MediaRecorder.isTypeSupported(mime))
+            ) {
+              // Open synchronously while the browser still has the user's click.
+              setError("");
+              picker.current?.click();
+            } else void start();
+          }}
+        />
+      </>
     ),
     notice: (active || error) && (
       <div className="pg-notice pg-dictation">
-        <span role={error ? "alert" : "status"}>{error || status}</span>
+        {clip ? (
+          <>
+            <span>
+              {clip.name} ·{" "}
+              {window.isSecureContext
+                ? "Direct recording isn’t available in this browser."
+                : "HTTP sends audio unencrypted. Use HTTPS for private audio and direct recording."}
+            </span>
+            <Button onClick={() => void start(clip)}>Transcribe</Button>
+          </>
+        ) : (
+          <span role={error ? "alert" : "status"}>{error || status}</span>
+        )}
         {recorder && (
           <time>
             {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
