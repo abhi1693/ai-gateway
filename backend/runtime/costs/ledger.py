@@ -11,6 +11,7 @@ from sqlmodel import select
 from . import budgets, messages
 from .models import CostCall
 from .pricing import NON_METERED, ZERO, Pricing, conditions, day_at, money, price_book
+from .settlement import BudgetSettlement, JournalSettlement, pending
 
 
 def calculator(binding, model, info, operation, data, protocol, at):
@@ -234,44 +235,31 @@ def summary(calls):
     }
 
 
-async def settle(s, meter, *, final, controlled=True):
+async def _settlement(s, meter, controlled):
     if not getattr(meter, "cost_id", None):
-        return
-    item = (
-        await s.get(CostCall, meter.cost_id, with_for_update=True)
-        if controlled or meter.observation.dispatched is None
-        else meter.intent
-    )
-    if not item or item.state != "pending":
-        return
-    obs = meter.observation
-    if obs.dispatched is None:
+        return None
+    dispatched = meter.observation.dispatched is not None
+    if dispatched and not controlled:
+        item = meter.intent
+        return JournalSettlement(item) if item and item.state == "pending" else None
+
+    item = await pending(s, meter.cost_id)
+    if item is None:
+        return None
+    if not dispatched:
         await budgets.change(s, meter.identity, item, amount=None, state="skipped")
         await s.delete(item)
-        return
-    bill = receipt(meter)
-    remaining = (
-        max(ZERO, item.reserved - (bill.amount or ZERO))
-        if bill.state in budgets.INCOMPLETE
-        else ZERO
-    )
-    if controlled:
-        await budgets.change(
-            s,
-            meter.identity,
-            item,
-            amount=bill.amount,
-            state=bill.state,
-            reserved=remaining,
-        )
-    else:
-        item.usd = bill.amount
-        item.state = bill.state
-        item.reserved = remaining
-    item.details = {**item.details, **bill.details}
-    item.tokens = meter.stats.get("total_tokens")
-    item.success = obs.success
-    item.savings = bill.savings
+        return None
+    return BudgetSettlement(item, s, meter.identity)
+
+
+async def settle(s, meter, *, final, controlled=True):
+    settlement = await _settlement(s, meter, controlled)
+    if settlement is None:
+        return None
+    item = settlement.item
+    obs = meter.observation
+    await settlement.apply(receipt(meter), meter.stats, obs.success)
     if obs.images:
         item.operation = "image"
     meter.run.cost_ids[item.id] = meter.call
@@ -282,22 +270,7 @@ async def settle(s, meter, *, final, controlled=True):
         item.outcome = outcome["outcome"]
         item.elapsed_ms = outcome["elapsed_ms"]
         meter.run.final_cost = True
-    if not controlled:
-        return {"bill_" + k: getattr(item, k) for k in ("id", *SETTLE_FIELDS)}
-
-
-SETTLE_FIELDS = (
-    "usd",
-    "reserved",
-    "savings",
-    "tokens",
-    "state",
-    "success",
-    "details",
-    "outcome",
-    "operation",
-    "elapsed_ms",
-)
+    return settlement.parameters()
 
 
 async def finish(s, run):
@@ -342,8 +315,7 @@ async def recover(engine, now):
         ids = (await s.exec(stale)).all()
     for key, who in ids:
         async with db.AsyncSession(engine) as s, s.begin():
-            row = await s.get(CostCall, key, with_for_update=True)
-            if row and row.state == "pending":
+            if row := await pending(s, key):
                 state = row.channel if row.channel in NON_METERED else "unknown"
                 await budgets.change(
                     s, who, row, amount=None, state=state, reserved=row.reserved

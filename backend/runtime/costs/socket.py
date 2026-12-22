@@ -14,6 +14,7 @@ from usage import Usage
 from . import budgets, ledger
 from .models import CostCall
 from .pricing import REVIEW_TTL, ZERO
+from .settlement import BudgetSettlement, pending
 
 
 @dataclass
@@ -191,21 +192,11 @@ class Socket:
             turn.price.count("searches", len(turn.searches))
         receipt = turn.price.receipt(u, interrupted=outcome != "completed")
         async with db.AsyncSession(self.meter.engine) as s, s.begin():
-            item = await s.get(CostCall, turn.key, with_for_update=True)
-            if item and item.state == "pending":
-                await budgets.change(
-                    s,
-                    self.meter.identity,
-                    item,
-                    amount=receipt.amount,
-                    state=receipt.state,
-                )
-                item.tokens = u.get("total_tokens")
-                item.details = {**item.details, **receipt.details}
+            if item := await pending(s, turn.key):
+                settlement = BudgetSettlement(item, s, self.meter.identity)
+                await settlement.apply(receipt, u, outcome == "completed")
                 item.outcome = outcome
-                item.success = outcome == "completed"
                 item.elapsed_ms = round((time.monotonic() - turn.started) * 1000)
-                item.savings = receipt.savings
 
     async def close(self):
         for thread in list(self.active):

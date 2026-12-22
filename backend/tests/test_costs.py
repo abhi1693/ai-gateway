@@ -1255,3 +1255,50 @@ async def test_budget_sources_agree_on_nested_alias_balances(storage):
     async with db.AsyncSession(storage) as s:
         assert not (await s.exec(select(CostCall).where(CostCall.created < end))).all()
     assert await amounts(RetainedBalance()) == expected
+
+
+async def test_settlement_paths_keep_only_unresolved_reservations(storage):
+    from costs.pricing import Receipt
+    from costs.settlement import BudgetSettlement, JournalSettlement, pending
+
+    await seed(storage, Policy())
+    now = time.time()
+    async with db.AsyncSession(storage) as s, s.begin():
+        cap = budget(amount="1")
+        s.add(cap)
+        await s.flush()
+        meter = SimpleNamespace(identity="owner")
+        for state, amount, held in (
+            ("unknown", None, D("0.10")),
+            ("partial", D("0.03"), D("0.07")),
+            ("partial", D("0.12"), D("0")),
+            ("reported", D("0.03"), D("0")),
+        ):
+            item = call(now, details={"quote": "0.10"})
+            assert await budgets.hold(s, meter, item, D("0.10")) is None
+            await s.flush()
+            locked = await pending(s, item.id)
+            direct = BudgetSettlement(locked, s, "owner")
+            journal = JournalSettlement(
+                call(now, reserved=D("0.10"), details={"quote": "0.10"})
+            )
+            bill = Receipt(state, amount, {"basis": "test"}, D("0.01"))
+            for settlement in (direct, journal):
+                await settlement.apply(bill, {"total_tokens": 42}, False)
+            assert await pending(s, item.id) is None
+            assert item.reserved == held
+            assert item.details == {"quote": "0.10", "basis": "test"}
+            assert item.tokens == 42 and item.savings == D("0.01")
+            for field in (
+                "usd",
+                "state",
+                "reserved",
+                "details",
+                "tokens",
+                "success",
+                "savings",
+            ):
+                assert journal.parameters()["bill_" + field] == getattr(item, field)
+        period = await budgets.balance(s, cap, now)
+        assert period.spent == D("0.18")
+        assert period.reserved == D("0.17") and period.unresolved == 3

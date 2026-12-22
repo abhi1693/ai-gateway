@@ -11,6 +11,7 @@ import measurements
 from costs import budgets, ledger
 from costs.models import CostCall
 from costs.pricing import decimal
+from costs.settlement import SETTLE_FIELDS
 from fastapi import HTTPException
 from sqlalchemy import bindparam, case, delete, func, insert, or_, select, update
 
@@ -463,7 +464,7 @@ def _settlement(*, final, token, connection, sample, receipt=False):
             .values(
                 **{
                     k: bindparam("bill_" + k, type_=ledger_table.c[k].type)
-                    for k in ledger.SETTLE_FIELDS
+                    for k in SETTLE_FIELDS
                 }
             )
         )
