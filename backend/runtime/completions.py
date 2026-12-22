@@ -1044,6 +1044,21 @@ def install(
                     options,
                     preview,
                 )
+        target = await discover_direct(request, data, project, policy, decision)
+        if isinstance(target, JSONResponse):
+            return target
+        if preview:
+            return await preview_direct(
+                request, project, policy, target, data, decision
+            )
+        return await run_direct(
+            request, project, policy, admission, data, target, stack, decision=decision
+        )
+
+    async def discover_direct(
+        request, data, project, policy, decision
+    ) -> str | JSONResponse:
+        """Resolve the provider and strip its prefix before preview or execution."""
         try:
             target = chat_target(data, request.headers)
         except ValueError:
@@ -1053,21 +1068,23 @@ def install(
         model = data["model"]
         before = time.monotonic()
         try:
-            aliases = await discover(
+            catalog = await discover(
                 selection(project, [target], decision), policy, model=model
             )
         except ValueError:
             return failure(404, "provider_not_found")
         finally:
             timeline.mark(request.scope, "discovery", before)
-        if aliases is None:
+        if catalog is None:
             return failure(503, "model_catalog_unavailable")
-        if model not in aliases:
+        if model not in catalog:
             return failure(404, "model_not_found")
-        if preview:
-            return await preview_direct(
-                request, project, policy, target, data, decision
-            )
+        return target
+
+    async def run_direct(
+        request, project, policy, admission, data, target, stack, *, decision
+    ):
+        model = data["model"]
         run = None
         if request.scope.get("token_meter") and not request.scope.get(
             "parent_execution"
@@ -1091,10 +1108,9 @@ def install(
             )
             request.scope["execution"] = run
             stack.push_async_callback(run.save)
-            if run.reuse:
-                response = await reuse_response(run, data, policy, stack, choice)
-                if response is not None:
-                    return await run.decorate(response)
+            response = await reuse_response(run, data, policy, stack, choice)
+            if response is not None:
+                return await run.decorate(response)
             run.attempt(choice, run.meter)
             if run.reuse:
                 await run.reuse.selected(

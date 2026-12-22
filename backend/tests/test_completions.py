@@ -610,6 +610,24 @@ def test_overlapping_models_require_explicit_authorized_provider(tmp_path):
         assert calls == ["localhost"]
 
 
+@pytest.mark.parametrize(
+    ("model", "status", "code"),
+    [
+        ("hosted/cloud-model", 404, "provider_not_found"),
+        ("server/missing", 404, "model_not_found"),
+    ],
+)
+def test_direct_discovery_errors_match_preflight(tmp_path, model, status, code):
+    def reject(_):
+        pytest.fail("Discovery failure reached inference")
+
+    with TestClient(build(tmp_path, reject)) as client:
+        for path in (CHAT + "/validate", CHAT):
+            result = client.post(path, headers=AUTH, json={**DATA, "model": model})
+            assert result.status_code == status
+            assert result.json()["error"]["code"] == code
+
+
 def test_catalog_failure_never_sends_prompt_to_another_provider(tmp_path):
     def catalog(request):
         if request.url.host == "localhost":
@@ -621,8 +639,10 @@ def test_catalog_failure_never_sends_prompt_to_another_provider(tmp_path):
             tmp_path, lambda _: pytest.fail(), catalog, providers=["server", "hosted"]
         )
     ) as client:
-        response = client.post(CHAT, headers=AUTH, json=SERVER)
-        assert response.status_code == 503 and "secret" not in response.text
+        for path in (CHAT + "/validate", CHAT):
+            response = client.post(path, headers=AUTH, json=SERVER)
+            assert response.status_code == 503 and "secret" not in response.text
+            assert response.json()["error"]["code"] == "model_catalog_unavailable"
         assert (
             client.get(
                 "/v1/models", headers={**AUTH, "X-AI-Provider": "hosted"}
