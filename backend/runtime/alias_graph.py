@@ -35,49 +35,47 @@ class GraphError(ValueError):
     """Safe, credential-free feedback for a workspace alias edit."""
 
 
+def _visit(aliases, sizes, name, trail):
+    if name in trail:
+        raise GraphError("Circular alias reference")
+    if name not in aliases:
+        raise GraphError("Unknown child alias")
+    if len(trail) >= MAX_DEPTH:
+        raise GraphError(f"Aliases may be nested at most {MAX_DEPTH} levels")
+    node = aliases[name]
+    if trail and (
+        node.decision or node.evaluator or node.task_rules or node.strategy == "canary"
+    ):
+        # A nested selector must never silently issue a classifier/reviewer
+        # call, change the evaluation cohort or bypass a task restriction.
+        raise GraphError(
+            "Keep decision models, evaluators, task rules and rollouts on the entry alias"
+        )
+    if name in sizes:
+        depth, count = sizes[name]
+        if depth + len(trail) > MAX_DEPTH:
+            raise GraphError(f"Aliases may be nested at most {MAX_DEPTH} levels")
+        return depth, count
+    depth, count = 1, 0
+    for target in node.targets:
+        if target.alias:
+            height, size = _visit(aliases, sizes, target.alias, (*trail, name))
+            depth = max(depth, 1 + height)
+            count += size
+        else:
+            count += 1
+    if count > MAX_LEAVES:
+        raise GraphError(f"An alias can expand to at most {MAX_LEAVES} targets")
+    sizes[name] = depth, count
+    return depth, count
+
+
 def validate(aliases):
     """Check disabled edges too. Enabling one must never create a cycle."""
     sizes = {}
 
-    def visit(name, trail):
-        if name in trail:
-            raise GraphError("Circular alias reference")
-        if name not in aliases:
-            raise GraphError("Unknown child alias")
-        if len(trail) >= MAX_DEPTH:
-            raise GraphError(f"Aliases may be nested at most {MAX_DEPTH} levels")
-        node = aliases[name]
-        if trail and (
-            node.decision
-            or node.evaluator
-            or node.task_rules
-            or node.strategy == "canary"
-        ):
-            # A nested selector must never silently issue a classifier/reviewer
-            # call, change the evaluation cohort or bypass a task restriction.
-            raise GraphError(
-                "Keep decision models, evaluators, task rules and rollouts on the entry alias"
-            )
-        if name in sizes:
-            depth, count = sizes[name]
-            if depth + len(trail) > MAX_DEPTH:
-                raise GraphError(f"Aliases may be nested at most {MAX_DEPTH} levels")
-            return depth, count
-        depth, count = 1, 0
-        for target in node.targets:
-            if target.alias:
-                height, size = visit(target.alias, (*trail, name))
-                depth = max(depth, 1 + height)
-                count += size
-            else:
-                count += 1
-        if count > MAX_LEAVES:
-            raise GraphError(f"An alias can expand to at most {MAX_LEAVES} targets")
-        sizes[name] = depth, count
-        return depth, count
-
     for name in aliases:
-        visit(name, ())
+        _visit(aliases, sizes, name, ())
 
 
 def combine(parent, child):
@@ -151,15 +149,17 @@ class Leaf:
         return self.model is None or self.model == model
 
 
-def leaves(cfg, root, name="", *, include_disabled=False):
-    """Expand account/model pairs exactly. A parent pin can only narrow a child."""
-    found = []
+class _Expansion:
+    def __init__(self, cfg, include_disabled):
+        self.cfg = cfg
+        self.include_disabled = include_disabled
+        self.found = []
 
-    def walk(node, path, positions, policy, model, effort):
-        if not include_disabled and not node.enabled:
+    def walk(self, node, path, positions, policy, model, effort):
+        if not self.include_disabled and not node.enabled:
             return
         for i, target in enumerate(node.targets):
-            if not include_disabled and not target.enabled:
+            if not self.include_disabled and not target.enabled:
                 continue
             if model and target.model and target.model != model:
                 continue
@@ -172,10 +172,10 @@ def leaves(cfg, root, name="", *, include_disabled=False):
                 continue
             loc = (*positions, i)
             if target.alias:
-                child = cfg.aliases[target.alias]
-                if not include_disabled and not child.enabled:
+                child = self.cfg.aliases[target.alias]
+                if not self.include_disabled and not child.enabled:
                     continue
-                walk(
+                self.walk(
                     child,
                     (*path, target.alias),
                     loc,
@@ -189,12 +189,16 @@ def leaves(cfg, root, name="", *, include_disabled=False):
                     if required != policy.reasoning_effort
                     else policy
                 )
-                found.append(Leaf(path, loc, target.connection, pin, effective))
-                if len(found) > MAX_LEAVES:
+                self.found.append(Leaf(path, loc, target.connection, pin, effective))
+                if len(self.found) > MAX_LEAVES:
                     raise GraphError("Too many expanded alias targets")
 
-    walk(root, (name,), (), root, None, None)
-    return found
+
+def leaves(cfg, root, name="", *, include_disabled=False):
+    """Expand account/model pairs exactly. A parent pin can only narrow a child."""
+    expansion = _Expansion(cfg, include_disabled)
+    expansion.walk(root, (name,), (), root, None, None)
+    return expansion.found
 
 
 def fingerprint(node):

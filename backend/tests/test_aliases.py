@@ -1,9 +1,13 @@
 """Exercise the public alias contract against a disposable PostgreSQL workspace."""
 
 import asyncio
+import gc
 import json
+import weakref
 from collections import Counter
+from types import SimpleNamespace
 
+import alias_graph
 import analytics
 import database as db
 import httpx
@@ -751,3 +755,21 @@ async def test_child_schema_is_checked_in_preflight_before_provider_call(storage
             and failed.json()["error"]["code"] == "unsupported_validation_schema"
         )
         assert not calls
+
+
+def test_alias_traversal_releases_graph_without_cyclic_gc():
+    def expand():
+        aliases = {"root": Alias(**ROOT), "workers": Alias(**INTERNAL)}
+        alias_graph.validate(aliases)
+        cfg = SimpleNamespace(aliases=aliases)
+        assert len(alias_graph.leaves(cfg, aliases["root"])) == 2
+        return weakref.ref(aliases["workers"])
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        child = expand()
+        assert child() is None
+    finally:
+        if enabled:
+            gc.enable()
