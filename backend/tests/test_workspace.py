@@ -16,7 +16,7 @@ from service import Router
 from settings import Provider, Settings
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from workspace import workspace_app
+from workspace import FeatureChange, workspace_app
 
 ORIGIN = "https://router.test"
 ISSUER = "https://login.test"
@@ -388,6 +388,55 @@ async def test_catalog_constrains_auth_and_credential_destination(storage, monke
                 row.config["providers"]["myaccount"]["base_url"]
                 == "https://generativelanguage.googleapis.com/v1beta/openai"
             )
+
+
+async def test_revoke_keeps_token_when_job_cancellation_fails(storage, monkeypatch):
+    async with AsyncSession(storage) as session, session.begin():
+        token = db.ApiToken(
+            digest="synthetic",
+            owner="local",
+            issued_to="local",
+            label="test",
+            project="app",
+        )
+        identifier = token.id
+        session.add(token)
+
+    async def fail_cancel(session, owner, token_id):
+        assert (owner, token_id) == ("local", identifier)
+        raise RuntimeError("cancellation failed")
+
+    monkeypatch.setattr("job_store.cancel_pending", fail_cancel)
+    with pytest.raises(RuntimeError, match="cancellation failed"):
+        await db.mutate(storage, "local", "revoke", name=identifier)
+    async with AsyncSession(storage) as session:
+        assert await session.get(db.ApiToken, "synthetic") is not None
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        ({"video_generation": False}, "Video is an account setting"),
+        ({"circuit_breaker": {}}, "Circuit breakers are an account setting"),
+    ],
+)
+async def test_model_features_reject_account_options_atomically(
+    storage, options, error
+):
+    saved = await db.mutate(
+        storage, "local", "add", name="private", provider=Provider(base_url=URL)
+    )
+    change = FeatureChange(
+        revision=saved["revision"], model="m", flags={"streaming": False}, **options
+    )
+    with pytest.raises(ValueError, match=error):
+        await db.mutate(
+            storage, "local", "features", name="private", feature_change=change
+        )
+    async with AsyncSession(storage) as session:
+        row = await session.get(db.Workspace, "local")
+        assert row.revision == saved["revision"]
+        assert "private" not in row.config.get("features", {})
 
 
 def test_rule_and_token_crud(storage):

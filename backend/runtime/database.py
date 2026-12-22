@@ -685,13 +685,44 @@ async def _remove_provider(s, row, raw, name):
     _set_provider_projects(raw, name, ())
 
 
-def _connection_options(raw, name, defaults, video_generation, circuit_breaker):
+def _connection_options(
+    raw, name, defaults, video_generation, circuit_breaker, *, model=None
+):
     if video_generation is not None:
+        if model is not None:
+            raise ValueError("Video is an account setting")
         set_video(raw, name, video_generation)
     if defaults is not None:
-        set_features(raw, name, defaults)
+        set_features(raw, name, defaults, model)
     if circuit_breaker is not None:
+        if model is not None:
+            raise ValueError("Circuit breakers are an account setting")
         set_breaker(raw, name, circuit_breaker)
+
+
+async def _mutate_token(s, owner, action, identifier, label):
+    token = (
+        await s.exec(
+            select(ApiToken).where(ApiToken.owner == owner, ApiToken.id == identifier)
+        )
+    ).first()
+    if not token:
+        raise ValueError("Token not found")
+    if action == "rename":
+        if not label.strip() or len(label) > 100:
+            raise ValueError("Invalid token name")
+        token.label = label.strip()
+        return {"id": token.id}
+    from job_store import cancel_pending
+
+    await cancel_pending(s, owner, token.id)
+    await s.delete(token)
+    return {"revoked": True}
+
+
+def _check_revision(row, revision):
+    if revision != row.revision:
+        raise ConnectionConflict("Workspace changed. Reload before saving.")
 
 
 async def mutate(
@@ -717,32 +748,15 @@ async def mutate(
 
     async with AsyncSession(db) as s, s.begin():
         row = await require_workspace(s, owner, lock=True)
-        raw = json.loads(json.dumps(row.config))
-        providers = raw["providers"]
         if action == "show":
             return await describe(s, row)
         if action in ("rename", "revoke"):
-            t = (
-                await s.exec(
-                    select(ApiToken).where(ApiToken.owner == owner, ApiToken.id == name)
-                )
-            ).first()
-            if not t:
-                raise ValueError("Token not found")
-            if action == "rename":
-                if not label.strip() or len(label) > 100:
-                    raise ValueError("Invalid token name")
-                t.label = label.strip()
-                return {"id": t.id}
-            from job_store import cancel_pending
-
-            await cancel_pending(s, owner, t.id)
-            await s.delete(t)
-            return {"revoked": True}
+            return await _mutate_token(s, owner, action, name, label)
+        raw = json.loads(json.dumps(row.config))
+        providers = raw["providers"]
         TypeAdapter(Name).validate_python(name)
         if action in ("create_alias", "update_alias", "delete_alias"):
-            if revision != row.revision:
-                raise ConnectionConflict("Workspace changed. Reload before saving.")
+            _check_revision(row, revision)
             aliases = raw.setdefault("aliases", {})
             if (name in aliases) == (action == "create_alias"):
                 raise ConnectionConflict("Alias already exists or no longer available.")
@@ -753,20 +767,17 @@ async def mutate(
         elif action == "features":
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")
-            if row.revision != feature_change.revision:
-                raise ConnectionConflict("Workspace changed. Reload before saving.")
-            if feature_change.video_generation is not None:
-                if feature_change.model is not None:
-                    raise ValueError("Video is an account setting")
-                set_video(raw, name, feature_change.video_generation)
-            set_features(raw, name, feature_change.flags, feature_change.model)
-            if feature_change.circuit_breaker is not None:
-                if feature_change.model is not None:
-                    raise ValueError("Circuit breakers are an account setting")
-                set_breaker(raw, name, feature_change.circuit_breaker)
+            _check_revision(row, feature_change.revision)
+            _connection_options(
+                raw,
+                name,
+                feature_change.flags,
+                feature_change.video_generation,
+                feature_change.circuit_breaker,
+                model=feature_change.model,
+            )
         elif action in ("enable_video", "disable_video"):
-            if revision != row.revision:
-                raise ConnectionConflict("Workspace changed. Reload before saving.")
+            _check_revision(row, revision)
             set_video(raw, name, action == "enable_video")
         elif action in ("enable", "disable", "reset"):
             if name not in providers and name not in raw["accounts"]:
@@ -788,10 +799,8 @@ async def mutate(
                 await _remove_provider(s, row, raw, name)
             else:
                 options = (defaults, video_generation, circuit_breaker)
-                if (
-                    revision is not None or any(value is not None for value in options)
-                ) and revision != row.revision:
-                    raise ConnectionConflict("Workspace changed. Reload before saving.")
+                if revision is not None or any(value is not None for value in options):
+                    _check_revision(row, revision)
                 await store_provider(s, row, raw, name, provider, method, key)
                 _connection_options(raw, name, *options)
                 if projects is not None:
