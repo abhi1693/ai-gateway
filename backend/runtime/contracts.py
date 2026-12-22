@@ -16,6 +16,7 @@ from router_json import unique_object
 MAX_SCHEMA = 8192
 MAX_OUTPUT = 65536
 MAX_NODES = 256
+MAX_EXPANDED_LITERALS = 32768
 MAX_WORK = 100_000
 MAX_DEPTH = 12
 DIALECTS = {
@@ -127,6 +128,121 @@ class LocalValidator:
         return self.validator.is_valid(value)
 
 
+def _check_schema(node, path):
+    try:
+        Draft202012Validator.check_schema(node)
+    except SchemaError as exc:
+        parts = (*path, *exc.absolute_path)
+        raise Issue(parts[-1] if parts else "schema", parts, "invalid_schema") from None
+
+
+class _SchemaExpander:
+    """Share limits and compiled patterns across all branches of one schema."""
+
+    def __init__(self, schema, dialect):
+        self.schema = schema
+        self.dialect = dialect
+        self.nodes = 0
+        self.size = 0
+        self.patterns = {}
+
+    def expand(self):
+        expanded = self.walk(self.schema)
+        if self.size > MAX_EXPANDED_LITERALS:
+            raise Issue("schema", (), "schema_too_complex")
+        _check_schema(expanded, ())
+        return expanded
+
+    def walk(self, node, path=(), parents=(), depth=0):
+        self.nodes += 1
+        if (
+            depth > MAX_DEPTH
+            or self.nodes > MAX_NODES
+            or self.size > MAX_EXPANDED_LITERALS
+        ):
+            raise Issue("schema", path, "schema_too_complex")
+        if not isinstance(node, dict):
+            raise Issue("schema", path, "invalid_schema")
+        result = {}
+        for key, value in node.items():
+            here = (*path, key)
+            if not path and key == "$schema":
+                continue
+            if not path and key in ("definitions", "$defs"):
+                self._definitions(key, value, here)
+                continue
+            if key not in KEYWORDS:
+                raise Issue(key, here)
+            result[key] = self._keyword(node, here, parents, depth)
+        if "$ref" in result:
+            ref = result.pop("$ref")
+            return {"allOf": [ref, result]} if result else ref
+        return result
+
+    def _definitions(self, key, value, here):
+        if not isinstance(value, dict):
+            raise Issue(key, here, "invalid_schema")
+        # Validate unused definitions too, including cycles.
+        for name, item in value.items():
+            path = (*here, name)
+            _check_schema(self.walk(item, path, (path,), 1), path)
+
+    def _reference(self, node, here, parents, depth):
+        key = "$ref"
+        value = node[key]
+        m = REF.fullmatch(value) if isinstance(value, str) else None
+        if not m:
+            raise Issue(key, here, "local_definitions_only")
+        group, name = m.groups()
+        name = name.replace("~1", "/").replace("~0", "~")
+        defs = self.schema.get(group)
+        if not isinstance(defs, dict) or name not in defs:
+            raise Issue(key, here, "unresolved_reference")
+        if (group, name) in parents:
+            raise Issue(key, here, "recursive_reference")
+        if "draft-07" in self.dialect and node.keys() - {
+            "$ref",
+            "title",
+            "description",
+        }:
+            raise Issue(key, here, "ambiguous_reference")
+        return self.walk(
+            defs[name], (group, name), (*parents, (group, name)), depth + 1
+        )
+
+    def _keyword(self, node, here, parents, depth):
+        key = here[-1]
+        value = node[key]
+        if key == "$ref":
+            return self._reference(node, here, parents, depth)
+        if key == "properties":
+            if not isinstance(value, dict):
+                raise Issue(key, here, "invalid_schema")
+            return {
+                name: self.walk(child, (*here, name), parents, depth + 1)
+                for name, child in value.items()
+            }
+        if key == "items":
+            return self.walk(value, here, parents, depth + 1)
+        if key in {"anyOf", "allOf", "oneOf"}:
+            if not isinstance(value, list) or not 1 <= len(value) <= 8:
+                raise Issue(key, here, "invalid_alternatives")
+            return [
+                self.walk(child, (*here, i), parents, depth + 1)
+                for i, child in enumerate(value)
+            ]
+        if key == "additionalProperties" and type(value) is not bool:
+            raise Issue(key, here)
+        if key == "pattern" and (
+            not isinstance(value, str) or value not in self.patterns
+        ):
+            if len(self.patterns) >= 16:
+                raise Issue(key, here, "schema_too_complex")
+            self.patterns[value] = _pattern(value, here)
+        self.size += _literal_size(value)
+        return value
+
+
 def compile_schema(schema):
     """Return a local validator or a value-free error pointing at the schema."""
     if not isinstance(schema, dict):
@@ -141,99 +257,9 @@ def compile_schema(schema):
     if not isinstance(dialect, str) or dialect.removesuffix("#") not in DIALECTS:
         raise Issue("$schema", ("$schema",), "unsupported_dialect")
 
-    patterns = {}
-    nodes = 0
-    size = 0
-
-    def walk(node, path=(), parents=(), depth=0):
-        nonlocal nodes, size
-        nodes += 1
-        if depth > MAX_DEPTH or nodes > MAX_NODES or size > 32768:
-            raise Issue("schema", path, "schema_too_complex")
-        if not isinstance(node, dict):
-            raise Issue("schema", path, "invalid_schema")
-        result = {}
-        for key, value in node.items():
-            here = (*path, key)
-            if not path and key == "$schema":
-                continue
-            if not path and key in ("definitions", "$defs"):
-                if not isinstance(value, dict):
-                    raise Issue(key, here, "invalid_schema")
-                # Validate unused definitions too, including cycles.
-                for name, item in value.items():
-                    checked(
-                        walk(item, (*here, name), ((key, name),), depth + 1),
-                        (*here, name),
-                    )
-                continue
-            if key not in KEYWORDS:
-                raise Issue(key, here)
-            if key == "$ref":
-                m = REF.fullmatch(value) if isinstance(value, str) else None
-                if not m:
-                    raise Issue(key, here, "local_definitions_only")
-                group, name = m.groups()
-                name = name.replace("~1", "/").replace("~0", "~")
-                defs = schema.get(group)
-                if not isinstance(defs, dict) or name not in defs:
-                    raise Issue(key, here, "unresolved_reference")
-                if (group, name) in parents:
-                    raise Issue(key, here, "recursive_reference")
-                if "draft-07" in dialect and node.keys() - {
-                    "$ref",
-                    "title",
-                    "description",
-                }:
-                    raise Issue(key, here, "ambiguous_reference")
-                result[key] = walk(
-                    defs[name], (group, name), (*parents, (group, name)), depth + 1
-                )
-            elif key == "properties":
-                if not isinstance(value, dict):
-                    raise Issue(key, here, "invalid_schema")
-                result[key] = {
-                    name: walk(child, (*here, name), parents, depth + 1)
-                    for name, child in value.items()
-                }
-            elif key == "items":
-                result[key] = walk(value, here, parents, depth + 1)
-            elif key in {"anyOf", "allOf", "oneOf"}:
-                if not isinstance(value, list) or not 1 <= len(value) <= 8:
-                    raise Issue(key, here, "invalid_alternatives")
-                result[key] = [
-                    walk(child, (*here, i), parents, depth + 1)
-                    for i, child in enumerate(value)
-                ]
-            else:
-                if key == "additionalProperties" and type(value) is not bool:
-                    raise Issue(key, here)
-                if key == "pattern" and (
-                    not isinstance(value, str) or value not in patterns
-                ):
-                    if len(patterns) >= 16:
-                        raise Issue(key, here, "schema_too_complex")
-                    patterns[value] = _pattern(value, here)
-                size += _literal_size(value)
-                result[key] = value
-        if "$ref" in result:
-            ref = result.pop("$ref")
-            return {"allOf": [ref, result]} if result else ref
-        return result
-
-    def checked(node, path):
-        try:
-            Draft202012Validator.check_schema(node)
-        except SchemaError as exc:
-            parts = (*path, *exc.absolute_path)
-            raise Issue(
-                parts[-1] if parts else "schema", parts, "invalid_schema"
-            ) from None
-
-    expanded = walk(schema)
-    if size > 32768:
-        raise Issue("schema", (), "schema_too_complex")
-    checked(expanded, ())
+    expander = _SchemaExpander(schema, dialect)
+    expanded = expander.expand()
+    patterns = expander.patterns
 
     def pattern(validator, expr, instance, _schema):
         if isinstance(instance, str) and not patterns[expr].isinstance_python(instance):

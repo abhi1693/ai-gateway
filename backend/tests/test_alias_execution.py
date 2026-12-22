@@ -153,6 +153,49 @@ def test_schema_safety(schema):
     assert contracts.validate("{}", schema) is None
 
 
+@pytest.mark.parametrize(
+    ("schema", "code", "pointer"),
+    [
+        (
+            {"$defs": {"a/b~": {"$ref": "#/$defs/a~1b~0"}}},
+            "recursive_reference",
+            "/$defs/a~1b~0/$ref",
+        ),
+        (
+            {"properties": {"a/b": {"items": {"$ref": "#/definitions/missing"}}}},
+            "unresolved_reference",
+            "/properties/a~1b/items/$ref",
+        ),
+        (
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "definitions": {"x": {"type": "string"}},
+                "$ref": "#/definitions/x",
+                "minLength": 1,
+            },
+            "ambiguous_reference",
+            "/$ref",
+        ),
+    ],
+)
+def test_schema_reference_diagnostics(schema, code, pointer):
+    with pytest.raises(contracts.Issue) as exc:
+        contracts.compile_schema(schema)
+    assert exc.value.detail == {"code": code, "keyword": "$ref", "pointer": pointer}
+
+
+def test_schema_expansion_counts_repeated_literals_across_branches():
+    schema = {
+        "$defs": {"x": {"description": "a" * 4000}},
+        "allOf": [{"$ref": "#/$defs/x"}] * 8,
+    }
+    with pytest.raises(contracts.Issue) as exc:
+        contracts.compile_schema(schema)
+    assert exc.value.detail["code"] == "schema_too_complex"
+    schema["allOf"].pop()
+    assert contracts.compile_schema(schema).is_valid({})
+
+
 async def test_validation_work_limit_does_not_report_a_mismatch_or_retry(storage):
     values = {"type": "array", "items": {"enum": list(range(100))}}
     assert contracts.validate("[1,2]", values)
