@@ -474,3 +474,14 @@ def test_decision_output_price_is_checked_in_quotes_and_receipts():
     assert pricing.quote(100, 50) is None
     assert pricing.issue == "variable_rate"
     assert pricing.calculate(counts).state == "partial"
+
+
+def test_quote_requires_options_only_for_rates_in_range():
+    pricing = calc(
+        *TEXT,
+        rate("input", 3, tier="premium", ends=TODAY),
+        rate("input", 4, quality="high", resolution="1024x1024", min_context=101),
+    )
+    assert pricing.quote(100, 50) == D("0.0007")
+    assert pricing.quote(101, 50) is None
+    assert pricing.issue == "quality"

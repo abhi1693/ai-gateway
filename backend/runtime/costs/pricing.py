@@ -91,27 +91,26 @@ def price_book(contract, insight, at):
     return rows
 
 
-def applies(rate, day, inputs, options):
+# Order determines which missing option a quote reports first.
+OPTION_SELECTORS = ("tier", "quality", "resolution")
+SELECTORS = ("starts", "ends", "min_context", "max_context", *OPTION_SELECTORS)
+
+
+def _in_range(rate, day, inputs):
     if (rate.get("starts") or "") > day or (rate.get("ends") and rate["ends"] <= day):
         return False
-    for selector in ("tier", "resolution", "quality"):
-        if rate.get(selector) and rate[selector] != options.get(selector):
-            return False
     low, high = rate.get("min_context"), rate.get("max_context")
     if low is not None and (inputs is None or inputs < low):
         return False
     return high is None or (inputs is not None and inputs <= high)
 
 
-SELECTORS = (
-    "starts",
-    "ends",
-    "min_context",
-    "max_context",
-    "tier",
-    "resolution",
-    "quality",
-)
+def applies(rate, day, inputs, options):
+    return _in_range(rate, day, inputs) and all(
+        not rate.get(key) or rate[key] == options.get(key) for key in OPTION_SELECTORS
+    )
+
+
 TOKEN_UNITS = {"input": ("token",), "output": ("token",), "cache_read": ("token",)}
 TIME_UNITS = ("second", "minute", "hour")
 PRIVATE_UNITS = {
@@ -135,10 +134,7 @@ def specificity(r):
 
 
 def overlap(a, b):
-    if any(
-        a.get(k) and b.get(k) and a[k] != b[k]
-        for k in ("resolution", "tier", "quality")
-    ):
+    if any(a.get(k) and b.get(k) and a[k] != b[k] for k in OPTION_SELECTORS):
         return False
     for low, high in ((a, b), (b, a)):
         if low.get("starts") and high.get("ends") and low["starts"] >= high["ends"]:
@@ -438,7 +434,6 @@ class Pricing:
         # tier if the provider can choose one. Private selectors and automatic
         # media sizes still need explicit values.
         tiers = {None}
-        selectors = ("tier", "quality", "resolution")
         for r in self.rates:
             if (
                 self.operation in ("chat", "decision")
@@ -447,8 +442,8 @@ class Pricing:
             ):
                 tiers.add(r["tier"])
                 continue
-            if applies(r, self.day, inputs, {**o, **{k: r.get(k) for k in selectors}}):
-                for key in selectors:
+            if _in_range(r, self.day, inputs):
+                for key in OPTION_SELECTORS:
                     if r.get(key) and o.get(key) in (None, "auto"):
                         return self.unavailable(key)
         return tiers
