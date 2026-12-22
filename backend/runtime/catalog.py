@@ -88,7 +88,7 @@ async def http_models(
     capabilities=None,
     facts=None,
     *,
-    embeddings_only=False,
+    purpose="chat",
 ):
     item = catalog_adapter(provider)
     headers, tls = credentials or connection(provider)
@@ -102,7 +102,9 @@ async def http_models(
             follow_redirects=False,
         ) as client,
     ):
-        if embeddings_only:
+        if purpose == "speech":
+            return await item.list_speech(client, provider, capabilities)
+        if purpose == "embedding":
             return await item.list_embeddings(client, provider)
         return await item.list_models(
             client, provider, capabilities=capabilities, facts=facts
@@ -150,8 +152,13 @@ class OperationCatalog:
         self.binding = binding
         self.adapter = catalog_adapter(provider)
         self.chat = Cache()
+        self.speech_ids = set()
+        self.speech_catalog = (
+            Cache() if self.adapter.dedicated_speech(provider) else None
+        )
+        self.speech_caps = {}
         self.vectors = set()
-        self.dedicated = (
+        self.embedding_catalog = (
             Cache() if self.adapter.dedicated_embeddings(provider) else None
         )
 
@@ -169,29 +176,48 @@ class OperationCatalog:
                     ids.add(name)
         self.dual = {m for m, caps in self.capabilities.items() if caps.embeddings}
         self.vectors = ids | self.dual
+        self.speech_ids = set()
+        for name, caps in self.capabilities.items():
+            if caps.protocol == "speech":
+                ids.add(name)
+            if (caps.protocol == "speech" or caps.speech) and is_visible(models, name):
+                self.speech_ids.add(name)
         return (
             {m: state for m, state in models.items() if m not in ids} if ids else models
         )
 
-    async def get(self, *, embedding=False):
-        if embedding and self.dedicated:
-            return await self.dedicated.get(self._embedding_models)
+    async def _speech_models(self):
+        return await http_models(
+            self.provider,
+            self.transport,
+            self.credentials,
+            self.speech_caps,
+            purpose="speech",
+        )
+
+    async def get(self, *, purpose="chat"):
+        if purpose == "speech" and self.speech_catalog:
+            return await self.speech_catalog.get(self._speech_models)
+        if purpose == "embedding" and self.embedding_catalog:
+            return await self.embedding_catalog.get(self._embedding_models)
         chat = await self.chat.get(self.refresh)
         if chat is None:
             return None
-        if embedding:
+        if purpose == "speech":
+            return self.speech_ids
+        if purpose == "embedding":
             return self.vectors
         if (
-            self.dedicated
+            self.embedding_catalog
             and self.adapter.separate_vector_ids
-            and self.dedicated.models
+            and self.embedding_catalog.models
         ):
-            return chat - (self.dedicated.models - self.dual)
+            return chat - (self.embedding_catalog.models - self.dual)
         return chat
 
     async def _embedding_models(self):
         return await http_models(
-            self.provider, self.transport, self.credentials, embeddings_only=True
+            self.provider, self.transport, self.credentials, purpose="embedding"
         )
 
 

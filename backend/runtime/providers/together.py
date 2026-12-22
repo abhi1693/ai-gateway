@@ -8,6 +8,7 @@ class Together(ListDefinition):
     id: str = "together"
     name: str = "Together AI"
     url: str = "https://api.together.ai/v1"
+    speech_prefixes = ("hexgrad/Kokoro-", "canopylabs/orpheus-", "cartesia/sonic-")
 
     def embedding_request(self, provider, data):
         # Together returns floating point vectors. Encode them at delivery.

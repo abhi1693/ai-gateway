@@ -213,6 +213,8 @@ async def test_openrouter_media_catalogs_preserve_chat_models(video_status):
                     "data": [{"id": "vendor/vector", "pricing": {"prompt": "0.000001"}}]
                 },
             )
+        if url == OPENROUTER_BASE + "/audio/speech/models":
+            return httpx.Response(200, json={"data": [{"id": "vendor/voice"}]})
         if url == OPENROUTER_BASE + "/images/models":
             return httpx.Response(200, json={"data": None})
         assert url == OPENROUTER_BASE + "/videos/models"
@@ -227,7 +229,8 @@ async def test_openrouter_media_catalogs_preserve_chat_models(video_status):
         caps,
         facts,
     )
-    assert len(calls) == 4
+    assert len(calls) == 5
+    assert facts["vendor/voice"]["output_audio"]
     assert models["vendor/vector"] == "listed"
     assert facts["vendor/vector"]["input_usd"] == 1
     assert models["vendor/chat"] == "listed"

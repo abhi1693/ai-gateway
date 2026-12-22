@@ -419,6 +419,7 @@ class Observer:
             "/v1/chat/completions/validate": "preflight",
             "/v1/models": "models",
             "/v1/embeddings": "embedding",
+            "/v1/audio/speech": "speech",
             "/v1/images/generations": "image",
             "/v1/images/edits": "image",
             "/v1/systemone": "decision",

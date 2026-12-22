@@ -22,6 +22,44 @@ def request_project(cfg, name, scope):
     return project, policy
 
 
+def specialist(data):
+    if "_speech" in data:
+        return "speech"
+    if "_embedding" in data:
+        return "embedding"
+    return "chat"
+
+
+def non_chat_compatible(alias, purpose):
+    # A non-chat result cannot be used as a generated answer or sent to a text evaluator.
+    return not (
+        (
+            purpose == "speech"
+            and (
+                alias.max_output_tokens
+                or alias.max_tokens_per_call
+                or alias.max_total_tokens
+            )
+        )
+        or alias.output_schema is not None
+        or alias.decision
+        or alias.evaluator
+        or alias.checks
+        or alias.validate_output
+        or alias.require_search
+        or alias.web_search == "enable"
+        or alias.structured_output == "require"
+        or alias.reasoning_effort
+        or alias.task_only
+        or alias.send_schema
+    )
+
+
+def check_specialist(alias, purpose):
+    if alias and purpose != "chat" and not non_chat_compatible(alias, purpose):
+        raise HTTPException(400, f"incompatible_{purpose}_alias")
+
+
 def requires_text(alias):
     return bool(
         alias
@@ -106,11 +144,8 @@ def apply_search(data, alias=None, *, provider=None):
 
 
 def apply(alias, data, project, *, task=None, supply_limit=True, search_provider=None):
-    if "_embedding" in data:
-        from embeddings import compatible
-
-        if not compatible(alias):
-            raise HTTPException(400, "incompatible_embedding_alias")
+    if (purpose := specialist(data)) != "chat":
+        check_specialist(alias, purpose)
         return
     for feature, used in image_inputs.requested(data).items():
         if used and not getattr(alias, feature):

@@ -232,11 +232,13 @@ class CompletionPipeline:
                 # Settle after public delivery, including streamed chunks.
                 stack.push_async_callback(attempt_stack.pop_all().aclose)
                 return response
-            result = await unpack(response)
             run.record_usage(meter)
             if violation := run.budget_error():
                 meter.observation.success = False
                 return failure(429, violation)
+            if "_speech" in data:
+                return response
+            result = await unpack(response)
             error = await run.validate_answer(result)
             if error:
                 meter.observation.success = False

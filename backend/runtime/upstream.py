@@ -22,6 +22,7 @@ import openai_video
 import openrouter_audio
 import openrouter_video
 import searxng
+import speech
 from async_work import compute, decode, json_response
 from chat_output import (
     Stream,
@@ -38,6 +39,7 @@ from endpoints import provider_transport
 from execution import Execution
 from pool import ModelMissing
 from providers.embedding import EmbeddingExchange
+from providers.speech import SpeechAdapter
 from providers.transport import bounded
 from token_policy import Meter
 from video_delivery import VideoError
@@ -63,6 +65,7 @@ class ProviderCall:
     delivery: content_files.Delivery | None = None
     blocked_image: str | None = None
     native: native_api.Native | None = None
+    speech_adapter: SpeechAdapter | None = None
     embedding: EmbeddingExchange | None = None
 
     @property
@@ -464,6 +467,8 @@ class ProviderCall:
                 else "empty_response"
             )
             raise ValueError
+        if protocol == "speech":
+            return await speech.receive(upstream, mime, self)
         if protocol == "embeddings":
             return await embeddings.receive(upstream, mime, data, self)
         if self.native:

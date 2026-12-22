@@ -34,23 +34,6 @@ class EmbeddingPlan(NamedTuple):
         )
 
 
-def compatible(alias):
-    # A vector cannot be used as a generated answer or sent to a text evaluator.
-    return not (
-        alias.output_schema is not None
-        or alias.decision
-        or alias.evaluator
-        or alias.checks
-        or alias.validate_output
-        or alias.require_search
-        or alias.web_search == "enable"
-        or alias.structured_output == "require"
-        or alias.reasoning_effort
-        or alias.task_only
-        or alias.send_schema
-    )
-
-
 def _tokens(value):
     return (
         isinstance(value, list)

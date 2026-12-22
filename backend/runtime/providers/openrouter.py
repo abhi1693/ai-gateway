@@ -20,6 +20,7 @@ class OpenRouter(Definition, ReportedBilling):
     id: str = "openrouter"
     name: str = "OpenRouter"
     url: str = OPENROUTER_BASE
+
     oauth: Literal["pkce"] = "pkce"
     oauth_description = "Authorize a new key on OpenRouter"
     models_path: str = "/models/user"
@@ -28,6 +29,33 @@ class OpenRouter(Definition, ReportedBilling):
     model_type = OpenRouterModel
 
     charge_basis = "OpenRouter credits"
+
+    def dedicated_speech(self, provider):
+        return provider.openrouter_api
+
+    async def list_speech(self, client, provider, capabilities, facts=None):
+        from .embedding import metadata
+
+        page = await metadata(
+            client, "GET", provider.base_url.rstrip("/") + "/audio/speech/models"
+        )
+        found = {}
+        for row in page["data"]:
+            if row.get("active") is False:
+                continue
+            name = model_id(row["id"])
+            caps = self.speech_capabilities(row)
+            if caps.speech_formats:
+                found[name] = caps
+                if facts is not None:
+                    facts[name] = {
+                        **self.model_facts(row),
+                        "input_text": True,
+                        "output_audio": True,
+                    }
+        capabilities.clear()
+        capabilities.update(found)
+        return dict.fromkeys(found, "listed")
 
     def dedicated_embeddings(self, provider):
         return provider.openrouter_api
@@ -67,6 +95,13 @@ class OpenRouter(Definition, ReportedBilling):
         if facts is not None:
             try:
                 models.update(await self.list_embeddings(client, provider, facts))
+            except ERRORS:
+                pass
+            try:
+                speech = {}
+                models.update(await self.list_speech(client, provider, speech, facts))
+                for name, caps in speech.items():
+                    discovered.setdefault(name, caps)
             except ERRORS:
                 pass
         await _images(client, models, discovered, facts)

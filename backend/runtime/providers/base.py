@@ -11,6 +11,7 @@ from settings import FEATURE_DEFAULTS, Strict
 
 from .embedding import EmbeddingAdapter
 from .profile import Profile
+from .speech import SpeechAdapter
 from .transport import bounded, collect_pages
 
 Method = Literal["oauth", "api_key", "keyless"]
@@ -54,7 +55,7 @@ def image_facts(info, caps):
 
 
 @dataclass(frozen=True)
-class Definition(EmbeddingAdapter):
+class Definition(EmbeddingAdapter, SpeechAdapter):
     id: str
     name: str
     url: str
@@ -103,6 +104,12 @@ class Definition(EmbeddingAdapter):
         return self.model(name)
 
     def supports_operation(self, channel, model, operation, protocols):
+        if operation == "speech":
+            return (
+                channel != "subscription"
+                and not self.decision_only
+                and any(p in protocols for p in self.speech_protocols)
+            )
         if operation == "embedding":
             return (
                 channel != "subscription"
@@ -187,6 +194,27 @@ class Definition(EmbeddingAdapter):
             data["last_id"] = rows[-1]["id"]
         supported = []
         for row in rows:
+            speech = None
+            if not self.decision_only and self.is_speech(row):
+                if row.get("active") is False:
+                    continue
+                name = model_id(row["id"])
+                caps = self.speech_capabilities(row)
+                if self.also_chat(row) and self.supports_chat(row):
+                    speech = caps if caps.speech_formats else None
+                else:
+                    if not caps.speech_formats:
+                        continue
+                    supported.append({"id": name})
+                    if discovered is not None:
+                        discovered[name] = caps
+                    if facts is not None:
+                        facts[name] = {
+                            **self.model_facts(row),
+                            "input_text": True,
+                            "output_audio": True,
+                        }
+                    continue
             vector = self.is_embedding(row)
             if vector and row.get("active") is False:
                 continue
@@ -207,6 +235,8 @@ class Definition(EmbeddingAdapter):
                     facts[name] = self.model_facts(row)
                 continue
             caps = self.capabilities(row, provider=provider)
+            if speech:
+                caps = replace(caps, speech=speech)
             if vector:
                 caps = replace(caps, embeddings=True)
             discovered[name] = caps

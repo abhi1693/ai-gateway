@@ -84,7 +84,7 @@ def modalities(row, kind):
 class Capabilities:
     efforts: tuple[str, ...] | None = None
     protocol: (
-        Literal["chat", "responses", "messages", "embeddings"]
+        Literal["chat", "responses", "messages", "embeddings", "speech"]
         | ImageProtocol
         | VideoProtocol
     ) = "chat"
@@ -96,6 +96,9 @@ class Capabilities:
     structured: bool | None = None
     usage: bool | None = None
 
+    speech_speed: tuple[float, float] = (0.25, 4.0)
+    speech_formats: tuple[str, ...] = ()
+    speech_options: tuple[str, ...] = ()
     pcm_audio: bool = False
     inputs: tuple[str, ...] | None = None
     outputs: tuple[str, ...] | None = None
@@ -111,6 +114,7 @@ class Capabilities:
     image_output_formats: tuple[str, ...] = ()
     embeddings: bool = False
     # Some chat models have dedicated media workflows under the same model ID.
+    speech: Capabilities | None = None
     image: Capabilities | None = None
     video: Capabilities | None = None
 
@@ -150,6 +154,8 @@ class Capabilities:
         )
 
     def for_request(self, request):
+        if self.speech and "_speech" in request:
+            return self.speech
         if self.image and "image" in request.get("modalities", ()):
             return self.image
         if self.video and "video" in request.get("modalities", ()):
@@ -168,6 +174,25 @@ class Capabilities:
             return variant.unsupported(
                 request, budget, max_tokens=max_tokens, dimensions=dimensions
             )
+        if "_speech" in request:
+            if (
+                self.protocol != "speech"
+                or request["audio"]["format"] not in self.speech_formats
+            ):
+                return "unsupported_speech_format"
+            if request["_speech"].keys() - set(self.speech_options):
+                return "unsupported_speech_options"
+            speed = request["_speech"].get("speed")
+            if (
+                speed is not None
+                and not self.speech_speed[0] <= speed <= self.speech_speed[1]
+            ):
+                return "unsupported_speech_options"
+            if budget and not self.usage:
+                return "usage_reporting_unavailable"
+            return None
+        if self.protocol == "speech":
+            return "speech_request_required"
         inputs, outputs = content_files.requirements(request)
         # Image and video generation require a confirmed delivery path.
         for media in ("image", "video"):

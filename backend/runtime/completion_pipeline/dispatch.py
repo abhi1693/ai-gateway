@@ -13,6 +13,7 @@ import image_inputs
 import openai_images
 import openrouter_images
 import searxng
+import speech
 from async_work import compute
 from chat_protocol import (
     denied_feature,
@@ -250,25 +251,38 @@ class ProviderDispatch:
     ):
         if source_name == "codex":
             return await call.prepare_codex(original, self.pool, member)
-        if embedding is not None:
+        if embedding is not None or "_speech" in original:
             _, headers, tls, _ = self.bindings[source_name]
             provider = self.cfg.providers[source_name]
             adapter = catalog_adapter(provider)
-            body = {**embedding, "model": original["model"]}
-            call.embedding = EmbeddingExchange(adapter, body)
-            url, translated = adapter.embedding_request(provider, body)
-            return await self.authorize_http(
+            if embedding is not None:
+                protocol = "embeddings"
+                body = {**embedding, "model": original["model"]}
+                call.embedding = EmbeddingExchange(adapter, body)
+                url, translated = adapter.embedding_request(provider, body)
+            else:
+                protocol = "speech"
+                call.speech_adapter = adapter
+                url, translated = adapter.speech_request(
+                    provider, speech.outbound(original)
+                )
+            prepared = await self.authorize_http(
                 PreparedHTTP(
                     url=url,
                     headers=headers,
                     tls=tls,
-                    support=Capabilities(protocol="embeddings"),
+                    support=Capabilities(protocol=protocol),
                     data=translated,
                     include_usage=False,
                     token_field="",
                     translated=None,
                 )
             )
+            if protocol == "speech" and isinstance(prepared, PreparedHTTP):
+                return replace(
+                    prepared, headers=adapter.speech_headers(provider, prepared.headers)
+                )
+            return prepared
         return await self.prepare_http(
             source_name,
             original,

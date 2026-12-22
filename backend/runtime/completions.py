@@ -5,6 +5,7 @@ import copy
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
+from dataclasses import replace
 from functools import partial
 
 import circuits
@@ -23,6 +24,7 @@ import journal
 import policies
 import routing
 import searxng
+import speech
 import timeline
 from async_work import compute, json_response
 from caching import keys as cache_keys
@@ -240,16 +242,16 @@ def install(
 
     jobs.install(api, cfg, selection, disabled)
 
-    async def lookup(source, *, embedding=False):
+    async def lookup(source, *, purpose="chat"):
         if source in cfg.accounts:
-            if embedding:
+            if purpose in ("speech", "embedding"):
                 return set()
             return await pool.visible_models(source) if pool else None
-        return await caches[source].get(embedding=embedding)
+        return await caches[source].get(purpose=purpose)
 
-    async def discover(selected, policy, *, model=None, partial=False, embedding=False):
+    async def discover(selected, policy, *, model=None, partial=False, purpose="chat"):
         catalogs = await discovery.lookup_catalogs(
-            selected, lambda n: lookup(n, embedding=embedding)
+            selected, lambda n: lookup(n, purpose=purpose)
         )
         available = {selected[n] for n, ids in catalogs.items() if ids is not None}
         if set(selected.values()) - available and not (partial and available):
@@ -293,6 +295,8 @@ def install(
             )
             return CodexModel(model).account_capabilities(account)
         caps = capabilities[name].get(model, Capabilities())
+        if voice := caches[name].speech_caps.get(model):
+            caps = replace(caps, speech=voice)
         return (
             services[name]
             .model(model, provider=cfg.providers[name])
@@ -375,7 +379,7 @@ def install(
     ):
         if not meter:
             return None
-        resolve = partial(lookup, embedding=True) if "_embedding" in data else lookup
+        resolve = partial(lookup, purpose=policies.specialist(data))
         sources = await discovery.alias_sources(
             cfg, run, resolve, pool, preview=preview
         )
@@ -557,6 +561,11 @@ def install(
         request.scope["image_endpoint"] = request.scope["route"].path
         return await image_generation.response(await inference(request, decision=False))
 
+    @api.post(speech.PATH, max_body_size=content_files.TEXT_LIMIT)
+    async def synthesize(request: Request):
+        request.scope["speech_request"] = True
+        return await inference(request, decision=False)
+
     @api.post(embeddings.PATH, max_body_size=content_files.WIRE_LIMIT)
     async def embed(request: Request):
         request.scope["embedding_request"] = True
@@ -619,18 +628,14 @@ def install(
         scope = request.scope
         scope["execution_start"] = started
         alias = cfg.published(model) if routed else None
-        if (
-            scope.get("embedding_request")
-            and alias
-            and not embeddings.compatible(alias)
-        ):
-            raise HTTPException(400, "incompatible_embedding_alias")
+        policies.check_specialist(alias, policies.specialist(data))
         if not (
             nested
             or decision
             or preview
             or native
             or scope.get("embedding_request")
+            or scope.get("speech_request")
             or scope.get("image_endpoint")
         ):
             await cache_runtime.prepare(request, data, alias)
@@ -941,7 +946,10 @@ def install(
         routed,
     ):
         if not decision:
-            if "_embedding" in data:
+            if "_embedding" in data or "_speech" in data:
+                if "_speech" in data:
+                    data["include_input"] = False
+                    await content_files.prepare(data, request.scope)
                 request.scope["api_search_provider"] = None
                 options = AliasOptions(None, None, None)
             else:
@@ -1011,7 +1019,7 @@ def install(
                 selection(project, [target], decision),
                 policy,
                 model=model,
-                embedding="_embedding" in data,
+                purpose=policies.specialist(data),
             )
         except ValueError:
             return failure(404, "provider_not_found")

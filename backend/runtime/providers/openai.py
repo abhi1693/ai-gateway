@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from models import Model
@@ -18,6 +18,9 @@ class OpenAI(Definition):
     id: str = "openai"
     name: str = "OpenAI"
     url: str = OPENAI_BASE
+    speech_prefixes = ("tts-1", "gpt-4o-mini-tts")
+    speech_options = ("instructions", "speed")
+
     oauth: Literal["subscription"] = "subscription"
     oauth_description = "Use your ChatGPT subscription"
     token_field: str = "max_completion_tokens"
@@ -25,6 +28,14 @@ class OpenAI(Definition):
     model_type = GPT
     model_families = (GPTImage, Astra, SearchGPT, GPT55Pro)
     subscription_model = CodexModel
+
+    def speech_capabilities(self, row):
+        caps = super().speech_capabilities(row)
+        return (
+            replace(caps, speech_options=("speed",))
+            if row["id"].startswith("tts-1")
+            else caps
+        )
 
     def model(self, name, *, provider=None):
         # Never grant official model behavior by name on a compatible endpoint.

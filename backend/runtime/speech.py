@@ -1,0 +1,102 @@
+"""OpenAI speech requests and bounded binary delivery."""
+
+import base64
+import json
+
+import content_files
+from async_work import compute
+from contracts import unique_object
+from fastapi.responses import Response
+from providers.transport import bounded
+
+PATH = "/v1/audio/speech"
+
+
+def parse(raw):
+    data = json.loads(raw, object_pairs_hook=unique_object)
+    if not isinstance(data, dict) or data.keys() - {
+        "model",
+        "input",
+        "voice",
+        "response_format",
+        "instructions",
+        "speed",
+        "stream_format",
+    }:
+        raise ValueError
+    for key in ("model", "input", "voice"):
+        if not isinstance(data.get(key), str) or not data[key].strip():
+            raise ValueError
+    if len(data["model"]) > 512 or not data["model"].isprintable():
+        raise ValueError
+    if len(data["voice"]) > 256 or not data["voice"].isprintable():
+        raise ValueError
+    if data.get("stream_format", "audio") != "audio":
+        raise content_files.FileProblem("unsupported_speech_options")
+    fmt = data.get("response_format", "mp3")
+    if fmt not in ("mp3", "wav"):
+        raise content_files.FileProblem("unsupported_speech_format")
+    if "instructions" in data and (
+        not isinstance(data["instructions"], str) or not data["instructions"].strip()
+    ):
+        raise ValueError
+    speed = data.get("speed", 1)
+    if type(speed) not in (float, int) or not 0.25 <= speed <= 4:
+        raise ValueError
+    return {
+        "model": data["model"],
+        "messages": [{"role": "user", "content": data["input"]}],
+        "modalities": ["audio"],
+        "audio": {"voice": data["voice"], "format": fmt},
+        "_speech": {key: data[key] for key in ("instructions", "speed") if key in data},
+    }
+
+
+def outbound(original):
+    return {
+        "model": original["model"],
+        "input": original["messages"][0]["content"],
+        "voice": original["audio"]["voice"],
+        "response_format": original["audio"]["format"],
+        **original["_speech"],
+    }
+
+
+async def receive(upstream, mime, call):
+    fmt = call.delivery.audio_format
+    raw = b"".join([part async for part in bounded(upstream)])
+    raw = await call.speech_adapter.speech_audio(raw, mime, fmt, call.meter)
+    if not raw or len(raw) > content_files.BYTES_LIMIT:
+        raise ValueError
+    encoded = await compute(base64.b64encode, raw)
+    await content_files.worker(
+        {"op": "extract", "files": [(fmt, encoded.decode("ascii"))]}
+    )
+    if call.meter:
+        call.meter.observation.completed()
+    return Response(
+        raw,
+        media_type=content_files.MEDIA[fmt],
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+def profile(caps):
+    from models.discovery import RequestProfile
+
+    return RequestProfile(
+        ("model", "input", "voice", "response_format", *caps.speech_options),
+        (),
+        False,
+        False,
+        (),
+        (),
+        ("text",),
+        ("audio",),
+        (),
+        (),
+        (),
+        None,
+        caps.speech_formats,
+        caps.speech_speed if "speed" in caps.speech_options else None,
+    )

@@ -131,6 +131,10 @@ For a target, `common_parameters` lists fields permitted across the returned can
 
 This is a capability check. It does not reserve capacity, test a prompt, classify intent, or charge token usage. Target lookups may refresh model catalogs. Only available catalogs contribute to the result. Quotas, alias limits, prompt size, model availability and final authorization can still affect dispatch. The endpoints require a bearer token and return `Cache-Control: no-store`. They do not enable cross-origin browser access.
 
+### Text to speech
+
+Find a speech model or alias with `GET /v1/models?purpose=speech`. Send text and a voice to [`POST /v1/audio/speech`](docs/api-v1.md#text-to-speech) to receive MP3 or WAV bytes. Use the same model ID and purpose on the detail endpoint to check available formats and controls.
+
 ### Embeddings
 
 List accessible vector models and aliases with `GET /v1/models?purpose=embedding`. Pass a returned ID and one or more inputs to [`POST /v1/embeddings`](docs/api-v1.md#embeddings). Keep the same embedding model and dimensions for indexing and querying a collection.

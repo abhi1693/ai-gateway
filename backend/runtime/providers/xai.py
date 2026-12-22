@@ -16,6 +16,8 @@ class XAI(Definition, ReportedBilling):
     id: str = "xai"
     name: str = "xAI (Grok)"
     url: str = "https://api.x.ai/v1"
+    speech_prefixes = ("grok-tts",)
+
     oauth: Literal["device"] = "device"
     oauth_description = "Use your Grok subscription"
 
@@ -23,6 +25,13 @@ class XAI(Definition, ReportedBilling):
     subscription_model = ResponsesModel
 
     charge_basis = "xAI usage"
+
+    def speech_request(self, provider, body):
+        return provider.base_url.rstrip("/") + "/tts", {
+            "text": body["input"],
+            "voice_id": body["voice"],
+            "output_format": {"codec": body["response_format"]},
+        }
 
     def reported_usd(self, usage, options):
         ticks = usage.get("cost_in_usd_ticks")

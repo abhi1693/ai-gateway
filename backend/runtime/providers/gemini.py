@@ -1,8 +1,11 @@
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import quote
 
-from async_work import decode
+from async_work import compute, decode
+from audio_delivery import pcm_wav
 
 from .base import Definition, model_id
 from .transport import ERRORS, CatalogError, bounded
@@ -13,6 +16,9 @@ class Gemini(Definition):
     id: str = "gemini"
     name: str = "Google Gemini"
     url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    speech_protocols = ("generate-content",)
+    speech_formats = ("wav",)
+
     oauth: Literal["google"] = "google"
     requires_oauth_client = True
     oauth_description = "Sign in with Google using your Cloud project"
@@ -20,6 +26,70 @@ class Gemini(Definition):
     embedding_protocols = ("embed-content", "embeddings")
     text_inputs_only = True
     separate_vector_ids = True
+
+    def is_speech(self, row):
+        return bool(
+            re.fullmatch(
+                r"(?:models/)?gemini-[a-zA-Z0-9._-]+-tts(?:-preview)?", row["id"]
+            )
+        ) or super().is_speech(row)
+
+    def speech_headers(self, provider, headers):
+        if provider.oauth:
+            return headers
+        headers = dict(headers)
+        for key in list(headers):
+            if key.lower() == "authorization":
+                headers["x-goog-api-key"] = headers.pop(key).removeprefix("Bearer ")
+        return headers
+
+    async def speech_audio(self, raw, mime, fmt, meter):
+        from chat_output import capture_usage
+
+        if mime != "application/json":
+            raise ValueError
+        body = await decode(raw)
+        try:
+            (candidate,) = body["candidates"]
+            if candidate.get("finishReason") != "STOP":
+                raise ValueError
+            parts = candidate["content"]["parts"]
+            chunks = []
+            for part in parts:
+                inline = part["inlineData"]
+                if inline["mimeType"].lower() not in (
+                    "audio/l16;codec=pcm;rate=24000",
+                    "audio/l16;rate=24000",
+                ):
+                    raise ValueError
+                chunks.append(inline["data"])
+            usage = body.get("usageMetadata", {})
+            capture_usage(
+                {
+                    "usage": {
+                        "input_tokens": usage.get("promptTokenCount"),
+                        "output_tokens": usage.get("candidatesTokenCount"),
+                    }
+                },
+                meter,
+            )
+        except (KeyError, AttributeError, TypeError) as exc:
+            raise ValueError from exc
+        return await compute(pcm_wav, chunks)
+
+    def speech_request(self, provider, body):
+        model = quote(body["model"].removeprefix("models/"), safe="")
+        return provider.base_url.rstrip("/").removesuffix(
+            "/openai"
+        ) + "/models/" + model + ":generateContent", {
+            "contents": [{"parts": [{"text": body["input"]}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": body["voice"]}}
+                },
+            },
+        }
 
     def is_embedding(self, row):
         methods = row.get("supportedGenerationMethods") or ()

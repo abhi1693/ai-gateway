@@ -13,6 +13,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
 | `POST /v1/images/edits` | Edit a source image with optional references and a mask where supported. |
 | `POST /v1/images/generations` | Generate one inline image from a prompt using a permitted model or alias. |
+| `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
@@ -39,6 +40,39 @@ Clients can group choices by `is_alias`. Internal aliases are omitted from the l
 Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Direct Claude chat supports client-side function calls. Multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Text to speech
+
+Choose a target from `GET /v1/models?purpose=speech`. Use `GET /v1/models/{model_id}?purpose=speech` to check `audio_formats`, `supported_parameters` and optional `speed_range` on a single capability variant. A model that can answer a chat question with audio may have no speech synthesis API.
+
+```python
+from pathlib import Path
+from openai import OpenAI
+import os
+
+client = OpenAI(base_url=os.environ["GATEWAY_ORIGIN"].rstrip("/") + "/v1",
+                api_key=os.environ["API_TOKEN"])
+audio = client.audio.speech.create(
+    model=os.environ["SPEECH_MODEL"],
+    voice=os.environ["SPEECH_VOICE"],
+    input="Your order is ready for pickup.",
+    response_format="wav",
+)
+Path("pickup.wav").write_bytes(audio.content)
+```
+
+Supply `model`, `input` and a voice ID accepted by the selected provider. The gateway passes the voice through unchanged. Use a voice shared by all candidates in a failover alias. The default `response_format` is `mp3`. Select `wav` explicitly on WAV-only models. Use `speed` or `instructions` only where advertised. The gateway buffers and validates up to 5 MiB of audio before returning `audio/mpeg` or `audio/wav`. Only binary delivery (`stream_format="audio"`) is supported. Errors use the standard JSON envelope. Use `X-AI-Trace-ID` for tracing.
+
+| Adapter | Speech delivery |
+| --- | --- |
+| [OpenAI](https://developers.openai.com/api/docs/guides/text-to-speech) | Listed GPT-4o mini TTS and TTS-1 models use the speech endpoint. Only the mini family accepts instructions. |
+| [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/tts) | The dedicated speech catalog supplies model-specific formats and options. |
+| [Groq](https://console.groq.com/docs/text-to-speech/orpheus) | Orpheus returns WAV. |
+| [Gemini](https://ai.google.dev/gemini-api/docs/speech-generation) | Native speech generation returns 24 kHz mono PCM, wrapped in WAV. |
+| [Mistral](https://docs.mistral.ai/api/endpoint/audio/speech) and [xAI](https://docs.grok.com/developers/model-capabilities/audio/text-to-speech) | The gateway translates voice IDs and maps xAI requests to `/tts`. |
+| [Together](https://docs.together.ai/docs/text-to-speech), [vLLM](https://docs.vllm.ai/projects/vllm-omni/en/latest/user_guide/examples/online_serving/text_to_speech/) and compatible servers | Listed TTS models and explicitly advertised speech endpoints use the OpenAI-compatible request. |
+
+Aliases requiring text validation, search or generated-token limits are unavailable for speech. Binary audio providers may omit usage. The gateway records audio calls and rejects requests that require unavailable token reporting. A missing usage count does not mean a free call.
 
 ## Embeddings
 

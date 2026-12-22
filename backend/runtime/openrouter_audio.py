@@ -1,29 +1,15 @@
 """Collect OpenRouter's streaming PCM16 chat audio into one downloadable WAV."""
 
 import base64
-import io
-import wave
 
 from async_work import compute, decode
+from audio_delivery import pcm_wav
 from chat_output import capture_usage, event_data, metadata
 from contracts import unique_object
 
 
 def wrap(parts):
-    # Providers split either the encoded string or individually encoded frames.
-    try:
-        raw = base64.b64decode("".join(parts), validate=True)
-    except ValueError:
-        raw = b"".join(base64.b64decode(p, validate=True) for p in parts)
-    if not raw or len(raw) % 2:
-        raise ValueError
-    out = io.BytesIO()
-    with wave.open(out, "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(24000)
-        wav.writeframes(raw)
-    return base64.b64encode(out.getvalue()).decode("ascii")
+    return base64.b64encode(pcm_wav(parts)).decode("ascii")
 
 
 async def collect(upstream, model, meter):

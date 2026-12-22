@@ -14,6 +14,7 @@ import image_inputs
 import intent
 import policies
 import routing
+import speech
 from async_work import compute
 from chat_protocol import (
     DECISION_FIELDS,
@@ -38,7 +39,7 @@ from native_api import COUNT_PATHS, native_protocol
 from pool import Account
 from settings import DecisionModel, FeaturePolicy
 
-MODEL_PURPOSES = ("chat", "decision", "image", "video", "embedding")
+MODEL_PURPOSES = ("chat", "decision", "image", "video", "embedding", "speech")
 
 
 async def lookup_catalogs(sources, lookup):
@@ -159,6 +160,8 @@ def summarize(profiles):
 def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
+    if purpose == "speech":
+        return [speech.PATH]
     if purpose == "embedding":
         return [embeddings.PATH]
     if purpose == "decision":
@@ -206,7 +209,7 @@ def model_metadata(profiles, limit, purpose, provider):
         }
         variant = {
             "context_window": context,
-            "max_output_tokens": None if purpose == "embedding" else output,
+            "max_output_tokens": None if purpose in ("embedding", "speech") else output,
             "input_modalities": shape.input_modalities,
             "output_modalities": shape.output_modalities,
             "reasoning_efforts": shape.reasoning_efforts,
@@ -223,6 +226,11 @@ def model_metadata(profiles, limit, purpose, provider):
                 "image_max_inputs",
             ):
                 variant[key] = image[key]
+        if purpose == "speech":
+            variant["audio_formats"] = shape.audio_formats
+            variant["supported_parameters"] = shape.parameters
+            if shape.speech_speed:
+                variant["speed_range"] = shape.speech_speed
         if purpose == "embedding":
             variant["dimensions"] = facts.get("dimensions")
         variant["pricing"] = catalog_pricing(
@@ -626,7 +634,10 @@ def install(
                 # Subscription workers expose text and image output only.
                 selected = {n: t for n, t in selected.items() if n not in cfg.accounts}
             catalogs = await discover(
-                selected, policy, partial=True, embedding=purpose == "embedding"
+                selected,
+                policy,
+                partial=True,
+                purpose=purpose,
             )
         except ValueError:
             return failure(404, "provider_not_found")
@@ -671,16 +682,18 @@ def install(
                     if name not in catalogs[model] or (leaf and not leaf.allows(model)):
                         continue
                     info = details.get(name, {}).get("insights", {}).get(model, {})
-                    if purpose == "embedding":
-                        if leaf and not embeddings.compatible(leaf.policy):
+                    if purpose in ("embedding", "speech"):
+                        if leaf and not policies.non_chat_compatible(
+                            leaf.policy, purpose
+                        ):
                             continue
                         book = ledger.calculator(
                             registered.get(name),
                             model,
                             info,
-                            "embedding",
+                            "audio" if purpose == "speech" else "embedding",
                             {},
-                            "embeddings",
+                            "speech" if purpose == "speech" else "embeddings",
                             at,
                         )
                         binding = registered.get(name)
@@ -689,7 +702,11 @@ def install(
                         if contract and contract.dimensions:
                             facts["dimensions"] = contract.dimensions
                         yield (
-                            embeddings.profile(),
+                            speech.profile(
+                                support_for(name, model).for_request({"_speech": {}})
+                            )
+                            if purpose == "speech"
+                            else embeddings.profile(),
                             facts,
                             leaf.policy if leaf else None,
                             book,
@@ -705,8 +722,8 @@ def install(
 
         def listing():
             def eligible(name, model, alias=None):
-                if purpose == "embedding":
-                    return not alias or embeddings.compatible(alias)
+                if purpose in ("speech", "embedding"):
+                    return not alias or policies.non_chat_compatible(alias, purpose)
                 if purpose not in ("image", "video"):
                     return True
                 return (
@@ -731,7 +748,7 @@ def install(
                     "is_alias": False,
                     **(
                         {}
-                        if purpose == "embedding"
+                        if purpose in ("speech", "embedding")
                         else advertised_efforts(model, sources[source])
                     ),
                 }

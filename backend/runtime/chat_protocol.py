@@ -16,6 +16,7 @@ import native_api
 import policies
 import routing
 import searxng
+import speech
 from async_work import LARGE, compute
 from contracts import unique_object
 from costs import messages as cost_messages
@@ -305,7 +306,9 @@ async def _read_payload(request, decision, allow_tools):
     endpoint = request.scope.get("image_endpoint")
     limit = (
         INPUT_LIMIT
-        if decision or endpoint == image_generation.PATH
+        if decision
+        or request.scope.get("speech_request")
+        or endpoint == image_generation.PATH
         else content_files.WIRE_LIMIT
     )
     stream = bounded_body(request, limit)
@@ -316,6 +319,8 @@ async def _read_payload(request, decision, allow_tools):
             body = bytearray()
             async for chunk in stream:
                 body.extend(chunk)
+    if request.scope.get("speech_request"):
+        return await compute(speech.parse, body)
     if endpoint:
         return await compute(image_payload, body, endpoint == image_edits.PATH)
     if request.scope.get("embedding_request"):

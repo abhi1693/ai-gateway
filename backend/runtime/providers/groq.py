@@ -8,6 +8,9 @@ class Groq(Definition):
     id: str = "groq"
     name: str = "Groq"
     url: str = "https://api.groq.com/openai/v1"
+    speech_prefixes = ("canopylabs/orpheus-",)
+    speech_formats = ("wav",)
+
     token_field: str = "max_completion_tokens"
 
     def supports_chat(self, row):
