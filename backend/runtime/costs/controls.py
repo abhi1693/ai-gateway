@@ -132,85 +132,90 @@ async def get(engine, who, owner, *, include_models=False):
         )
 
 
+async def _lock_scope(s, who, owner):
+    # Match admission's lock order, including concurrent workspace creation.
+    await db.lock_account(s, who)
+    q = db.owned_workspaces(who)
+    if owner:
+        q = q.where(db.Workspace.id == owner)
+    if not (await s.exec(q.order_by(db.Workspace.id).with_for_update())).all():
+        raise HTTPException(404, "Workspace not found.")
+    await budgets.policy_lock(s, who, editing=True)
+
+
+async def _existing(s, who, owner, key, revision):
+    query = budgets.managed(who, owner).where(CostBudget.id == key).with_for_update()
+    budget = (await s.exec(query)).first()
+    if not budget:
+        raise HTTPException(404, "Budget not found.")
+    if budget.revision != revision:
+        raise HTTPException(409, "Budget changed. Reload before editing.")
+    return budget
+
+
+async def _validate_target(s, who, owner, body):
+    options = await subjects(s, who, owner)
+    if body.scope != "model":
+        if body.subject not in options.get(body.scope, {}):
+            raise HTTPException(422, "Choose an available budget target.")
+        return
+    if body.provider is not None and body.provider not in options["provider"]:
+        raise HTTPException(422, "Choose an available budget target.")
+    entries = await model_choices(s, who, owner)
+    if not any(
+        body.subject in ids
+        for provider, ids in entries.items()
+        if body.provider is None or provider == body.provider
+    ):
+        raise HTTPException(
+            422, "Choose an available model from the catalog for this provider."
+        )
+
+
+async def _edit(s, budget, body):
+    if (budget.scope, budget.subject, budget.provider) != (
+        body.scope,
+        body.subject,
+        body.provider,
+    ):
+        raise HTTPException(422, "Create a new budget for another target.")
+    if (budget.period, budget.period_count) != (body.period, body.period_count):
+        # Rebuild derived balances, including holds, before releasing the lock.
+        await s.exec(delete(CostPeriod).where(CostPeriod.budget_id == budget.id))
+    budget.revision += 1
+
+
 async def save(engine, who, owner, body=None, key=None, revision=None):
     try:
         async with db.AsyncSession(engine) as s, s.begin():
-            # Match authorization's lock order. A new global cap must serialize
-            # with workspace creation and the fast admission/settlement statements.
-            await db.lock_account(s, who)
-            q = db.owned_workspaces(who)
-            if owner:
-                q = q.where(db.Workspace.id == owner)
-            if not (await s.exec(q.order_by(db.Workspace.id).with_for_update())).all():
-                raise HTTPException(404, "Workspace not found.")
-            await budgets.policy_lock(s, who, editing=True)
+            await _lock_scope(s, who, owner)
             now = int(time.time())
             if key:
-                b = (
-                    await s.exec(
-                        budgets.managed(who, owner)
-                        .where(CostBudget.id == key)
-                        .with_for_update()
-                    )
-                ).first()
-                if not b:
-                    raise HTTPException(404, "Budget not found.")
-                if b.revision != (body.revision if body else revision):
-                    raise HTTPException(409, "Budget changed. Reload before editing.")
-                if not body:
-                    await s.delete(b)
+                budget = await _existing(
+                    s, who, owner, key, body.revision if body else revision
+                )
+                if body is None:
+                    await s.delete(budget)
                     return
-                if (b.scope, b.subject, b.provider) != (
-                    body.scope,
-                    body.subject,
-                    body.provider,
-                ):
-                    raise HTTPException(422, "Create a new budget for another target.")
-                if (b.period, b.period_count) != (body.period, body.period_count):
-                    # Period balances are derived data. Rebuild from immutable
-                    # admissions, including outstanding holds, before releasing the lock.
-                    await s.exec(delete(CostPeriod).where(CostPeriod.budget_id == b.id))
-                    b.period, b.period_count = body.period, body.period_count
-                b.revision += 1
+                await _edit(s, budget, body)
             else:
-                options = await subjects(s, who, owner)
-                if (
-                    body.scope not in options
-                    or (body.provider and body.provider not in options["provider"])
-                    or (
-                        body.scope != "model"
-                        and body.subject not in options[body.scope]
-                    )
-                ):
-                    raise HTTPException(422, "Choose an available budget target.")
-                if body.scope == "model":
-                    entries = await model_choices(s, who, owner)
-                    if not any(
-                        body.subject in ids
-                        for provider, ids in entries.items()
-                        if body.provider is None or provider == body.provider
-                    ):
-                        raise HTTPException(
-                            422,
-                            "Choose an available model from the catalog for this provider.",
-                        )
-                b = CostBudget(
+                await _validate_target(s, who, owner, body)
+                # Both screens manage the same workspace-owned row.
+                budget = CostBudget(
                     identity=who,
-                    # Both screens manage the same workspace-owned row. The
-                    # subject has been verified against the signed-in inventory.
                     owner=body.subject if body.scope == "workspace" else owner,
                     scope=body.scope,
                     subject=body.subject,
-                    period=body.period,
-                    period_count=body.period_count,
                     provider=body.provider,
                 )
-                s.add(b)
-            b.mode = body.mode
-            b.limit_usd = decimal(body.limit_usd)
+                s.add(budget)
+            budget.period = body.period
+            budget.period_count = body.period_count
+            budget.mode = body.mode
+            budget.limit_usd = decimal(body.limit_usd)
             await s.flush()
-            p = await budgets.balance(s, b, now)
-            return BudgetStatus(**budgets.describe(b, p, now))
+            period = await budgets.balance(s, budget, now)
+            return BudgetStatus(**budgets.describe(budget, period, now))
     except IntegrityError:
         raise HTTPException(
             409, "A budget already exists for this target and period."

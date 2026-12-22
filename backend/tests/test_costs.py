@@ -1043,7 +1043,23 @@ async def test_provider_model_limits_use_actual_provider_and_can_change_period(s
     entry = controls.BudgetEdit(
         **{**body.model_dump(), "period": "day", "period_count": 7, "revision": 1}
     )
+    with pytest.raises(HTTPException) as unauthorized:
+        await controls.save(storage, who, None, entry, first.id)
+    assert unauthorized.value.status_code == 404
+    with pytest.raises(HTTPException) as retargeted:
+        await controls.save(
+            storage,
+            who,
+            "local",
+            entry.model_copy(update={"provider": "custom"}),
+            first.id,
+        )
+    assert retargeted.value.status_code == 422
     changed = await controls.save(storage, who, "local", entry, first.id)
+    assert changed.revision == 2
+    with pytest.raises(HTTPException) as stale:
+        await controls.save(storage, who, "local", key=first.id, revision=1)
+    assert stale.value.status_code == 409
     assert D(changed.spent) == D("0.07") and D(changed.reserved) == D("0.03")
     async with db.AsyncSession(storage) as s, s.begin():
         await budgets.change(
