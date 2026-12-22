@@ -234,6 +234,7 @@ class Execution:
         self.attempted = set()
         self.failed_targets = set()
         self.failover_count = 0
+        self.validation_attempts = 0
         self.next_step = 0
         self.assessment = None
         self.lease_seconds = 60 + (
@@ -406,6 +407,65 @@ class Execution:
             or self.alias.structured_output == "require"
         )
         self.buffered = self.verify or policies.observe_limits(self.alias)
+
+    def retry_provider(self, choice, code):
+        attempt = self.report["attempts"][-1]
+        attempt.update(success=False, error=code)
+        if not failover.retry(self.alias, self.meter, code, self.failover_count):
+            return False
+        observation = self.meter.observation
+        if observation.dispatched is not None:
+            self.failover_count += 1
+        attempt["retry_reason"] = observation.failure or code
+        self.failed_targets.add((choice.connection, choice.model))
+        return True
+
+    def escalate(self, choice, error):
+        self.validation_attempts += 1
+        if choice.step is not None:
+            self.next_step = choice.step + 1
+        console.annotate(validation=error)
+        return (
+            self.validation_attempts < self.alias.max_attempts
+            and error not in {"refused", "validation_limit"}
+            and (self.alias.escalate_on is None or error in self.alias.escalate_on)
+        )
+
+    async def validate_answer(self, result):
+        observation = self.meter.observation
+        check_start = time.monotonic()
+        error = (
+            await compute(
+                invalid,
+                result,
+                self.schemas,
+                self.alias.require_search,
+                self.json_object,
+                self.alias.checks,
+                self.messages,
+            )
+            if self.verify
+            else None
+        )
+        self.phase("validation", check_start)
+        if self.verify:
+            self.report["attempts"][-1]["validation"] = error or "passed"
+            if self.schemas or self.json_object:
+                observation.structured = True
+                if error == "validation_limit":
+                    # Avoid a second pass that would only check generation.
+                    observation.content = None
+                if not error or error in {
+                    "schema_mismatch",
+                    "invalid_json_object",
+                    "check_failed",
+                    "search_missing",
+                }:
+                    observation.valid = error not in {
+                        "schema_mismatch",
+                        "invalid_json_object",
+                    }
+        return error
 
     def attempt(self, choice, meter):
         meter.target = choice.target

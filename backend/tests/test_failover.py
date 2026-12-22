@@ -14,7 +14,7 @@ import pytest
 from aggregates import Aggregate
 from fastapi.testclient import TestClient
 from service import Router
-from test_alias_execution import AUTH, CHAT, DATA, TRACE, make, provider
+from test_alias_execution import AUTH, CHAT, DATA, SCHEMA, TRACE, VALID, make, provider
 from test_aliases import ROOT, A, B, recorder, setup
 from token_policy import Policy
 
@@ -31,6 +31,25 @@ async def configure(storage, breaker):
             "features": {"a": {"circuit_breaker": breaker}},
         }
         db.configuration(ws)
+
+
+async def test_provider_failure_preserves_validation_attempts(storage):
+    route = {
+        **ROUTE,
+        "targets": [A, B, {"connection": "a", "model": "n"}],
+        "max_attempts": 2,
+        "output_schema": SCHEMA,
+    }
+    await setup(storage, {"test": route})
+    calls = []
+    outage = httpx.Response(503, json={"error": {"message": "unavailable"}})
+    with TestClient(make(storage, recorder(calls, outage, "{}", VALID))) as client:
+        response = client.post(CHAT, headers=TRACE, json=DATA)
+        assert response.is_success, response.text
+        attempts = response.json()["routing"]["attempts"]
+        assert attempts[0]["retry_reason"] == "server_error"
+        assert [a["validation"] for a in attempts[1:]] == ["schema_mismatch", "passed"]
+        assert calls == [("a", "m"), ("b", "m"), ("a", "n")]
 
 
 @pytest.mark.parametrize(

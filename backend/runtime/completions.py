@@ -17,7 +17,6 @@ import content_files
 import discovery
 import eligibility
 import execution
-import failover
 import grok_responses
 import httpx
 import image_inputs
@@ -1135,7 +1134,6 @@ def install(
     async def run_alias(request, project, policy, admission, data, run, stack):
         root = run.alias
         run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
-        validation_attempts = 0
         last_failure = None
         # Allow a bounded number of admission races independently of the
         # dispatch ceiling. Every retry still passes the normal grant and budget checks.
@@ -1213,12 +1211,7 @@ def install(
                 attempt["status"] = response.status_code
                 if response.status_code != 200:
                     code = (await unpack(response))["error"]["code"]
-                    attempt.update(success=False, error=code)
-                    if failover.retry(alias, meter, code, run.failover_count):
-                        if meter.observation.dispatched is not None:
-                            run.failover_count += 1
-                        attempt["retry_reason"] = meter.observation.failure or code
-                        run.failed_targets.add((choice.connection, choice.model))
+                    if run.retry_provider(choice, code):
                         last_failure = response
                         continue
                     return response
@@ -1234,38 +1227,7 @@ def install(
                 if violation := run.budget_error():
                     meter.observation.success = False
                     return failure(429, violation)
-                check_start = time.monotonic()
-                error = (
-                    await compute(
-                        execution.invalid,
-                        result,
-                        run.schemas,
-                        alias.require_search,
-                        run.json_object,
-                        alias.checks,
-                        run.messages,
-                    )
-                    if run.verify
-                    else None
-                )
-                run.phase("validation", check_start)
-                if run.verify:
-                    attempt["validation"] = error or "passed"
-                    if run.schemas or run.json_object:
-                        meter.observation.structured = True
-                        if error == "validation_limit":
-                            # Avoid a second pass that would only check generation.
-                            meter.observation.content = None
-                        if not error or error in {
-                            "schema_mismatch",
-                            "invalid_json_object",
-                            "check_failed",
-                            "search_missing",
-                        }:
-                            meter.observation.valid = error not in {
-                                "schema_mismatch",
-                                "invalid_json_object",
-                            }
+                error = await run.validate_answer(result)
                 if error:
                     meter.observation.success = False
                 elif not alias.evaluator and not data.get("stream"):
@@ -1294,15 +1256,7 @@ def install(
                     include = data.get("stream_options") == {"include_usage": True}
                     return Stream(execution.buffered(result, include), stack)
                 return response
-            validation_attempts += 1
-            if choice.step is not None:
-                run.next_step = choice.step + 1
-            console.annotate(validation=error)
-            if validation_attempts >= alias.max_attempts:
-                break
-            if error in {"refused", "validation_limit"} or (
-                alias.escalate_on is not None and error not in alias.escalate_on
-            ):
+            if not run.escalate(choice, error):
                 break
         return last_failure or failure(502, "output_validation_failed")
 
