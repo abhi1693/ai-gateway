@@ -9,7 +9,6 @@ from dataclasses import replace
 from functools import partial
 
 import affinity
-import alias_graph
 import circuits
 import codex_chat
 import console
@@ -467,8 +466,6 @@ def install(
         )
 
     async def choose(
-        alias,
-        project,
         policy,
         meter,
         admission,
@@ -479,39 +476,20 @@ def install(
         preview=False,
         dimensions=(),
     ):
-        before = time.monotonic()
-        names = sorted(
-            {leaf.connection for leaf in alias_graph.leaves(cfg, alias)}
-            & routing.grants(cfg, project)
-        )
-        if not names or not meter:
+        if not meter:
             return None
-        decision = (
-            alias.decision if run.classifier_required and not run.assessment else None
-        )
-        prompt = run.task or next(
-            (m["content"] for m in reversed(run.messages) if m["role"] == "user"),
-            None,
-        )
-        if decision and (not prompt or not prompt.strip()):
-            raise HTTPException(400, "decision_prompt_required")
-        catalogs = await discovery.alias_catalogs(
-            names, lookup, decision=decision, evaluator=alias.evaluator, preview=preview
-        )
-        accounts = (
-            {a.name: a for a in pool.accounts if a.name in names}
-            if pool and cfg.accounts
-            else {}
-        )
-        run.phase("discovery", before)
-
+        sources = await discovery.alias_sources(cfg, run, lookup, pool, preview=preview)
+        if sources is None:
+            return None
+        alias = run.alias
+        project = run.project
         metadata_names = (
-            list(catalogs)
+            list(sources.catalogs)
             if alias.max_cost_usd is not None or meter.enforced
-            else names
+            else sources.names
         )
         refresh = partial(
-            snapshots.for_ranking, run, meter, metadata_names, accounts, pool
+            snapshots.for_ranking, run, meter, metadata_names, sources.accounts, pool
         )
         denials = []
         cooling = {}
@@ -521,12 +499,12 @@ def install(
             # Take snapshots on the loop before scoring. Admission still
             # rechecks the winning connection after the asynchronous work.
             active = {
-                name: accounts[name].active
-                if name in accounts
+                name: sources.accounts[name].active
+                if name in sources.accounts
                 else admission.providers[name]
-                for name in names
+                for name in sources.names
             }
-            limits = {name: a.limits for name, a in accounts.items()}
+            limits = {name: a.limits for name, a in sources.accounts.items()}
             cooling = {} if run.batch else circuits.cooling(cfg, details)
             rank_start = time.monotonic()
             denials.clear()
@@ -551,8 +529,8 @@ def install(
             alias, additional = auxiliary.answer_budget(
                 run,
                 cfg=cfg,
-                decision=decision if assessment is None else None,
-                prompt=prompt,
+                decision=sources.decision if assessment is None else None,
+                prompt=sources.prompt,
                 registered=registered,
                 rules=rules,
                 quote_for=partial(quote_for, project=project, details=details),
@@ -561,7 +539,7 @@ def install(
             return routing.rank(
                 alias,
                 cfg,
-                catalogs,
+                sources.catalogs,
                 details,
                 data,
                 run.input_tokens,
@@ -598,7 +576,7 @@ def install(
             run,
             ranked,
             refresh,
-            classify=partial(run.assess, decision_cache, assess, cfg, prompt)
+            classify=partial(run.assess, decision_cache, assess, cfg, sources.prompt)
             if alias.decision and not preview
             else None,
         )
@@ -613,9 +591,9 @@ def install(
                 rows,
                 cooling,
                 details,
-                accounts,
+                sources.accounts,
                 alias.quota_reserve_pct,
-                catalogs=(catalogs[n] for n in names),
+                catalogs=(sources.catalogs[n] for n in sources.names),
             )
         return None
 
@@ -969,8 +947,6 @@ def install(
             run.plan(decision_cache)
             if preview:
                 rows = await choose(
-                    run.alias,
-                    project,
                     policy,
                     run.meter,
                     admission,
@@ -1183,8 +1159,6 @@ def install(
             return failure(429, error)
         meter = request.scope["new_meter"]() if retry else run.meter
         choice = await choose(
-            root,
-            run.project,
             policy,
             meter,
             admission,

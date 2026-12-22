@@ -1057,6 +1057,28 @@ def test_candidate_exclusion_priority(batch, failed, effort, cooling, busy, reas
     assert checks.blocked("a", "m", options, cfg.aliases["test"]) == reason
 
 
+async def test_alias_discovery_keeps_evaluator_out_of_answer_sources():
+    from unittest.mock import AsyncMock, Mock
+
+    from discovery import alias_sources
+
+    cfg = config(
+        targets=[{"connection": "a", "catalog": True}],
+        evaluator={"connection": "b", "model": "review", "criteria": "Be brief"},
+    )
+    run = Mock(
+        alias=cfg.aliases["test"],
+        project=cfg.projects["app"],
+        classifier_required=False,
+        task=None,
+        messages=DATA["messages"],
+    )
+    lookup = AsyncMock(side_effect={"a": {"answer"}, "b": {"review"}}.get)
+    sources = await alias_sources(cfg, run, lookup, None, preview=False)
+    assert sources.names == ["a"]
+    assert sources.catalogs == {"a": {"answer"}, "b": {"review"}}
+
+
 async def test_alias_catalogs_share_lookup_and_check_both_auxiliary_models():
     from unittest.mock import AsyncMock
 

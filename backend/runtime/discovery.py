@@ -1,8 +1,9 @@
 """Read-only descriptions of authorized request shapes, without provider secrets."""
 
 import asyncio
+import time
 from collections import Counter, defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import alias_graph
 import codex_chat
@@ -31,8 +32,9 @@ from costs import messages as cost_messages
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from policies import LIMIT_FIELDS
+from pool import Account
 from providers import HOSTED_MIN_TOKENS
-from settings import FeaturePolicy
+from settings import DecisionModel, FeaturePolicy
 
 MODEL_PURPOSES = ("chat", "decision", "image", "video")
 
@@ -59,6 +61,46 @@ async def alias_catalogs(names, lookup, *, decision, evaluator, preview):
             else "decision_model_unavailable",
         )
     return catalogs
+
+
+@dataclass(frozen=True, repr=False)
+class AliasSources:
+    names: list[str]
+    catalogs: dict[str, set[str] | None]
+    accounts: dict[str, Account]
+    decision: DecisionModel | None
+    prompt: str | None
+
+
+async def alias_sources(cfg, run, lookup, pool, *, preview):
+    """Discover granted answer providers and any additional models needed for review."""
+    before = time.monotonic()
+    alias = run.alias
+    names = sorted(
+        {leaf.connection for leaf in alias_graph.leaves(cfg, alias)}
+        & routing.grants(cfg, run.project)
+    )
+    if not names:
+        return None
+    decision = (
+        alias.decision if run.classifier_required and not run.assessment else None
+    )
+    prompt = run.task or next(
+        (m["content"] for m in reversed(run.messages) if m["role"] == "user"),
+        None,
+    )
+    if decision and (not prompt or not prompt.strip()):
+        raise HTTPException(400, "decision_prompt_required")
+    catalogs = await alias_catalogs(
+        names, lookup, decision=decision, evaluator=alias.evaluator, preview=preview
+    )
+    accounts = (
+        {a.name: a for a in pool.accounts if a.name in names}
+        if pool and cfg.accounts
+        else {}
+    )
+    run.phase("discovery", before)
+    return AliasSources(names, catalogs, accounts, decision, prompt)
 
 
 def describe(method, **fields):
