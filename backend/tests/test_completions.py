@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import AsyncExitStack
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -13,6 +14,8 @@ from pydantic import ValidationError
 from settings import Project, Provider, Settings
 from starlette.datastructures import Headers
 from starlette.testclient import WebSocketDenialResponse
+from upstream import ProviderCall
+from video_delivery import VideoError
 
 CHAT = "/v1/chat/completions"
 AUTH = {"Authorization": "Bearer " + "a" * 32}
@@ -1786,3 +1789,29 @@ def test_alias_normalization_removes_gateway_only_fields(stream):
     if stream:
         expected["stream_options"] = {"include_usage": True}
     assert data == expected
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        ("workspace_changed", 409),
+        ("execution_expired", 409),
+        ("invalid_api_key", 401),
+        ("video_failed", 502),
+    ],
+)
+async def test_video_failure_records_gateway_status_and_preserves_provider_status(
+    monkeypatch, code, status
+):
+    monkeypatch.setattr(
+        "openai_video.generate", AsyncMock(side_effect=VideoError(code, 403))
+    )
+    meter = SimpleNamespace(observation=SimpleNamespace())
+    async with AsyncExitStack() as stack:
+        call = ProviderCall(DATA["model"], meter, None, stack)
+        response = await call._video(None, {}, DATA, "openai_hosted")
+
+    assert response.status_code == meter.observation.status == status
+    error = json.loads(response.body)["error"]
+    assert error["code"] == code
+    assert error["provider_status"] == 403

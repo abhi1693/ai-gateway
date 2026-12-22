@@ -274,6 +274,69 @@ class ProviderCall:
         except (httpx.HTTPError, OSError, ValueError):
             return failure(503, "provider_unavailable")
 
+    def _job_failure(self, code, provider_status=None):
+        status = {
+            "workspace_changed": 409,
+            "execution_expired": 409,
+            "invalid_api_key": 401,
+        }.get(code, 502)
+        if self.meter:
+            self.meter.observation.status = status
+        return failure(status, code, provider_status=provider_status)
+
+    async def _batch(self, client, headers, data):
+        meter = self.meter
+        try:
+            body = await openai_batch.generate(client, headers, meter, data)
+        except openai_batch.BatchError as exc:
+            return self._job_failure(str(exc))
+        usage = capture_usage(body, meter)
+        answer = public_result(body, self.model, usage=usage)
+        return await self.result(answer, len(await compute(json.dumps, body)))
+
+    async def _video(self, client, headers, data, video):
+        meter = self.meter
+        usage = {}
+        try:
+            prompt = data["messages"][0]["content"]
+            options = data.get("video", {})
+            if video == "openai_hosted":
+                clip, usage = await openai_video.generate(
+                    client,
+                    headers,
+                    meter,
+                    self.model,
+                    prompt,
+                    options,
+                    data.get("max_completion_tokens", data.get("max_tokens")),
+                )
+            else:
+                clip = await openrouter_video.generate(
+                    client, headers, meter, self.model, prompt, options
+                )
+        except VideoError as exc:
+            return self._job_failure(exc.code, exc.provider_status)
+        answer = {
+            **metadata(self.model),
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "videos": [clip],
+                    },
+                }
+            ],
+        }
+        if usage:
+            answer["usage"] = usage
+        return await self.result(
+            answer, len(clip["video_url"]["url"]), checked_media=True
+        )
+
     async def _send_http(
         self,
         data,
@@ -311,69 +374,9 @@ class ProviderCall:
                     or data.get("stream")
                 ):
                     return failure(400, "batch_unsupported")
-                try:
-                    body = await openai_batch.generate(client, headers, meter, data)
-                except openai_batch.BatchError as exc:
-                    code = str(exc)
-                    meter.observation.status = {
-                        "workspace_changed": 409,
-                        "execution_expired": 409,
-                        "invalid_api_key": 401,
-                    }.get(code, 502)
-                    return failure(meter.observation.status, code)
-                usage = capture_usage(body, meter)
-                answer = public_result(body, self.model, usage=usage)
-                return await self.result(answer, len(await compute(json.dumps, body)))
+                return await self._batch(client, headers, data)
             if video:
-                usage = {}
-                try:
-                    prompt = data["messages"][0]["content"]
-                    options = data.get("video", {})
-                    if video == "openai_hosted":
-                        clip, usage = await openai_video.generate(
-                            client,
-                            headers,
-                            meter,
-                            self.model,
-                            prompt,
-                            options,
-                            data.get("max_completion_tokens", data.get("max_tokens")),
-                        )
-                    else:
-                        clip = await openrouter_video.generate(
-                            client, headers, meter, self.model, prompt, options
-                        )
-                except VideoError as exc:
-                    status = {
-                        "workspace_changed": 409,
-                        "execution_expired": 409,
-                        "invalid_api_key": 401,
-                    }.get(exc.code, 502)
-                    if meter:
-                        meter.observation.status = status
-                    return failure(
-                        status, exc.code, provider_status=exc.provider_status
-                    )
-                answer = {
-                    **metadata(self.model),
-                    "object": "chat.completion",
-                    "choices": [
-                        {
-                            "index": 0,
-                            "finish_reason": "stop",
-                            "message": {
-                                "role": "assistant",
-                                "content": None,
-                                "videos": [clip],
-                            },
-                        }
-                    ],
-                }
-                if usage:
-                    answer["usage"] = usage
-                return await self.result(
-                    answer, len(clip["video_url"]["url"]), checked_media=True
-                )
+                return await self._video(client, headers, data, video)
             async with asyncio.timeout(310 if image else 120):
                 payload = await compute(
                     json.dumps,
