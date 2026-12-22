@@ -280,12 +280,14 @@ class Meter:
             or token.issued_to != self.identity
             or token.policy != self.policy
             or token.project != self.project
-            or not Policy.model_validate(token.policy).active()
         ):
+            return None, "invalid_api_key"
+        policy = Policy.model_validate(token.policy)
+        if not policy.active():
             return None, "invalid_api_key"
         if self.claim and not await self.claim.valid(session, self, read=read):
             return None, "execution_expired"
-        return token, None
+        return (token, policy), None
 
     async def recheck(self):
         """For adapters with a potentially slow handshake after admission."""
@@ -354,45 +356,48 @@ class Meter:
         Revalidate grants and reserve the remaining budget for the answer.
         """
         import database as db
+        import journal
         from costs import ledger
 
         # Only request-local work may run ahead of the authorization lock.
-        prepared = None
         if self.run:
+            job_scope = journal.scope(self)
             prepared = ledger.prepare_intent(self, time.time())
             self.run.refresh_totals()
         async with db.AsyncSession(self.engine) as s, s.begin():
             await self._checkout(s)
             locked = time.monotonic()
-            t, error = await self.authorized(s)
+            grant, error = await self.authorized(s)
             if self.run:
                 self.run.timeline.mark("authorization_query", locked)
             if error:
                 return error
-            p = Policy.model_validate(t.policy)
+            token, policy = grant
             now = time.time()
-            if self.run and self.run.dedupe and not self.run.registered:
-                from journal import duplicate
-
-                if await duplicate(s, self.run, now):
-                    return "duplicate_request"
-            activity = dict(t.activity)
+            if (
+                self.run
+                and self.run.dedupe
+                and not self.run.registered
+                and await journal.duplicate(s, self.run, now)
+            ):
+                return "duplicate_request"
+            activity = dict(token.activity)
             if error := self.reserve_activity(
-                activity, p, now, continuation=continuation
+                activity, policy, now, continuation=continuation
             ):
                 return error
             if self.replay and not await self.replay.valid_for_admission(s):
                 return "cache_fill_invalidated"
             if self.run:
-                from journal import reserve
-
-                if error := await reserve(s, self, now, activity, prepared):
+                if error := await journal.reserve(
+                    s, self, now, activity, prepared, job_scope
+                ):
                     return error
                 if self.replay and not await self.replay.owns_record():
                     await s.rollback()
                     return "cache_fill_invalidated"
             else:
-                t.activity = activity
+                token.activity = activity
         self.started = now
         if self.run:
             self.run.registered = True

@@ -285,7 +285,7 @@ def token_values(meter, activity):
     }
 
 
-async def reserve(session, meter, now, activity, prepared):
+async def reserve(session, meter, now, activity, prepared, job_scope):
     # Meter.begin holds the workspace and token row locks. No network work
     # occurs inside this transaction. Hold project capacity through delivery.
     import circuits
@@ -332,7 +332,7 @@ async def reserve(session, meter, now, activity, prepared):
             **token_values(meter, activity),
             "journal_trace": trace,
             "lease_end": now + run.lease_seconds,
-            "job_scope": scope(meter),
+            "job_scope": job_scope,
             "key_digest": run.dedupe,
             "summary": run.snapshot(),
             "monitoring": run.timeline.snapshot(),
@@ -387,12 +387,7 @@ async def reserve(session, meter, now, activity, prepared):
                 return "provider_busy"
         lease = await session.get(table, trace)
         record = await session.get(db.RequestLog, trace)
-        if (
-            not lease
-            or lease.expires <= now
-            or not record
-            or record.scope != scope(meter)
-        ):
+        if not lease or lease.expires <= now or not record or record.scope != job_scope:
             return "execution_expired"
         lease.connection = meter.connection
         lease.alias_path = run.alias_path

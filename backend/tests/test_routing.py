@@ -1191,3 +1191,35 @@ async def test_pinned_candidate_skips_rotation_and_uses_its_own_metadata(monkeyp
     assert run.answer_info == {"quality": 42}
     assert run.skip_reason is None
     rotate.assert_not_awaited()
+
+
+async def test_admission_prepares_scope_and_reuses_locked_policy(storage, monkeypatch):
+    import journal
+    from test_alias_execution import DIRECT, make, provider
+    from token_policy import Meter
+
+    await seed(storage, Policy(rpm=1))
+    events = []
+    scope = journal.scope
+    authorize = Meter.authorized
+    validate = Policy.model_validate
+
+    def record_scope(meter):
+        events.append("scope")
+        return scope(meter)
+
+    async def record_authorization(self, session, **kwargs):
+        events.append("authorize")
+        return await authorize(self, session, **kwargs)
+
+    def record_validation(raw):
+        if "authorize" in events:
+            events.append("validate")
+        return validate(raw)
+
+    monkeypatch.setattr(journal, "scope", record_scope)
+    monkeypatch.setattr(Meter, "authorized", record_authorization)
+    monkeypatch.setattr(Policy, "model_validate", record_validation)
+    with TestClient(make(storage, provider([])), headers=AUTH) as client:
+        assert client.post(CHAT, json=DIRECT).status_code == 200
+    assert events == ["scope", "authorize", "validate"]
