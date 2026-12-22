@@ -296,6 +296,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
         <section className="pg-main">
           <TargetBar
             data={targets}
+            dictation={mic.models}
             output={opts.output}
             change={changed}
             busy={busy}

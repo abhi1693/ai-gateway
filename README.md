@@ -135,7 +135,9 @@ This is a capability check. It does not reserve capacity, test a prompt, classif
 
 In the Playground prompt box, select the microphone beside Send. Allow microphone access, speak, then press **Stop and transcribe**. This sends the recording for transcription and appends the text to your draft. Review it before pressing Send. Your chat target stays selected. Cancel during recording to discard the clip.
 
-Dictation uses the current target if it supports transcription, then prefers a permitted alias, a model on the same provider account, or the first available transcription model. Ties use catalog order. The recording indicator shows the chosen target.
+Choose a **Speech to text** entry in the existing Target picker to set the microphone model without changing the chat target. Only models and aliases available to your token and current scope appear. Select **Use automatic selection** to clear the override.
+
+By default, dictation uses the current target if it supports transcription, then prefers a permitted alias, a model on the same provider account, or the first available transcription model. Ties use catalog order. The recording indicator shows the chosen target.
 
 Direct microphone access requires HTTPS or localhost and a supported browser. On remote HTTP pages or browsers without direct recording, the same button opens the device recorder or audio file picker when available. Review the selected clip before pressing **Transcribe**. HTTP transfers are unencrypted. Use HTTPS for sensitive audio. Clips are limited to 5 MiB. The selected provider must support the browser's recording format. API clients can upload files directly to [`POST /v1/audio/transcriptions`](docs/api-v1.md#speech-to-text).
 

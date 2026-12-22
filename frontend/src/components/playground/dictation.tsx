@@ -6,7 +6,7 @@ import {
   sendPlaygroundTranscription,
 } from "@/lib/api/generated";
 import type { Context } from "@/components/workspace/context";
-import { newKey, problem } from "../inference";
+import { newKey, problem, useTargetCatalog } from "../inference";
 import type { Targets } from "./targets";
 
 const formats = [
@@ -114,6 +114,17 @@ export function useDictation(
   const [error, setError] = useState("");
   const [seconds, setSeconds] = useState(0);
   const token = targets.token;
+  const { scope } = targets;
+  const catalog = useTargetCatalog(ctx, token, "transcription", scope);
+  const [preference, setPreference] = useState<{
+    token: string;
+    scope?: string;
+    id: string;
+  }>();
+  const selected =
+    preference && preference.token === token && preference.scope === scope
+      ? preference.id
+      : undefined;
   const active = !!status || !!clip;
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
@@ -157,15 +168,19 @@ export function useDictation(
       const account = targets.choices.find(
         (item) => item.id === targets.target && !item.is_alias,
       )?.owned_by;
-      const model = (
-        rows.find((row) => row.id === targets.target) ??
-        rows.find((row) => row.is_alias) ??
-        rows.find((row) => row.owned_by === account) ??
-        rows[0]
-      )?.id;
+      const model = selected
+        ? rows.find((row) => row.id === selected)?.id
+        : (
+            rows.find((row) => row.id === targets.target) ??
+            rows.find((row) => row.is_alias) ??
+            rows.find((row) => row.owned_by === account) ??
+            rows[0]
+          )?.id;
       if (!model) {
         setError(
-          "No transcription model or alias is available for this token and scope.",
+          selected
+            ? "Selected dictation model unavailable. Choose another or use automatic selection."
+            : "No transcription model or alias is available for this token and scope.",
         );
         return;
       }
@@ -207,6 +222,12 @@ export function useDictation(
   }
   return {
     active,
+    models: {
+      choices: catalog.data ?? [],
+      selected,
+      select: (id: string) =>
+        setPreference(id ? { token, scope, id } : undefined),
+    },
     control: (
       <>
         <input

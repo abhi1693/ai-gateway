@@ -1,14 +1,20 @@
-import { KeyRound, Layers, Plug, Route, X } from "lucide-react";
+import { KeyRound, Mic, Layers, Plug, Route, X } from "lucide-react";
 import { Button, Combobox, Icon, Link, Select } from "@/ui/atoms";
 import type { Targets } from "./targets";
 
+import type { useDictation } from "./dictation";
+
+const dictationPrefix = "/dictation/";
+
 export function TargetBar({
   data,
+  dictation,
   busy,
   output,
   change,
 }: {
   data: Targets;
+  dictation?: ReturnType<typeof useDictation>["models"];
   busy: boolean;
   output: string;
   change?: () => void;
@@ -34,6 +40,10 @@ export function TargetBar({
           ? "Choose a video model or alias"
           : "Choose a model or alias";
   function update(id: string) {
+    if (dictation && id.startsWith(dictationPrefix)) {
+      dictation.select(id.slice(dictationPrefix.length));
+      return;
+    }
     setTarget(id);
     change?.();
   }
@@ -48,7 +58,11 @@ export function TargetBar({
         <div className="pg-model">
           <Combobox
             label="Target"
-            disabled={busy || !selected || !choices.length}
+            disabled={
+              busy ||
+              !selected ||
+              (!choices.length && !dictation?.choices.length)
+            }
             value={choices.some((item) => item.id === target) ? target : ""}
             choices={[
               {
@@ -62,6 +76,12 @@ export function TargetBar({
                 label: id,
                 group: is_alias ? "Aliases" : "Provider models",
                 icon: <Icon icon={is_alias ? Route : Plug} />,
+              })),
+              ...(dictation?.choices ?? []).map(({ id }) => ({
+                value: dictationPrefix + id,
+                label: id + " · Dictation",
+                group: "Speech to text",
+                icon: <Icon icon={Mic} />,
               })),
             ]}
             onChange={update}
@@ -90,6 +110,18 @@ export function TargetBar({
           </Select>
         </div>
       </div>
+      {dictation?.selected && (
+        <div className="pg-scope">
+          <span>Dictation · {dictation.selected}</span>
+          <Button
+            variant="quiet"
+            disabled={busy}
+            onClick={() => dictation.select("")}
+          >
+            <Icon icon={X} /> Use automatic selection
+          </Button>
+        </div>
+      )}
       {scope && (
         <div className="pg-scope">
           <span>Models from {scope}</span>

@@ -141,6 +141,10 @@ async function run({ origin, workspace, cookies, job }) {
       assert.equal(await prompt.inputValue(), "Please summarize");
       await button("Dismiss dictation error").click();
     }
+    await get("combobox", "Target").click();
+    await get("searchbox", "Search options").fill("other-listener");
+    await get("option", "first/other-listener · Dictation").click();
+    assert.equal(await prompt.inputValue(), "Please summarize");
     await button("Dictate prompt").click();
 
     await button("Stop and transcribe").waitFor();
@@ -151,7 +155,9 @@ async function run({ origin, workspace, cookies, job }) {
     );
     assert(await button("Send message").isDisabled());
     assert.equal(await get("combobox", "Transcription model").count(), 0);
-    await p.getByText("Recording · first/listener", { exact: true }).waitFor();
+    await p
+      .getByText("Recording · first/other-listener", { exact: true })
+      .waitFor();
     await capture("recording");
     await button("Stop and transcribe").click();
     await p.waitForFunction(
@@ -165,8 +171,9 @@ async function run({ origin, workspace, cookies, job }) {
     );
     await capture("dictated");
     await capture("dictated-mobile", 390, 844);
+    await button("Use automatic selection").click();
     await button("Dictate prompt").click();
-    await button("Stop and transcribe").waitFor();
+    await p.getByText("Recording · first/listener", { exact: true }).waitFor();
     await button("Cancel dictation").click();
     assert.equal(
       await prompt.inputValue(),
