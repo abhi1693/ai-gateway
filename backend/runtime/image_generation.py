@@ -34,13 +34,14 @@ def parse(body):
         or count != 1
         or data.get("stream", False) is not False
         or data.get("response_format", "b64_json") != "b64_json"
-        or data.get("output_format", "png") != "png"
         or data.get("background", "auto") != "auto"
     ):
         raise content_files.FileProblem("unsupported_image_generation_options")
     options = {
         key: data[key] for key in ("size", "quality") if data.get(key, "auto") != "auto"
     }
+    if "output_format" in data:
+        options["output_format"] = data["output_format"]
     return {
         "model": data["model"],
         "messages": [{"role": "user", "content": prompt}],
@@ -52,12 +53,13 @@ def parse(body):
 
 def project(body):
     # Delivery has already validated the inline media and rejected missing images.
-    images = body["choices"][0]["message"]["images"]
+    url = body["choices"][0]["message"]["images"][0]["image_url"]["url"]
+    header, _, encoded = url.partition(",")
+    mime = header[5:].split(";")[0]
     result = {
         "created": body["created"],
-        "data": [
-            {"b64_json": item["image_url"]["url"].split(",", 1)[1]} for item in images
-        ],
+        "data": [{"b64_json": encoded}],
+        "output_format": mime.split("/")[1].removesuffix("+xml"),
     }
     if usage := body.get("usage"):
         result["usage"] = {
@@ -103,15 +105,13 @@ async def checked_result(body, options, *, via_tool, preserve):
             raise content_files.FileProblem("image_output_missing")
         item = items[0]
         encoded = item.get("b64_json")
-    expected = {"jpeg": "jpg", "webp": "webp", "png": "png"}.get(
-        options.get("output_format")
-    )
+    expected = content_files.OUTPUT_IMAGES.get(options.get("output_format"))
     if "media_type" in item:
         declared = next(
             (
                 ext
-                for ext in content_files.IMAGE_TYPES
-                if content_files.MEDIA[ext] == item["media_type"]
+                for ext in content_files.OUTPUT_IMAGES.values()
+                if content_files.OUTPUT_MEDIA[ext] == item["media_type"]
             ),
             None,
         )

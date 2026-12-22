@@ -4809,6 +4809,13 @@
             "title": "Image Min Inputs",
             "type": "integer"
           },
+          "image_output_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Output Formats",
+            "type": "array"
+          },
           "image_preserve_unmasked": {
             "default": false,
             "title": "Image Preserve Unmasked",
@@ -9646,6 +9653,13 @@
             "default": 0,
             "title": "Image Min Inputs",
             "type": "integer"
+          },
+          "image_output_formats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Output Formats",
+            "type": "array"
           },
           "image_preserve_unmasked": {
             "default": false,

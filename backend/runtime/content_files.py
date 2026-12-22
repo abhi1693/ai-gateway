@@ -20,6 +20,13 @@ WIRE_LIMIT = 8 * 1024**2
 MAX_FILES = 6
 BYTES_LIMIT = 5 * 1024**2
 IMAGE_TYPES = ("png", "jpg", "webp")
+OUTPUT_IMAGES = {
+    "png": "png",
+    "jpeg": "jpg",
+    "webp": "webp",
+    "gif": "gif",
+    "svg": "svg",
+}
 DOCUMENTS = {
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -40,16 +47,18 @@ MEDIA = {
     "mp4": "video/mp4",
 }
 MIME = {**DOCUMENTS, **MEDIA}
+OUTPUT_MEDIA = {**MEDIA, "svg": "image/svg+xml"}
 INPUT_MODES = {"image_url": "image", "video_url": "video", "input_audio": "audio"}
 FILE_ERRORS = {
     "image_request_required": "Choose Image as the output format for this image model.",
     "image_requires_unstructured_alias": "Choose an alias without a required text schema, field checks or answer evaluation.",
+    "unsupported_image_format": "Choose an output format supported by this image model.",
     "unsupported_image_options": "Choose a supported size or aspect ratio and a compatible quality for this target.",
     "image_inputs_required": "This model needs an input image. Add an image or choose a text-to-image model.",
     "image_model_input_limit": "The source and references exceed this model's input count. Check the target's image limits.",
     "image_model_dimensions": "An input image is outside this model's minimum edge or maximum pixel limits. Resize it or choose another target.",
     "image_ratio_mismatch": "The provider returned a different aspect ratio. Try another supported ratio or model.",
-    "unsupported_image_generation_options": "Request one non-streamed PNG with b64_json delivery and automatic background.",
+    "unsupported_image_generation_options": "Request one non-streamed image with b64_json delivery and automatic background.",
     "unsupported_image_request": "Use one user message with a text instruction and optional images. Remove prior turns and chat-only settings.",
     "image_source_required": "Attach a source image to edit or choose generation without a mask.",
     "image_instruction_required": "Describe what to generate or which parts of the source to edit.",
@@ -205,11 +214,11 @@ def part_info(part):
 
 
 def media_part(ext, encoded):
-    mode = MEDIA[ext].split("/")[0]
+    mode = OUTPUT_MEDIA[ext].split("/")[0]
     if mode == "audio":
         return {"type": "input_audio", "input_audio": {"format": ext, "data": encoded}}
     key = mode + "_url"
-    return {"type": key, key: {"url": f"data:{MEDIA[ext]};base64,{encoded}"}}
+    return {"type": key, key: {"url": f"data:{OUTPUT_MEDIA[ext]};base64,{encoded}"}}
 
 
 def video_ratio(value):
@@ -229,13 +238,26 @@ def image_options(data, formats):
         not isinstance(options, dict)
         or ("image" in data and not options)
         or options.keys()
-        - {"size", "aspect_ratio", "quality", "action", "mask", "preserve_unmasked"}
+        - {
+            "output_format",
+            "size",
+            "aspect_ratio",
+            "quality",
+            "action",
+            "mask",
+            "preserve_unmasked",
+        }
         or (
             "aspect_ratio" in options
             and (
                 "size" in options
                 or not image_inputs.valid_ratio(options["aspect_ratio"])
             )
+        )
+        or options.get("output_format", "png") not in tuple(OUTPUT_IMAGES)
+        or (
+            options.get("preserve_unmasked")
+            and options.get("output_format", "png") != "png"
         )
         or type(options.get("preserve_unmasked", False)) is not bool
         or options.get("action", "generate") not in ("generate", "edit")
@@ -712,15 +734,8 @@ async def finish(body, delivery, *, checked_media):
             "audio" if mode == "audio" else mode + "s"
         ):
             raise FileProblem(mode + "_output_missing")
-    if delivery.generation:
-        images = message["images"]
-        if len(images) != 1:
-            raise FileProblem("invalid_provider_file")
-        url = images[0]["image_url"]["url"]
-        if not url.startswith("data:image/png;base64,"):
-            _, data = await compute(read_url, url, "image")
-            result = await worker({"op": "to_png", "data": data})
-            images[0] = await compute(media_part, "png", result["data"])
+    if delivery.generation and len(message["images"]) != 1:
+        raise FileProblem("invalid_provider_file")
     size = 0
     if doc := delivery.document:
         text = message.get("content")

@@ -185,10 +185,6 @@ def model_metadata(profiles, limit, purpose, provider):
     for shape, facts, policy, book in profiles:
         if policy and routing.limit_issue(policy, facts, 0, 0):
             continue
-        if "image" in (shape.output_modalities or ()) and not dict(
-            shape.image_fields
-        ).get("image_min_inputs"):
-            generates_images = True
         params = shape.parameters
         unknown = shape.unconfirmed_features
         context = facts.get("context") or None
@@ -214,6 +210,11 @@ def model_metadata(profiles, limit, purpose, provider):
             "reasoning_efforts": shape.reasoning_efforts,
             **flags,
         }
+        if "image" in (shape.output_modalities or ()):
+            image = dict(shape.image_fields)
+            variant["image_output_formats"] = image["image_output_formats"]
+            variant["image_min_inputs"] = image["image_min_inputs"]
+            generates_images |= not image["image_min_inputs"]
         if purpose == "embedding":
             variant["dimensions"] = facts.get("dimensions")
         variant["pricing"] = catalog_pricing(

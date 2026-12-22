@@ -26,11 +26,11 @@ def capability(row):
                 return tuple(dict.fromkeys(v for v in values if isinstance(v, str)))
         return ()
 
-    output = None
+    formats = ()
     if "output_format" in params:
         allowed = choices("output_format")
-        output = next((fmt for fmt in ("png", "jpeg", "webp") if fmt in allowed), None)
-        if not output:
+        formats = tuple(fmt for fmt in content_files.OUTPUT_IMAGES if fmt in allowed)
+        if not formats:
             return None
     # A markup overlay has different semantics from a transparency mask.
     # Do not translate a mask into either markup or another reference.
@@ -56,7 +56,7 @@ def capability(row):
         protocol="openrouter_images",
         inputs=("text", "image") if high else ("text",),
         outputs=("image",),
-        image_format=output,
+        image_output_formats=formats,
         image_min_inputs=low,
         image_max_inputs=min(high, content_files.MAX_FILES),
         image_min_edge=edge,
@@ -81,13 +81,13 @@ def capability(row):
 def translate(request, support):
     prompt, urls = image_inputs.prompt_and_urls(request)
     data = {"model": request["model"], "prompt": prompt, "response_format": "b64_json"}
-    if support.image_format:
-        data["output_format"] = support.image_format
+    options = request.get("image", {})
+    if formats := support.image_output_formats:
+        data["output_format"] = options.get("output_format", formats[0])
     if urls:
         data["input_references"] = [
             {"type": "image_url", "image_url": {"url": url}} for url in urls
         ]
-    options = request.get("image", {})
     for field in ("quality", "aspect_ratio"):
         if field in options and options[field] != "auto":
             data[field] = options[field]

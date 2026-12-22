@@ -241,6 +241,7 @@ export interface ImageProfile {
   image_max_pixels?: number;
   image_min_edge?: number;
   image_min_inputs?: number;
+  image_output_formats?: string[];
   image_preserve_unmasked?: boolean;
   image_qualities: string[];
   image_references: boolean;
@@ -2518,6 +2519,7 @@ export interface TargetVariant {
   image_max_pixels?: number;
   image_min_edge?: number;
   image_min_inputs?: number;
+  image_output_formats?: string[];
   image_preserve_unmasked?: boolean;
   image_qualities: string[];
   image_references: boolean;

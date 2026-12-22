@@ -54,6 +54,10 @@ function specifications(info: Insight) {
           image.image_sizes.map((s) => s.replace("x", " × ")).join(", ") ||
           "Model default",
       ],
+      [
+        "Image output formats",
+        image.image_output_formats?.join(", ").toUpperCase() || "Model default",
+      ],
       ["Image quality", image.image_qualities.join(", ") || "Model default"],
       [
         "Input images",

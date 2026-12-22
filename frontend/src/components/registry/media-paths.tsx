@@ -44,6 +44,12 @@ export function MediaPaths({ offer }: { offer: Offer }) {
                 {path.image.image_references ? " · References" : ""}
                 {path.image.image_mask ? " · Optional mask" : ""}
               </p>
+              {!!path.image.image_output_formats?.length && (
+                <p>
+                  Formats ·{" "}
+                  {path.image.image_output_formats.join(", ").toUpperCase()}
+                </p>
+              )}
               {path.image.image_sizes.length > 0 && (
                 <p>Sizes · {path.image.image_sizes.join(", ")}</p>
               )}

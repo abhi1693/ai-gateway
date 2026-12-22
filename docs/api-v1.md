@@ -11,7 +11,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/models` | Token-scoped OpenAI model list. Each entry includes `id`, `object`, `created`, `owned_by` and `is_alias`. `X-AI-Provider: name` narrows discovery to a permitted account. |
 | `GET /v1/models/{model_id}` | Retrieve one visible catalog entry by exact ID. The same purpose and provider filters apply. Hidden and unknown IDs return 404. |
 | `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
-| `POST /v1/images/generations` | Generate one inline PNG from a prompt using a permitted model or alias. |
+| `POST /v1/images/generations` | Generate one inline image from a prompt using a permitted model or alias. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
@@ -221,11 +221,18 @@ from pathlib import Path
 result = client.images.generate(
     model="studio/gpt-image-2.5-flare",  # Replace with your model or alias ID
     prompt="Draw a lakeside meadow at dawn.",
+    output_format="jpeg",
 )
-Path("meadow.png").write_bytes(base64.b64decode(result.data[0].b64_json))
+Path("meadow.jpg").write_bytes(base64.b64decode(result.data[0].b64_json))
 ```
 
-This endpoint supports a subset of [OpenAI Images](https://developers.openai.com/api/reference/resources/images/methods/generate/). Supply `model` and `prompt`. Optional `size` and `quality` must match the same variant or use `auto`. Only `n=1`, `stream=false`, `background="auto"`, `output_format="png"` and `response_format="b64_json"` are supported. The response contains `created`, `data[0].b64_json` and token usage when reported. The gateway converts other supported raster formats to PNG locally. It never retrieves a provider URL.
+This endpoint supports a subset of [OpenAI Images](https://developers.openai.com/api/reference/resources/images/methods/generate/). Supply `model` and `prompt`. Optional `size` and `quality` must match the same variant or use `auto`. Only `n=1`, `stream=false`, `background="auto"` and `response_format="b64_json"` are supported. The response contains `created`, `output_format`, `data[0].b64_json` and token usage when reported. The gateway validates the original bytes without converting them or retrieving remote URLs.
+
+Choose `output_format` from one variant’s `image_output_formats` with `image_min_inputs=0`. Omit it for automatic selection or when the list is empty. The same option is available as `image.output_format` in chat and jobs. Pixel-preserving edits require PNG.
+
+- OpenAI Images supports `png`, `jpeg` and `webp`. [GPT Image 2.6](https://developers.openai.com/api/docs/guides/image-generation) also supports `gif` and `svg` through the direct Image API, subject to provider access.
+- [OpenRouter Images](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) uses the model’s advertised formats. Codex and generic chat paths return their native format without a format selector.
+- The gateway accepts static SVG geometry and text with explicit dimensions or a viewBox. It rejects active content, stylesheets, embedded images and external links. GIFs are limited to 128 frames and 64 Mi pixels across frames.
 
 Use chat or jobs for references, edits, masks, aspect ratios or queued delivery.
 
@@ -291,7 +298,7 @@ Send one user message with the instruction as text. Use inline data URLs in `ima
 | --- | --- |
 | `openai_images` | A listed GPT Image 2, Flare or Sunburst model on the official OpenAI API key connection uses [generations](https://developers.openai.com/api/reference/resources/images/methods/generate) for prompts and [edits](https://developers.openai.com/api/reference/resources/images/methods/edit) with ordered inline images for edits and reference-guided generation. The mask is separate. |
 | `openai_responses_image` | GPT-6.3 Astra on the OpenAI API key connection uses one hosted [image tool](https://developers.openai.com/api/docs/guides/tools-image-generation) call, ordered `input_image` parts and optional `input_image_mask`. The provider selects the underlying generator. Ordinary Astra chat still uses Chat Completions. |
-| `openrouter_images` | The official [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) advertises raster models, ratios and reference limits in `/images/models`. Inputs become ordered `input_references`. The router requires an inline result. This adapter has no edit mask and cannot guarantee token usage reporting. |
+| `openrouter_images` | The official [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) advertises output formats, ratios and reference limits in `/images/models`. Inputs become ordered `input_references`. The router requires an inline result. This adapter has no edit mask and cannot guarantee token usage reporting. |
 | Compatible chat or [Codex](#generated-images) | A target must support both image input and output for edits or references. Ordered images travel with the instruction. Masks, size and quality controls require a variant that explicitly supports them. |
 
 For the three dedicated image adapters, use one user prompt, including any image parts. The total instruction limit is 32,000 characters including role guidance. Omit prior turns, sampling, reasoning, search and structured-output settings. Use an alias without a required text schema, field checks or an evaluator. Only the Responses adapter supports an optional `max_completion_tokens` here. A request with `["text","image"]` is also accepted.

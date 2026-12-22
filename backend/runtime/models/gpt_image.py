@@ -14,6 +14,7 @@ OPENAI_IMAGE = Capabilities(
     protocol="openai_images",
     inputs=("text", "image"),
     outputs=("image",),
+    image_output_formats=("png", "jpeg", "webp"),
     image_sizes=openai_images.SIZES,
     image_qualities=openai_images.QUALITIES,
     streaming=False,
@@ -39,6 +40,10 @@ class GPTImage(Model):
     def capabilities(self, row, *, video_enabled=False):
         if self.id.startswith(("gpt-image-2.5-", "gpt-image-2.6-")):
             return replace(
-                OPENAI_IMAGE, image_qualities=openai_images.EXTENDED_QUALITIES
+                OPENAI_IMAGE,
+                image_qualities=openai_images.EXTENDED_QUALITIES,
+                image_output_formats=(*OPENAI_IMAGE.image_output_formats, "gif", "svg")
+                if self.id.startswith("gpt-image-2.6-")
+                else OPENAI_IMAGE.image_output_formats,
             )
         return OPENAI_IMAGE

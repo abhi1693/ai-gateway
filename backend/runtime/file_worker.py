@@ -157,6 +157,64 @@ def pdf_text(raw):
     return "\n\n".join(result)
 
 
+SVG_TAGS = frozenset(
+    """svg g title desc defs path rect circle ellipse line polyline polygon text tspan
+    linearGradient radialGradient stop clipPath""".split()  # noqa: SIM905
+)
+SVG_ATTRIBUTES = frozenset(
+    """id viewBox width height preserveAspectRatio x y x1 y1 x2 y2 cx cy r rx ry fx fy d points
+    fill stroke fill-rule clip-rule clip-path stroke-width stroke-linecap stroke-linejoin
+    stroke-miterlimit stroke-dasharray stroke-dashoffset transform opacity fill-opacity
+    stroke-opacity offset stop-color stop-opacity gradientUnits gradientTransform font-family
+    font-size font-weight text-anchor dominant-baseline dx dy""".split()  # noqa: SIM905
+)
+
+
+def check_svg(raw):
+    """Accept static SVG geometry only. Preserve the original verified UTF-8 bytes."""
+    from defusedxml.ElementTree import fromstring
+
+    text = raw.decode("utf-8-sig")
+    text = re.sub(
+        r'^<\?xml\s+version=["\']1\.0["\'](?:\s+encoding=["\']utf-8["\'])?\s*\?>',
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if "<?" in text:
+        raise Invalid("invalid_provider_file")
+    root = fromstring(text, forbid_dtd=True)
+    ns = "{http://www.w3.org/2000/svg}"
+    if root.tag != ns + "svg":
+        raise Invalid("invalid_provider_file")
+    for index, node in enumerate(root.iter()):
+        if (
+            index > 50000
+            or not node.tag.startswith(ns)
+            or node.tag[len(ns) :] not in SVG_TAGS
+        ):
+            raise Invalid("invalid_provider_file")
+        for key, value in node.attrib.items():
+            if key not in SVG_ATTRIBUTES or not re.fullmatch(
+                r"[a-zA-Z0-9#., +%()_\s-]*", value
+            ):
+                raise Invalid("invalid_provider_file")
+            if "url" in value.lower() and not re.fullmatch(r"url\(#[\w-]+\)", value):
+                raise Invalid("invalid_provider_file")
+    if (
+        "width" in root.attrib
+        and "height" in root.attrib
+        and "%" not in root.get("width") + root.get("height")
+    ):
+        dims = [root.get(k).removesuffix("px") for k in ("width", "height")]
+    else:
+        _, _, *dims = root.get("viewBox", "").replace(",", " ").split()
+    width, height = map(float, dims)
+    if not (0 < width <= 32768 and 0 < height <= 32768):
+        raise Invalid("invalid_provider_file")
+    return width, height
+
+
 def check_image(raw, ext, *, size=None, still=False, mask_for=None, preserve=False):
     from PIL import Image
 
@@ -174,6 +232,12 @@ def check_image(raw, ext, *, size=None, still=False, mask_for=None, preserve=Fal
     # In particular JPEG verify() alone need not read a single scan line.
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
         pic.load()
+        if ext == "gif" and not still:
+            if pic.n_frames * pic.width * pic.height > 64 * 1024**2:
+                raise Invalid("file_too_large")
+            for frame in range(1, pic.n_frames):
+                pic.seek(frame)
+                pic.load()
         if preserve and (
             ext != "png" or raw[24] != 8 or pic.getexif().get(274, 1) != 1
         ):
@@ -723,7 +787,17 @@ def main():
                     ext = "webp"
                 else:
                     ext = "png"
-            (width, height), _ = check_image(raw, ext, size=request["size"], still=True)
+            if ext == "svg":
+                width, height = check_svg(raw)
+                if (
+                    request["size"] != "auto"
+                    and request["size"] != f"{width:g}x{height:g}"
+                ):
+                    raise Invalid("image_size_mismatch")
+            else:
+                (width, height), _ = check_image(
+                    raw, ext, size=request["size"], still=ext != "gif"
+                )
             if ratio := request.get("ratio"):
                 w, h = map(float, ratio.split(":"))
                 # Aspect-only models round to their own pixel grids.
@@ -732,19 +806,6 @@ def main():
             response = {"ok": True, "ext": ext}
             if request.get("preserve"):
                 response["data"] = preserve_pixels(raw, request["preserve"])
-        elif request["op"] == "to_png":
-            from PIL import Image
-
-            raw = base64.b64decode(request["data"], validate=True)
-            # Delivery already verified the file in the sandbox.
-            with Image.open(io.BytesIO(raw), formats=["JPEG", "WEBP", "GIF"]) as pic:
-                if getattr(pic, "n_frames", 1) != 1:
-                    raise Invalid("invalid_provider_file")
-                output = io.BytesIO()
-                pic.convert("RGBA").save(output, format="PNG")
-                if output.tell() > 6 * 1024**2:
-                    raise Invalid("invalid_provider_file")
-                response = {"data": base64.b64encode(output.getvalue()).decode("ascii")}
         elif request["op"] == "check_video":
             check_video(
                 base64.b64decode(request["data"], validate=True),

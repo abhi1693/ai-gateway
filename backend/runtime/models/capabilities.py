@@ -20,6 +20,7 @@ class ImageProfile(Strict):
     """Capabilities of one delivery path, before workspace permission checks."""
 
     image_backend: ImageProtocol | None
+    image_output_formats: list[str] = Field(default_factory=list)
     image_sizes: list[str]
     image_aspect_ratios: list[str] = Field(default_factory=list)
     image_qualities: list[str]
@@ -107,7 +108,7 @@ class Capabilities:
     image_max_inputs: int = content_files.MAX_FILES
     image_min_edge: int = 1
     image_max_pixels: int = image_inputs.MAX_PIXELS
-    image_format: Literal["png", "jpeg", "webp"] | None = None
+    image_output_formats: tuple[str, ...] = ()
     embeddings: bool = False
     # Some chat models have dedicated media workflows under the same model ID.
     image: Capabilities | None = None
@@ -134,6 +135,7 @@ class Capabilities:
         mask = self.accepts_mask and edit and flags["image_mask"]
         return ImageProfile(
             image_backend=self.protocol if self.image_only else None,
+            image_output_formats=list(self.image_output_formats),
             image_sizes=list(self.image_sizes),
             image_aspect_ratios=list(self.image_ratios),
             image_qualities=list(self.image_qualities),
@@ -254,6 +256,11 @@ class Capabilities:
         return self._unsupported_image_options(request.get("image", {}))
 
     def _unsupported_image_options(self, options):
+        if (
+            "output_format" in options
+            and options["output_format"] not in self.image_output_formats
+        ):
+            return "unsupported_image_format"
         if (
             "aspect_ratio" in options
             and options["aspect_ratio"] not in self.image_ratios

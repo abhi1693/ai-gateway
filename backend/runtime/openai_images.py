@@ -23,7 +23,7 @@ EXTENDED_QUALITIES = (*QUALITIES, "xhigh", "max")
 def translate(request, limit, *, responses, opaque=False):
     prompt, urls = image_inputs.prompt_and_urls(request)
     config = request.get("image", {})
-    options = {"output_format": "png"}
+    options = {"output_format": config.get("output_format", "png")}
     if opaque:
         options["background"] = "opaque"
     for field in ("size", "quality"):
