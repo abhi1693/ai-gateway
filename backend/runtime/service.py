@@ -184,7 +184,8 @@ class Router:
             result = await resolve(
                 self.engine,
                 Headers(scope=scope),
-                messages=scope["type"] == "http" and scope["path"] == "/v1/messages",
+                messages=scope["type"] == "http"
+                and scope["path"] in ("/v1/messages", "/v1/messages/count_tokens"),
             )
         except SQLAlchemyError:
             return await deny(scope, receive, send, 503, "configuration_unavailable")

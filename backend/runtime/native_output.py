@@ -9,6 +9,7 @@ from chat_output import Stream, capture_usage, event_data
 from claude_output import capture_native_usage
 from contracts import unique_object
 from providers.transport import bounded
+from usage import valid_count
 
 
 def _observe(body, claude, meter):
@@ -50,8 +51,23 @@ def _observe(body, claude, meter):
         )
 
 
-async def receive(response, mime, data, protocol, meter, stack):
-    claude = protocol == "messages"
+def _count(body, claude):
+    if (
+        not isinstance(body, dict)
+        or body.get("error")
+        or not valid_count(body.get("input_tokens"))
+    ):
+        raise ValueError
+    result = {"input_tokens": body["input_tokens"]}
+    if not claude:
+        if body.get("object") != "response.input_tokens":
+            raise ValueError
+        result["object"] = "response.input_tokens"
+    return result
+
+
+async def receive(response, mime, data, native, meter, stack):
+    claude = native.protocol == "messages"
     if data.get("stream"):
         if mime != "text/event-stream":
             raise ValueError
@@ -60,6 +76,10 @@ async def receive(response, mime, data, protocol, meter, stack):
         raise ValueError
     raw = b"".join([part async for part in bounded(response)])
     body = await decode(raw, object_pairs_hook=unique_object)
+    if native.count_only:
+        return await json_response(
+            _count(body, claude), headers={"Cache-Control": "no-store"}
+        )
     try:
         _observe(body, claude, meter)
     except (AttributeError, KeyError) as exc:

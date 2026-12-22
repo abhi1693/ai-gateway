@@ -164,9 +164,7 @@ class ProviderDispatch:
         if native:
             support = replace(support, protocol=native.protocol)
             url = (
-                self.cfg.providers[source_name].base_url.rstrip("/")
-                + "/"
-                + native.protocol
+                self.cfg.providers[source_name].base_url.rstrip("/") + "/" + native.path
             )
             translated = native.outbound(data["model"], budget)
         elif support.protocol == "messages":
@@ -279,14 +277,15 @@ class ProviderDispatch:
         source_name = self.reserve_source(member, admission, stack)
         if source_name is None:
             return failure(429, "provider_busy")
+        native = request.scope.get("native_request")
         call = ProviderCall(
             model,
-            meter,
+            None if native and native.count_only else meter,
             run,
             stack,
             request.scope.get("delivery"),
             blocked_image=image_blocks.get(source_name),
-            native=request.scope.get("native_request"),
+            native=native,
         )
         # Only translate a copy. Policies, pricing and output measurement must
         # see the original chat fields, even for Responses-based providers.

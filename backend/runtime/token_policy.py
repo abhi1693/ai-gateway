@@ -316,9 +316,11 @@ class Meter:
         self.replay = guard
         return await self.admit()
 
-    def reserve_activity(self, activity, policy, now, *, continuation):
+    def reserve_activity(
+        self, activity, policy, now, *, continuation, count_only=False
+    ):
         """Stage token counters on a copy until admission succeeds."""
-        if policy.budget:
+        if policy.budget and not count_only:
             budget = budget_state(policy, activity, now)
             if budget.exhausted:
                 self.retry_after = until_reset(policy.period, now)
@@ -382,7 +384,19 @@ class Meter:
             console.annotate(trace=self.run.report["trace_id"])
         return None
 
-    async def _reserve(self, s, prepared, job_scope, continuation):
+    async def admit_count(self):
+        """Commit a request slot without opening a generation or token hold."""
+        import database as db
+
+        if self.run or self.started:
+            raise RuntimeError("Expected a fresh meter")
+        async with db.AsyncSession(self.engine) as session:
+            _, error = await self._reserve(session, None, None, False, count_only=True)
+            if not error:
+                await session.commit()
+            return error
+
+    async def _reserve(self, s, prepared, job_scope, continuation, *, count_only=False):
         import journal
         from costs import ledger
 
@@ -435,7 +449,7 @@ class Meter:
                 return None, "token_rate_limit"
         activity = dict(token.activity)
         if error := self.reserve_activity(
-            activity, policy, now, continuation=continuation
+            activity, policy, now, continuation=continuation, count_only=count_only
         ):
             return None, error
         if self.replay and not await self.replay.valid_for_admission(s):

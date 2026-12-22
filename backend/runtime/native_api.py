@@ -34,11 +34,31 @@ FIELDS = {
 }
 
 
+COUNT_PATHS = {
+    "messages": "messages/count_tokens",
+    "responses": "responses/input_tokens",
+}
+COUNT_FIELDS = {
+    "messages": FIELDS["messages"]
+    - {"max_tokens", "stop_sequences", "metadata", "stream"},
+    "responses": (
+        FIELDS["responses"]
+        - {"max_output_tokens", "temperature", "top_p", "store", "metadata", "stream"}
+    )
+    | {"truncation", "personality"},
+}
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Native:
     protocol: Protocol
     body: dict
     version: str | None
+    count_only: bool = False
+
+    @property
+    def path(self):
+        return COUNT_PATHS[self.protocol] if self.count_only else self.protocol
 
     def matches(self, provider):
         if self.protocol == "responses":
@@ -50,6 +70,8 @@ class Native:
         )
 
     def outbound(self, model, limit):
+        if self.count_only:
+            return {**self.body, "model": model}
         if self.protocol == "messages":
             return {**self.body, "model": model, "max_tokens": limit}
         return {**self.body, "model": model, "max_output_tokens": limit, "store": False}
@@ -208,9 +230,14 @@ def _options(body, claude, view):
         )
 
 
-def parse(raw, protocol, version):
+def parse(raw, path, version):
+    protocol = path.split("/", 1)[0]
+    count_only = path != protocol
+    if count_only and path != COUNT_PATHS[protocol]:
+        raise ValueError
+    allowed = COUNT_FIELDS if count_only else FIELDS
     body = json.loads(raw, object_pairs_hook=unique_object)
-    if not isinstance(body, dict) or body.keys() - FIELDS[protocol]:
+    if not isinstance(body, dict) or body.keys() - allowed[protocol]:
         raise ValueError
     claude = protocol == "messages"
     if claude and version not in (
@@ -222,7 +249,7 @@ def parse(raw, protocol, version):
     view = {"model": body["model"], "messages": list(_messages(body, claude))}
     if "stream" in body:
         view["stream"] = body["stream"]
-    if claude or "max_output_tokens" in body:
+    if not count_only and (claude or "max_output_tokens" in body):
         view["max_tokens"] = body["max_tokens" if claude else "max_output_tokens"]
     _options(body, claude, view)
-    return Native(protocol, body, version), view
+    return Native(protocol, body, version, count_only), view

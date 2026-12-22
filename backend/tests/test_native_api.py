@@ -21,6 +21,10 @@ MSG = {
     "max_tokens": 32,
 }
 RESP = {"model": "a/m", "input": "hi", "max_output_tokens": 32}
+ANTHROPIC_COUNT = CLAUDE + "/count_tokens"
+OPENAI_COUNT = OPENAI + "/input_tokens"
+COUNT_MSG = {"model": "b/m", "messages": MSG["messages"]}
+COUNT_RESP = {"model": "a/m", "input": "hi"}
 KEY = {"x-api-key": "air_test", "anthropic-version": "2026-10-21"}
 
 
@@ -128,6 +132,16 @@ def upstream(request):
     assert data["model"] == "m"
     assert "air_test" not in str(request.headers)
     claude = request.url.host == "api.anthropic.com"
+    if request.url.path == ANTHROPIC_COUNT:
+        assert claude and request.headers["anthropic-version"] == "2026-10-21"
+        assert data == {**COUNT_MSG, "model": "m"}
+        return httpx.Response(200, json={"input_tokens": 7})
+    if request.url.path == OPENAI_COUNT:
+        assert request.url.host == "api.openai.com"
+        assert data == {**COUNT_RESP, "model": "m"}
+        return httpx.Response(
+            200, json={"object": "response.input_tokens", "input_tokens": 11}
+        )
     if claude:
         assert (
             request.url.path == CLAUDE
@@ -358,6 +372,8 @@ async def test_official_sdk_clients(storage):
             "max_tokens": 32,
             "messages": [{"role": "user", "content": "hi"}],
         }
+        assert o.responses.input_tokens.count(**COUNT_RESP).input_tokens == 11
+        assert a.messages.count_tokens(**COUNT_MSG).input_tokens == 7
         assert o.responses.create(**oa).output_text == "Hi"
         assert a.messages.create(**ca).content[0].text == "Hi"
         assert (
@@ -398,3 +414,132 @@ async def test_native_provider_header_and_function_output(storage):
     with TestClient(make(storage, send)) as c:
         resp = c.post(OPENAI, json=payload, headers={**AUTH, "X-AI-Provider": "a"})
         assert resp.is_success, resp.text
+
+
+async def test_counts_consume_rate_slots_without_generation_holds(storage):
+    await setup_native(storage, Policy(rpm=2, budget=1), limit="0.000001")
+    with TestClient(make(storage, upstream)) as client:
+        a = client.post(ANTHROPIC_COUNT, json=COUNT_MSG, headers=KEY)
+        assert a.json() == {"input_tokens": 7}, a.text
+        o = client.post(OPENAI_COUNT, json=COUNT_RESP, headers=AUTH)
+        assert o.json() == {"object": "response.input_tokens", "input_tokens": 11}, (
+            o.text
+        )
+        assert a.headers["cache-control"] == o.headers["cache-control"] == "no-store"
+        blocked = client.post(OPENAI_COUNT, json=COUNT_RESP, headers=AUTH)
+        assert (
+            blocked.status_code == 429
+            and blocked.json()["error"]["code"] == "token_rate_limit"
+        )
+    async with db.AsyncSession(storage) as s:
+        token = await s.get(db.ApiToken, db.digest("air_test"))
+        assert token.activity["requests"] == 2
+        assert not token.activity.get("pending") and not token.activity.get(
+            "day", {}
+        ).get("tokens")
+        assert not (await s.exec(select(CostCall))).all()
+        assert not (await s.exec(select(CostPeriod))).all()
+
+
+async def test_counts_reject_generation_fields_and_other_origins(storage):
+    await setup_native(storage)
+    with TestClient(
+        make(storage, lambda _: pytest.fail("unexpected upstream request"))
+    ) as c:
+        for path, body in [
+            (ANTHROPIC_COUNT, MSG),
+            (OPENAI_COUNT, RESP),
+            (OPENAI_COUNT, {**COUNT_RESP, "stream": True}),
+            (ANTHROPIC_COUNT, {**COUNT_MSG, "model": "a/m"}),
+            (OPENAI_COUNT, {**COUNT_RESP, "model": "b/m"}),
+            (OPENAI_COUNT, {**COUNT_RESP, "previous_response_id": "private"}),
+        ]:
+            rejection = c.post(path, json=body, headers=AUTH)
+            assert rejection.status_code == 400
+            if body in (MSG, RESP):
+                assert (
+                    "Omit output token limits" in rejection.json()["error"]["message"]
+                )
+        assert (
+            c.post(ANTHROPIC_COUNT, json=COUNT_MSG, headers={**AUTH, **KEY}).status_code
+            == 401
+        )
+
+
+async def test_count_failures_redact_provider_data(storage):
+    await setup_native(storage)
+    results = iter(
+        [
+            httpx.Response(200, json={"input_tokens": True, "message": "private"}),
+            httpx.Response(200, json={"input_tokens": -1, "message": "private"}),
+            httpx.Response(200, json={"object": "response", "input_tokens": 2}),
+            httpx.Response(
+                429,
+                json={"error": {"message": "private"}},
+                headers={"retry-after": "5"},
+            ),
+        ]
+    )
+
+    def send(request):
+        if request.method == "GET":
+            return upstream(request)
+        assert request.url.path == OPENAI_COUNT
+        return next(results)
+
+    with TestClient(make(storage, send)) as c:
+        for status in (502, 502, 502, 429):
+            resp = c.post(OPENAI_COUNT, json=COUNT_RESP, headers=AUTH)
+            assert resp.status_code == status and "private" not in resp.text
+        assert resp.headers["retry-after"] == "5"
+
+
+async def test_counts_require_direct_access(storage):
+    await setup_native(storage, Policy(aliases=["test"]))
+    with TestClient(
+        make(storage, lambda _: pytest.fail("unexpected upstream request"))
+    ) as c:
+        for path, payload in ((OPENAI_COUNT, COUNT_RESP), (ANTHROPIC_COUNT, COUNT_MSG)):
+            response = c.post(path, json=payload, headers=AUTH)
+            assert response.status_code == 403
+            assert response.json()["error"]["code"] == "alias_required"
+
+
+async def test_counts_preserve_pending_generation_and_tool_schemas(storage):
+    import time
+
+    await setup_native(storage, Policy(budget=100))
+    pending = time.time()
+    async with db.AsyncSession(storage) as s, s.begin():
+        token = await s.get(db.ApiToken, db.digest("air_test"))
+        token.activity = {"pending": pending}
+    schema = {"type": "object", "properties": {"place": {"type": "string"}}}
+    payloads = {
+        ANTHROPIC_COUNT: {
+            **COUNT_MSG,
+            "system": "test",
+            "tools": [{"name": "lookup", "input_schema": schema}],
+        },
+        OPENAI_COUNT: {
+            **COUNT_RESP,
+            "instructions": "test",
+            "tools": [{"type": "function", "name": "lookup", "parameters": schema}],
+        },
+    }
+
+    def send(req):
+        if req.method == "GET":
+            return upstream(req)
+        assert json.loads(req.content) == {**payloads[req.url.path], "model": "m"}
+        result = {"input_tokens": 32, "private": "redacted"}
+        if req.url.path == OPENAI_COUNT:
+            result["object"] = "response.input_tokens"
+        return httpx.Response(200, json=result)
+
+    with TestClient(make(storage, send)) as c:
+        for path, payload in payloads.items():
+            resp = c.post(path, json=payload, headers=AUTH)
+            assert resp.json()["input_tokens"] == 32 and "redacted" not in resp.text
+    async with db.AsyncSession(storage) as s:
+        token = await s.get(db.ApiToken, db.digest("air_test"))
+        assert token.activity["pending"] == pending

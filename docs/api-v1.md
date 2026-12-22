@@ -4,7 +4,7 @@ A client owns a logical job, its idempotency key and application acceptance. The
 
 ## Calling an alias
 
-Supply one workspace API token in `Authorization: Bearer …`. The Messages route also accepts the token in `x-api-key` instead. Use HTTPS outside loopback. Keep the token in the calling service. Use `Content-Type: application/json` for POST. Successful JSON responses and controlled errors have `Cache-Control: no-store`.
+Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic routes also accept the token in `x-api-key` instead. Use HTTPS outside loopback. Keep the token in the calling service. Use `Content-Type: application/json` for POST. Successful JSON responses and controlled errors have `Cache-Control: no-store`.
 
 | Operation | Result |
 | --- | --- |
@@ -70,6 +70,34 @@ with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
 Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
 
 Use direct API-key connections to the matching official provider. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, stored conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+
+### Count input tokens
+
+Use a separate count request when you need to check prompt size before generation. Ordinary inference makes no extra count request. Use the same direct model ID, instructions, conversation, images and client tool definitions you plan to send. Leave out generation settings such as output limits, sampling controls and `stream`.
+
+| Endpoint | Example response |
+| --- | --- |
+| [OpenAI](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count) `POST /v1/responses/input_tokens` | `{"object":"response.input_tokens","input_tokens":11}` |
+| [Anthropic](https://platform.claude.com/docs/en/api/messages/count_tokens) `POST /v1/messages/count_tokens` | `{"input_tokens":7}` |
+
+Using the clients and environment variables above, call the count method inside the corresponding client context.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    count = client.responses.input_tokens.count(
+        model=os.environ["OPENAI_TARGET"], input="hi"
+    )
+    print(count.input_tokens)
+
+with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
+    count = client.messages.count_tokens(
+        model=os.environ["ANTHROPIC_TARGET"],
+        messages=[{"role": "user", "content": "hi"}],
+    )
+    print(count.input_tokens)
+```
+
+The gateway sends the input to the selected provider. Each call uses a request slot and checks model access and concurrency. It generates no answer, consumes no generation token allowance and creates no spending reservation. A count cannot authorize a later request or override its budget checks. [Anthropic counts are estimates](https://platform.claude.com/docs/en/build-with-claude/token-counting), so actual billed usage can differ.
 
 ## Web search
 

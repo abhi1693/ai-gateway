@@ -51,23 +51,27 @@ def _check_call_cost(job, meter):
     return None
 
 
+def _denial(meter, error):
+    if error in {"cost_unbounded", "cost_budget_exhausted"}:
+        return rejection(meter.cost_denial)
+    code = {
+        "invalid_api_key": 401,
+        "workspace_changed": 409,
+        "duplicate_request": 409,
+        "execution_expired": 409,
+        "provider_cooling_down": 503,
+    }.get(error, 429)
+    return failure(
+        code,
+        error,
+        meter.retry_after if code in (429, 503) else None,
+    )
+
+
 async def _admit_meter(meter, job, scope, original, routed, stack):
     error = await meter.admit(continuation=bool(job and job.registered))
     if error:
-        if error in {"cost_unbounded", "cost_budget_exhausted"}:
-            return rejection(meter.cost_denial)
-        code = {
-            "invalid_api_key": 401,
-            "workspace_changed": 409,
-            "duplicate_request": 409,
-            "execution_expired": 409,
-            "provider_cooling_down": 503,
-        }.get(error, 429)
-        return failure(
-            code,
-            error,
-            meter.retry_after if code in (429, 503) else None,
-        )
+        return _denial(meter, error)
     meter.include_search_query = scope.get("include_query", True)
     meter.routed = routed
     meter.observation.model = original["model"]
@@ -112,6 +116,11 @@ class CallAdmission:
         headers=None,
     ):
         """Return the admitted payload and headers, or a rejection before dispatch."""
+        if call.native and call.native.count_only:
+            token = scope.get("token_meter")
+            if token and (error := await token.admit_count()):
+                return _denial(token, error)
+            return data, headers
         meter = call.meter
         if not meter:
             return data, headers

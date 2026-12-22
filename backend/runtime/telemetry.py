@@ -411,6 +411,8 @@ class Observer:
     def finish(self, scope, status, sent, first, error):
         job = scope.get("execution")
         operation = {
+            "/v1/messages/count_tokens": "token_count",
+            "/v1/responses/input_tokens": "token_count",
             "/v1/messages": "chat",
             "/v1/responses": "chat",
             "/v1/chat/completions": "chat",

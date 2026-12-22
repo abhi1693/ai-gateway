@@ -464,7 +464,7 @@ class ProviderCall:
             raise ValueError
         if self.native:
             return await native_output.receive(
-                upstream, mime, data, protocol, meter, stack
+                upstream, mime, data, self.native, meter, stack
             )
         if data.get("audio", {}).get("format") == "pcm16":
             if mime != "text/event-stream":

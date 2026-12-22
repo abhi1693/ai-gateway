@@ -183,6 +183,8 @@ def failure(
     )
     if code == "native_connection_required":
         message = "Use a direct connection for this provider. Prefix the model with the connection name or set X-AI-Provider."
+    if code == "invalid_token_count_request":
+        message = "Supply a direct model and inline input or messages. Omit output token limits, streaming, sampling and storage options when counting tokens."
     if code == "invalid_native_request":
         message = "Check the native request fields. Use inline inputs and client-side tools. Stored responses and hosted tools are unavailable."
     if code == "forced_tool_choice_not_supported":
@@ -297,7 +299,12 @@ async def _read_payload(request, decision, allow_tools):
             TypeError,
             RecursionError,
         ):
-            return failure(400, "invalid_native_request")
+            code = (
+                "invalid_token_count_request"
+                if protocol in native_api.COUNT_PATHS.values()
+                else "invalid_native_request"
+            )
+            return failure(400, code)
         request.scope["native_request"] = native
         return view
     if len(body) >= LARGE:

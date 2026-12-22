@@ -523,6 +523,16 @@ def install(
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
 
+    @api.post("/v1/messages/count_tokens", max_body_size=content_files.WIRE_LIMIT)
+    async def message_tokens(request: Request):
+        request.scope["native_protocol"] = "messages/count_tokens"
+        return await inference(request, decision=False)
+
+    @api.post("/v1/responses/input_tokens", max_body_size=content_files.WIRE_LIMIT)
+    async def response_tokens(request: Request):
+        request.scope["native_protocol"] = "responses/input_tokens"
+        return await inference(request, decision=False)
+
     @api.post("/v1/messages", max_body_size=content_files.WIRE_LIMIT)
     async def messages(request: Request):
         request.scope["native_protocol"] = "messages"
@@ -897,6 +907,12 @@ def install(
         if preview:
             return await preview_direct(
                 request, project, policy, target, data, decision
+            )
+        native = request.scope.get("native_request")
+        if native and native.count_only:
+            # Counts have no inference execution, response cache or cost journal.
+            return await pipeline.dispatch.execute(
+                request, project, policy, admission, data, target, stack
             )
         return await pipeline.run_direct(
             request, project, policy, admission, data, target, stack, decision=decision
