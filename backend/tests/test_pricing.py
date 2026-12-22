@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from chat_output import capture_usage
 from costs import ledger
+from costs.catalog import catalog_pricing
 from costs.pricing import Pricing, conditions, decimal, price_book, usd
 from model_registry.schema import Price
 from pydantic import ValidationError
@@ -621,3 +622,43 @@ def test_admission_binds_quote_to_actual_start_across_midnight(wait, expected):
     assert item.created == now
     assert item.details["day"] == meter.pricing.day == ledger.day_at(now)
     assert item.reserved == expected
+
+
+def test_catalog_pricing_units_and_tiers():
+    book = calc(
+        *TEXT,
+        rate("input", 4, min_context=1001),
+        rate("cache_read", "0.125"),
+        rate("cache_write", 0),
+        rate("request", "0.05", unit="request"),
+        rate("request", 10, "web_search", "search"),
+        rate("output", 1, tier="batch"),
+    )
+    base = {
+        "prompt": "0.000002",
+        "completion": "0.00001",
+        "input_cache_read": "0.000000125",
+        "input_cache_write": "0",
+        "request": "0.05",
+        "web_search": "0.01",
+    }
+    assert catalog_pricing(book, 1000) == base
+    assert catalog_pricing(book) == {
+        **base,
+        "overrides": [{**base, "min_prompt_tokens": 1001, "prompt": "0.000004"}],
+    }
+    assert "web_search" not in catalog_pricing(book, provider_search=False)
+
+
+def test_catalog_pricing_unknown_and_free():
+    assert catalog_pricing(calc(rate("input", 2, max_context=100))) is None
+    assert catalog_pricing(calc(rate("input", 2, variable=True))) is None
+    assert catalog_pricing(calc(rate("input", 2, ends=TODAY))) is None
+    assert catalog_pricing(calc(*TEXT, channel="subscription")) == {
+        "prompt": "0",
+        "completion": "0",
+    }
+    assert catalog_pricing(calc(*TEXT, rate("input", 3, source="Override"))) == {
+        "prompt": "0.000003",
+        "completion": "0.00001",
+    }

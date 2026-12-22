@@ -1678,7 +1678,12 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
             if entry["is_alias"]:
                 body = result.json()
                 assert body["supported_endpoints"] == [CHAT, PREVIEW]
-                assert len(body["capabilities"]) == 2
+                assert body["pricing"] is None
+                assert [v["pricing"] for v in body["capabilities"]] == [
+                    {"prompt": "0.000001", "completion": "0.000001"},
+                    {"prompt": "0.000002", "completion": "0.000002"},
+                    None,
+                ]
                 assert all(
                     v["streaming"] is False and v["context_window"] is None
                     for v in body["capabilities"]
@@ -1744,10 +1749,12 @@ async def test_alias_metadata_restricts_features_and_limits(storage, monkeypatch
             "owned_by",
             "is_alias",
             "supported_endpoints",
+            "pricing",
             "capabilities",
         }
         assert sorted(data["capabilities"], key=lambda v: v["max_output_tokens"]) == [
             {
+                "pricing": None,
                 "context_window": 8192,
                 "max_output_tokens": limit,
                 "input_modalities": None,

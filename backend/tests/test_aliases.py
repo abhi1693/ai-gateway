@@ -138,6 +138,11 @@ async def test_nested_permissions_and_grants(storage):
         detail = client.get("/v1/models/test", headers=AUTH)
         assert detail.is_success and "workers" not in detail.text
         (capability,) = detail.json()["capabilities"]
+        assert (
+            detail.json()["pricing"]
+            == capability["pricing"]
+            == {"prompt": "0.000002", "completion": "0.000002"}
+        )
         assert capability["streaming"] is False and capability["web_search"] is False
         assert client.get("/v1/models/workers", headers=AUTH).status_code == 404
         variants = client.options(CHAT, params={"model": "test"}, headers=AUTH).json()[

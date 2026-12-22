@@ -496,7 +496,9 @@ def install(
             )
         return None
 
-    discovery.install(api, cfg, disabled, selection, discover, support_for, snapshots)
+    discovery.install(
+        api, cfg, disabled, selection, discover, support_for, snapshots, registered
+    )
 
     @api.get("/v1/traces")
     async def traces(request: Request):

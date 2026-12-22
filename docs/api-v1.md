@@ -42,11 +42,25 @@ For [OpenAI model retrieval](https://developers.openai.com/api/reference/resourc
 
 Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. Provider lifecycle and capability details are not forwarded.
 
-For an alias, the single-model response also includes `supported_endpoints` and `capabilities`. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations appear once. The list endpoint stays compact.
+For an alias, the single-model response also includes `supported_endpoints` and `capabilities`. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
 
 - `context_window` covers input and output together. `max_output_tokens` is the smallest known ceiling across the project, alias, model output and context limits. A long prompt can reduce the available output.
 - `input_modalities`, `output_modalities` and `reasoning_efforts` describe advertised choices. An empty reasoning list means the caller cannot select a level.
 - `streaming`, `structured_output` and `web_search` reflect feature permissions and known support. A `null` field means support or a limit is unknown.
+
+Each combination includes [OpenRouter-style pricing](https://openrouter.ai/docs/api/api-reference/models/get-models) from the active gateway rate card. The top-level `pricing` repeats the shared rates when all combinations agree. Otherwise it is `null`. Read `capabilities[].pricing` for the individual options. A missing field or `null` means no reliable price is available. An explicit `"0"` means no metered charge for that unit.
+
+```json
+{
+  "pricing": {
+    "prompt": "0.000002",
+    "completion": "0.00001",
+    "input_cache_read": "0.000000125"
+  }
+}
+```
+
+Prices are decimal strings in USD per unit. In this example, a million ordinary input tokens cost $2 and a million output tokens cost $10. Cache reads, cache writes and internal reasoning also use per-token rates. The `request`, `image` and `web_search` fields apply per request, input image and provider search respectively. For long prompts, use the last `overrides` entry whose `min_prompt_tokens` is at most the prompt length. These default rates exclude specialized service tiers and may omit media or tool charges. They do not guarantee the final request cost.
 
 Alias requests use Chat Completions. Use `POST /v1/chat/completions/validate` to check a specific prompt and options. Discovery does not reserve funds or guarantee current availability.
 

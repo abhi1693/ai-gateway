@@ -25,7 +25,9 @@ from chat_protocol import (
     is_alias,
     qualified_model,
 )
+from costs import ledger
 from costs import messages as cost_messages
+from costs.catalog import catalog_pricing
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from models.discovery import discover_profile
@@ -153,7 +155,7 @@ def summarize(profiles):
 def alias_metadata(profiles, limit):
     """Only publish request-facing fields. Collapse indistinguishable paths."""
     variants = {}
-    for shape, facts, policy in profiles:
+    for shape, facts, policy, book in profiles:
         if routing.limit_issue(policy, facts, 0, 0):
             continue
         params = shape.parameters
@@ -181,13 +183,20 @@ def alias_metadata(profiles, limit):
             "reasoning_efforts": shape.reasoning_efforts,
             **flags,
         }
-        variants[tuple(variant.values())] = variant
+        variant["pricing"] = catalog_pricing(
+            book, context, provider_search="provider" in shape.engines
+        )
+        variants[repr(variant)] = variant
+    shared = next(iter(variants.values()))["pricing"] if variants else None
+    if any(v["pricing"] != shared for v in variants.values()):
+        shared = None
     return {
+        "pricing": shared,
         "supported_endpoints": ["/v1/chat/completions", "/v1/chat/completions/validate"]
         if variants
         else [],
         # Canonical order keeps fallback priority private.
-        "capabilities": [variants[key] for key in sorted(variants, key=repr)],
+        "capabilities": [variants[key] for key in sorted(variants)],
     }
 
 
@@ -245,7 +254,9 @@ def validation(
     )
 
 
-def install(api, cfg, disabled, selection, discover, support_for, snapshots):
+def install(
+    api, cfg, disabled, selection, discover, support_for, snapshots, registered
+):
     """Use the same catalogs, metadata cache and allowed members as inference."""
     default_policy = FeaturePolicy()
 
@@ -592,6 +603,23 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 except HTTPException:
                     return failure(409, "workspace_changed")
 
+        def priced_paths():
+            search = policies.api_search_provider(request.scope, cfg, alias)
+            at = time.time()
+            for leaf in visible(alias, model_id):
+                name = leaf.connection
+                for model, sources in catalogs.items():
+                    if name not in sources or not leaf.allows(model):
+                        continue
+                    info = details.get(name, {}).get("insights", {}).get(model, {})
+                    book = ledger.calculator(
+                        registered.get(name), model, info, "chat", {}, "chat", at
+                    )
+                    for profile in path_profiles(
+                        name, model, leaf, details, policy, project, search, purpose
+                    ):
+                        yield (*profile, book)
+
         def listing():
             def eligible(name, model, alias=None):
                 if purpose not in ("image", "video"):
@@ -654,24 +682,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 return failure(404, "model_not_found")
             entry = entries[0]
             if entry["is_alias"]:
-                search = policies.api_search_provider(request.scope, cfg, alias)
-                profiles = (
-                    profile
-                    for leaf in visible(alias, model_id)
-                    for model, sources in catalogs.items()
-                    if leaf.connection in sources and leaf.allows(model)
-                    for profile in path_profiles(
-                        leaf.connection,
-                        model,
-                        leaf,
-                        details,
-                        policy,
-                        project,
-                        search,
-                        purpose,
-                    )
-                )
-                entry.update(alias_metadata(profiles, project.max_tokens))
+                entry.update(alias_metadata(priced_paths(), project.max_tokens))
             if "x-api-key" in request.headers or "anthropic-version" in request.headers:
                 # The gateway catalog uses epoch zero for unknown creation times.
                 entry.update(
