@@ -1,0 +1,61 @@
+from itertools import product
+
+from ..rates import DIVISOR, ZERO, decimal, token_sides
+from .base import QuoteStrategy, Unavailable
+
+_EXTRA_TOKEN_RATES = {
+    "input": (("text", "cache_read"), ("text", "cache_write")),
+    "output": (("reasoning", "output"),),
+}
+
+
+class TextQuote(QuoteStrategy):
+    def bound(self, inputs, outputs, tiers, require_cache_write):
+        # Any threshold along the input interval can change the cost of all tokens.
+        points = {0, inputs}
+        for rate in self.rates:
+            for k in ("max_context", "min_context"):
+                if (n := rate.get(k)) is not None:
+                    points.update(x for x in (n - 1, n, n + 1) if 0 <= x <= inputs)
+        upper = ZERO
+        for n, tier in product(points, tiers):
+            prices = self.prices(n, tier)
+            total = self._text_cost(prices, n, outputs, require_cache_write)
+            upper = max(total, upper)
+        return upper
+
+    def _text_cost(self, prices, inputs, outputs, require_cache_write):
+        if require_cache_write:
+            # An explicit write needs priced reads and writes in every
+            # applicable tier, even if the ordinary text price is known.
+            for name in ("input", "cache_write", "cache_read"):
+                rate = prices.get(("text", name))
+                if (
+                    not rate
+                    or rate.get("source") in (None, "Override")
+                    or rate["unit"] != "token"
+                ):
+                    raise Unavailable("missing_cache_price")
+        total = ZERO
+        for direction in token_sides(self.operation, prices):
+            quantity = inputs if direction == "input" else outputs
+            rate = self._max_token_rate(prices, direction)
+            total += rate * quantity / DIVISOR["token"]
+        if ("text", "request") in prices:
+            fixed = prices["text", "request"]
+            if not fixed or fixed["unit"] != "request":
+                raise Unavailable("variable_rate")
+            total += decimal(fixed["usd"])
+        return total
+
+    def _max_token_rate(self, prices, direction):
+        key = ("text", direction)
+        if key not in prices:
+            if not any(("text", k) in prices for k in ("input", "output")):
+                raise Unavailable("missing_prices")
+            raise Unavailable(f"missing_{direction}_price")
+        rates = [prices[key]]
+        rates.extend(prices[k] for k in _EXTRA_TOKEN_RATES[direction] if k in prices)
+        if any(not rate or rate["unit"] != "token" for rate in rates):
+            raise Unavailable("variable_rate")
+        return max(decimal(rate["usd"]) for rate in rates)

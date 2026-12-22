@@ -518,3 +518,23 @@ def test_mixed_fixed_and_token_media_share_the_input_cache():
     partial = pricing.calculate({**units, "audio_cached": 301})
     assert partial.state == "partial" and partial.amount == D("0.02")
     assert partial.details["reason"] == "Invalid cached media breakdown"
+
+
+@pytest.mark.parametrize("medium", ["image", "video"])
+def test_media_quote_fallback_and_mixed_rate_guard(medium):
+    price = calc(
+        rate("request", 0.03, medium, "request"),
+        op=medium,
+        native_image=medium == "image",
+    )
+    price.rates.append(TEXT[0])
+    assert price.quote(10, 0) is None
+    assert price.issue == medium + "_output"
+    price.rates.pop()
+    assert price.quote(10, 0) == D("0.03")
+    assert price.issue is None
+
+
+def test_video_quote_rounds_up_after_duration_conversion():
+    price = calc(rate("output", 1, "video", "minute"), op="video", duration=1)
+    assert price.quote(0, 0) == D("0.016666666667")
