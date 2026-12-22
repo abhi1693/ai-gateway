@@ -1,14 +1,11 @@
 """Join workspace inventory to shared reference data, outside the inference path."""
 
-import asyncio
 import json
-import logging
 import time
 
 import database as db
 import measurements
 from async_work import compute
-from connection_usage import read_quota
 from costs.pricing import REVIEW_TTL, valid_private_rates
 from fastapi import HTTPException
 from model_facts import PRICES, SyncSettings, identity, public_id
@@ -508,71 +505,3 @@ async def refresh(
         }
         return await enrich(engine, row, items, quotas, settings or SyncSettings())
     return None
-
-
-async def background(engine, pools, signals=None):
-    settings = SyncSettings()
-    log = logging.getLogger(__name__)
-
-    async def bounded(values, fn, count):
-        # Fixed workers, even with thousands of registered workspaces.
-        pending = iter(values)
-
-        async def consume():
-            for value in pending:
-                try:
-                    await fn(value)
-                except Exception as exc:  # noqa: BLE001 - isolate unrelated workspaces
-                    if signals:
-                        signals.background_errors.labels(
-                            "quota" if fn is read_quota else "inventory"
-                        ).inc()
-                    log.warning("Private refresh failed (%s)", type(exc).__name__)
-
-        async with asyncio.TaskGroup() as group:
-            for _ in range(count):
-                group.create_task(consume())
-
-    async def owners():
-        async with AsyncSession(engine) as s:
-            return (
-                await s.exec(
-                    select(db.Workspace.id).where(
-                        db.Workspace.registered_at.is_not(None)
-                    )
-                )
-            ).all()
-
-    async def inventory(owner):
-        async with AsyncSession(engine) as s:
-            row = await s.get(db.Workspace, owner)
-        if row and row.registered_at:
-            pool = pools.get(owner)
-            await refresh(
-                engine, row, list(pool.accounts) if pool else [], interactive=False
-            )
-
-    async def inventories():
-        while True:
-            start = time.monotonic()
-            try:
-                await bounded(await owners(), inventory, 2)
-            except Exception as exc:  # noqa: BLE001 - the next refresh can recover
-                if signals:
-                    signals.background_errors.labels("inventory").inc()
-                log.warning("Inventory sync failed (%s)", type(exc).__name__)
-            await asyncio.sleep(
-                max(5, settings.metadata_catalog_seconds - (time.monotonic() - start))
-            )
-
-    async def quotas():
-        while True:
-            accounts = [
-                a for pool in pools.values() for a in pool.accounts if not a.api
-            ]
-            await bounded(accounts, read_quota, 8)
-            await asyncio.sleep(min(300, settings.metadata_catalog_seconds))
-
-    async with asyncio.TaskGroup() as group:
-        group.create_task(inventories())
-        group.create_task(quotas())

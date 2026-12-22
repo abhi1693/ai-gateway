@@ -680,7 +680,7 @@ async def run(stack):
                 start_new_session=True,
             )
             tasks.append(asyncio.create_task(retention.wait()))
-        from insights import background
+        from private_refresh import background
 
         refresh_task = asyncio.create_task(
             background(background_engine, workers.pools, api.state.observer.signals)
