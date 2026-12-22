@@ -81,16 +81,22 @@ class _UsageCharges:
             }
         )
 
-    def duration(self, medium, side, seconds):
+    def _add_timed_media(self, medium):
+        side = "output"
+        if medium == "video" and ("video", "request") in self.prices:
+            side = "request"
         rate = self.prices.get((medium, side))
-        unit = rate["unit"] if rate else "second"
+        unit = rate["unit"] if rate else None
+        if medium == "video" and unit == "request":
+            self.add(medium, side, 1 if self.units.get("videos") else None, unit)
+            return
+        if unit == "token" or (medium == "audio" and unit not in SECONDS_PER_UNIT):
+            return
+        seconds = self.units.get("seconds")
+        unit = unit or "second"
         scale = SECONDS_PER_UNIT.get(unit)
-        self.add(
-            medium,
-            side,
-            Decimal(seconds) / scale if scale and seconds is not None else None,
-            unit,
-        )
+        quantity = Decimal(seconds) / scale if scale and seconds is not None else None
+        self.add(medium, side, quantity, unit)
 
     def picture(self, side, n):
         rate = self.prices.get(("image", side))
@@ -135,13 +141,12 @@ class _UsageCharges:
             tokens = self.units.get("decision_input")
         cache = self.units.get("cache_read", 0) if side == "input" else 0
         written = self.units.get("cache_write", 0) if side == "input" else 0
-        tokens, cache, unclassified = self._media_tokens(
-            side, tokens, cache, require_media_breakdown
-        )
-        if tokens is None and self.units.get("text_" + side) is not None:
-            tokens = self.units["text_" + side]
-        if unclassified:
+        remaining = self._media_tokens(side, tokens, cache, require_media_breakdown)
+        if remaining is None:
             return
+        tokens, cache = remaining
+        if tokens is None:
+            tokens = self.units.get("text_" + side)
         if tokens is None:
             self.missing.append("Missing " + side + " usage")
             return
@@ -171,39 +176,37 @@ class _UsageCharges:
                 )
         self.add("text", "cache_write", written)
 
+    def _expects_media(self, medium, side):
+        if side == "input":
+            return self.options.get(MEDIA_COUNTS[medium])
+        return medium == self.operation and not self.options.get("hosted")
+
     def _media_tokens(self, side, tokens, cache, require_media_breakdown):
+        """Return the remaining text counters, or None if they cannot be separated."""
         unclassified = False
         for medium in ("audio", "image", "video"):
             part = self.units.get(medium + "_" + side)
+            cached = self.units.get(medium + "_cached", 0) if side == "input" else 0
             rate = self.prices.get((medium, side))
+            # Both fixed-price and token-priced media are excluded from text.
+            if part and tokens is not None:
+                tokens -= part
             if rate and rate["unit"] != "token":
-                # A fixed per-file price replaces its media-token price.
-                # Exclude the provider's media counter from text tokens too.
-                if part and tokens is not None:
-                    tokens -= part
-                if side == "input":
-                    cache -= self.units.get(medium + "_cached", 0)
-                continue
-            expected = (
-                side == "output"
-                and medium == self.operation
-                and not self.options.get("hosted")
-            ) or (side == "input" and self.options.get(MEDIA_COUNTS[medium]))
-            if not part and expected and require_media_breakdown:
-                self.missing.append("Missing " + medium + " " + side + " breakdown")
-                unclassified = True
-            if part:
-                cached = self.units.get(medium + "_cached", 0) if side == "input" else 0
-                if tokens is not None:
-                    tokens -= part
-                if cached > cache or cached > part:
-                    self.missing.append("Invalid cached media breakdown")
-                    unclassified = True
-                    continue
                 cache -= cached
-                self.add(medium, side, part - cached)
-                self.add(medium, "cache_read", cached)
-        return tokens, cache, unclassified
+                continue
+            if not part:
+                if require_media_breakdown and self._expects_media(medium, side):
+                    self.missing.append(f"Missing {medium} {side} breakdown")
+                    unclassified = True
+                continue
+            if cached > cache or cached > part:
+                self.missing.append("Invalid cached media breakdown")
+                unclassified = True
+                continue
+            cache -= cached
+            self.add(medium, side, part - cached)
+            self.add(medium, "cache_read", cached)
+        return None if unclassified else (tokens, cache)
 
     def _reasoning_tokens(self, tokens):
         reason = self.units.get("reasoning")
@@ -230,19 +233,10 @@ class _UsageCharges:
         if ("text", "request") in self.prices:
             self.add("text", "request", 1, "request")
         self._add_images()
-        if self.operation == "audio":
-            rate = self.prices.get(("audio", "output"))
-            if rate and rate["unit"] in ("minute", "hour", "second"):
-                self.duration("audio", "output", self.units.get("seconds"))
-        if self.operation == "video" and not self.options.get("hosted"):
-            side = "request" if ("video", "request") in self.prices else "output"
-            rate = self.prices.get(("video", side))
-            if rate and rate["unit"] == "request":
-                self.add(
-                    "video", side, 1 if self.units.get("videos") else None, "request"
-                )
-            elif not rate or rate["unit"] != "token":
-                self.duration("video", side, self.units.get("seconds"))
+        if self.operation == "audio" or (
+            self.operation == "video" and not self.options.get("hosted")
+        ):
+            self._add_timed_media(self.operation)
         if self.options.get("hosted"):
             self.add("container", "request", self.units.get("containers"), "request")
         if self.options.get("search") or self.units.get("searches"):

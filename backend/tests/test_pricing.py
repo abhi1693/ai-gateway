@@ -485,3 +485,36 @@ def test_quote_requires_options_only_for_rates_in_range():
     assert pricing.quote(100, 50) == D("0.0007")
     assert pricing.quote(101, 50) is None
     assert pricing.issue == "quality"
+
+
+def test_mixed_fixed_and_token_media_share_the_input_cache():
+    pricing = calc(
+        *TEXT,
+        rate("input", 0.02, "image", "image"),
+        rate("input", 4, "audio"),
+        rate("cache_read", 1, "audio"),
+        rate("cache_read", 0.5),
+        images=1,
+        audio=1,
+    )
+    units = {
+        "input": 1000,
+        "output": 0,
+        "cache_read": 300,
+        "image_input": 200,
+        "image_cached": 100,
+        "audio_input": 300,
+        "audio_cached": 120,
+    }
+    bill = pricing.calculate(units)
+    assert bill.state == "estimated" and bill.amount == D("0.02172")
+    assert {line["item"]: line["quantity"] for line in bill.details["lines"]} == {
+        "text input": "420",
+        "text cache read": "80",
+        "audio input": "180",
+        "audio cache read": "120",
+        "image input": "1",
+    }
+    partial = pricing.calculate({**units, "audio_cached": 301})
+    assert partial.state == "partial" and partial.amount == D("0.02")
+    assert partial.details["reason"] == "Invalid cached media breakdown"
