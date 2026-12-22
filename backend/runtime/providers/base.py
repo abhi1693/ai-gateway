@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal
 
 from async_work import compute, decode
+from models import Model
+from models.capabilities import reasoning_levels
 from pydantic import Field
 from settings import FEATURE_DEFAULTS, Strict
 
-from .capabilities import Capabilities, modalities, reasoning_levels
-from .facts import common_facts
 from .profile import Profile
 from .transport import bounded, collect_pages
 
@@ -64,7 +64,9 @@ class Definition:
 
     oauth_url: ClassVar[str | None] = None
     requires_oauth_client: ClassVar[bool] = False
-    subscription_protocol: ClassVar[str | None] = None
+    model_type: ClassVar[type[Model]] = Model
+    model_families: ClassVar[tuple[type[Model], ...]] = ()
+    subscription_model: ClassVar[type[Model] | None] = None
     decision_only: ClassVar[bool] = False
     oauth_description: ClassVar[str | None] = None
 
@@ -87,14 +89,20 @@ class Definition:
             base_url=None if self.local and not configured else self.url,
         )
 
-    def supports_operation(self, channel, model, operation, protocols):
+    def model(self, name, *, provider=None):
+        for family in self.model_families:
+            if family.matches(name):
+                return family(name)
+        return self.model_type(name)
+
+    def listing(self, name, channel):
         if channel == "subscription":
-            return (
-                operation == "chat"
-                and self.subscription_protocol is not None
-                and self.subscription_protocol in protocols
-            )
-        return operation in ("chat", "audio") and "chat-completions" in protocols
+            return self.subscription_model(name) if self.subscription_model else None
+        return self.model(name)
+
+    def supports_operation(self, channel, model, operation, protocols):
+        listing = self.listing(model, channel)
+        return listing is not None and listing.supports_operation(operation, protocols)
 
     async def list_models(self, client, provider, *, capabilities=None, facts=None):
         """List models through an authenticated client bound to this connection."""
@@ -134,20 +142,11 @@ class Definition:
         return models, cursor
 
     def model_facts(self, row):
-        return common_facts(row)
+        return self.model(row.get("id", "")).model_facts(row)
 
     def capabilities(self, row, *, provider=None):
-        # Preserve unknown support for providers without capability metadata.
-        caps = row.get("capabilities")
-        flags = caps if isinstance(caps, dict) else {}
-        return Capabilities(
-            inputs=modalities(row, "input"),
-            outputs=modalities(row, "output"),
-            efforts=reasoning_levels(row),
-            streaming=flags.get("streaming"),
-            web_search=flags.get("web_search"),
-            structured=flags.get("structured_outputs"),
-            usage=flags.get("usage_reporting"),
+        return self.model(row.get("id", ""), provider=provider).capabilities(
+            row, video_enabled=bool(provider and provider.video_generation)
         )
 
     def supports_chat(self, row):

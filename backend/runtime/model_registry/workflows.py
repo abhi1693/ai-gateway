@@ -1,82 +1,17 @@
 """Show executable media paths separately from each service's native specification."""
 
-from typing import Literal
-
-from providers import Capabilities, ImageProfile, definition
-from settings import FEATURE_DEFAULTS, OPENAI_BASE, FeaturePolicy, Provider, Strict
+from providers import ImageProfile
+from providers.registry import builtin
+from settings import FeaturePolicy, Strict
 
 from .schema import Operation
 
 
-class MediaWorkflow(Strict):
-    operation: Literal["image", "video"]
-    method: Literal[
-        "codex",
-        "openai_images",
-        "openai_responses_image",
-        "openai_hosted",
-        "openrouter_images",
-        "video",
-    ]
-    image: ImageProfile | None = None
-    ratios: list[str] | None = None
-    durations: list[int] | None = None
-
-
 def media_paths(offer):
-    """Reflect the same official adapter definitions used by OPTIONS.
-
-    No account or credential is created. Opt-in paths still need authorization
-    and a matching listing in the selected workspace before dispatch.
-    """
-    if offer.provider == "openrouter":
-        if offer.facts.operation == "video":
-            return [
-                MediaWorkflow(
-                    operation="video",
-                    method="video",
-                    ratios=offer.facts.ratios,
-                    durations=offer.facts.durations,
-                )
-            ]
-        if offer.facts.operation == "image":
-            return [MediaWorkflow(operation="image", method="openrouter_images")]
-    if offer.provider != "openai":
-        return []
-    if offer.channel == "subscription":
-        codex = Capabilities(inputs=("text", "image"), outputs=("text", "image"))
-        return [
-            MediaWorkflow(
-                operation="image",
-                method="codex",
-                image=codex.image_profile(FEATURE_DEFAULTS.model_dump()),
-            )
-        ]
-    service = definition(OPENAI_BASE)
-    caps = service.capabilities(
-        {"id": offer.upstream_id},
-        provider=Provider(base_url=OPENAI_BASE, video_generation=True),
-    )
-    paths = []
-    image = caps if caps.image_only else caps.image
-    if image:
-        paths.append(
-            MediaWorkflow(
-                operation="image",
-                method=image.protocol,
-                image=image.image_profile(FEATURE_DEFAULTS.model_dump()),
-            )
-        )
-    if video := caps.video:
-        paths.append(
-            MediaWorkflow(
-                operation="video",
-                method=video.protocol,
-                ratios=list(video.video_ratios),
-                durations=list(video.video_durations),
-            )
-        )
-    return paths
+    """A public listing describes possible paths, never an account grant."""
+    service = builtin(offer.provider)
+    model = service.listing(offer.upstream_id, offer.channel) if service else None
+    return model.media_paths(offer.facts) if model else []
 
 
 class AccountModel(Strict):
@@ -111,18 +46,10 @@ def private_access(row, link, name, model, checked, info, policy: FeaturePolicy)
     video = row.config["providers"].get(name, {}).get("video_generation", False)
     inputs = inventory_modes(info, "input")
     outputs = inventory_modes(info, "output")
-    if link.provider == "openai" and link.operation == "chat":
-        if name in row.config["accounts"]:
-            inputs = ["text", "image"] if info.get("input_image", True) else ["text"]
-            outputs = ["text"]
-        else:
-            caps = definition(OPENAI_BASE).capabilities(
-                {"id": model}, provider=Provider(base_url=OPENAI_BASE)
-            )
-            if inputs is None and caps.inputs is not None:
-                inputs = list(caps.inputs)
-            if outputs is None and caps.outputs is not None:
-                outputs = list(caps.outputs)
+    if link.operation == "chat" and (service := builtin(link.provider)):
+        channel = "subscription" if name in row.config["accounts"] else "api"
+        if listing := service.listing(model, channel):
+            inputs, outputs = listing.inventory_modes(info, inputs, outputs)
     image = None
     operations = []
     if row.rules.get(name, {}).get(model, True):

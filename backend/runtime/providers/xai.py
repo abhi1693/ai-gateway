@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from models.capabilities import Capabilities
+from models.responses import ResponsesModel
+
 from .base import Definition, image_facts, model_id
-from .capabilities import Capabilities, reasoning_levels
 
 GROK_PROXY = "https://cli-chat-proxy.grok.com/v1"
 
@@ -16,7 +18,7 @@ class XAI(Definition):
     oauth_description = "Use your Grok subscription"
 
     oauth_url = GROK_PROXY
-    subscription_protocol = "responses"
+    subscription_model = ResponsesModel
 
     def parse_page(self, data, provider, discovered, facts):
         if provider.oauth != "xai":
@@ -33,19 +35,9 @@ class XAI(Definition):
             if backend not in {"chat", "language", "responses"}:
                 continue
             name = model_id(row.get("id") or row.get("model"))
-            levels = reasoning_levels(row)
-            caps = self.capabilities(row)
-            if backend == "responses":
-                caps = Capabilities(
-                    protocol="responses",
-                    efforts=levels,
-                    inputs=tuple(
-                        m
-                        for m in ("text", "image")
-                        if caps.inputs is None or m in caps.inputs
-                    ),
-                    outputs=("text",),
-                )
+            model = ResponsesModel(name) if backend == "responses" else self.model(name)
+            caps = model.capabilities(row)
+            levels = caps.efforts
             if discovered is not None and caps != Capabilities():
                 discovered[name] = caps
             if facts is not None and (

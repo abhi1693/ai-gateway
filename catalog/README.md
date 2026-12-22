@@ -21,6 +21,12 @@ An exact match on a trusted provider can rule out a known incompatible operation
 
 Create a module named after the provider ID in [the providers package](../backend/runtime/providers/). Subclass [Definition](../backend/runtime/providers/base.py) and register one instance in [BUILTINS](../backend/runtime/providers/registry.py). The inherited `list_models()` method uses the connection’s authenticated client, follows bounded pagination and returns the visible model IDs. The base class also handles chat filtering, operation support, capability discovery and model facts. Override only the behavior the provider needs. For example, [Mistral](../backend/runtime/providers/mistral.py) adds a chat filter and [Gemini](../backend/runtime/providers/gemini.py) adds access errors and token limits.
 
+## Add model behavior
+
+Add an ordinary model to the reviewed catalog using the steps below. The gateway creates a [Model](../backend/runtime/models/base.py) for each upstream ID in its provider and channel. Pricing, descriptions and limits stay in the catalog and runtime feeds.
+
+When a family needs different request handling, put its subclass in [the models package](../backend/runtime/models/) and register it on its provider. Use `model_type` for the default class, `model_families` for ordered matches and `subscription_model` for a separate subscription channel. For example, [Astra](../backend/runtime/models/astra.py) inherits GPT behavior and adds hosted media defaults. Keep origin checks on the provider and test the same ID on a custom endpoint.
+
 ## Edit the catalog
 
 1. Check `providers.yaml` and the provider’s module in [the providers package](../backend/runtime/providers/). The adapter owns the name, upstream URL and implemented methods. All built-in adapters need a profile, including self-hosted services that have no universal inventory.

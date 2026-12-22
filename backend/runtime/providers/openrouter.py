@@ -5,11 +5,11 @@ from typing import Literal
 import openrouter_images
 import openrouter_video
 from async_work import compute, decode
+from models.capabilities import Capabilities, modalities
+from models.openrouter import OpenRouterModel
 from settings import OPENROUTER_BASE
 
 from .base import Definition, image_facts, model_id
-from .capabilities import Capabilities, modalities, reasoning_levels
-from .facts import clean, number
 from .transport import ERRORS, bounded
 
 
@@ -22,60 +22,13 @@ class OpenRouter(Definition):
     oauth_description = "Authorize a new key on OpenRouter"
     models_path: str = "/models/user"
 
-    def model_facts(self, row):
-        info = super().model_facts(row)
-        params = row.get("supported_parameters")
-        if isinstance(params, list):
-            info.update(
-                reasoning="reasoning" in params or "reasoning_effort" in params,
-                web_search="web_search_options" in params,
-                structured_outputs="structured_outputs" in params,
-            )
-        top = row.get("top_provider")
-        if isinstance(top, dict) and type(top.get("max_completion_tokens")) is int:
-            info.setdefault("output", top["max_completion_tokens"])
-        prices = row.get("pricing")
-        if isinstance(prices, dict):
-            # A model may publish zero token prices and bill per request.
-            fee = number(prices.get("request", 0))
-            if fee is None:
-                return clean(info)
-            if fee:
-                info["request_usd"] = fee
-            for k, field in zip(
-                ("input_usd", "output_usd", "cache_read_usd", "cache_write_usd"),
-                ("prompt", "completion", "input_cache_read", "input_cache_write"),
-                strict=True,
-            ):
-                info[k] = number(prices.get(field), 1000000)
-        return clean(info)
-
-    def supports_operation(self, channel, model, operation, protocols):
-        if channel != "subscription" and operation in ("image", "video"):
-            return {"image": "images", "video": "videos"}[operation] in protocols
-        return super().supports_operation(channel, model, operation, protocols)
+    model_type = OpenRouterModel
 
     def supports_chat(self, row):
         if not super().supports_chat(row):
             return False
         return all(
             "text" in (modalities(row, k) or ("text",)) for k in ("input", "output")
-        )
-
-    def capabilities(self, row, *, provider=None):
-        pcm_audio = self.url == OPENROUTER_BASE
-        params = row.get("supported_parameters")
-        if isinstance(params, list):
-            return Capabilities(
-                efforts=reasoning_levels(row),
-                inputs=modalities(row, "input"),
-                outputs=modalities(row, "output"),
-                pcm_audio=pcm_audio,
-                structured="structured_outputs" in params
-                or "response_format" in params,
-            )
-        return replace(
-            super().capabilities(row, provider=provider), pcm_audio=pcm_audio
         )
 
     async def enrich_catalog(self, client, provider, models, discovered, facts):

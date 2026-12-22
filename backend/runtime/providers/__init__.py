@@ -1,13 +1,15 @@
 """Provider definitions, endpoint defaults and protocol capabilities."""
 
-from .base import Definition, Method, ProviderChoice
-from .capabilities import (
+from models.capabilities import (
     Capabilities,
     ImageProfile,
     modalities,
     reasoning_levels,
 )
-from .openai import HOSTED_MIN_TOKENS, HOSTED_VIDEO, OPENAI_IMAGE, OPENAI_IMAGE_TOOL
+from models.gpt import HOSTED_VIDEO
+from models.gpt_image import HOSTED_MIN_TOKENS, OPENAI_IMAGE, OPENAI_IMAGE_TOOL
+
+from .base import Definition, Method, ProviderChoice
 from .registry import (
     BUILTINS,
     LocalEndpoints,

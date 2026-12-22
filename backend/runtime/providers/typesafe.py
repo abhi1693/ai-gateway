@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from models.decision import DecisionModel
+
 from .base import Definition, model_id
 
 
@@ -11,15 +13,7 @@ class TypeSafe(Definition):
 
     decision_only = True
 
-    def model_facts(self, row):
-        return {**super().model_facts(row), "streaming": False}
-
-    def supports_operation(self, channel, model, operation, protocols):
-        return (
-            channel != "subscription"
-            and operation == "decision"
-            and "systemone" in protocols
-        )
+    model_type = DecisionModel
 
     def parse_page(self, data, provider, discovered, facts):
         rows = data["models"]

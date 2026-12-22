@@ -10,8 +10,9 @@ import database
 import httpx
 from async_work import TLS, compute, decode, file_io
 from endpoints import provider_transport
+from models.codex import CodexModel
 from provider_oauth import credential
-from providers import Capabilities, reasoning_levels
+from providers import reasoning_levels
 from providers.base import image_facts, model_id
 from providers.registry import catalog_adapter
 from providers.transport import ERRORS, CatalogError, collect_pages
@@ -54,15 +55,7 @@ def _codex_page(result, facts):
 
             info = native(row, "codex")
             info.setdefault("input_text", True)
-            image_facts(
-                info,
-                Capabilities(
-                    inputs=("text", "image")
-                    if info.get("input_image", True)
-                    else ("text",),
-                    outputs=("text", "image"),
-                ),
-            )
+            image_facts(info, CodexModel(name).inventory_capabilities(info))
             levels = reasoning_levels(row)
             if levels is not None:
                 info["reasoning"] = bool(levels)

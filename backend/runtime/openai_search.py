@@ -1,13 +1,6 @@
 """Map OpenAI Responses search events to gateway evidence and chat citations."""
 
-import re
 from urllib.parse import urlsplit
-
-# The models endpoint does not always publish tool capabilities. Restrict
-# fallback detection to known chat families on the official endpoint.
-MODELS = re.compile(
-    r"gpt-(?:6(?:\.\d+)?-(?:astra|sol|terra|luna)|5(?:\.\d+)?(?:-mini|-luna)?|4\.1(?:-mini)?|4o(?:-mini)?)(?:-\d{4}-\d{2}-\d{2})?"
-)
 
 
 def annotate(response, result, meter):

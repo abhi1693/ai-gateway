@@ -1,7 +1,5 @@
 """Native OpenAI image generation. Only the official API key adapter uses this."""
 
-import re
-
 import content_files
 import image_inputs
 from async_work import compute
@@ -21,7 +19,6 @@ SIZES = (
 )
 QUALITIES = ("low", "medium", "high")
 EXTENDED_QUALITIES = (*QUALITIES, "xhigh", "max")
-MODELS = re.compile(r"gpt-image-2(?:\.[56]-(?:flare|sunburst))?(?:-\d{4}-\d{2}-\d{2})?")
 
 
 def translate(request, limit, *, responses, opaque=False):

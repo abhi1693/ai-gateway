@@ -6,7 +6,7 @@ import ssl
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import partial
 
 import affinity
@@ -24,7 +24,6 @@ import intent
 import jobs
 import journal
 import openai_images
-import openai_search
 import openrouter_images
 import policies
 import routing
@@ -51,6 +50,7 @@ from costs import auxiliary, budgets, ledger
 from costs import messages as cost_messages
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from models.codex import CodexModel
 from pool import matches
 from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
@@ -358,6 +358,7 @@ def install(
 
     bindings = {}
     decisions = set()
+    services = {}
     local_admission = Admission()
     decision_cache = execution.DecisionCache()
     snapshots = routing.Snapshots()
@@ -366,7 +367,8 @@ def install(
     for provider_name, provider in cfg.providers.items():
         headers, tls = connection(provider, (keys or {}).get(provider_name))
         caches[provider_name] = Cache()
-        decision = definition(provider.base_url, provider.provider_id).decision_only
+        services[provider_name] = definition(provider.base_url, provider.provider_id)
+        decision = services[provider_name].decision_only
         if decision:
             decisions.add(provider_name)
         bindings[provider_name] = (
@@ -447,36 +449,13 @@ def install(
                 if pool
                 else None
             )
-            return Capabilities(
-                efforts=account.efforts.get(model) if account else None,
-                inputs=account.input_modes.get(model, ("text", "image"))
-                if account
-                else ("text", "image"),
-                outputs=("text", "image"),
-            )
+            return CodexModel(model).account_capabilities(account)
         caps = capabilities[name].get(model, Capabilities())
-        if cfg.providers[name].openai_api and not (caps.video_only or caps.image_only):
-            if model.startswith(
-                (
-                    "gpt-5-search-api",
-                    "gpt-4o-search-preview",
-                    "gpt-4o-mini-search-preview",
-                )
-            ):
-                return replace(
-                    caps, web_search=caps.web_search is not False, search_only=True
-                )
-            native = (
-                caps.web_search
-                if caps.web_search is not None
-                else bool(openai_search.MODELS.fullmatch(model))
-            )
-            return replace(
-                caps,
-                responses_search=native,
-                web_search=native,
-            )
-        return caps
+        return (
+            services[name]
+            .model(model, provider=cfg.providers[name])
+            .request_capabilities(caps)
+        )
 
     def batch_supported(name, model, data):
         if name not in cfg.providers or not cfg.providers[name].openai_api:

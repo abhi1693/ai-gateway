@@ -2,8 +2,8 @@
 
 import re
 
+from models.facts import clean, common_facts, number
 from providers import BUILTINS, GROK_PROXY, definition
-from providers.facts import clean, common_facts, number
 from providers.registry import builtin
 from pydantic import Field
 from settings import Environment

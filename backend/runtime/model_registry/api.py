@@ -6,6 +6,7 @@ import time
 import database as db
 from async_work import compute
 from fastapi import Response
+from models import MediaWorkflow
 from providers import Method
 from pydantic import TypeAdapter
 from settings import FeaturePolicy, Strict
@@ -17,7 +18,7 @@ from .measurements import Activity, workspace_activity
 from .resolve import adapter, bindings
 from .schema import Channel, Facts, Profile
 from .store import provider_profiles
-from .workflows import AccountModel, MediaWorkflow, media_paths, private_access
+from .workflows import AccountModel, media_paths, private_access
 
 LOCAL_MODELS = TypeAdapter(list[LocalModel])
 
