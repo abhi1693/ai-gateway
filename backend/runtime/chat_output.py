@@ -43,6 +43,22 @@ def capture_usage(body, meter):
     return stats.chat()
 
 
+def _unbilled_rejection(status, body):
+    """Only initial HTTP declines with a readable error and no billing evidence."""
+    if status not in (400, 422, 429) or not isinstance(body, dict):
+        return False
+    error = failover.error_fields(body)
+    if not any(
+        error.get(key) for key in ("message", "code", "type", "detail", "details")
+    ):
+        return False
+    return not any(
+        item.get(key)
+        for item in (body, error)
+        for key in ("usage", "usageMetadata", "cost", "choices", "output", "content")
+    )
+
+
 async def error_details(response, meter, *, openai):
     """Read a bounded error once for usage and allowlisted diagnostics."""
     body = None
@@ -68,6 +84,8 @@ async def error_details(response, meter, *, openai):
         except (TimeoutError, httpx.HTTPError, ValueError, RecursionError):
             pass
     if meter:
+        if pricing := getattr(meter, "pricing", None):
+            pricing.rejected = _unbilled_rejection(response.status_code, body)
         meter.observation.failure = failover.classify(response.status_code, body)
     return diagnostic(response.headers, body, response.status_code, openai=openai)
 

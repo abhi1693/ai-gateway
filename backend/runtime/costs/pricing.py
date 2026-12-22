@@ -80,6 +80,7 @@ class Pricing(QuoteCalculator):
     basis: str | None = None
     reference: str | None = None
     host: str | None = None
+    rejected: bool = False
 
     def count(self, key, value):
         if valid_count(value):
@@ -181,7 +182,23 @@ class Pricing(QuoteCalculator):
         return counts
 
     def receipt(self, usage, *, interrupted=False):
-        return self.calculate(self.units(usage), interrupted=interrupted)
+        units = self.units(usage)
+        if (
+            self.rejected
+            and self.channel == "api"
+            and not interrupted
+            and not usage
+            and not units
+            and self.reported is None
+            and not self.reference
+            and not self.options.get("external_billing")
+        ):
+            return Receipt(
+                "free",
+                ZERO,
+                {"basis": "Provider rejected request", "units": {}, "lines": []},
+            )
+        return self.calculate(units, interrupted=interrupted)
 
     def calculate(self, c, *, interrupted=False):
         details = {

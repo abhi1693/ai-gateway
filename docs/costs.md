@@ -52,7 +52,7 @@ Intervals use fixed UTC boundaries. The editor previews the next reset. A limit 
 
 Before dispatch the gateway reserves a maximum charge in PostgreSQL. Every retry and internal provider call is checked separately. Concurrent requests share the same balances. If a $1 limit has $0.70 spent and $0.20 reserved, the next request has $0.10 available. Preflight alone makes no reservation.
 
-The charge belongs to the interval in which the call was admitted, even if it finishes after reset. Settlement releases unused funds. If a stream is interrupted or a charge is incomplete, an unresolved reservation can remain until there is evidence to settle it. The gateway records the actual charge even if it exceeds its estimate. Enforcement controls new admissions through this gateway and cannot cap a provider invoice.
+The charge belongs to the interval in which the call was admitted, even if it finishes after reset. Settlement releases unused funds. The gateway releases a hold for an initial HTTP 400, 422 or 429 rejection with a readable error and no evidence of usage, generation or external billing. It keeps the failed call in the ledger at zero cost. If a stream is interrupted or a charge is incomplete, an unresolved reservation can remain until there is evidence to settle it. The gateway records the actual charge even if it exceeds its estimate. Enforcement controls new admissions through this gateway and cannot cap a provider invoice.
 
 | Response | Action |
 | --- | --- |

@@ -1589,3 +1589,57 @@ async def test_journal_correction_preserves_legacy_and_current_receipts(storage)
     assert attempts[2]["cost"] == existing
     assert "cost" not in attempts[3]
     assert saved["auxiliary"][0]["cost"]["state"] == "free"
+
+
+async def test_rejection_releases_only_unbilled_holds(storage):
+    import httpx
+
+    await seed(storage, Policy())
+    async with db.AsyncSession(storage) as s, s.begin():
+        s.add(budget())
+    responses = iter(
+        [
+            httpx.Response(status, json={"error": {"message": "rejected"}})
+            for status in (400, 422, 429)
+        ]
+        + [
+            httpx.Response(
+                400,
+                json={
+                    "error": "failed",
+                    "usage": {
+                        "prompt_tokens": 3,
+                        "completion_tokens": 5,
+                        "total_tokens": 8,
+                    },
+                },
+            ),
+            httpx.Response(
+                400, content=b"{", headers={"content-type": "application/json"}
+            ),
+            httpx.Response(500, json={"error": "failed"}),
+        ]
+    )
+
+    async def send(request):
+        if request.method == "GET":
+            return provider([])(request)
+        return next(responses)
+
+    with TestClient(make(storage, send), headers=TRACE) as client:
+        for status in (400, 422, 429, 400, 400, 500):
+            response = client.post(CHAT, json={**DIRECT, "model": "a/m"})
+            assert response.json()["error"]["provider_status"] == status, response.text
+    async with db.AsyncSession(storage) as s:
+        rows = (await s.exec(select(CostCall).order_by(CostCall.created))).all()
+        assert len(rows) == 6
+        for row in rows[:3]:
+            assert (
+                row.state == "free" and row.usd == row.reserved == 0 and not row.success
+            )
+        assert rows[3].usd > 0 and rows[3].reserved == 0
+        assert all(row.state == "unknown" and row.reserved > 0 for row in rows[4:])
+        period = (await s.exec(select(CostPeriod))).one()
+        assert period.unresolved == 2
+        assert period.reserved == sum(row.reserved for row in rows[4:])
+        assert period.spent == rows[3].usd
