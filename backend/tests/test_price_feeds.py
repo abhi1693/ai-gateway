@@ -681,3 +681,32 @@ def test_turn_usage_advances_cached_and_reasoning_counters_once():
     assert usage["completion_tokens_details"] == {"reasoning_tokens": 3}
     usage.advance(previous)
     assert previous == counts
+
+
+def test_empty_public_price_lookup_is_not_repeated_for_batch(monkeypatch):
+    from unittest.mock import Mock
+
+    select = Mock(wraps=insights.select_prices)
+    monkeypatch.setattr(insights, "select_prices", select)
+    assert info({})["public_prices"] is None
+    select.assert_called_once()
+
+
+def test_stale_provider_keeps_reviewed_prices_and_private_override():
+    entry = SimpleNamespace(
+        prices=[{"direction": "input", "usd": 5}],
+        operation="chat",
+        hints={"input_usd": 5, "output_usd": 8},
+        checked=NOW,
+        model_id="id",
+    )
+    feeds = {"registry": {offering_id("openai", False, "m"): entry}}
+    result = info(
+        feeds,
+        native={"input_usd": 1, "output_usd": 2},
+        failed=True,
+        overrides={("a", "m"): feed({"output_usd": 0})},
+    )
+    assert result["values"] == {"input_usd": 5, "output_usd": 0}
+    assert result["sources"] == {"input_usd": "Registry", "output_usd": "Override"}
+    assert result["stale"] == ["Provider"]

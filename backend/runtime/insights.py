@@ -330,6 +330,88 @@ async def enrich(engine, row, items, quotas, settings, *, ranking=False):
     return await compute(assemble)
 
 
+class _Projection:
+    """Track a model's selected values together with their source and freshness."""
+
+    def __init__(self, now, subscription, checked):
+        self.now = now
+        self.subscription = subscription
+        self.values = {}
+        self.sources = {}
+        self.times = {"Provider": checked}
+        self.stale = []
+        self.expires = []
+
+    def _track(self, label, checked, expiry, failed=False):
+        self.times[label] = checked
+        if expiry is not None:
+            self.expires.append(expiry)
+            if failed or self.now >= expiry:
+                self.stale.append(label)
+
+    def add(self, label, data, checked, ttl=None, *, failed=False):
+        if not data and label != "Provider":
+            return
+        self._track(label, checked, checked + ttl if ttl else None, failed)
+        for key, value in data.items():
+            if key in PRICES:
+                current = self.sources.get(key)
+                if self.subscription or (
+                    label in self.stale and current and current not in self.stale
+                ):
+                    continue
+            self.values[key] = value
+            self.sources[key] = label
+
+    def has_native_prices(self):
+        return all(
+            self.sources.get(key) in ("Provider", "OpenRouter")
+            and self.sources[key] not in self.stale
+            for key in ("input_usd", "output_usd")
+        )
+
+    def add_public(self, public, checked):
+        source = public["source"]
+        self._track(source, checked, public["expires"])
+        for key in PRICES & self.sources.keys():
+            if self.sources[key] in self.stale:
+                del self.sources[key], self.values[key]
+        # Keep the entire table for billing, but compare only flat text prices.
+        for rate in public["rates"]:
+            if (
+                rate["medium"] == "text"
+                and rate["unit"] in ("token", "request")
+                and not {"tier", "min_context", "max_context"}.intersection(rate)
+            ):
+                key = rate["direction"] + "_usd"
+                if key not in self.sources:
+                    self.values[key], self.sources[key] = rate["usd"], source
+
+
+def _public_prices(projection, provider, model, feeds, entry, ttl):
+    operation = entry.operation if entry else "chat"
+    if projection.subscription or operation not in ("chat", "decision", "image"):
+        return None
+    key = price_id(provider, model)
+    if not key:
+        return None
+    now = projection.now
+    if not projection.has_native_prices():
+        # Variable and decision rates may have no flat registry hints.
+        reviewed = entry.prices if entry and entry.checked + REVIEW_TTL > now else ()
+        table = select_prices(feeds, key, now, ttl, reviewed or (), operation=operation)
+        if table or not reviewed:
+            return table
+    # Native or reviewed standard prices do not cover asynchronous Batch.
+    if provider == "openai" and operation == "chat":
+        table = select_prices(feeds, key, now, ttl)
+        if table:
+            rates = [r for r in table["rates"] if r.get("tier") == "batch"]
+            if rates:
+                return {**table, "rates": rates}
+    return None
+
+
 def combine(
     provider,
     sub,
@@ -345,34 +427,14 @@ def combine(
     failed,
 ):
     key = public_id(provider, model)
-    facts = {}
-    sources = {}
-    times = {"Provider": snap.checked}
-    stale = []
-    expires = []
-
-    def add(label, data, checked, ttl):
-        if data or label == "Provider":
-            times[label] = checked
-            if ttl:
-                expires.append(checked + ttl)
-            if ttl and (now >= checked + ttl or (label == "Provider" and failed)):
-                stale.append(label)
-            for k, v in data.items():
-                if k in PRICES and (
-                    sub or (label in stale and k in sources and sources[k] not in stale)
-                ):
-                    continue
-                facts[k] = v
-                sources[k] = label
-
+    projection = _Projection(now, sub, snap.checked)
     entry = (
         feeds.get("registry", {}).get(offering_id(provider, sub, model))
         if provider
         else None
     )
     if entry:
-        add("Registry", entry.hints, entry.checked, REVIEW_TTL)
+        projection.add("Registry", entry.hints, entry.checked, REVIEW_TTL)
     if key and (feed := feeds.get("openrouter")):
         data = feed.data.get(key, {})
         if provider != "openrouter":
@@ -380,78 +442,37 @@ def combine(
                 k: v
                 for k, v in data.items()
                 if k.endswith("_index")
-                or (k in ("context", "output") and k not in facts)
+                or (k in ("context", "output") and k not in projection.values)
             }
-        add("OpenRouter", data, feed.checked, settings.metadata_catalog_seconds)
+        projection.add(
+            "OpenRouter", data, feed.checked, settings.metadata_catalog_seconds
+        )
     endpoint = feeds.get("endpoint/" + key) if key else None
     if endpoint:
-        times["Endpoints"] = endpoint.checked
+        projection.times["Endpoints"] = endpoint.checked
         if now >= endpoint.checked + settings.metadata_endpoint_seconds:
-            stale.append("Endpoints")
+            projection.stale.append("Endpoints")
     native = dict(native)
     efforts = native.pop("reasoning_efforts", None)
     image_profile = native.pop("image_profile", None)
-    add("Provider", native, snap.checked, settings.metadata_catalog_seconds)
-    public = None
-    if (
-        not sub
-        and (pid := price_id(provider, model))
-        and (not entry or entry.operation in ("chat", "decision", "image"))
-    ):
-        native_rates = all(
-            sources.get(k) in ("Provider", "OpenRouter") and sources[k] not in stale
-            for k in ("input_usd", "output_usd")
-        )
-        # Decision listings and variable prices may have no flat registry
-        # hints, so check the review date even when "add" emitted no fields.
-        reviewed = entry.prices if entry and entry.checked + REVIEW_TTL > now else ()
-        if not native_rates:
-            public = select_prices(
-                feeds,
-                pid,
-                now,
-                settings.metadata_price_seconds,
-                reviewed or (),
-                operation=entry.operation if entry else "chat",
-            )
-        # Reviewed or native standard prices do not cover asynchronous Batch.
-        if (
-            not public
-            and provider == "openai"
-            and (not entry or entry.operation == "chat")
-        ):
-            table = select_prices(feeds, pid, now, settings.metadata_price_seconds)
-            if table and (
-                rates := [r for r in table["rates"] if r.get("tier") == "batch"]
-            ):
-                public = {**table, "rates": rates}
-        if public:
-            source = public["source"]
-            times[source] = feeds[source].checked
-            expires.append(public["expires"])
-            if now >= public["expires"]:
-                stale.append(source)
-            # Only unconditional rates belong in the flat comparison.
-            # The calculator and detail view receive the entire rate table.
-            for k in PRICES & sources.keys():
-                if sources[k] in stale:
-                    del sources[k], facts[k]
-            for r in public["rates"]:
-                if (
-                    r["medium"] == "text"
-                    and r["unit"] in ("token", "request")
-                    and not {"tier", "min_context", "max_context"}.intersection(r)
-                ):
-                    k = r["direction"] + "_usd"
-                    if k not in sources:
-                        facts[k], sources[k] = r["usd"], source
+    projection.add(
+        "Provider",
+        native,
+        snap.checked,
+        settings.metadata_catalog_seconds,
+        failed=failed,
+    )
+    public = _public_prices(
+        projection, provider, model, feeds, entry, settings.metadata_price_seconds
+    )
+    if public:
+        projection.add_public(public, feeds[public["source"]].checked)
     over = overrides.get((name, model))
     if over:
-        add(
+        projection.add(
             "Override",
             {k: v for k, v in over.data.items() if k != "rates"},
             over.checked,
-            None,
         )
     stats = windows.get((name, model), {})
     return {
@@ -459,11 +480,11 @@ def combine(
         "public_prices": public,
         "reasoning_efforts": efforts,
         "image_profile": image_profile,
-        "values": facts,
-        "sources": sources,
-        "times": times,
-        "expires": expires,
-        "stale": stale,
+        "values": projection.values,
+        "sources": projection.sources,
+        "times": projection.times,
+        "expires": projection.expires,
+        "stale": projection.stale,
         "overrides": over.data if over else {},
         "windows": stats,
         "endpoints": endpoint.data if endpoint else {},
