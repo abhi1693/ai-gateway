@@ -240,6 +240,15 @@ def test_workspace_receipts_corrections_controls(storage):
         w = c.get("/api/workspace").json()
         scope = w["owner"]
         other = create(c)
+        for base in (account, root):
+            for path in ("", "/calls", "/budgets"):
+                response = c.get(base + path)
+                assert response.status_code == 200
+                assert response.headers["cache-control"] == "no-store"
+        paths = {route.path for route in c.app.routes}
+        for suffix in ("/statements", "/corrections", "/calls/{key}/adjustments"):
+            assert root + suffix in paths
+            assert account + suffix not in paths
         controls = c.get(root + "/budgets").json()
         assert (
             controls["subjects"]["connection"][w["connection_ids"]["first"]] == "first"
@@ -261,6 +270,7 @@ def test_workspace_receipts_corrections_controls(storage):
         )
         created = c.post(root + "/budgets", json=budget)
         assert created.status_code == 201, created.text
+        assert created.headers["cache-control"] == "no-store"
         cap = {
             "scope": "account",
             "subject": "",
@@ -329,6 +339,7 @@ def test_workspace_receipts_corrections_controls(storage):
         for url in [root, account]:
             exported = c.get(url + "/export")
             assert exported.status_code == 200 and entry["id"] in exported.text
+            assert exported.headers["cache-control"] == "no-store"
             assert (
                 "A private prompt" not in exported.text
                 and "fixture-secret" not in exported.text

@@ -2,126 +2,120 @@
 
 from typing import Annotated
 
-from fastapi import Query, Response
+from fastapi import Depends, Query, Response
 
 from . import calls, controls, reconcile, totals
 
 
 def install(api, session, account_session, engine):
-    def routes(dependency, scope, resource):
-        base = f"/api/{scope}/costs"
+    _routes(api, engine, "account", account_session)
+    _routes(api, engine, "workspace", session)
 
-        def owner(user):
-            return user["owner"] if scope == "workspace" else None
 
-        @api.get(
-            base, operation_id=f"get{resource}Costs", response_model=totals.CostReport
-        )
-        async def report(
-            response: Response,
-            filters: Annotated[totals.CostFilters, Query()],
-            user=dependency,
-        ):
-            response.headers["Cache-Control"] = "no-store"
-            return await totals.report(engine, user["identity"], owner(user), filters)
+def _routes(api, engine, scope, session):
+    base = f"/api/{scope}/costs"
+    resource = scope.title()
 
-        @api.get(
-            base + "/calls",
-            operation_id=f"get{resource}Charges",
-            response_model=calls.CostCalls,
-        )
-        async def listing(
-            response: Response,
-            filters: Annotated[totals.CallFilters, Query()],
-            user=dependency,
-        ):
-            response.headers["Cache-Control"] = "no-store"
-            return await calls.list_calls(
-                engine, user["identity"], owner(user), filters
-            )
+    async def context(response: Response, user=session):
+        response.headers["Cache-Control"] = "no-store"
+        owner = user["owner"] if scope == "workspace" else None
+        return engine, user["identity"], owner
 
-        @api.get(
-            base + "/export",
-            operation_id=f"export{resource}Costs",
-            response_class=Response,
-            responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}},
-        )
-        async def export(
-            filters: Annotated[totals.CostFilters, Query()], user=dependency
-        ):
-            return await calls.list_calls(
-                engine, user["identity"], owner(user), filters, download=True
-            )
+    access = Depends(context)
+    _reports(api, base, resource, access)
+    _budgets(api, base, resource, access)
+    if scope == "workspace":
+        _reconciliation(api, base, access)
 
-        @api.get(
-            base + "/budgets",
-            operation_id=f"get{resource}Budgets",
-            response_model=controls.CostControls,
-        )
-        async def budgets(
-            response: Response, include_models: bool = False, user=dependency
-        ):
-            response.headers["Cache-Control"] = "no-store"
-            return await controls.get(
-                engine, user["identity"], owner(user), include_models=include_models
-            )
 
-        @api.post(
-            base + "/budgets",
-            operation_id=f"create{resource}Budget",
-            response_model=controls.BudgetStatus,
-            status_code=201,
-        )
-        async def create(body: controls.BudgetPolicy, user=dependency):
-            return await controls.save(engine, user["identity"], owner(user), body)
+def _reports(api, base, resource, access):
+    @api.get(base, operation_id=f"get{resource}Costs", response_model=totals.CostReport)
+    async def report(
+        filters: Annotated[totals.CostFilters, Query()],
+        context=access,
+    ):
+        return await totals.report(*context, filters)
 
-        @api.put(
-            base + "/budgets/{key}",
-            operation_id=f"update{resource}Budget",
-            response_model=controls.BudgetStatus,
-        )
-        async def update(key: totals.Id, body: controls.BudgetEdit, user=dependency):
-            return await controls.save(engine, user["identity"], owner(user), body, key)
+    @api.get(
+        base + "/calls",
+        operation_id=f"get{resource}Charges",
+        response_model=calls.CostCalls,
+    )
+    async def listing(
+        filters: Annotated[totals.CallFilters, Query()],
+        context=access,
+    ):
+        return await calls.list_calls(*context, filters)
 
-        @api.delete(
-            base + "/budgets/{key}",
-            operation_id=f"delete{resource}Budget",
-            status_code=204,
-        )
-        async def remove(key: totals.Id, revision: int, user=dependency):
-            await controls.save(
-                engine, user["identity"], owner(user), key=key, revision=revision
-            )
+    @api.get(
+        base + "/export",
+        operation_id=f"export{resource}Costs",
+        response_class=Response,
+        responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}},
+    )
+    async def export(filters: Annotated[totals.CostFilters, Query()], context=access):
+        return await calls.list_calls(*context, filters, download=True)
 
-    routes(account_session, "account", "Account")
-    routes(session, "workspace", "Workspace")
-    root = "/api/workspace/costs"
 
+def _budgets(api, base, resource, access):
+    @api.get(
+        base + "/budgets",
+        operation_id=f"get{resource}Budgets",
+        response_model=controls.CostControls,
+    )
+    async def budgets(include_models: bool = False, context=access):
+        return await controls.get(*context, include_models=include_models)
+
+    @api.post(
+        base + "/budgets",
+        operation_id=f"create{resource}Budget",
+        response_model=controls.BudgetStatus,
+        status_code=201,
+    )
+    async def create(body: controls.BudgetPolicy, context=access):
+        return await controls.save(*context, body)
+
+    @api.put(
+        base + "/budgets/{key}",
+        operation_id=f"update{resource}Budget",
+        response_model=controls.BudgetStatus,
+    )
+    async def update(key: totals.Id, body: controls.BudgetEdit, context=access):
+        return await controls.save(*context, body, key)
+
+    @api.delete(
+        base + "/budgets/{key}",
+        operation_id=f"delete{resource}Budget",
+        status_code=204,
+    )
+    async def remove(key: totals.Id, revision: int, context=access):
+        await controls.save(*context, key=key, revision=revision)
+
+
+def _reconciliation(api, root, access):
     @api.post(
         root + "/corrections",
         operation_id="correctCharges",
         response_model=reconcile.Proposal,
     )
-    async def correct(body: reconcile.Correction, user=session):
-        return await reconcile.correct(engine, user["identity"], user["owner"], body)
+    async def correct(body: reconcile.Correction, context=access):
+        return await reconcile.correct(*context, body)
 
     @api.get(
         root + "/calls/{key}/adjustments",
         operation_id="getChargeHistory",
         response_model=list[reconcile.Adjustment],
     )
-    async def history(key: totals.Id, response: Response, user=session):
-        response.headers["Cache-Control"] = "no-store"
-        return await reconcile.history(engine, user["identity"], user["owner"], key)
+    async def history(key: totals.Id, context=access):
+        return await reconcile.history(*context, key)
 
     @api.get(
         root + "/statements",
         operation_id="getCostStatements",
         response_model=list[reconcile.Comparison],
     )
-    async def statements(response: Response, user=session):
-        response.headers["Cache-Control"] = "no-store"
-        return await reconcile.statements(engine, user["identity"], user["owner"])
+    async def statements(context=access):
+        return await reconcile.statements(*context)
 
     @api.post(
         root + "/statements",
@@ -129,11 +123,11 @@ def install(api, session, account_session, engine):
         response_model=reconcile.Comparison,
         status_code=201,
     )
-    async def add_statement(body: reconcile.Statement, user=session):
-        return await reconcile.statements(engine, user["identity"], user["owner"], body)
+    async def add_statement(body: reconcile.Statement, context=access):
+        return await reconcile.statements(*context, body)
 
     @api.delete(
         root + "/statements/{key}", operation_id="deleteCostStatement", status_code=204
     )
-    async def delete_statement(key: totals.Id, user=session):
-        await reconcile.statements(engine, user["identity"], user["owner"], key=key)
+    async def delete_statement(key: totals.Id, context=access):
+        await reconcile.statements(*context, key=key)
