@@ -33,6 +33,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+import catalog
+
 REFRESH_ERRORS = (
     httpx.HTTPError,
     ValueError,
@@ -129,7 +131,7 @@ async def pending(engine, now, settings):
             provider = "openai"
             if name in providers:
                 provider, _ = identity({"providers": providers, "accounts": {}}, name)
-            for model in models:
+            for model in catalog.visible_names(models):
                 key = public_id(provider, model)
                 if (
                     key in ids

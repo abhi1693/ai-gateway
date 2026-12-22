@@ -71,7 +71,7 @@ async def save_override(engine, user, name, body):
         ):
             raise HTTPException(409, "Workspace changed. Refresh and retry.")
         snapshot = await s.get(db.InventorySnapshot, (row.id, name))
-        if not snapshot or body.model not in snapshot.data["models"]:
+        if not snapshot or not catalog.is_visible(snapshot.data["models"], body.model):
             raise HTTPException(404, "Refresh the model catalog.")
         values = body.values.model_dump(exclude_none=True)
         rates = body.values.rates or []
@@ -152,7 +152,7 @@ async def reference_feeds(session, config, snapshots, ranking):
     prices = set()
     for name, snap in snapshots.items():
         provider, sub = identity(config, name)
-        for model in snap.data["models"]:
+        for model in catalog.visible_names(snap.data["models"]):
             if not sub and (key := price_id(provider, model)):
                 prices.add(key)
             if key := public_id(provider, model):
@@ -207,7 +207,8 @@ async def registry_hints(session, config, snapshots):
             provider, sub = identity(config, name)
             if provider:
                 ids.update(
-                    offering_id(provider, sub, model) for model in snap.data["models"]
+                    offering_id(provider, sub, model)
+                    for model in catalog.visible_names(snap.data["models"])
                 )
         return sorted(ids)
 
@@ -290,11 +291,15 @@ async def enrich(engine, row, items, quotas, settings, *, ranking=False):
             if "error" in item:
                 item["models"] = {
                     m: ("disabled" if m in row.disabled.get(name, ()) else "listed")
-                    for m in snap.data["models"]
+                    for m in catalog.visible_names(snap.data["models"])
                 }
-                item["defaults"] = snap.data["defaults"]
+                item["defaults"] = [
+                    m for m in snap.data["defaults"] if m in item["models"]
+                ]
             item["insights"] = {}
             for model, native in snap.data["facts"].items():
+                if not catalog.is_visible(snap.data["models"], model):
+                    continue
                 reg = (
                     feeds["registry"].get(offering_id(provider, sub, model))
                     if provider

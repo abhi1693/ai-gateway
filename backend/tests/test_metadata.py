@@ -39,6 +39,40 @@ async def seed(engine):
     return row
 
 
+async def test_hidden_snapshot_models_stay_unavailable_when_offline(storage):
+    async with AsyncSession(storage) as s, s.begin():
+        row = await s.get(db.Workspace, "local")
+        row.identity = "abc"
+        row.registered_at = 1
+        s.add(
+            db.InventorySnapshot(
+                owner="local",
+                name="one",
+                checked=123,
+                data={
+                    "models": {MODEL: "listed", "secret": "hidden"},
+                    "defaults": ["secret", MODEL],
+                    "facts": {MODEL: {}, "secret": {"context": 42}},
+                },
+            )
+        )
+    row = await load(storage)
+    (item,) = await insights.enrich(
+        storage, row, [{"source": "codex/one", "error": "offline"}], {}, CONFIG
+    )
+    assert item["models"] == {MODEL: "listed"}
+    assert item["defaults"] == [MODEL]
+    assert set(item["insights"]) == {MODEL}
+    body = insights.OverrideInput(
+        model="secret", revision=row.revision, values=insights.Overrides(context=999)
+    )
+    with pytest.raises(HTTPException) as exc:
+        await insights.save_override(
+            storage, {"owner": "local", "identity": "abc"}, "one", body
+        )
+    assert exc.value.status_code == 404
+
+
 async def test_sync_lock_refresh_and_private_ids(storage, monkeypatch):
     monkeypatch.setattr(worker, "FEEDS", {"models.dev": worker.FEEDS["models.dev"]})
     row = await seed(storage)

@@ -101,9 +101,13 @@ async def http_models(
         )
 
 
+def is_visible(models, name):
+    return models.get(name, "hidden") != "hidden"
+
+
 def visible_names(models):
     """Disabled models remain visible to workspace administrators."""
-    return (name for name, status in models.items() if status != "hidden")
+    return (name for name in models if is_visible(models, name))
 
 
 class Cache:
