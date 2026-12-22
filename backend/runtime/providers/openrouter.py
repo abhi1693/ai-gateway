@@ -5,16 +5,18 @@ from typing import Literal
 import openrouter_images
 import openrouter_video
 from async_work import compute, decode
+from costs.rates import decimal
 from models.capabilities import Capabilities, modalities
 from models.openrouter import OpenRouterModel
 from settings import OPENROUTER_BASE
 
 from .base import Definition, image_facts, model_id
+from .billing import ReportedBilling
 from .transport import ERRORS, bounded
 
 
 @dataclass(frozen=True)
-class OpenRouter(Definition):
+class OpenRouter(Definition, ReportedBilling):
     id: str = "openrouter"
     name: str = "OpenRouter"
     url: str = OPENROUTER_BASE
@@ -23,6 +25,13 @@ class OpenRouter(Definition):
     models_path: str = "/models/user"
 
     model_type = OpenRouterModel
+
+    charge_basis = "OpenRouter credits"
+
+    def reported_usd(self, usage, options):
+        if usage.get("is_byok") is True:
+            options["external_billing"] = True
+        return decimal(usage.get("cost"))
 
     def supports_chat(self, row):
         if not super().supports_chat(row):

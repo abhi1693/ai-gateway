@@ -7,6 +7,8 @@ from decimal import Decimal
 
 import content_files
 import searxng
+from providers import BUILTINS
+from providers.billing import ReportedBilling
 from usage import valid_count
 
 from .quotes import QuoteCalculator
@@ -39,6 +41,9 @@ __all__ = [
     "usd",
     "valid_private_rates",
 ]
+
+
+_REPORTERS = {p.id: p for p in BUILTINS if isinstance(p, ReportedBilling)}
 
 
 def conditions(data, protocol):
@@ -136,23 +141,14 @@ class Pricing(QuoteCalculator):
                 self.host = host
 
     def _capture_charge(self, usage):
-        if self.provider == "openrouter":
-            if usage.get("is_byok") is True:
-                self.options["external_billing"] = True
-            charge = decimal(usage.get("cost"))
-            basis = "OpenRouter credits"
-        elif self.provider == "xai":
-            ticks = usage.get("cost_in_usd_ticks")
-            if type(ticks) is not int or not 0 <= ticks <= 10**20:
-                return
-            charge = Decimal(ticks) / 10**10
-            basis = "xAI usage"
-        else:
+        reporter = _REPORTERS.get(self.provider)
+        if reporter is None:
             return
+        charge = reporter.reported_usd(usage, self.options)
         # Streaming reports are cumulative and may arrive out of order.
         if charge is not None and (self.reported is None or charge >= self.reported):
             self.reported = charge
-            self.basis = basis
+            self.basis = reporter.charge_basis
 
     def _capture_tokens(self, side, detail):
         for medium in ("image", "audio", "video", "text"):

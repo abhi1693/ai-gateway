@@ -1,16 +1,18 @@
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Literal
 
 from models.capabilities import Capabilities
 from models.responses import ResponsesModel
 
 from .base import Definition, image_facts, model_id
+from .billing import ReportedBilling
 
 GROK_PROXY = "https://cli-chat-proxy.grok.com/v1"
 
 
 @dataclass(frozen=True)
-class XAI(Definition):
+class XAI(Definition, ReportedBilling):
     id: str = "xai"
     name: str = "xAI (Grok)"
     url: str = "https://api.x.ai/v1"
@@ -19,6 +21,14 @@ class XAI(Definition):
 
     oauth_url = GROK_PROXY
     subscription_model = ResponsesModel
+
+    charge_basis = "xAI usage"
+
+    def reported_usd(self, usage, options):
+        ticks = usage.get("cost_in_usd_ticks")
+        if type(ticks) is not int or not 0 <= ticks <= 10**20:
+            return None
+        return Decimal(ticks) / 10**10
 
     def parse_page(self, data, provider, discovered, facts):
         if provider.oauth != "xai":
