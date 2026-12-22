@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from model_facts import SyncSettings, identity
 from model_registry import api, measurements, store
 from model_registry.__main__ import history, stats
+from model_registry.choices import model_choices
 from model_registry.resolve import bindings
 from model_registry.review import preview
 from model_registry.schema import Facts, Offering, offering_id, stable_id
@@ -341,6 +342,13 @@ async def test_local_catalog_follows_owned_workspaces_and_current_rules(storage)
                             },
                         )
                     )
+        async with AsyncSession(storage) as session:
+            who = (await session.get(db.Workspace, first)).identity
+            account = await model_choices(session, who, None)
+            scoped = await model_choices(session, who, first)
+            assert account["ollama"] == account["lmstudio"] == [model]
+            assert scoped["ollama"] == scoped["vllm"] == [model]
+            assert "lmstudio" not in scoped
         response = c.get(path)
         assert response.status_code == 200, response.text
         assert response.headers["cache-control"] == "no-store"

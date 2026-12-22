@@ -2,7 +2,7 @@
 
 import database as db
 from providers.registry import connection_target
-from sqlalchemy import func, text
+from sqlalchemy import func, text, true
 from sqlmodel import select
 
 
@@ -23,12 +23,12 @@ async def model_choices(s, who, owner, *, configs=None):
         for name in (*config["accounts"], *config["providers"]):
             services[wid, name] = connection_target(config, name).service
     found = {}
+    inventory = db.InventorySnapshot
+    models = func.json_each_text(inventory.data["models"]).table_valued("key", "value")
     snapshots = await s.exec(
-        select(
-            db.InventorySnapshot.owner,
-            db.InventorySnapshot.name,
-            func.json_object_keys(db.InventorySnapshot.data["models"]),
-        ).where(db.InventorySnapshot.owner.in_(owners))
+        select(inventory.owner, inventory.name, models.c.key)
+        .join_from(inventory, models, true())
+        .where(inventory.owner.in_(owners), models.c.value.is_distinct_from("hidden"))
     )
     for wid, name, model in snapshots:
         if provider := services.get((wid, name)):
