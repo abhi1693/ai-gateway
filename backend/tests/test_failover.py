@@ -13,6 +13,7 @@ import job_store
 import monitoring
 import pytest
 from aggregates import Aggregate
+from chat_output import events
 from fastapi.testclient import TestClient
 from service import Router
 from test_alias_execution import AUTH, CHAT, DATA, SCHEMA, TRACE, VALID, make, provider
@@ -235,6 +236,35 @@ def frames(*events):
             for e in events
         ),
     )
+
+
+@pytest.mark.parametrize("ending", ["complete", "unfinished", "late"])
+async def test_interleaved_stream_choices(ending):
+    def chunk(index, text, finish=None):
+        return {
+            "choices": [
+                {"index": index, "delta": {"content": text}, "finish_reason": finish}
+            ]
+        }
+
+    start = chunk(0, "first")
+    start.update(id="shared", model="provider")
+    parts = [start, chunk(1, "second", "stop")]
+    if ending == "late":
+        parts.append(chunk(1, "unexpected"))
+    if ending != "unfinished":
+        parts.append(chunk(0, "last", "stop"))
+    response = frames(*parts, "[DONE]")
+    output = [frame async for frame in events(response, "provider", alias="test")]
+    chunks = [json.loads(frame[6:]) for frame in output[:-1]]
+    assert all(item["id"] == "shared" and item["model"] == "test" for item in chunks)
+    assert [item["choices"][0]["index"] for item in chunks] == (
+        [0, 1, 0] if ending == "complete" else [0, 1]
+    )
+    if ending == "complete":
+        assert output[-1].strip() == "data: [DONE]"
+    else:
+        assert json.loads(output[-1][6:])["error"]["code"] == "upstream_error"
 
 
 @pytest.mark.parametrize(

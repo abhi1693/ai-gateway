@@ -225,55 +225,77 @@ def stream_error(meter=None, *, code="upstream_error", status=502, message=None)
     return "data: " + json.dumps({"error": error}) + "\n\n"
 
 
+class _ChatStream:
+    """Track provider metadata and completion independently for each choice."""
+
+    def __init__(self, model, meter, alias):
+        self.model = model
+        self.meter = meter
+        self.alias = alias
+        self.meta = metadata(model)
+        self.seen = set()
+        self.finished = set()
+
+    def complete(self):
+        if not self.finished or self.seen != self.finished:
+            if self.meter and not self.meter.observation.first:
+                self.meter.observation.failure = "empty_response"
+            raise ValueError
+        if self.meter:
+            self.meter.observation.completed()
+
+    def chunk(self, data):
+        meter = self.meter
+        usage = capture_usage(data, meter)
+        if isinstance(data, dict) and "error" in data:
+            failover.in_band(meter, data)
+            raise ValueError
+        if (
+            meter
+            and isinstance(data, dict)
+            and data.get("choices") == []
+            and not usage
+            and not meter.observation.first
+        ):
+            # A metadata-only frame before the first token is not an empty reply.
+            return None
+        obj = public_result(data, self.model, stream=self.meta, usage=usage)
+        if not self.seen:
+            self.meta = {key: obj[key] for key in ("id", "created", "model")}
+        if meter:
+            meter.observation.reported_model = obj["model"]
+        if self.alias:
+            obj["model"] = self.alias
+        self._observe_choices(obj)
+        return obj
+
+    def _observe_choices(self, obj):
+        for choice in obj["choices"]:
+            index = choice["index"]
+            if index in self.finished:
+                raise ValueError
+            self.seen.add(index)
+            if choice["finish_reason"]:
+                self.finished.add(index)
+                obj.update(searxng.evidence(self.meter))
+            if self.meter and (content := choice["delta"].get("content")):
+                self.meter.observation.token()
+                if index == 0:
+                    self.meter.observation.fragment(content)
+
+
 async def events(response, model, meter=None, hide_usage=False, *, alias=None):
-    meta = metadata(model)
-    seen = set()
-    finished = set()
+    stream = _ChatStream(model, meter, alias)
     try:
         async for raw in event_data(response):
             if raw == b"[DONE]":
-                if not finished or seen != finished:
-                    if meter and not meter.observation.first:
-                        meter.observation.failure = "empty_response"
-                    raise ValueError
-                if meter:
-                    meter.observation.completed()
+                stream.complete()
                 yield "data: [DONE]\n\n"
                 return
             data = await decode(raw, object_pairs_hook=unique_object)
-            usage = capture_usage(data, meter)
-            if isinstance(data, dict) and "error" in data:
-                failover.in_band(meter, data)
-                raise ValueError
-            if (
-                meter
-                and isinstance(data, dict)
-                and data.get("choices") == []
-                and not usage
-                and not meter.observation.first
-            ):
-                # Some providers send a metadata-only frame before the
-                # first token. Only EOF or [DONE] establishes an empty reply.
+            obj = stream.chunk(data)
+            if obj is None:
                 continue
-            obj = public_result(data, model, stream=meta, usage=usage)
-            if not seen:
-                meta = {key: obj[key] for key in ("id", "created", "model")}
-            if meter:
-                meter.observation.reported_model = obj["model"]
-            if alias:
-                obj["model"] = alias
-            for choice in obj["choices"]:
-                index = choice["index"]
-                if index in finished:
-                    raise ValueError
-                seen.add(index)
-                if choice["finish_reason"]:
-                    finished.add(index)
-                    obj.update(searxng.evidence(meter))
-                if meter and (content := choice["delta"].get("content")):
-                    meter.observation.token()
-                    if index == 0:
-                        meter.observation.fragment(content)
             if hide_usage:
                 obj.pop("usage", None)
                 if not obj["choices"]:
