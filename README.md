@@ -463,6 +463,8 @@ The dry run validates the suite without sending requests. Set `--base-url` to an
 
 Omit `reasoning_effort` for the model default. The string `"none"` requests an explicit level. **Models → Workspace models** shows provider-advertised levels. Refresh the catalog after provider changes. For direct models, `GET /v1/models` includes `reasoning_efforts` when advertised. For an alias, inspect the common and variant-specific levels with `OPTIONS`. A missing list means unknown support.
 
+When an upstream HTTP request fails, inspect `error.provider_status` and `error.message`. For recognized rejections, `error.provider_error` can also include a safe `code`, `param` or `reason`. For example, `unsupported_parameter` with `param` set to `temperature` means you should omit that option or select a compatible model. The gateway keeps raw provider messages private and falls back to HTTP status guidance when it cannot identify a cause.
+
 Chat routing filters incompatible connections before inference. An effort rejection returns HTTP 400 with `unsupported_reasoning_effort`. The router never substitutes a different effort. If no level list is published, the adapter may still reject the request. Codex schema and context errors use `unsupported_output_schema` and `context_length_exceeded` (400). Quota and rate limits use `codex_rate_limited` (429). Unclassified failures use `codex_turn_failed` (502). After streaming starts, check the SSE error object. Raw provider diagnostics stay private.
 
 ### Provider web search

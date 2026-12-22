@@ -7780,6 +7780,9 @@
             "anyOf": [
               {
                 "enum": [
+                  "context_length_exceeded",
+                  "missing_required_parameter",
+                  "invalid_api_key",
                   "invalid_value",
                   "invalid_type",
                   "unsupported_value",
@@ -7806,6 +7809,28 @@
             "anyOf": [
               {
                 "enum": [
+                  "temperature",
+                  "top_p",
+                  "top_k",
+                  "stop",
+                  "stop_sequences",
+                  "seed",
+                  "system",
+                  "messages",
+                  "tools",
+                  "parallel_tool_calls",
+                  "tool_call_id",
+                  "response_format",
+                  "json_schema",
+                  "output_config",
+                  "thinking",
+                  "reasoning_effort",
+                  "cache_control",
+                  "stream",
+                  "stream_options",
+                  "frequency_penalty",
+                  "presence_penalty",
+                  "anthropic-version",
                   "model",
                   "size",
                   "quality",
@@ -7850,7 +7875,12 @@
               {
                 "enum": [
                   "capacity",
-                  "verification"
+                  "verification",
+                  "tool_results",
+                  "token_limit",
+                  "schema",
+                  "roles",
+                  "version"
                 ],
                 "type": "string"
               },

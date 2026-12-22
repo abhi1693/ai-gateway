@@ -1523,6 +1523,9 @@ export type ProviderErrorCode = typeof ProviderErrorCode[keyof typeof ProviderEr
 
 
 export const ProviderErrorCode = {
+  context_length_exceeded: 'context_length_exceeded',
+  missing_required_parameter: 'missing_required_parameter',
+  invalid_api_key: 'invalid_api_key',
   invalid_value: 'invalid_value',
   invalid_type: 'invalid_type',
   unsupported_value: 'unsupported_value',
@@ -1542,6 +1545,28 @@ export type ProviderErrorParam = typeof ProviderErrorParam[keyof typeof Provider
 
 
 export const ProviderErrorParam = {
+  temperature: 'temperature',
+  top_p: 'top_p',
+  top_k: 'top_k',
+  stop: 'stop',
+  stop_sequences: 'stop_sequences',
+  seed: 'seed',
+  system: 'system',
+  messages: 'messages',
+  tools: 'tools',
+  parallel_tool_calls: 'parallel_tool_calls',
+  tool_call_id: 'tool_call_id',
+  response_format: 'response_format',
+  json_schema: 'json_schema',
+  output_config: 'output_config',
+  thinking: 'thinking',
+  reasoning_effort: 'reasoning_effort',
+  cache_control: 'cache_control',
+  stream: 'stream',
+  stream_options: 'stream_options',
+  frequency_penalty: 'frequency_penalty',
+  presence_penalty: 'presence_penalty',
+  'anthropic-version': 'anthropic-version',
   model: 'model',
   size: 'size',
   quality: 'quality',
@@ -1580,6 +1605,11 @@ export type ProviderErrorReason = typeof ProviderErrorReason[keyof typeof Provid
 export const ProviderErrorReason = {
   capacity: 'capacity',
   verification: 'verification',
+  tool_results: 'tool_results',
+  token_limit: 'token_limit',
+  schema: 'schema',
+  roles: 'roles',
+  version: 'version',
 } as const;
 
 export interface ProviderError {

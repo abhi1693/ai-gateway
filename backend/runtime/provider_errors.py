@@ -3,10 +3,14 @@
 import re
 from typing import Literal, get_args
 
+from failover import error_fields
 from pydantic import Field
 from settings import Strict
 
 Code = Literal[
+    "context_length_exceeded",
+    "missing_required_parameter",
+    "invalid_api_key",
     "invalid_value",
     "invalid_type",
     "unsupported_value",
@@ -22,6 +26,28 @@ Code = Literal[
     "organization_verification_required",
 ]
 Param = Literal[
+    "temperature",
+    "top_p",
+    "top_k",
+    "stop",
+    "stop_sequences",
+    "seed",
+    "system",
+    "messages",
+    "tools",
+    "parallel_tool_calls",
+    "tool_call_id",
+    "response_format",
+    "json_schema",
+    "output_config",
+    "thinking",
+    "reasoning_effort",
+    "cache_control",
+    "stream",
+    "stream_options",
+    "frequency_penalty",
+    "presence_penalty",
+    "anthropic-version",
     "model",
     "size",
     "quality",
@@ -56,35 +82,196 @@ Param = Literal[
 REQUEST_ID = r"^req_[0-9a-f]{32}$"
 
 
+Reason = Literal[
+    "capacity",
+    "verification",
+    "tool_results",
+    "token_limit",
+    "schema",
+    "roles",
+    "version",
+]
+HINTS = {
+    "capacity": "The provider has no available capacity for this model. Try another model or retry later.",
+    "verification": "This model requires organization verification. Check the API organization settings.",
+    "tool_results": "Tool calls and results do not match. Return one result per call ID immediately after the assistant’s tool calls.",
+    "token_limit": "The requested output exceeds this model’s generation limit. Lower the output token limit.",
+    "schema": "The provider rejected a JSON schema. Check the tool or response schema against this model’s supported keywords.",
+    "roles": "The provider rejected the message order. Put system instructions first and check the user and assistant turns.",
+    "version": "The provider rejected the API version. Check the gateway’s provider integration.",
+    "invalid_api_key": "The provider rejected the API key. Check the connection’s credentials.",
+    "context_length_exceeded": "The request exceeds the model’s context window. Shorten the conversation or reduce the output token limit.",
+    "model_not_found": "Check model access for this API project and refresh the model catalog.",
+    "server_is_overloaded": "The provider is overloaded. Try another model or retry later.",
+    "rate_limit_exceeded": "The provider rate limit was reached. Wait before retrying or reduce concurrency.",
+}
+PARAMS = frozenset(get_args(Param))
+FIELD = re.compile(
+    r"(?<![\w-])("
+    + "|".join(map(re.escape, sorted(PARAMS, key=len, reverse=True)))
+    + r")(?![\w-])"
+)
+
+
 class ProviderError(Strict):
     request_id: str | None = Field(None, pattern=REQUEST_ID)
     code: Code | None = None
     param: Param | None = None
-    reason: Literal["capacity", "verification"] | None = None
+    reason: Reason | None = None
 
 
-def diagnostic(headers, body, status):
-    """Called only for the official OpenAI origin. Treat every value as untrusted."""
-    request_id = headers.get("x-request-id", "")
-    item = body.get("error") if isinstance(body, dict) else None
-    error = item if isinstance(item, dict) else {}
-    code, param, message = (error.get(k) for k in ("code", "param", "message"))
-    text = message.lower() if isinstance(message, str) else ""
-    reason = None
-    if status == 503 and (
-        "no available capacity" in text or code == "server_is_overloaded"
+def _validation(error):
+    """Extract the first field violation from Google or FastAPI style errors."""
+    details = error.get("details", error.get("detail"))
+    if isinstance(details, list) and details and isinstance(details[0], dict):
+        item = details[0]
+        violations = item.get("fieldViolations")
+        if (
+            isinstance(violations, list)
+            and violations
+            and isinstance(violations[0], dict)
+        ):
+            field = violations[0]
+            return field.get("field"), field.get("description")
+        loc = item.get("loc")
+        if isinstance(loc, list):
+            return next(
+                (part for part in loc if part in get_args(Param)), None
+            ), item.get("msg")
+    return None, None
+
+
+def _classify(text, status, param):
+    if status == 503 and "no available capacity" in text:
+        return "capacity"
+    if status in (400, 403) and "organization must be verified" in text:
+        return "verification"
+    if status not in (400, 402, 403, 404, 413, 422, 429):
+        return None
+    if any(
+        t in text
+        for t in (
+            "credit balance is too low",
+            "insufficient credits",
+            "insufficient quota",
+            "exceeded your current quota",
+            "insufficient balance",
+        )
     ):
+        return "insufficient_quota"
+    if any(
+        t in text
+        for t in (
+            "context length",
+            "context window",
+            "prompt is too long",
+            "input is too long",
+            "too many input tokens",
+        )
+    ):
+        return "context_length_exceeded"
+    if (
+        "model not found" in text
+        or "model does not exist" in text
+        or "not have access to this model" in text
+    ):
+        return "model_not_found"
+    if "anthropic-version" in text:
+        return "version"
+    if "tool_result" in text or "tool_call_id" in text or "tool_use_id" in text:
+        return "tool_results"
+    if "invalid schema" in text or "invalid json schema" in text:
+        return "schema"
+    if "roles must alternate" in text or "first message must" in text:
+        return "roles"
+    if param in ("max_tokens", "max_completion_tokens", "max_output_tokens") and any(
+        t in text
+        for t in ("at most", "too large", "maximum", "less than or equal", "exceeds")
+    ):
+        return "token_limit"
+    if param and any(
+        t in text
+        for t in (
+            "not supported",
+            "does not support",
+            "unsupported parameter",
+            "extra inputs are not permitted",
+            "unknown parameter",
+            "unrecognized request argument",
+        )
+    ):
+        return "unsupported_parameter"
+    if param and ("field required" in text or "is required" in text):
+        return "missing_required_parameter"
+    return None
+
+
+# Ordinary nouns like "model" or "input" need a field marker.
+AMBIGUOUS = frozenset(
+    [
+        "input",
+        "model",
+        "prompt",
+        "quality",
+        "size",
+        "system",
+        "stream",
+        "n",
+        "stop",
+        "messages",
+        "tools",
+        "images",
+        "thinking",
+        "mask",
+    ]
+)
+
+
+def _parameter(field, text):
+    if isinstance(field, str) and field in PARAMS:
+        return field
+    for match in FIELD.finditer(text):
+        name = match[1]
+        if name not in AMBIGUOUS:
+            return name
+        before, after = text[: match.start()], text[match.end() :]
+        if (
+            before.endswith(("parameter ", "field ", "parameter: "))
+            or after.startswith((":", "[", " is required", " is not supported"))
+            or (before and after and before[-1] == after[0] and after[0] in "'`\"")
+        ):
+            return name
+    return None
+
+
+def diagnostic(headers, body, status, *, openai):
+    """Map untrusted fields to fixed labels. Never forward free-form text."""
+    error = error_fields(body)
+    field, message = _validation(error)
+    raw = message or error.get("message") or error.get("detail")
+    text = raw[:2048].lower() if isinstance(raw, str) else ""
+    param = (
+        _parameter(error.get("param") or field, text) if status in (400, 422) else None
+    )
+    code = next(
+        (v for v in (error.get("code"), error.get("type")) if v in get_args(Code)), None
+    )
+    inferred = _classify(text, status, param)
+    reason = inferred if inferred in get_args(Reason) else None
+    if code == "server_is_overloaded" and status == 503:
         reason = "capacity"
-    elif status in (400, 403) and (
-        code == "organization_verification_required"
-        or "organization must be verified" in text
-    ):
+    elif code == "organization_verification_required":
         reason = "verification"
+    if not code and inferred in get_args(Code):
+        code = inferred
+    request_id = headers.get("x-request-id", "")
     return (
         ProviderError(
-            request_id=request_id if re.fullmatch(REQUEST_ID, request_id) else None,
-            code=code if code in get_args(Code) else None,
-            param=param if param in get_args(Param) else None,
+            request_id=request_id
+            if openai and re.fullmatch(REQUEST_ID, request_id)
+            else None,
+            code=code,
+            param=param,
             reason=reason,
         ).model_dump(exclude_none=True)
         or None
@@ -94,24 +281,37 @@ def diagnostic(headers, body, status):
 def explanation(detail):
     if not detail:
         return None
-    if detail.get("reason") == "capacity":
-        return "OpenAI has no available capacity for this model. Try another model or retry later."
-    if detail.get("reason") == "verification":
-        return "OpenAI requires organization verification for this model. Check the API organization settings."
-    if detail.get("code") in ("insufficient_quota", "billing_hard_limit_reached"):
+    code = detail.get("code")
+    if hint := HINTS.get(detail.get("reason")) or HINTS.get(code):
+        return hint
+    if code in ("insufficient_quota", "billing_hard_limit_reached"):
         return "Check the API project’s remaining credits and billing limits."
-    if detail.get("code") in ("moderation_blocked", "content_policy_violation"):
-        return "OpenAI declined this content. Review the prompt before resubmitting."
-    if detail.get("code") == "model_not_found":
-        return "Check model access for this API project and refresh the model catalog."
-    if param := detail.get("param"):
+    if code in ("moderation_blocked", "content_policy_violation"):
+        return (
+            "The provider declined this content. Review the prompt before resubmitting."
+        )
+    param = detail.get("param")
+    if param in get_args(Param):
+        if code in ("unknown_parameter", "unsupported_parameter"):
+            return f"This model does not support {param}. Remove it or choose a compatible model."
+        if code == "missing_required_parameter":
+            return f"The provider requires {param}. Supply it before retrying."
+        if code == "invalid_type":
+            return f"The provider rejected the type of {param}. Check the expected data type."
+
         if "mask" in param:
-            return "OpenAI rejected the edit mask. Use a PNG with a transparent edit area matching the source PNG dimensions."
+            return "The provider rejected the edit mask. Use a PNG with a transparent edit area matching the source PNG dimensions."
         if param.startswith("images"):
             index = re.fullmatch(r"images\[(\d+)\]\.image_url", param)
             number = f" {int(index[1]) + 1}" if index else ""
-            return f"OpenAI rejected input image{number}. Check its format, size and content."
+            return f"The provider rejected input image{number}. Check its format, size and content."
         if param.startswith("modalities"):
-            return "OpenAI rejected the requested output format. Select a target that supports it."
-        return f"OpenAI rejected the {param} parameter. Check this model’s supported options."
-    return None
+            return "The provider rejected the requested output format. Select a target that supports it."
+        return f"The provider rejected the {param} parameter. Check this model’s supported options."
+    return {
+        "unsupported_parameter": "The provider does not support a request parameter. Check the model’s supported options.",
+        "unsupported_value": "The provider does not support a requested value. Check the model’s supported options.",
+        "unknown_parameter": "The provider did not recognize a request parameter. Check the supported options.",
+        "invalid_type": "A request field has the wrong data type. Check the request schema.",
+        "missing_required_parameter": "The provider requires a missing field. Check the request schema.",
+    }.get(code)

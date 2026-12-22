@@ -46,7 +46,7 @@ _REJECTION_TERMS = (
 )
 
 
-def _error_fields(body):
+def error_fields(body):
     error = body.get("error", body) if isinstance(body, dict) else None
     if isinstance(error, str):
         return {"message": error}
@@ -55,7 +55,7 @@ def _error_fields(body):
 
 def classify(status, body=None):
     """Recognize availability errors without retrying ordinary 4xx rejections."""
-    return _classify(status, _error_fields(body))
+    return _classify(status, error_fields(body))
 
 
 def _classify(status, error):
@@ -133,7 +133,7 @@ def in_band(meter, body):
     if not meter:
         return
     body = body if isinstance(body, dict) else {}
-    error = _error_fields(body)
+    error = error_fields(body)
     status = _event_status(body, error)
     meter.observation.failure = _classify(status, error)
     meter.observation.status = status

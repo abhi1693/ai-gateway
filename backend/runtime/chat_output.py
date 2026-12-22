@@ -47,10 +47,10 @@ async def error_details(response, meter, *, openai):
     """Read a bounded error once for usage and allowlisted diagnostics."""
     body = None
     mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
-    if (
-        (meter or openai)
-        and response.headers.get("content-encoding", "identity") == "identity"
-        and mime in ("application/json", "application/problem+json", "text/plain")
+    if response.headers.get("content-encoding", "identity") == "identity" and mime in (
+        "application/json",
+        "application/problem+json",
+        "text/plain",
     ):
         raw = bytearray()
         try:
@@ -69,9 +69,7 @@ async def error_details(response, meter, *, openai):
             pass
     if meter:
         meter.observation.failure = failover.classify(response.status_code, body)
-    if openai:
-        return diagnostic(response.headers, body, response.status_code)
-    return None
+    return diagnostic(response.headers, body, response.status_code, openai=openai)
 
 
 _MEDIA_FIELDS = ("images", "videos", "audio")

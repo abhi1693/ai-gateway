@@ -383,3 +383,22 @@ def test_unrequested_tool_rejected():
         result = client.post(CHAT, json=REQUEST)
         assert result.status_code == 502
         assert "Oslo" not in result.text
+
+
+def test_native_rejection_explains_billing_without_echoing_provider():
+    reply = httpx.Response(
+        400,
+        json={
+            "error": {
+                "type": "invalid_request_error",
+                "message": "Your credit balance is too low to access the Anthropic API. private",
+            }
+        },
+    )
+    with client_for(reply, []) as client:
+        response = client.post(CHAT, json=REQUEST)
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["provider_error"] == {"code": "insufficient_quota"}
+    assert "credits" in error["message"]
+    assert "private" not in response.text
