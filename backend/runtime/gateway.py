@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import gc
 import json
 import os
 import shutil
@@ -724,6 +725,16 @@ async def main():
         await run(stack)
 
 
+def prepare_router_gc():
+    """Exclude the process-lifetime import graph from recurring full collections."""
+    # Run once before creating the loop, pools, workspace apps or request state.
+    # Clear unreachable import cycles first. New objects remain collectible.
+    gc.collect()
+    gc.freeze()
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "router":
+        prepare_router_gc()
     console.configure()
     asyncio.run(main())
