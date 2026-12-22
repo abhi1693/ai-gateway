@@ -41,6 +41,16 @@ def workspaces(origin, idp):
 async def test_account_browser(storage, monkeypatch):
     def offline(request):
         if (
+            request.method == "POST"
+            and request.url == "https://studio-local.test/api/show"
+        ):
+            assert json.loads(request.content)["model"] in {
+                LOCAL,
+                "gemma3:1b",
+                "gemma2:2b",
+            }
+            return httpx.Response(200, json={"capabilities": ["completion"]})
+        if (
             request.method == "GET"
             and str(request.url) == "https://studio-local.test/v1/models"
         ):

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh .github/scripts/*.sh
+bash scripts/check-monitoring.sh
+docker compose -f compose.yaml --env-file .env.example config --format json |
+  jq -e '
+    .services as $s |
+    ($s.migrate.depends_on.postgres.condition == "service_healthy") and
+    ($s.router.develop.watch | any(.action == "rebuild")) and
+    ([$s.router, $s.worker, $s.migrate] |
+      all(.image == $s.router.image and .build.context != null and
+          .develop.watch == $s.router.develop.watch)) and
+    ([$s.router, $s.worker] |
+      all(.depends_on.migrate.condition == "service_completed_successfully"))
+  '
+kubectl kustomize deploy > /dev/null
+python3 -m unittest discover -s .github/tests

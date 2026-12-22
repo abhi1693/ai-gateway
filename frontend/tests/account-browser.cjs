@@ -161,7 +161,10 @@ async function run({ origin, cookies, first }) {
     await p.goto(origin + "/account/models");
     const task = p.getByRole("combobox", { name: "Model task" });
     await pickOption(task, "embedding");
-    await p.getByText("Reference only", { exact: true }).first().waitFor();
+    await link("Text Embedding 3 Small")
+      .locator("xpath=ancestor::tr")
+      .getByText("Supported", { exact: true })
+      .waitFor();
     assert.equal(await link(localModel).count(), 0);
     await shot("catalog-embeddings");
     await button("Clear filters").click();

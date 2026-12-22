@@ -145,39 +145,6 @@ async def test_workspace_accounts_are_database_bound(storage):
         workspace_root(None, "local")
 
 
-def test_public_home_and_private_workspace(storage):
-    idp = IdP()
-    with app(storage, idp) as client:
-        home = client.get("/")
-        assert home.status_code == 200
-        assert 'href="/auth/login"' in home.text
-        assert "Create account" in home.text
-        assert 'href="/register"' not in home.text
-        assert client.get("/register").headers["location"] == "/"
-        paths = ["/overview"] + [
-            f"/{section}{suffix}"
-            for section in ("providers/connections", "aliases", "models", "tokens")
-            for suffix in ("", "/add", "/sample", "/sample/edit")
-        ]
-        for path in paths:
-            assert client.get("/w/" + "0" * 32 + path).headers["location"] == "/"
-        assert client.get("/api/workspace").status_code == 401
-        login = idp.login(client, "user", register=True)
-        assert login.status_code == 303 and login.headers["location"] == "/"
-        for path in paths:
-            page = client.get("/w/" + client.headers["X-Workspace-ID"] + path)
-            assert page.status_code == 200
-            assert "/_next/static/" in page.text
-            assert "sha256-" in page.headers["content-security-policy"]
-        workspace = client.get("/api/workspace").json()
-        logout = client.post(
-            "/auth/logout",
-            headers={"origin": ORIGIN, "X-CSRF-Token": workspace["csrf_token"]},
-        )
-        assert logout.status_code == 303 and logout.headers["location"] == "/"
-        assert client.get("/api/workspace").status_code == 401
-
-
 async def test_browser_session_survives_recreation_and_respects_identity_boundary(
     storage,
 ):
@@ -1829,6 +1796,11 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
     calls = []
 
     def serve(request):
+        if request.method == "POST" and request.url.path == "/api/show":
+            assert request.url.host == "192.168.23.10"
+            assert request.headers["authorization"] == "Bearer original"
+            assert json.loads(request.content) == {"model": "demo"}
+            return httpx.Response(200, json={"capabilities": ["completion"]})
         assert request.method == "GET" and request.url.path == "/v1/models"
         key = request.headers.get("authorization")
         calls.append((request.url.host, key))

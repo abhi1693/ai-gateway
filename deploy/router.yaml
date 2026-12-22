@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: migrate
-          image: ghcr.io/abhi1693/ai-gateway:0.1.0
+          image: ghcr.io/abhi1693/ai-gateway:0.0.1
           args: [migrate]
           envFrom:
             - secretRef: {name: ai-gateway-env}
@@ -62,7 +62,7 @@ spec:
             - {name: tmp, mountPath: /tmp}
       containers:
         - name: metadata-worker
-          image: ghcr.io/abhi1693/ai-gateway:0.1.0
+          image: ghcr.io/abhi1693/ai-gateway:0.0.1
           args: [worker]
           env:
             - name: PGHOST
@@ -113,7 +113,7 @@ spec:
             requests: {cpu: 50m, memory: 128Mi}
             limits: {memory: 512Mi}
         - name: router
-          image: ghcr.io/abhi1693/ai-gateway:0.1.0
+          image: ghcr.io/abhi1693/ai-gateway:0.0.1
           args: [router]
           envFrom:
             - secretRef: {name: ai-gateway-env}

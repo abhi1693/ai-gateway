@@ -1,18 +1,86 @@
-name: Test and release
+name: CI
 on:
   pull_request:
   push:
     branches: [master]
-  release:
-    types: [published]
-  schedule:
-    - cron: "18 4 * * 1"
+  merge_group:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  backend:
+    uses: abhi1693/actions/.github/workflows/python-ci.yml@v1
+    with:
+      enable-cache: true
+      python-version: '3.14'
+      uv-version: '0.13.5'
+      postgres-image: postgres:18-alpine
+      timeout-minutes: 30
+      sync-command: uv sync --project backend --locked
+      lint-command: |
+        uv run --project backend --locked ruff check backend/runtime scripts backend/tests .github/scripts .github/tests
+        uv run --project backend --locked ruff format --check backend/runtime scripts backend/tests .github/scripts .github/tests
+      test-command: bash .github/scripts/test-backend.sh
+      validation-command: |
+        PYTHONPATH=backend/runtime uv run --project backend --locked python -m model_registry check
+        uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
+      test-results-path: reports/
+      test-results-name: backend-${{ github.run_attempt }}
+
+  frontend:
+    uses: abhi1693/actions/.github/workflows/node-ci.yml@v1
+    with:
+      enable-cache: true
+      node-version: '26.12.1'
+      working-directory: frontend
+      cache-dependency-path: frontend/package-lock.json
+      build-cache-paths: frontend/.next/cache
+      build-cache-scope: gateway-web-v1
+      python-version: '3.14'
+      uv-version: '0.13.5'
+      uv-directory: backend
+      checks: '["generate","build"]'
+      generated-paths: '["openapi.json","src/lib/api/generated.ts"]'
+      test-results-path: frontend/workspace.tar.gz
+      test-results-name: compiled-workspace
+      browser-results-path: frontend/diagnostics
+
+  codex:
+    uses: abhi1693/actions/.github/workflows/node-ci.yml@v1
+    with:
+      runs-on: ubuntu-24.04-arm
+      enable-cache: true
+      node-version: '26.12.1'
+      working-directory: backend
+      cache-dependency-path: backend/package-lock.json
+      checks: '["test"]'
+      test-results-path: backend/codex.xml
+      test-results-name: codex-${{ github.run_attempt }}
+
+  infrastructure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Extract promtool without starting services
+        run: |
+          sudo apt-get update -qq
+          (cd "$RUNNER_TEMP" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb tools)
+          echo "$RUNNER_TEMP/tools/usr/bin" >> "$GITHUB_PATH"
+      - run: bash .github/scripts/check-infrastructure.sh
+
+  browser:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18-alpine
@@ -20,80 +88,77 @@ jobs:
           POSTGRES_PASSWORD: fixture
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 15
-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "26.12.1"
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+          node-version: '26.12.1'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
-          version: "0.13.5"
+          version: '0.13.5'
+          enable-cache: true
       - run: uv sync --project backend --locked --python 3.14
-      - run: uv run --project backend --locked ruff check backend/runtime scripts backend/tests
-      - run: uv run --project backend --locked ruff format --check backend/runtime scripts backend/tests
-      - name: Validate the model registry offline
-        run: PYTHONPATH=backend/runtime uv run --project backend --locked python -m model_registry check
       - run: npm ci --prefix frontend
-      - name: Regenerate the browser client and check for contract drift
-        run: |
-          uv run --project backend --locked python backend/runtime/export_openapi.py
-          npm --prefix frontend run generate
-          git diff --exit-code -- frontend/openapi.json frontend/src/lib/api/generated.ts
-      - run: npm --prefix frontend run build
-      - run: npm --prefix frontend run typecheck
-      - name: Check synthetic workspace flows in Chrome
-        run: npm --prefix frontend run test:workspace
-      - name: Validate the example benchmark without inference
-        run: uv run --project backend --locked python scripts/benchmark.py examples/benchmark.json
-      - name: Test PostgreSQL migrations, authentication and routing
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compiled-workspace
+      - run: bash .github/scripts/test-browser.sh
         env:
           PGHOST: 127.0.0.1
           PGDATABASE: postgres
           PGUSER: postgres
           DB_PASSWORD: fixture
-        run: |
-          uv run --project backend --locked pytest backend/tests
-          uv run --project backend --locked pytest backend/tests/*_browser.py
-      - run: npm --prefix frontend audit --omit=dev --audit-level=high
-      - run: npm --prefix backend audit --omit=dev --audit-level=high
-      - run: npm --prefix backend test
-      - run: shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
-      - name: Verify dashboards, scrape configuration and alert scenarios
-        run: |
-          # Extract the distribution's promtool without starting any services.
-          sudo apt-get update -qq
-          (cd "$RUNNER_TEMP" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb tools)
-          PATH="$RUNNER_TEMP/tools/usr/bin:$PATH" bash scripts/check-monitoring.sh
-      - name: Check shared Watch builds and startup order
-        run: |
-          docker compose -f compose.yaml --env-file .env.example config --format json |
-            jq -e '
-              .services as $s |
-              ($s.migrate.depends_on.postgres.condition == "service_healthy") and
-              ($s.router.develop.watch | any(.action == "rebuild")) and
-              ([$s.router, $s.worker, $s.migrate] |
-                all(.image == $s.router.image and .build.context != null and
-                    .develop.watch == $s.router.develop.watch)) and
-              ([$s.router, $s.worker] |
-                all(.depends_on.migrate.condition == "service_completed_successfully"))
-            '
-      - run: kubectl kustomize deploy > /dev/null
-  images:
-    needs: test
-    uses: abhi1693/actions/.github/workflows/container-images.yml@v1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: browser-${{ github.run_attempt }}
+          path: reports/browser.xml
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: browser-diagnostics-${{ github.run_attempt }}
+          path: reports/browser/
+          retention-days: 7
+
+  security:
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+
+  validation:
+    needs: [backend, frontend, codex, infrastructure, browser, security]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+
+  containers:
+    needs: validation
+    uses: ./.github/workflows/containers.yml
+    # The shared workflow declares these permissions even in verification mode.
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
     with:
-      manifest: .github/images.json
-      version-file: backend/package.json
-      release-tag-policy: v-semver
-      publish: ${{ github.event_name == 'release' }}
-      changed-only: false
-      scan: true
-      scan-ignore-unfixed: false
+      publish: false
+
+  required:
+    name: Required
+    needs: [validation, containers]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"

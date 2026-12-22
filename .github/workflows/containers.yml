@@ -1,0 +1,29 @@
+name: Containers
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    uses: abhi1693/actions/.github/workflows/container-images.yml@v1
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      enable-cache: true
+      manifest: .github/images.json
+      version-file: backend/package.json
+      release-tag-policy: v-semver
+      publish: ${{ inputs.publish && github.event_name == 'release' && github.event.action == 'published' }}
+      changed-only: false
+      scan: true
+      scan-ignore-unfixed: false
+      attest: true

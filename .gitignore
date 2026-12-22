@@ -42,3 +42,10 @@ node_modules/
 frontend/out/
 *.tsbuildinfo
 frontend/next-env.d.ts
+
+# Local CI reports and compiled workspace handoff
+/.coverage
+/reports/
+/backend/codex.xml
+/frontend/diagnostics/
+/frontend/workspace.tar.gz

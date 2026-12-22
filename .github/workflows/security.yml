@@ -1,0 +1,47 @@
+name: Security
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    uses: abhi1693/actions/.github/workflows/security.yml@v1
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      enable-cache: true
+      secret-scan-scope: event
+      workflow-lint: true
+      node-version: '26.12.1'
+      npm-audit: true
+      npm-directory: frontend
+      npm-include-dev: false
+      npm-severity: high
+      python-audit: true
+      python-directory: backend
+      python-version: '3.14'
+      uv-version: '0.13.5'
+      python-include-dev: true
+      codeql-languages: '["actions","javascript-typescript","python"]'
+      codeql-trusted-workflows: >-
+        ["abhi1693/actions/.github/workflows/python-ci.yml@v1",
+         "abhi1693/actions/.github/workflows/node-ci.yml@v1",
+         "abhi1693/actions/.github/workflows/security.yml@v1",
+         "abhi1693/actions/.github/workflows/container-images.yml@v1"]
+
+  codex:
+    uses: abhi1693/actions/.github/workflows/security.yml@v1
+    with:
+      enable-cache: true
+      artifact-prefix: codex
+      secret-scan: false
+      workflow-lint: false
+      node-version: '26.12.1'
+      npm-audit: true
+      npm-directory: backend
+      npm-include-dev: false
+      npm-severity: high
