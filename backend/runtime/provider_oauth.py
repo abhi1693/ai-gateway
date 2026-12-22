@@ -413,31 +413,31 @@ async def exchange_openrouter(code, verifier, transport):
     )
 
 
-def routes(api, session, account_session, engine, entries, clients, transport):
-    from subscriptions import Challenge, Progress
+class AuthorizationAttempts:
+    """One browser-bound grant per workspace and provider, local to the app."""
 
-    # One short-lived authorization per provider per workspace, bound to
-    # the initiating browser. Restarting only discards incomplete attempts.
-    pending = {}
+    def __init__(self, engine):
+        self.engine = engine
+        self._pending: dict[tuple[str, str], tuple[str, Attempt]] = {}
 
-    async def revision(owner, name, kind):
-        async with AsyncSession(engine) as s:
+    async def revision(self, owner, name, kind):
+        async with AsyncSession(self.engine) as s:
             row = await s.get(db.Workspace, owner)
             if not row:
                 raise HTTPException(404, "Workspace not found")
             validate(row, name, kind)
             return row.revision
 
-    async def callback_user(account, kind, state):
+    async def callback_user(self, account, kind, state):
         # Redirects cannot carry the workspace header. Only the initiating
         # session and the one-time state can select the original workspace.
-        for (owner, provider), (expected, attempt) in pending.items():
+        for (owner, provider), (expected, attempt) in self._pending.items():
             if (
                 provider == kind
                 and state == expected
                 and attempt.csrf == account["csrf"]
             ):
-                async with AsyncSession(engine) as s:
+                async with AsyncSession(self.engine) as s:
                     if await s.scalar(
                         db.owned_workspaces(account["identity"]).where(
                             db.Workspace.id == owner
@@ -447,9 +447,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 break
         raise HTTPException(404, "Authorization expired. Start again.")
 
-    async def begin(user, name, kind, secret, ttl, *, preferences=None, **kwargs):
+    async def begin(self, user, name, kind, secret, ttl, *, preferences=None, **kwargs):
         owner = user["owner"]
-        current = await revision(owner, name, kind)
+        current = await self.revision(owner, name, kind)
         if preferences:
             if preferences.revision != current:
                 raise HTTPException(409, "Workspace changed. Reload before connecting.")
@@ -460,21 +460,37 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         )
         state = secrets.token_urlsafe(32)
         key = (owner, kind)
-        pending[key] = (state, flow)
+        self._pending[key] = (state, flow)
 
-        def expire():
-            if pending.get(key, (None,))[0] == state:
-                pending.pop(key)
-
-        asyncio.get_running_loop().call_later(ttl, expire)
+        asyncio.get_running_loop().call_later(ttl, self.discard, owner, kind, state)
         return state
 
-    def find(user, kind, state):
+    def discard(self, owner, kind, state):
+        # Late timers and failed polls must never remove a replacement attempt.
+        key = (owner, kind)
+        if self._pending.get(key, (None,))[0] == state:
+            self._pending.pop(key)
+
+    def find(self, user, kind, state):
         key = (user["owner"], kind)
-        current, flow = pending.get(key, (None, None))
+        current, flow = self._pending.get(key, (None, None))
         if not flow or current != state or flow.csrf != user["csrf"]:
             raise HTTPException(404, "Authorization expired. Start again.")
-        return key, flow
+        return flow
+
+    def take(self, user, kind, state, *, manual=False):
+        flow = self.find(user, kind, state)
+        if flow.manual != manual:
+            raise HTTPException(404, "Authorization expired. Start again.")
+        # Claim before yielding so a code cannot be submitted twice.
+        self._pending.pop((user["owner"], kind))
+        return flow
+
+
+def routes(api, session, account_session, engine, entries, clients, transport):
+    from subscriptions import Challenge, Progress
+
+    attempts = AuthorizationAttempts(engine)
 
     @api.post(
         "/api/workspace/openrouter/{name}/login",
@@ -494,7 +510,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
             "127.0.0.1",
         )
         verifier = secrets.token_urlsafe(48)
-        state = await begin(
+        state = await attempts.begin(
             user,
             name,
             "openrouter",
@@ -517,17 +533,12 @@ def routes(api, session, account_session, engine, entries, clients, transport):
             result["attempt"] = state
         return JSONResponse(result, headers=PRIVATE)
 
-    def take_openrouter(user, state, *, manual):
-        key, flow = find(user, "openrouter", state)
-        if flow.manual != manual:
-            raise HTTPException(404, "Authorization expired. Start again.")
-        # Claim before yielding so a code cannot be submitted twice.
-        pending.pop(key)
-        return flow
-
     async def finish_openrouter(user, flow, code):
         # Avoid minting a key for a stale form. save() also checks under lock.
-        if await revision(user["owner"], flow.name, "openrouter") != flow.revision:
+        if (
+            await attempts.revision(user["owner"], flow.name, "openrouter")
+            != flow.revision
+        ):
             raise HTTPException(409, "Workspace changed. Start authorization again.")
         try:
             data = await exchange_openrouter(code, flow.secret, transport)
@@ -553,7 +564,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
 
     @api.post("/api/workspace/openrouter/cancel", operation_id="cancelOpenRouter")
     async def cancel_openrouter(body: OpenRouterAttempt, user=session):
-        take_openrouter(user, body.attempt, manual=True)
+        attempts.take(user, "openrouter", body.attempt, manual=True)
         return JSONResponse({"cancelled": True}, headers=PRIVATE)
 
     @api.post(
@@ -571,7 +582,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
             raise HTTPException(
                 422, "Paste only the one-time authorization code from OpenRouter."
             ) from None
-        flow = take_openrouter(user, body.attempt, manual=True)
+        flow = attempts.take(user, "openrouter", body.attempt, manual=True)
         await finish_openrouter(user, flow, code)
         return JSONResponse({"status": "connected"}, headers=PRIVATE)
 
@@ -583,9 +594,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
             return RedirectResponse(
                 "/account/workspaces?oauth=openrouter_failed", 303, headers=PRIVATE
             )
-        user = await callback_user(account, "openrouter", query["state"])
+        user = await attempts.callback_user(account, "openrouter", query["state"])
         prefix = "/w/" + user["owner"]
-        flow = take_openrouter(user, query.get("state"), manual=False)
+        flow = attempts.take(user, "openrouter", query.get("state"), manual=False)
         try:
             await finish_openrouter(user, flow, clean(query.get("code")))
         except (ValueError, HTTPException, SQLAlchemyError):
@@ -609,7 +620,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         if "gemini" not in entries or not clients.google_enabled:
             raise HTTPException(403, "Google authorization unavailable")
         verifier = secrets.token_urlsafe(48)
-        state = await begin(
+        state = await attempts.begin(
             user,
             name,
             "gemini",
@@ -640,10 +651,9 @@ def routes(api, session, account_session, engine, entries, clients, transport):
     @api.get(CALLBACK, include_in_schema=False)
     async def callback(request: Request, account=account_session):
         query = request.query_params
-        user = await callback_user(account, "gemini", query.get("state"))
+        user = await attempts.callback_user(account, "gemini", query.get("state"))
         prefix = "/w/" + user["owner"]
-        key, flow = find(user, "gemini", query.get("state"))
-        pending.pop(key)
+        flow = attempts.take(user, "gemini", query.get("state"))
         try:
             data = await post(
                 TOKEN["gemini"],
@@ -700,7 +710,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
             ttl = min(900, int(data["expires_in"]))
             if ttl <= 0 or len(code) > 64:
                 raise ValueError
-            state = await begin(
+            state = await attempts.begin(
                 user,
                 name,
                 "xai",
@@ -719,8 +729,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
 
     @api.delete("/api/workspace/xai/device/{attempt}", operation_id="cancelGrok")
     async def cancel(attempt: str, user=session):
-        key, _ = find(user, "xai", attempt)
-        pending.pop(key)
+        attempts.take(user, "xai", attempt)
         return {"cancelled": True}
 
     @api.post(
@@ -729,7 +738,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         response_model=Progress,
     )
     async def check(attempt: str, user=session):
-        key, flow = find(user, "xai", attempt)
+        flow = attempts.find(user, "xai", attempt)
         if flow.polling or time.monotonic() < flow.after:
             return Progress(status="waiting")
         flow.polling = True
@@ -743,17 +752,16 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 },
                 transport,
             )
-            find(user, "xai", attempt)
+            attempts.find(user, "xai", attempt)
             if data.get("error") in ("slow_down", "authorization_pending"):
                 if data["error"] == "slow_down":
                     flow.interval += 5
                 return Progress(status="waiting")
-            pending.pop(key)
+            attempts.discard(user["owner"], "xai", attempt)
             await save(engine, user, flow, "xai", data)
             return Progress(status="connected")
         except ERRORS:
-            if pending.get(key, (None,))[0] == attempt:
-                pending.pop(key)
+            attempts.discard(user["owner"], "xai", attempt)
             raise HTTPException(
                 400, "Grok authorization failed. Start again."
             ) from None

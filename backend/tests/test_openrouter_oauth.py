@@ -3,12 +3,15 @@
 import base64
 import hashlib
 import json
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import database as db
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from provider_oauth import AuthorizationAttempts
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_workspace import ISSUER, ORIGIN, IdP, Login
 from workspace import workspace_app
@@ -245,3 +248,19 @@ def test_openrouter_lan_rejects_bad_input_and_sanitizes_upstream_failures(
         )
         assert c.post(COMPLETE, json=body).status_code == 404
         assert not c.get("/api/workspace").json()["providers"]
+
+
+async def test_replaced_attempt_survives_old_expiry_and_is_consumed_once():
+    attempts = AuthorizationAttempts(None)
+    attempts.revision = AsyncMock(return_value=1)
+    user = {"owner": "one", "csrf": "browser"}
+    old = await attempts.begin(user, "first", "openrouter", "a", 60)
+    new = await attempts.begin(user, "second", "openrouter", "b", 60, manual=True)
+    attempts.discard("one", "openrouter", old)
+    with pytest.raises(HTTPException) as mismatch:
+        attempts.take(user, "openrouter", new)
+    assert mismatch.value.status_code == 404
+    assert attempts.take(user, "openrouter", new, manual=True).name == "second"
+    with pytest.raises(HTTPException) as replay:
+        attempts.take(user, "openrouter", new, manual=True)
+    assert replay.value.status_code == 404
