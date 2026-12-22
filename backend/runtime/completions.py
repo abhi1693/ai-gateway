@@ -450,25 +450,21 @@ def install(
             cost_messages.common(b.cost_reason for b in denials)
         )
 
-    async def budget_denials(meter, members, model, data, target, project, decision):
-        if (
-            not meter
-            or not meter.enforced
-            or not (rules := await budgets.restrictions(meter))
-        ):
-            return {}
-        info = await snapshots.get(meter, members, {}, prices_only=True)
+    async def direct_budget_denial(meter, target, data, project, decision):
+        if not meter or not meter.enforced:
+            return None
+        rules = await budgets.restrictions(meter)
+        if not rules:
+            return None
+        info = await snapshots.get(meter, [target], {}, prices_only=True)
         upper = await compute(ledger.input_bound, data)
-        denied = {}
-        for name in members:
-            bound, issue = quote_for(
-                name, model, data, project, info, inputs=upper, decision=decision
-            )
-            if reason := ledger.check_rules(
-                rules, meter, registered.get(name), model, None, [], bound, issue
-            ):
-                denied[name] = reason
-        return denied
+        model = data["model"]
+        bound, issue = quote_for(
+            target, model, data, project, info, inputs=upper, decision=decision
+        )
+        return ledger.check_rules(
+            rules, meter, registered.get(target), model, None, [], bound, issue
+        )
 
     async def choose(
         alias,
@@ -883,6 +879,52 @@ def install(
 
         return await flow.lookup(run, data, stack, validate, cfg)
 
+    async def preview_direct(request, project, policy, target, data, decision):
+        limit = _token_limit(data, project.max_tokens)
+        if isinstance(limit, JSONResponse):
+            return limit
+        denial = await direct_budget_denial(
+            request.scope.get("token_meter"), target, data, project, decision
+        )
+        model = data["model"]
+        flags = cfg.features.get(target, default_policy).effective(model)
+        caps = support_for(target, model).for_request(data)
+        issue = denied_feature(data, flags) or caps.unsupported(
+            data,
+            policy and policy.budget,
+            max_tokens=project.max_tokens,
+            dimensions=request.scope.get("image_dimensions", ()),
+        )
+        if not issue:
+            try:
+                if target in cfg.accounts:
+                    await compute(codex_chat.translate, data, model)
+                elif caps.protocol == "responses":
+                    grok_responses.translate(
+                        {**data, "max_tokens": limit}, "max_tokens"
+                    )
+            except (ValueError, TypeError, KeyError, RecursionError):
+                issue = (
+                    "unsupported_codex_request"
+                    if target in cfg.accounts
+                    else "unsupported_openai_search_request"
+                    if caps.responses_search
+                    else "unsupported_grok_request"
+                )
+        # A request that cannot be translated is ineligible regardless of budget.
+        if issue:
+            return discovery.validation(data, None, 0, issue=issue)
+        if denial:
+            return discovery.validation(
+                data,
+                None,
+                0,
+                issue=denial.detail,
+                cost_reason=denial.cost_reason,
+                reset_at=denial.reset_at,
+            )
+        return discovery.validation(data, None, 1)
+
     async def process(
         request, decision, preview, project, policy, admission, stack, data, alias
     ):
@@ -929,7 +971,7 @@ def install(
             if not data.get("stream"):
                 data.pop("stream_options", None)
         if routed:
-            if decision or "x-ai-provider" in request.headers or "provider" in data:
+            if "x-ai-provider" in request.headers or "provider" in data:
                 return failure(400, "invalid_or_conflicting_routing_target")
             config = cfg.published(data["model"])
             if not config:
@@ -1029,89 +1071,29 @@ def install(
                     return await job.decorate(response)
                 return response
             return await run.decorate(response)
-        else:
-            try:
-                target = chat_target(data, request.headers)
-            except ValueError:
-                return failure(400, "invalid_or_conflicting_routing_target")
-            if target is None:
-                return failure(400, "provider_or_alias_required")
-            model = data["model"]
-            before = time.monotonic()
-            try:
-                aliases = await discover(
-                    selection(project, [target], decision), policy, model=model
-                )
-            except ValueError:
-                return failure(404, "provider_not_found")
-            finally:
-                timeline.mark(request.scope, "discovery", before)
-            if aliases is None:
-                return failure(503, "model_catalog_unavailable")
-            if model not in aliases:
-                return failure(404, "model_not_found")
-            members = [target]
+        try:
+            target = chat_target(data, request.headers)
+        except ValueError:
+            return failure(400, "invalid_or_conflicting_routing_target")
+        if target is None:
+            return failure(400, "provider_or_alias_required")
+        model = data["model"]
+        before = time.monotonic()
+        try:
+            aliases = await discover(
+                selection(project, [target], decision), policy, model=model
+            )
+        except ValueError:
+            return failure(404, "provider_not_found")
+        finally:
+            timeline.mark(request.scope, "discovery", before)
+        if aliases is None:
+            return failure(503, "model_catalog_unavailable")
+        if model not in aliases:
+            return failure(404, "model_not_found")
         if preview:
-            limit = _token_limit(data, project.max_tokens)
-            if isinstance(limit, JSONResponse):
-                return limit
-            eligible = 0
-            issue = None
-            exclusions = []
-            denied = await budget_denials(
-                request.scope.get("token_meter"),
-                members,
-                model,
-                data,
-                target,
-                project,
-                decision,
-            )
-            for n in members:
-                flags = cfg.features.get(n, default_policy).effective(model)
-                caps = support_for(n, model).for_request(data)
-                issue = denied_feature(data, flags) or caps.unsupported(
-                    data,
-                    policy and policy.budget,
-                    max_tokens=project.max_tokens,
-                    dimensions=request.scope.get("image_dimensions", ()),
-                )
-                if issue:
-                    continue
-                try:
-                    if n in cfg.accounts:
-                        await compute(codex_chat.translate, data, model)
-                    elif caps.protocol == "responses":
-                        grok_responses.translate(
-                            {**data, "max_tokens": limit}, "max_tokens"
-                        )
-                except (ValueError, TypeError, KeyError, RecursionError):
-                    issue = (
-                        "unsupported_codex_request"
-                        if n in cfg.accounts
-                        else "unsupported_openai_search_request"
-                        if caps.responses_search
-                        else "unsupported_grok_request"
-                    )
-                    continue
-                if n in denied:
-                    exclusions.append(denied[n])
-                    continue
-                eligible += 1
-            rejection_detail = (
-                budget_error(exclusions) if not eligible and exclusions else None
-            )
-            return discovery.validation(
-                data,
-                None,
-                eligible,
-                issue=rejection_detail.detail
-                if rejection_detail
-                else None
-                if eligible
-                else issue,
-                cost_reason=getattr(rejection_detail, "cost_reason", None),
-                reset_at=getattr(rejection_detail, "reset_at", None),
+            return await preview_direct(
+                request, project, policy, target, data, decision
             )
         run = None
         if request.scope.get("token_meter") and not request.scope.get(

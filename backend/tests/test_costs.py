@@ -376,6 +376,12 @@ async def test_locked_connection_and_alias(storage):
             and not dry.json()["valid"]
             and "cost_budget_exhausted" in dry.text
         ), dry.text
+        unsupported = c.post(PREVIEW, json={**pinned, "reasoning_effort": "medium"})
+        assert unsupported.status_code == 200, unsupported.text
+        plan = unsupported.json()
+        assert plan["error"] == "unsupported_reasoning_effort"
+        assert plan["eligible_candidates"] == 0
+        assert not plan.get("cost_reason") and not plan.get("reset_at")
         for body in ({**DATA, "model": "b/m"}, DATA):
             dry = c.post(PREVIEW, json=body)
             assert dry.json()["eligible_candidates"] == 1, dry.text
