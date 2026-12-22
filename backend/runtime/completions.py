@@ -71,6 +71,24 @@ class Admission:
         self.providers = Counter()
         self.websockets = asyncio.Semaphore(64)
 
+    def reserve_project(
+        self, stack, name, project, now, *, preview, nested
+    ) -> int | None:
+        """Reserve a project slot or return the retry delay in seconds."""
+        recent = (self.previews if preview else self.calls)[name]
+        while recent and recent[0] <= now - 60:
+            recent.popleft()
+        if nested:
+            # Auxiliary calls share their parent's reservation.
+            return None
+        if len(recent) >= project.requests_per_minute:
+            return max(1, int(recent[0] + 61 - now))
+        if self.projects[name] >= project.concurrency:
+            return 1
+        recent.append(now)
+        self.reserve(stack, self.projects, name)
+        return None
+
     def refund_job(self, name, started):
         # An internal capacity retry is still the same project request. The
         # original entry may have aged out while we were discovering models.
@@ -690,26 +708,13 @@ def install(
             return failure(415, "expected_json")
         now = time.monotonic()
         admission = request.scope.get("admission", local_admission)
-        recent = (admission.previews if preview else admission.calls)[name]
-        while recent and recent[0] <= now - 60:
-            recent.popleft()
         nested = request.scope.get("parent_execution") is not None
-        if not nested and (
-            len(recent) >= project.requests_per_minute
-            or admission.projects[name] >= project.concurrency
-        ):
-            return failure(
-                429,
-                "project_limit",
-                max(1, int(recent[0] + 61 - now))
-                if len(recent) >= project.requests_per_minute
-                else 1,
-            )
-        if not nested:
-            recent.append(now)
         async with AsyncExitStack() as stack:
-            if not nested:
-                admission.reserve(stack, admission.projects, name)
+            retry_after = admission.reserve_project(
+                stack, name, project, now, preview=preview, nested=nested
+            )
+            if retry_after is not None:
+                return failure(429, "project_limit", retry_after)
             data = await payload(request, decision)
             if isinstance(data, JSONResponse):
                 return data

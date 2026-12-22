@@ -1,13 +1,15 @@
 import asyncio
 import json
+from contextlib import AsyncExitStack
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from completions import Admission
 from fastapi.testclient import TestClient
 from gateway import gateway as make_gateway
 from pydantic import ValidationError
-from settings import Provider, Settings
+from settings import Project, Provider, Settings
 from starlette.datastructures import Headers
 from starlette.testclient import WebSocketDenialResponse
 
@@ -224,6 +226,27 @@ def test_stream_keeps_usage_and_releases_capacity(tmp_path):
             assert response.text.endswith("data: [DONE]\n\n")
             assert "private-model" in response.text and "total_tokens" in response.text
         assert client.post(CHAT, headers=AUTH, json=SERVER).status_code == 429
+
+
+async def test_project_admission_shares_slots_but_separates_preview_rate():
+    admission = Admission()
+    project = Project(concurrency=1, requests_per_minute=1)
+
+    def reserve(stack, now, *, preview=False, nested=False):
+        return admission.reserve_project(
+            stack, "app", project, now, preview=preview, nested=nested
+        )
+
+    async with AsyncExitStack() as stack:
+        assert reserve(stack, 100) is None
+        assert reserve(stack, 101, nested=True) is None
+        assert reserve(stack, 101, preview=True) == 1
+        assert reserve(stack, 101) == 60
+    async with AsyncExitStack() as stack:
+        assert reserve(stack, 102, preview=True) is None
+    async with AsyncExitStack() as stack:
+        assert reserve(stack, 159.5) == 1
+        assert reserve(stack, 160) is None
 
 
 async def test_concurrency(tmp_path):
@@ -1427,7 +1450,6 @@ async def test_codex_sanitized_error(detail, expected, status):
 
 
 async def test_codex_preparation_releases_reservation_on_admission_failure():
-    from contextlib import AsyncExitStack
     from types import SimpleNamespace
 
     from upstream import ProviderCall
@@ -1449,7 +1471,6 @@ async def test_codex_preparation_releases_reservation_on_admission_failure():
 
 
 async def test_codex_preparation_validates_before_reserving_and_defers_unmetered():
-    from contextlib import AsyncExitStack
     from types import SimpleNamespace
 
     from upstream import ProviderCall
