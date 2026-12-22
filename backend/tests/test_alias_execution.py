@@ -422,6 +422,29 @@ async def test_declined_and_unknown_dispatch_usage(storage):
         assert len(calls) == 2
 
 
+@pytest.mark.parametrize("count_request", [False, True])
+def test_usage_settlement_across_utc_midnight(monkeypatch, count_request):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    import token_policy
+
+    midnight = datetime(2026, 12, 2, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(token_policy, "time", SimpleNamespace(time=lambda: midnight))
+    meter = SimpleNamespace(started=midnight - 1, sent=True)
+    today = {"window": "2026-12-02", "tokens": 4}
+    activity = {
+        "day": today.copy(),
+        "month": {"window": "2026-12", "tokens": 10, "unreported": 1},
+    }
+    token_policy.update_usage(activity, meter, 7, count_request=count_request)
+    assert activity["day"] == today
+    expected = {"window": "2026-12", "tokens": 17, "unreported": 1}
+    if count_request:
+        expected["requests"] = 1
+    assert activity["month"] == expected
+
+
 def test_retry_after_uses_utc_calendar_boundaries():
     from datetime import UTC, datetime
 

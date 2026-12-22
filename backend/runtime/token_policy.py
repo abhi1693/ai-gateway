@@ -136,6 +136,26 @@ def usage(activity, period, now):
     )
 
 
+def update_usage(activity, meter, total, *, count_request=False):
+    """Settle only windows that still contain the request's start time."""
+    now = time.time()
+    for period in ("day", "month"):
+        key = window(period, meter.started)
+        if key != window(period, now):
+            continue
+        old = activity.get(period, {})
+        if old.get("window") != key:
+            old = {}
+        counters = {
+            "window": key,
+            "tokens": old.get("tokens", 0) + total,
+            "unreported": old.get("unreported", 0) + int(meter.sent and not total),
+        }
+        if count_request:
+            counters["requests"] = old.get("requests", 0) + 1
+        activity[period] = counters
+
+
 TokenState = Literal[
     "active", "expired", "paused", "no_accounts", "budget_blocked", "pending"
 ]
@@ -323,6 +343,12 @@ class Meter:
         )
         return None
 
+    async def _checkout(self, session):
+        if self.run:
+            start = time.monotonic()
+            await session.connection()
+            self.run.timeline.mark("database_checkout", start)
+
     async def begin(self, continuation=False):
         """The classifier already consumed the request slot on a continuation.
         Revalidate grants and reserve the remaining budget for the answer.
@@ -330,10 +356,7 @@ class Meter:
         import database as db
 
         async with db.AsyncSession(self.engine) as s, s.begin():
-            if self.run:
-                checkout = time.monotonic()
-                await s.connection()
-                self.run.timeline.mark("database_checkout", checkout)
+            await self._checkout(s)
             locked = time.monotonic()
             t, error = await self.authorized(s)
             if self.run:
@@ -395,23 +418,47 @@ class Meter:
         a = dict(previous)
         if a.get("pending") == self.started:
             a.pop("pending")
-        now = time.time()
-        for period in ("day", "month"):
-            if window(period, self.started) != window(period, now):
-                continue
-            old = usage(a, period, self.started)
-            a[period] = {
-                "window": window(period, self.started),
-                "tokens": old.get("tokens", 0) + total,
-                "unreported": old.get("unreported", 0) + int(self.sent and not total),
-            }
+        update_usage(a, self, total)
         return a
+
+    async def _connection_update(self, s, revision, activity, total):
+        import database as db
+        import measurements
+        from connection_usage import activity_update
+
+        if revision != self.revision or not self.connection:
+            return None, None, None
+        if not (self.sent or self.report or self.observation.dispatched):
+            return None, None, None
+
+        # Revocation removes the token and its journal entry while
+        # the independent connection counters and lease still exist.
+        previous = (
+            activity[1]
+            if activity
+            else await s.scalar(
+                db.select(db.ConnectionUsage.activity).where(
+                    db.ConnectionUsage.owner == self.owner,
+                    db.ConnectionUsage.name == self.connection,
+                )
+            )
+        )
+        sample = None
+        if self.run:
+            sample = measurements.sample(self)
+        else:
+            await measurements.record(s, self)
+        connection = "insert" if previous is None else "update"
+        counters = {
+            "owner_id": self.owner,
+            "connection_name": self.connection,
+            "connection_activity": activity_update(self, previous, total),
+        }
+        return connection, counters, sample
 
     async def finish(self):
         import database as db
         import journal
-        import measurements
-        from connection_usage import activity_update
 
         if self.observation.content is not None:
             if self.observation.valid is None:
@@ -426,10 +473,7 @@ class Meter:
         async with db.AsyncSession(self.engine) as s, s.begin():
             # Take a fresh snapshot of activity *after* acquiring the owner lock.
             # Never charge a renamed or replaced connection at the old name.
-            if self.run:
-                checkout = time.monotonic()
-                await s.connection()
-                self.run.timeline.mark("database_checkout", checkout)
+            await self._checkout(s)
             locked = time.monotonic()
             revision = await s.scalar(journal.LOCK_OWNER, {"owner_id": self.owner})
             if self.run:
@@ -446,39 +490,14 @@ class Meter:
                     },
                 )
             ).first()
-            connection = counters = sample = None
             token = (
                 journal.token_values(self, self._activity(activity[0], total))
                 if activity
                 else None
             )
-            if (
-                revision == self.revision
-                and self.connection
-                and (self.sent or self.report or self.observation.dispatched)
-            ):
-                # Revocation removes the token and its journal entry while
-                # the independent connection counters and lease still exist.
-                previous = (
-                    activity[1]
-                    if activity
-                    else await s.scalar(
-                        db.select(db.ConnectionUsage.activity).where(
-                            db.ConnectionUsage.owner == self.owner,
-                            db.ConnectionUsage.name == self.connection,
-                        )
-                    )
-                )
-                if self.run:
-                    sample = measurements.sample(self)
-                else:
-                    await measurements.record(s, self)
-                connection = "insert" if previous is None else "update"
-                counters = {
-                    "owner_id": self.owner,
-                    "connection_name": self.connection,
-                    "connection_activity": activity_update(self, previous, total),
-                }
+            connection, counters, sample = await self._connection_update(
+                s, revision, activity, total
+            )
             if self.run:
                 import circuits
                 from costs import ledger

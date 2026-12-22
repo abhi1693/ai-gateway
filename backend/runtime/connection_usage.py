@@ -8,7 +8,7 @@ import database as db
 from fastapi import HTTPException
 from pool import READ
 from settings import Strict
-from token_policy import usage, window
+from token_policy import update_usage, usage
 
 import catalog
 
@@ -138,18 +138,8 @@ def activity_update(meter, previous, total):
     ):
         a["quota"] = meter.report
     if meter.sent:
-        now = time.time()
         a["last_used"] = max(int(meter.started), a.get("last_used", 0))
-        for period in ("day", "month"):
-            if window(period, meter.started) != window(period, now):
-                continue
-            old = usage(a, period, now)
-            a[period] = {
-                "window": window(period, now),
-                "requests": old.get("requests", 0) + 1,
-                "tokens": old.get("tokens", 0) + total,
-                "unreported": old.get("unreported", 0) + int(not total),
-            }
+        update_usage(a, meter, total, count_request=True)
     return a
 
 
