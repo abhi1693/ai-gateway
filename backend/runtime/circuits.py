@@ -103,45 +103,51 @@ def claim(meter, now):
         meter.call["circuit"] = "half_open"
 
 
-async def observe(s, meter, row):
-    """Count upstream availability, independently of local validation and user cancellations."""
-    config = meter.breaker
-    if not config:
-        return
+def _failure_reason(meter):
     obs = meter.observation
-    reason = obs.failure
-    if (
-        obs.finished
-        and obs.dispatched
-        and not reason
-        and (
-            config.slow_call_ms
-            and 1000 * (obs.finished - obs.dispatched) > config.slow_call_ms
-        )
-    ):
-        reason = "slow_call"
+    threshold = meter.breaker.slow_call_ms
+    if obs.failure or not threshold or not obs.finished or not obs.dispatched:
+        return obs.failure
+    if 1000 * (obs.finished - obs.dispatched) > threshold:
         meter.call["slow"] = True
-    failed = reason in UNHEALTHY and config.enabled
-    auth = reason in ("authentication", "forbidden")
-    healthy = bool(obs.finished and not reason)
-    if not (failed or auth or healthy or meter.probe):
+        return "slow_call"
+    return None
+
+
+def _accept_observation(meter, row):
+    """Only an active recovery probe may change an open circuit."""
+    if not row or row.revision != meter.revision or not row.retry_at:
+        # Another probe may already have closed or replaced this generation.
+        return not meter.probe
+    if not meter.probe:
+        # A regular call started before the circuit opened.
+        return False
+    trace = meter.run.report["trace_id"]
+    if trace not in row.probes:
+        return False
+    row.probes = {k: v for k, v in row.probes.items() if k != trace}
+    return True
+
+
+async def observe(s, meter, row):
+    """Count upstream availability independently of local validation and cancellation."""
+    if not meter.breaker:
         return
-    now = time.time()
-    if row and row.revision == meter.revision and row.retry_at:
-        trace = meter.run.report["trace_id"]
-        if not meter.probe or trace not in row.probes:
-            # An earlier call finishing late cannot undo a newer open circuit.
-            return
-        row.probes = {k: v for k, v in row.probes.items() if k != trace}
-    elif meter.probe:
-        # Another probe has already closed or replaced this generation.
+    reason = _failure_reason(meter)
+    if not _accept_observation(meter, row):
         return
-    if healthy:
-        if row:
+    if not reason:
+        if row and meter.observation.finished:
             await s.delete(row)
         return
-    if not failed and not auth:
-        return
+    auth = reason in ("authentication", "forbidden")
+    if auth or (meter.breaker.enabled and reason in UNHEALTHY):
+        _record_failure(s, meter, row, reason, auth=auth)
+
+
+def _record_failure(s, meter, row, reason, *, auth):
+    config = meter.breaker
+    now = time.time()
     if not row:
         owner, connection, model = meter.circuit_key
         row = db.ProviderCircuit(

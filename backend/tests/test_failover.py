@@ -556,6 +556,39 @@ async def test_shared_circuit_and_recovery(storage, probes):
         ).is_success and calls[-1] == ("b", "m")
 
 
+async def test_late_success_cannot_close_newly_opened_circuit(storage):
+    await setup(storage, {"test": ROUTE})
+    await configure(storage, {"failure_threshold": 1})
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def send(req):
+        if req.method == "POST":
+            calls.append(req.url.host)
+            if started.is_set():
+                return httpx.Response(503)
+            started.set()
+            await release.wait()
+        return provider([])(req)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make(storage, send)),
+        base_url="http://test",
+        headers=AUTH,
+    ) as client:
+        earlier = asyncio.create_task(client.post(CHAT, json=DIRECT))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            assert (await client.post(CHAT, json=DIRECT)).status_code == 502
+        finally:
+            release.set()
+            assert (await earlier).is_success
+        blocked = await client.post(CHAT, json=DIRECT)
+        assert blocked.status_code == 503
+        assert int(blocked.headers["retry-after"]) > 0
+        assert calls == ["a.example", "a.example"]
+
+
 async def test_connection_scope_and_slow_calls(storage):
     await setup(storage, {"test": ROUTE})
     await configure(
