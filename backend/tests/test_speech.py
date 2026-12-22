@@ -165,7 +165,10 @@ async def test_provider_speech(storage, service, model):
         assert response.status_code == 200, response.text[:300]
         assert response.content == wav()
         assert response.headers["content-type"] == "audio/wav"
-        assert response.headers["x-ai-trace-id"]
+        trace = response.headers["x-ai-trace-id"]
+        summary = c.get(f"/v1/traces/{trace}").json()
+        assert summary["trace_id"] == trace
+        assert summary["outcome"] == "completed"
     async with db.AsyncSession(storage) as session:
         call = (await session.exec(select(CostCall))).one()
         assert call.operation == "audio"

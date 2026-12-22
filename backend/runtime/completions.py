@@ -518,12 +518,16 @@ def install(
         api, cfg, disabled, selection, discover, support_for, snapshots, registered
     )
 
+    @api.get("/v1/traces/{trace_id}")
     @api.get("/v1/traces")
     async def traces(request: Request):
         meter = request.scope.get("token_meter")
         if not meter:
             return failure(401, "invalid_api_key")
         try:
+            if trace_id := request.path_params.get("trace_id"):
+                row = await journal.history(meter, trace_id=trace_id)
+                return await json_response(row, headers={"Cache-Control": "no-store"})
             rows = await journal.history(meter)
         except HTTPException as exc:
             return rejection(exc)

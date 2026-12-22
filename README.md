@@ -453,12 +453,13 @@ Send a unique printable ASCII `Idempotency-Key` up to 128 characters to prevent 
 
 ```sh
 curl -H "Authorization: Bearer $API_TOKEN" http://localhost:4501/v1/traces
+curl -H "Authorization: Bearer $API_TOKEN" "http://localhost:4501/v1/traces/$TRACE_ID"
 curl -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
   -d "{\"trace_id\":\"$TRACE_ID\",\"accepted\":false,\"reason\":\"incomplete\",\"score\":0.3}" \
   http://localhost:4501/v1/feedback
 ```
 
-PostgreSQL stores payload-free summaries of admitted calls for up to 30 days, including streams and requests without inline tracing. The metadata worker performs cleanup even with public sync disabled. Each token can read its latest 50 executions under the current workspace revision, project and token policy. Trace history uses PostgreSQL and excludes messages, answers and raw task text. An explicit task has a token-specific fingerprint. Submit a boolean `accepted`, optionally a score from 0 to 1 and a reason from `incorrect_facts`, `format`, `incomplete`, `irrelevant`, `unsupported_claim`, `quality`, `safety` or `other`. Resubmission replaces that rating. The `quality` section groups ratings of delivered answers by alias, task fingerprint and selected model. Ratings inform the opt-in controlled rollout guard. They never promote a model automatically.
+PostgreSQL stores payload-free summaries of admitted calls for up to 30 days, including streams and requests without inline tracing. The metadata worker performs cleanup even with public sync disabled. Each token can list its latest 50 executions under the current workspace revision, project and token policy. For an older request, use its `X-AI-Trace-ID` with the same token to retrieve one retained summary. Trace history uses PostgreSQL and excludes messages, answers and raw task text. An explicit task has a token-specific fingerprint. Submit a boolean `accepted`, optionally a score from 0 to 1 and a reason from `incorrect_facts`, `format`, `incomplete`, `irrelevant`, `unsupported_claim`, `quality`, `safety` or `other`. Resubmission replaces that rating. The `quality` section groups ratings of delivered answers by alias, task fingerprint and selected model. Ratings inform the opt-in controlled rollout guard. They never promote a model automatically.
 
 **Activity** summarizes requests made to this alias under the current policy across the selected window. Recommendations use the latest 2,000 matching jobs. The report covers approximate latency percentiles, estimated router overhead, attempts, recoveries, usage coverage, cached input and reasoning tokens, web operations, structured checks, and application acceptance. Cost per accepted result includes failed attempts and requires complete price and acceptance coverage. Recent executions also show calls through a parent alias, earlier versions and evaluation runs.
 

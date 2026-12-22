@@ -174,7 +174,13 @@ async def test_idempotency_and_history_are_private_across_workspaces(storage):
             trace = result.headers["x-ai-trace-id"]
             rows = c.get(TRACES, headers=auth).json()["data"]
             assert [r["trace_id"] for r in rows] == [trace]
+            detail = c.get(f"{TRACES}/{trace}", headers=auth)
+            assert detail.json() == rows[0]
+            assert detail.headers["cache-control"] == "no-store"
             if traces:
+                denied = c.get(f"{TRACES}/{traces[0]}", headers=auth)
+                assert denied.status_code == 404
+                assert denied.json()["error"]["code"] == "trace_not_found"
                 assert (
                     c.post(
                         "/v1/feedback",
@@ -843,3 +849,36 @@ async def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
     assert not account.active
     assert actions == [READ] and methods == ["thread/start"]
     assert not await ledger.recent()
+
+
+async def test_trace_detail_outside_recent_window(storage):
+    await seed(storage, Policy())
+    with TestClient(make(storage, provider([]))) as c:
+        trace = c.post(CHAT, json=SINGLE, headers=AUTH).headers["x-ai-trace-id"]
+        path = f"{TRACES}/{trace}"
+        assert c.get(path).status_code == 401
+        assert c.get(TRACES + "/malformed", headers=AUTH).status_code == 404
+        async with AsyncSession(storage) as s, s.begin():
+            row = await s.get(db.RequestLog, trace)
+            row.created -= 1000
+            for i in range(50):
+                key = f"{i:032x}"
+                s.add(
+                    db.RequestLog(
+                        trace_id=key,
+                        owner=row.owner,
+                        token_id=row.token_id,
+                        scope=row.scope,
+                        requested=row.requested,
+                        created=row.created + 1 + i,
+                        data={**row.data, "trace_id": key},
+                    )
+                )
+        assert trace not in {
+            r["trace_id"] for r in c.get(TRACES, headers=AUTH).json()["data"]
+        }
+        assert c.get(path, headers=AUTH).json()["trace_id"] == trace
+        async with AsyncSession(storage) as s, s.begin():
+            row = await s.get(db.RequestLog, trace)
+            row.created -= 30 * 86400
+        assert c.get(path, headers=AUTH).status_code == 404

@@ -614,7 +614,7 @@ async def cleanup(engine, now):
     return len(interrupted)
 
 
-async def history(meter, *, feedback=None):
+async def history(meter, *, trace_id=None, feedback=None):
     async with db.AsyncSession(meter.engine) as s, s.begin():
         _, error = await meter.authorized(s, read=True)
         if error:
@@ -625,16 +625,19 @@ async def history(meter, *, feedback=None):
             db.RequestLog.scope == scope(meter),
             db.RequestLog.created >= time.time() - 30 * 86400,
         )
-        if not feedback:
+        if feedback:
+            trace_id = feedback.trace_id
+        if trace_id is None:
             rows = await s.exec(q.order_by(db.RequestLog.created.desc()).limit(50))
             return [row.data for row in rows]
-        row = (
-            await s.exec(
-                q.where(db.RequestLog.trace_id == feedback.trace_id).with_for_update()
-            )
-        ).first()
+        if len(trace_id) != 32 or not all(c in "0123456789abcdef" for c in trace_id):
+            raise HTTPException(404, "trace_not_found")
+        q = q.where(db.RequestLog.trace_id == trace_id)
+        row = (await s.exec(q.with_for_update() if feedback else q)).first()
         if not row:
             raise HTTPException(404, "trace_not_found")
+        if not feedback:
+            return row.data
         if row.data.get("outcome") != "completed":
             raise HTTPException(409, "trace_not_completed")
         await s.exec(

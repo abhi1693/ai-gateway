@@ -19,6 +19,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
 | `POST /v1/chat/completions` | One chat response or an SSE stream. A named policy may call more than one upstream. |
 | `GET /v1/traces` | The latest 50 admitted requests for this credential under the current grants and workspace revision. `data` contains summaries, `quality` aggregates caller feedback. |
+| `GET /v1/traces/{trace_id}` | Retrieve one summary by `X-AI-Trace-ID` under the same permissions as the list, including records outside the latest 50. Returns the summary directly. Unknown, inaccessible and expired IDs return 404. Retention is 30 days. |
 | `POST /v1/feedback` | Replace a rating on a completed trace belonging to this credential. Send `trace_id` and boolean `accepted`. Optional `score` is between zero and one. See [feedback reasons](../README.md#traces-and-application-feedback). |
 | `GET /v1/models?purpose=image` or `GET /v1/models?purpose=video` | Only permitted targets with the requested output capability. The response can be empty. Check model-specific options before dispatch. |
 | `GET /v1/models?purpose=decision` and `POST /v1/systemone` | Standalone decisions on permitted decision connections. Use `OPTIONS /v1/systemone` for fields and question types. Alias-only tokens cannot call these directly. |
