@@ -334,7 +334,7 @@ async def reserve(session, meter, now, activity, prepared):
             "lease_end": now + run.lease_seconds,
             "job_scope": scope(meter),
             "key_digest": run.dedupe,
-            "summary": run.summary(),
+            "summary": run.snapshot(),
             "monitoring": run.timeline.snapshot(),
             "revision": meter.revision,
             "circuit_model": meter.circuit_key[2]
@@ -396,7 +396,7 @@ async def reserve(session, meter, now, activity, prepared):
             return "execution_expired"
         lease.connection = meter.connection
         lease.alias_path = run.alias_path
-        record.data = run.summary()
+        record.data = run.snapshot()
         record.monitor = run.timeline.snapshot()
         await session.exec(TOKEN_UPDATE, params=token_values(meter, activity))
     meter.persisted_intent = controlled
@@ -478,6 +478,7 @@ def _settlement(*, final, token, connection, sample, receipt=False):
 async def write(
     session,
     run,
+    summary,
     *,
     final,
     connection=None,
@@ -493,7 +494,6 @@ async def write(
         sample=bool(sample),
         receipt=bool(receipt),
     )
-    summary = run.outcome() if final else run.summary()
     if final and run.pin_key and not run.replayed:
         import affinity
 
@@ -515,8 +515,9 @@ async def write(
 
 
 async def close(run):
+    run.refresh_totals()
     async with db.AsyncSession(run.meter.engine) as s, s.begin():
-        await write(s, run, final=True)
+        await write(s, run, run.snapshot(final=True), final=True)
 
 
 async def cleanup(engine, now):

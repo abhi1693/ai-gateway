@@ -622,8 +622,8 @@ class Execution:
                 return "alias_token_limit"
         return None
 
-    def summary(self):
-        self.report["elapsed_ms"] = round(1000 * (time.monotonic() - self.start))
+    def refresh_totals(self):
+        """Aggregate request-local attempts before waiting for the workspace lock."""
         calls = [x for x in self.calls() if x.get("dispatched")]
         self.report["total_tokens"] = (
             sum(x["tokens"] for x in calls)
@@ -658,14 +658,17 @@ class Execution:
         self.report["retries"] = max(
             0, len([a for a in self.report["attempts"] if a.get("dispatched")]) - 1
         )
-        return self.report
 
-    def outcome(self):
+    def snapshot(self, *, final=False):
+        """Stamp the prepared report after lock acquisition so elapsed time includes the wait."""
+        self.report["elapsed_ms"] = round(1000 * (time.monotonic() - self.start))
+        if not final:
+            return self.report
         attempts = self.report["attempts"]
         complete = self.status == 200 and attempts and attempts[-1].get("success")
         self.report["outcome"] = self.abort or ("completed" if complete else "failed")
         self.report["status"] = self.status or 499
-        return self.summary()
+        return self.report
 
     def cancel(self, *, expired=False):
         if not self.abort:
@@ -710,8 +713,9 @@ class Execution:
                 and not self.replayed
             ):
                 self.record_usage(self.meter)
+            self.refresh_totals()
             result["routing"] = {
-                **self.summary(),
+                **self.snapshot(),
                 "status": self.status,
                 "outcome": self.abort
                 or ("completed" if self.status == 200 else "failed"),

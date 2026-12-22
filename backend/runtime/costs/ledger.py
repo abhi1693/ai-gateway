@@ -269,7 +269,7 @@ async def _settlement(s, meter, controlled):
     return BudgetSettlement(item, s, meter.identity)
 
 
-async def settle(s, meter, bill, *, final, controlled=True):
+async def settle(s, meter, bill, *, outcome, controlled=True):
     settlement = await _settlement(s, meter, controlled)
     if settlement is None:
         return None
@@ -279,8 +279,7 @@ async def settle(s, meter, bill, *, final, controlled=True):
     if obs.images:
         item.operation = "image"
     meter.run.cost_ids[item.id] = meter.call
-    if final:
-        outcome = meter.run.outcome()
+    if outcome is not None:
         if outcome.get("retries"):
             item.details = {**item.details, "recovered": True}
         item.outcome = outcome["outcome"]

@@ -775,16 +775,35 @@ async def test_mandatory_reviewer_obeys_its_own_limit(storage):
 
 
 async def test_direct_settlement_reuses_usage_receipt(storage):
+    events = []
+    original_summary = ledger.summary
+    original_lock = journal.locked_activity
+
+    def summarize(calls):
+        if calls:
+            events.append("totals")
+        return original_summary(calls)
+
+    async def lock(session, meter):
+        events.append("lock")
+        return await original_lock(session, meter)
+
     await seed(storage, Policy())
     with (
         TestClient(make(storage, provider([])), headers=AUTH) as client,
         patch.object(ledger, "receipt", wraps=ledger.receipt) as calculate,
+        patch.object(ledger, "summary", summarize),
+        patch.object(journal, "locked_activity", lock),
     ):
         response = client.post(CHAT, json=DIRECT)
         assert response.status_code == 200, response.text
         calculate.assert_called_once()
+        assert events == ["totals", "lock"]
     async with db.AsyncSession(storage) as session:
         charge = (await session.exec(select(CostCall))).one()
+        trace = await session.get(db.RequestLog, charge.trace_id)
+        assert charge.elapsed_ms == trace.data["elapsed_ms"]
+        assert charge.outcome == trace.data["outcome"]
         assert charge.state != "pending"
         assert charge.tokens == response.json()["usage"]["total_tokens"]
 

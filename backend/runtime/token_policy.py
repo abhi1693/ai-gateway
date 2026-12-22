@@ -356,8 +356,11 @@ class Meter:
         import database as db
         from costs import ledger
 
-        # Only request-local pricing work may run ahead of the authorization lock.
-        prepared = ledger.prepare_intent(self, time.time()) if self.run else None
+        # Only request-local work may run ahead of the authorization lock.
+        prepared = None
+        if self.run:
+            prepared = ledger.prepare_intent(self, time.time())
+            self.run.refresh_totals()
         async with db.AsyncSession(self.engine) as s, s.begin():
             await self._checkout(s)
             locked = time.monotonic()
@@ -479,16 +482,18 @@ class Meter:
             return
 
         await journal.observe_circuit(s, self, revision, activity)
+        summary = self.run.snapshot(final=final)
         receipt = await ledger.settle(
             s,
             self,
             bill,
-            final=final,
+            outcome=summary if final else None,
             controlled=self.persisted_intent or not activity or activity.controlled,
         )
         await journal.write(
             s,
             self.run,
+            summary,
             final=final,
             connection=connection,
             counters=counters,
@@ -507,7 +512,10 @@ class Meter:
             else:
                 # The alias already verified the exact output.
                 self.observation.content = self.observation.schema = None
-        bill = self.run.record_usage(self) if self.run else None
+        bill = None
+        if self.run:
+            bill = self.run.record_usage(self)
+            self.run.refresh_totals()
         total = self.stats.get("total_tokens") or 0
         final = bool(self.run and self.role == "answer" and self.run.status)
         async with db.AsyncSession(self.engine) as s, s.begin():
