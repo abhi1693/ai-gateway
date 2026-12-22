@@ -1674,7 +1674,18 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
         entries = client.get("/v1/models", headers=AUTH).json()["data"]
         for entry in entries:
             result = client.get(base + entry["id"], headers=AUTH)
-            assert result.json() == entry
+            assert result.json().items() >= entry.items()
+            if entry["is_alias"]:
+                body = result.json()
+                assert body["supported_endpoints"] == [CHAT, PREVIEW]
+                assert len(body["capabilities"]) == 2
+                assert all(
+                    v["streaming"] is False and v["context_window"] is None
+                    for v in body["capabilities"]
+                )
+                assert "capabilities" not in entry
+            else:
+                assert result.json() == entry
             assert result.headers["cache-control"] == "no-store"
         missing = client.get(base + "unknown", headers=AUTH)
         assert missing.status_code == 404
@@ -1693,3 +1704,58 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
         assert client.get(base + "test", headers={**AUTH, **key}).status_code == 401
         assert client.get(base + "test?purpose=bad", headers=AUTH).status_code == 400
     assert not calls
+
+
+async def test_alias_metadata_restricts_features_and_limits(storage, monkeypatch):
+    import routing
+
+    await seed(storage, Policy(aliases=["test"], models=["m"]))
+    await update_alias(
+        storage,
+        max_output_tokens=512,
+        web_search="deny",
+        structured_output="deny",
+        reasoning_effort="low",
+    )
+
+    async def snapshot(self, meter, names, quotas):
+        return {
+            name: {
+                "insights": {
+                    "m": {
+                        "values": {
+                            "context": 8192,
+                            "output": 256 if name == "a" else 1024,
+                        },
+                        "sources": {"context": "provider", "output": "provider"},
+                    }
+                }
+            }
+            for name in names
+        }
+
+    monkeypatch.setattr(routing.Snapshots, "get", snapshot)
+    with TestClient(make(storage, provider([]))) as client:
+        data = client.get("/v1/models/test", headers=AUTH).json()
+        assert set(data) == {
+            "id",
+            "created",
+            "object",
+            "owned_by",
+            "is_alias",
+            "supported_endpoints",
+            "capabilities",
+        }
+        assert sorted(data["capabilities"], key=lambda v: v["max_output_tokens"]) == [
+            {
+                "context_window": 8192,
+                "max_output_tokens": limit,
+                "input_modalities": None,
+                "output_modalities": None,
+                "reasoning_efforts": ["low"],
+                "streaming": False,
+                "structured_output": False,
+                "web_search": False,
+            }
+            for limit in (256, 512)
+        ]

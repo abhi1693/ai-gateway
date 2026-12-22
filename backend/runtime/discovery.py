@@ -111,21 +111,10 @@ def summarize(profiles):
     common = None
     levels = None
     variants = []
-    for (
-        params,
-        engines,
-        custom_query,
-        always_search,
-        efforts,
-        unknown,
-        inputs,
-        outputs,
-        image_fields,
-        ratios,
-        durations,
-        backend,
-        formats,
-    ), count in profiles.items():
+    for profile, count in profiles.items():
+        params = profile.parameters
+        efforts = profile.reasoning_efforts
+        backend = profile.video_backend
         common = set(params) if common is None else common.intersection(params)
         levels = (
             set(efforts or ()) if levels is None else levels.intersection(efforts or ())
@@ -136,28 +125,69 @@ def summarize(profiles):
                 "parameters": params,
                 **(
                     {
-                        "search_providers": engines,
-                        "require_search_query": custom_query,
-                        "automatic_search": always_search,
+                        "search_providers": profile.engines,
+                        "require_search_query": profile.custom_query,
+                        "automatic_search": profile.always_search,
                     }
-                    if "searxng" in engines
+                    if "searxng" in profile.engines
                     else {}
                 ),
                 "reasoning_efforts": efforts,
-                "unconfirmed_features": unknown,
-                "input_modalities": inputs,
-                "output_modalities": outputs,
-                **dict(image_fields),
-                "video_aspect_ratios": ratios,
-                "video_durations": durations,
+                "unconfirmed_features": profile.unconfirmed_features,
+                "input_modalities": profile.input_modalities,
+                "output_modalities": profile.output_modalities,
+                **dict(profile.image_fields),
+                "video_aspect_ratios": profile.video_ratios,
+                "video_durations": profile.video_durations,
                 "video_backend": "openrouter" if backend == "video" else backend,
-                "audio_formats": formats if "audio" in params else (),
+                "audio_formats": profile.audio_formats if "audio" in params else (),
             }
         )
     return {
         "common_parameters": sorted(common or ()),
         "common_reasoning_efforts": sorted(levels or ()),
         "variants": variants,
+    }
+
+
+def alias_metadata(profiles, limit):
+    """Only publish request-facing fields. Collapse indistinguishable paths."""
+    variants = {}
+    for shape, facts, policy in profiles:
+        if routing.limit_issue(policy, facts, 0, 0):
+            continue
+        params = shape.parameters
+        unknown = shape.unconfirmed_features
+        context = facts.get("context") or None
+        output = min(
+            limit,
+            policy.max_output_tokens or limit,
+            facts.get("output") or limit,
+            context or limit,
+        )
+        flags = {
+            feature: None if param in unknown else param in params
+            for feature, param in (
+                ("streaming", "stream"),
+                ("structured_output", "response_format"),
+                ("web_search", "web_search_options"),
+            )
+        }
+        variant = {
+            "context_window": context,
+            "max_output_tokens": output,
+            "input_modalities": shape.input_modalities,
+            "output_modalities": shape.output_modalities,
+            "reasoning_efforts": shape.reasoning_efforts,
+            **flags,
+        }
+        variants[tuple(variant.values())] = variant
+    return {
+        "supported_endpoints": ["/v1/chat/completions", "/v1/chat/completions/validate"]
+        if variants
+        else [],
+        # Canonical order keeps fallback priority private.
+        "capabilities": [variants[key] for key in sorted(variants, key=repr)],
     }
 
 
@@ -267,6 +297,35 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             limit=limit,
             search_provider=search_provider,
         )
+
+    def path_profiles(
+        n, model, leaf, details, policy, project, search_provider, purpose="chat"
+    ):
+        facts = routing.current_values(
+            details.get(n, {}).get("insights", {}).get(model, {})
+        )
+        effective = leaf.policy if leaf else None
+        caps = support_for(n, model)
+        if purpose in ("image", "video"):
+            modes = [purpose]
+        else:
+            modes = [None]
+            modes.extend(
+                kind for kind in ("image", "video") if getattr(caps, kind) is not None
+            )
+        for media in modes:
+            shape = candidate_profile(
+                n,
+                model,
+                policy,
+                effective,
+                facts,
+                media=media,
+                search_provider=search_provider,
+                limit=project.max_tokens,
+            )
+            if shape is not None:
+                yield shape, facts, effective
 
     @api.options("/v1/models")
     async def model_options(request: Request):
@@ -405,41 +464,13 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                 if allowed and mid not in allowed:
                     continue
                 for n in sources[target]:
-                    facts = routing.current_values(
-                        details.get(n, {}).get("insights", {}).get(mid, {})
-                    )
                     for leaf in paths[n]:
                         if leaf and not leaf.allows(mid):
                             continue
-                        effective = leaf.policy if leaf else None
-                        shape = candidate_profile(
-                            n,
-                            mid,
-                            policy,
-                            effective,
-                            facts,
-                            search_provider=search_provider,
-                        )
-                        if shape is not None:
-                            profiles[shape] += 1
-                        caps = support_for(n, mid)
-                        for media, variant in (
-                            ("image", caps.image),
-                            ("video", caps.video),
+                        for shape, _, _ in path_profiles(
+                            n, mid, leaf, details, policy, project, search_provider
                         ):
-                            if variant is not None:
-                                shape = candidate_profile(
-                                    n,
-                                    mid,
-                                    policy,
-                                    effective,
-                                    facts,
-                                    media=media,
-                                    search_provider=search_provider,
-                                    limit=project.max_tokens,
-                                )
-                                if shape is not None:
-                                    profiles[shape] += 1
+                            profiles[shape] += 1
             if not profiles:
                 return failure(404, "model_not_found")
             if alias:
@@ -481,7 +512,7 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                         "default": None if alias.task_only else "latest_user_message",
                         "classifier_only": True,
                     }
-            if not alias and any("tools" in shape[0] for shape in profiles):
+            if not alias and any("tools" in shape.parameters for shape in profiles):
                 contract["message_roles"].append("tool")
             return describe(
                 "POST",
@@ -534,6 +565,33 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
         if catalogs is None:
             return failure(503, "model_catalog_unavailable")
 
+        def accessible(key, item):
+            return (
+                purpose != "decision"
+                and "x-ai-provider" not in request.headers
+                and cfg.published(key)
+                and (not policy or policy.allows_alias(key))
+                and intent.permitted(
+                    item, routing.grants(cfg, project), policy, disabled
+                )
+            )
+
+        details = {}
+        alias = cfg.aliases.get(model_id)
+        if alias and accessible(model_id, alias):
+            names = sorted(
+                {
+                    t.connection
+                    for t in visible(alias, model_id)
+                    if t.connection in selected
+                }
+            )
+            if names and (meter := request.scope.get("token_meter")):
+                try:
+                    details = await snapshots.get(meter, names, {})
+                except HTTPException:
+                    return failure(409, "workspace_changed")
+
         def listing():
             def eligible(name, model, alias=None):
                 if purpose not in ("image", "video"):
@@ -577,12 +635,8 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
                     "is_alias": True,
                 }
                 for key, r in sorted(cfg.aliases.items())
-                if purpose != "decision"
-                and (model_id is None or key == model_id)
-                and (not policy or policy.allows_alias(key))
-                and intent.permitted(r, routing.grants(cfg, project), policy, disabled)
-                and "x-ai-provider" not in request.headers
-                and cfg.published(key)
+                if (model_id is None or key == model_id)
+                and accessible(key, r)
                 and any(
                     t.allows(model)
                     and t.connection in sources
@@ -599,6 +653,25 @@ def install(api, cfg, disabled, selection, discover, support_for, snapshots):
             if not entries:
                 return failure(404, "model_not_found")
             entry = entries[0]
+            if entry["is_alias"]:
+                search = policies.api_search_provider(request.scope, cfg, alias)
+                profiles = (
+                    profile
+                    for leaf in visible(alias, model_id)
+                    for model, sources in catalogs.items()
+                    if leaf.connection in sources and leaf.allows(model)
+                    for profile in path_profiles(
+                        leaf.connection,
+                        model,
+                        leaf,
+                        details,
+                        policy,
+                        project,
+                        search,
+                        purpose,
+                    )
+                )
+                entry.update(alias_metadata(profiles, project.max_tokens))
             if "x-api-key" in request.headers or "anthropic-version" in request.headers:
                 # The gateway catalog uses epoch zero for unknown creation times.
                 entry.update(

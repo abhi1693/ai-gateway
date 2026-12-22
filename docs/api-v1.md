@@ -42,6 +42,14 @@ For [OpenAI model retrieval](https://developers.openai.com/api/reference/resourc
 
 Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. Provider lifecycle and capability details are not forwarded.
 
+For an alias, the single-model response also includes `supported_endpoints` and `capabilities`. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations appear once. The list endpoint stays compact.
+
+- `context_window` covers input and output together. `max_output_tokens` is the smallest known ceiling across the project, alias, model output and context limits. A long prompt can reduce the available output.
+- `input_modalities`, `output_modalities` and `reasoning_efforts` describe advertised choices. An empty reasoning list means the caller cannot select a level.
+- `streaming`, `structured_output` and `web_search` reflect feature permissions and known support. A `null` field means support or a limit is unknown.
+
+Alias requests use Chat Completions. Use `POST /v1/chat/completions/validate` to check a specific prompt and options. Discovery does not reserve funds or guarantee current availability.
+
 Use the official Python clients with a gateway token and direct IDs from `GET /v1/models`. Set `GATEWAY_ORIGIN` to your gateway origin without a path. Set `OPENAI_TARGET` and `ANTHROPIC_TARGET` to the respective `connection/model` IDs. The OpenAI client needs the `/v1` suffix. The Anthropic client adds it automatically.
 
 ```python

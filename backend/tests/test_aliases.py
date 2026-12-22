@@ -135,6 +135,11 @@ async def test_nested_permissions_and_grants(storage):
     with TestClient(make(storage, recorder(calls))) as client:
         discovered = client.get("/v1/models", headers=AUTH).json()["data"]
         assert [m["id"] for m in discovered] == ["test"]
+        detail = client.get("/v1/models/test", headers=AUTH)
+        assert detail.is_success and "workers" not in detail.text
+        (capability,) = detail.json()["capabilities"]
+        assert capability["streaming"] is False and capability["web_search"] is False
+        assert client.get("/v1/models/workers", headers=AUTH).status_code == 404
         variants = client.options(CHAT, params={"model": "test"}, headers=AUTH).json()[
             "variants"
         ]

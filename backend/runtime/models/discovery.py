@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 import claude_messages
 import codex_chat
@@ -162,6 +163,22 @@ def _allows_alias(alias, caps, params, codex):
     return not requires_format or "response_format" in params
 
 
+class RequestProfile(NamedTuple):
+    parameters: tuple[str, ...]
+    engines: tuple[str, ...]
+    custom_query: bool
+    always_search: bool
+    reasoning_efforts: tuple[str, ...] | None
+    unconfirmed_features: tuple[str, ...]
+    input_modalities: tuple[str, ...] | None
+    output_modalities: tuple[str, ...] | None
+    image_fields: tuple
+    video_ratios: tuple
+    video_durations: tuple
+    video_backend: str | None
+    audio_formats: tuple[str, ...]
+
+
 def _profile(flags, caps, facts, *, codex, alias, search_provider):
     image = caps.image_profile(flags)
     fields = MediaFields if caps.image_only or caps.video_only else ChatFields
@@ -198,7 +215,7 @@ def _profile(flags, caps, facts, *, codex, alias, search_provider):
     )
     if image.image_min_inputs > image.image_max_inputs:
         return None
-    return (
+    return RequestProfile(
         tuple(sorted(params)),
         tuple(engines),
         bool(alias and alias.require_search_query),

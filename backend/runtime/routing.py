@@ -389,7 +389,7 @@ def _feature_issue(data, flags, values):
     return ""
 
 
-def _limit_issue(alias, values, inputs, outputs):
+def limit_issue(alias, values, inputs, outputs):
     if (
         alias.min_quality is not None
         and values.get("intelligence_index", -1) < alias.min_quality
@@ -500,7 +500,7 @@ def evaluate(
         and (not codex or "web_search_options" not in data)
     ):
         return "Requires a verifiable web search"
-    if issue := _limit_issue(alias, values, inputs, outputs):
+    if issue := limit_issue(alias, values, inputs, outputs):
         return issue
     stats = info.get("windows", {}).get("24h", {})
     if stats.get("success_pct") == 0 and alias.strategy in (
