@@ -826,11 +826,6 @@ def install(
                     )
                 except HTTPException:
                     return None
-                if choice.reasoning_effort:
-                    outgoing["reasoning_effort"] = choice.reasoning_effort
-                if candidate.buffered:
-                    outgoing.pop("stream_options", None)
-                    outgoing.pop("stream", None)
             else:
                 if not direct or name != direct.connection or model != direct.model:
                     return None
@@ -1131,6 +1126,20 @@ def install(
             return await run.decorate(response)
         return response
 
+    async def prepare_attempt(request, run, root, choice, meter, outgoing):
+        await compute(run.apply_branch, cfg, root, choice, outgoing)
+        alias = run.alias
+        execution.select_deadline(request.scope, alias)
+        if error := run.branch_budget_error(choice, outgoing):
+            return error
+        affinity.record(run, choice, root, cfg, alias)
+        run.attempt(choice, meter)
+        if run.reuse:
+            await run.reuse.selected(
+                cfg, choice, outgoing, cache_destination(choice, outgoing)
+            )
+        return None
+
     async def run_alias(request, project, policy, admission, data, run, stack):
         root = run.alias
         run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
@@ -1165,20 +1174,11 @@ def install(
                     break
                 return failure(503, "no_eligible_model")
             outgoing = {**data, "model": choice.model}
-            await compute(run.apply_branch, cfg, root, choice, outgoing)
-            alias = run.alias
-            execution.select_deadline(request.scope, alias)
-            if error := run.budget_error(calls_needed=run.answer_calls):
-                return failure(429, error)
-            if (
-                alias.max_cost_usd is not None
-                and run.cost() + choice.metrics.get("cost", 0) > alias.max_cost_usd
+            if error := await prepare_attempt(
+                request, run, root, choice, meter, outgoing
             ):
-                return failure(429, "alias_cost_limit")
-            if error := run.search_budget_error(outgoing):
                 return failure(429, error)
-            affinity.record(run, choice, root, cfg, alias)
-            run.attempt(choice, meter)
+            alias = run.alias
             attempt = run.report["attempts"][-1]
             args = (
                 request,
@@ -1188,15 +1188,6 @@ def install(
                 outgoing,
                 choice.connection,
             )
-            if choice.reasoning_effort:
-                outgoing["reasoning_effort"] = choice.reasoning_effort
-            if run.buffered:
-                outgoing.pop("stream_options", None)
-                outgoing.pop("stream", None)
-            if run.reuse:
-                await run.reuse.selected(
-                    cfg, choice, outgoing, cache_destination(choice, outgoing)
-                )
             async with AsyncExitStack() as attempt_stack:
                 response = await execute(*args, attempt_stack, run=run)
                 if (

@@ -407,6 +407,19 @@ class Execution:
             or self.alias.structured_output == "require"
         )
         self.buffered = self.verify or policies.observe_limits(self.alias)
+        if choice.reasoning_effort:
+            data["reasoning_effort"] = choice.reasoning_effort
+        if self.buffered:
+            data.pop("stream_options", None)
+            data.pop("stream", None)
+
+    def branch_budget_error(self, choice, data):
+        if error := self.budget_error(calls_needed=self.answer_calls):
+            return error
+        limit = self.alias.max_cost_usd
+        if limit is not None and self.cost() + choice.metrics.get("cost", 0) > limit:
+            return "alias_cost_limit"
+        return self.search_budget_error(data)
 
     def retry_provider(self, choice, code):
         attempt = self.report["attempts"][-1]
