@@ -130,7 +130,7 @@ def operation(data):
     )
 
 
-def intention(meter, now):
+def prepare_intent(meter, now):
     if not hasattr(meter, "pricing"):
         return None
     run = meter.run
@@ -176,8 +176,19 @@ def intention(meter, now):
             "creator": contract.creator if contract else None,
         },
     )
-    meter.cost_id = item.id
     item.reserved = quote or ZERO
+    return item
+
+
+def bind_intent(meter, item, now):
+    """Use admission time even when waiting for the workspace spans UTC midnight."""
+    if item is None:
+        return None
+    if item.details["day"] != day_at(now):
+        item = prepare_intent(meter, now)
+    else:
+        item.created = now
+    meter.cost_id = item.id
     meter.intent = item
     return item
 
@@ -217,7 +228,9 @@ def record_cost(record, cost):
 
 def describe(meter):
     if hasattr(meter, "pricing") and meter.observation.dispatched is not None:
-        record_cost(meter.call, receipt(meter).summary())
+        bill = receipt(meter)
+        record_cost(meter.call, bill.summary())
+        return bill
 
 
 def summary(calls):
@@ -256,13 +269,13 @@ async def _settlement(s, meter, controlled):
     return BudgetSettlement(item, s, meter.identity)
 
 
-async def settle(s, meter, *, final, controlled=True):
+async def settle(s, meter, bill, *, final, controlled=True):
     settlement = await _settlement(s, meter, controlled)
     if settlement is None:
         return None
     item = settlement.item
     obs = meter.observation
-    await settlement.apply(receipt(meter), meter.stats, obs.success)
+    await settlement.apply(bill, meter.stats, obs.success)
     if obs.images:
         item.operation = "image"
     meter.run.cost_ids[item.id] = meter.call

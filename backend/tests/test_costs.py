@@ -5,15 +5,16 @@ import time
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import get_args
+from unittest.mock import patch
 
 import database as db
-from costs import budgets, totals
+from costs import budgets, ledger, totals
 from costs.models import CostBudget, CostCall, CostPeriod
 from costs.totals import CostFilters, report
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import select
-from test_alias_execution import CHAT, DIRECT, PREVIEW, TRACE, make, provider
+from test_alias_execution import AUTH, CHAT, DIRECT, PREVIEW, TRACE, make, provider
 from test_routing import seed
 from token_policy import Policy
 
@@ -712,6 +713,21 @@ async def test_mandatory_reviewer_obeys_its_own_limit(storage):
         response = c.post(CHAT, json=DATA)
         assert response.status_code == 429, response.text
     assert not calls
+
+
+async def test_direct_settlement_reuses_usage_receipt(storage):
+    await seed(storage, Policy())
+    with (
+        TestClient(make(storage, provider([])), headers=AUTH) as client,
+        patch.object(ledger, "receipt", wraps=ledger.receipt) as calculate,
+    ):
+        response = client.post(CHAT, json=DIRECT)
+        assert response.status_code == 200, response.text
+        calculate.assert_called_once()
+    async with db.AsyncSession(storage) as session:
+        charge = (await session.exec(select(CostCall))).one()
+        assert charge.state != "pending"
+        assert charge.tokens == response.json()["usage"]["total_tokens"]
 
 
 async def test_metered_execution_feedback_and_idempotent_duplicate(storage):

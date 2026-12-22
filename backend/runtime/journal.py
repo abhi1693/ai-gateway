@@ -292,7 +292,7 @@ def token_values(meter, activity):
     }
 
 
-async def reserve(session, meter, now, activity):
+async def reserve(session, meter, now, activity, prepared):
     # Meter.begin holds the workspace and token row locks. No network work
     # occurs inside this transaction. Hold project capacity through delivery.
     import circuits
@@ -315,7 +315,7 @@ async def reserve(session, meter, now, activity):
         for key, occupied in counts:
             if key in run.alias_limits and occupied >= run.alias_limits[key]:
                 return "alias_busy"
-    intent = ledger.intention(meter, now)
+    intent = ledger.bind_intent(meter, prepared, now)
     controlled = True
     if not run.registered:
         keys = {

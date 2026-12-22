@@ -580,3 +580,44 @@ def test_private_media_rates_allow_disjoint_request_and_output_windows():
     assert not valid_private_rates(
         [request, output.model_copy(update={"starts": None})]
     )
+
+
+@pytest.mark.parametrize("wait, expected", [(0.5, 2), (1.5, 5)])
+def test_admission_binds_quote_to_actual_start_across_midnight(wait, expected):
+    from datetime import UTC, datetime
+
+    midnight = datetime(2026, 12, 20, tzinfo=UTC).timestamp()
+    meter = SimpleNamespace(
+        pricing=calc(
+            rate("input", 2, ends=TODAY),
+            rate("input", 5, starts=TODAY),
+            rate("output", 10),
+        ),
+        run=SimpleNamespace(
+            report={"trace_id": "test"},
+            alias=None,
+            source="api",
+            chat_id=None,
+            turn_id=None,
+        ),
+        call={"model": "m"},
+        registry={},
+        connection="provider",
+        owner="local",
+        identifier="token",
+        link={"index": 0, "alias_path": []},
+        role="answer",
+        input_bound=1_000_000,
+        output_bound=0,
+        unbounded=False,
+        claim=None,
+    )
+    pending = ledger.prepare_intent(meter, midnight - 1)
+    assert pending.reserved == 2
+    assert not hasattr(meter, "cost_id")
+    now = midnight - 1 + wait
+    item = ledger.bind_intent(meter, pending, now)
+    assert meter.cost_id == item.id
+    assert item.created == now
+    assert item.details["day"] == meter.pricing.day == ledger.day_at(now)
+    assert item.reserved == expected

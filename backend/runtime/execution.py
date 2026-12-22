@@ -549,7 +549,7 @@ class Execution:
             structured=obs.structured,
             schema_valid=obs.valid,
         )
-        ledger.describe(meter)
+        bill = ledger.describe(meter)
         if obs.failure:
             item["failure"] = obs.failure
             if (
@@ -572,6 +572,8 @@ class Execution:
             item["provider_status"] = obs.provider_status
         if obs.status and not item.get("status"):
             item["status"] = obs.status
+
+        return bill
 
     def calls(self):
         return self.report["attempts"] + self.report["auxiliary"]

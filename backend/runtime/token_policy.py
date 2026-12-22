@@ -354,7 +354,10 @@ class Meter:
         Revalidate grants and reserve the remaining budget for the answer.
         """
         import database as db
+        from costs import ledger
 
+        # Only request-local pricing work may run ahead of the authorization lock.
+        prepared = ledger.prepare_intent(self, time.time()) if self.run else None
         async with db.AsyncSession(self.engine) as s, s.begin():
             await self._checkout(s)
             locked = time.monotonic()
@@ -380,7 +383,7 @@ class Meter:
             if self.run:
                 from journal import reserve
 
-                if error := await reserve(s, self, now, activity):
+                if error := await reserve(s, self, now, activity, prepared):
                     return error
                 if self.replay and not await self.replay.owns_record():
                     await s.rollback()
@@ -456,7 +459,7 @@ class Meter:
         }
         return connection, counters, sample
 
-    async def _persist(self, s, revision, activity, total, *, final):
+    async def _persist(self, s, revision, activity, total, bill, *, final):
         import journal
         from costs import ledger
 
@@ -479,6 +482,7 @@ class Meter:
         receipt = await ledger.settle(
             s,
             self,
+            bill,
             final=final,
             controlled=self.persisted_intent or not activity or activity.controlled,
         )
@@ -503,14 +507,13 @@ class Meter:
             else:
                 # The alias already verified the exact output.
                 self.observation.content = self.observation.schema = None
-        if self.run:
-            self.run.record_usage(self)
+        bill = self.run.record_usage(self) if self.run else None
         total = self.stats.get("total_tokens") or 0
         final = bool(self.run and self.role == "answer" and self.run.status)
         async with db.AsyncSession(self.engine) as s, s.begin():
             await self._checkout(s)
             revision, activity = await journal.locked_activity(s, self)
-            await self._persist(s, revision, activity, total, final=final)
+            await self._persist(s, revision, activity, total, bill, final=final)
         if final:
             self.run.settled = True
         if (
