@@ -35,6 +35,7 @@ from chat_protocol import (
     payload,
     rejection,
 )
+from completion_pipeline import counting
 from completion_pipeline.admission import CallAdmission
 from completion_pipeline.attempts import CompletionPipeline
 from completion_pipeline.dispatch import (
@@ -449,6 +450,17 @@ def install(
                     run.report["requested"],
                     additional,
                     denials,
+                    can_count=lambda c: (
+                        not preview
+                        and not run.batch
+                        and counting.supported(
+                            cfg.providers.get(c.connection),
+                            support_for(c.connection, c.model)
+                            .for_request(data)
+                            .protocol,
+                            data,
+                        )
+                    ),
                 ),
                 next_step=run.next_step,
                 attempted=run.attempted,

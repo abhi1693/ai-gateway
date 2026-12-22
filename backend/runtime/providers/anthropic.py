@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from models.claude import Claude
+from settings import ANTHROPIC_BASE
 
 from .base import Definition
 
@@ -12,7 +13,7 @@ from .base import Definition
 class Anthropic(Definition):
     id: str = "anthropic"
     name: str = "Anthropic (Claude)"
-    url: str = "https://api.anthropic.com/v1"
+    url: str = ANTHROPIC_BASE
     model_type = Claude
     cursor_param = "after_id"
     catalog_headers: ClassVar = {"anthropic-version": "2026-10-21"}

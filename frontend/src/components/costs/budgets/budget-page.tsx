@@ -19,7 +19,14 @@ import {
   type Scope,
 } from "@/components/costs/shared";
 import { Warning } from "@/components/costs/warning";
-import { kinds, modes, label, unitName, resetDate } from "./policy";
+import {
+  countingModes,
+  kinds,
+  modes,
+  label,
+  unitName,
+  resetDate,
+} from "./policy";
 import { BudgetMeter } from "./budget-meter";
 import { BudgetEditor } from "./budget-editor";
 
@@ -122,7 +129,23 @@ export function BudgetPage({ ctx }: { ctx: Scope }) {
               ),
             },
             { label: "Reset", value: cadence },
-            { label: "Policy", value: (b) => modes[b.mode] },
+            {
+              label: "Policy",
+              value: (b) => modes[b.mode],
+              render: (b) => (
+                <>
+                  <span>{modes[b.mode]}</span>
+                  {b.mode === "enforce" && (
+                    <small>
+                      {countingModes[b.token_counting ?? "estimated"]}
+                      {b.token_counting &&
+                        b.token_counting !== "estimated" &&
+                        ` · +${b.safety_margin_pct ?? 10}%`}
+                    </small>
+                  )}
+                </>
+              ),
+            },
             {
               label: "Spend / limit",
               value: (b) => Number(b.spent),

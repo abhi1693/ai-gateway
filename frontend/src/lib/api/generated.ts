@@ -737,6 +737,15 @@ export const BudgetEditScope = {
   model: 'model',
 } as const;
 
+export type BudgetEditTokenCounting = typeof BudgetEditTokenCounting[keyof typeof BudgetEditTokenCounting];
+
+
+export const BudgetEditTokenCounting = {
+  estimated: 'estimated',
+  accurate: 'accurate',
+  adaptive: 'adaptive',
+} as const;
+
 export interface BudgetEdit {
   /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
   limit_usd: string;
@@ -750,9 +759,15 @@ export interface BudgetEdit {
   provider?: string | null;
   /** @minimum 1 */
   revision: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  safety_margin_pct?: number;
   scope: BudgetEditScope;
   /** @maxLength 256 */
   subject?: string;
+  token_counting?: BudgetEditTokenCounting;
 }
 
 export type BudgetPolicyMode = typeof BudgetPolicyMode[keyof typeof BudgetPolicyMode];
@@ -785,6 +800,15 @@ export const BudgetPolicyScope = {
   model: 'model',
 } as const;
 
+export type BudgetPolicyTokenCounting = typeof BudgetPolicyTokenCounting[keyof typeof BudgetPolicyTokenCounting];
+
+
+export const BudgetPolicyTokenCounting = {
+  estimated: 'estimated',
+  accurate: 'accurate',
+  adaptive: 'adaptive',
+} as const;
+
 export interface BudgetPolicy {
   /** @pattern ^(0|[1-9]\d{0,11})(\.\d{1,12})?$ */
   limit_usd: string;
@@ -796,9 +820,15 @@ export interface BudgetPolicy {
      */
   period_count?: number;
   provider?: string | null;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  safety_margin_pct?: number;
   scope: BudgetPolicyScope;
   /** @maxLength 256 */
   subject?: string;
+  token_counting?: BudgetPolicyTokenCounting;
 }
 
 export type BudgetStatusMode = typeof BudgetStatusMode[keyof typeof BudgetStatusMode];
@@ -831,6 +861,15 @@ export const BudgetStatusScope = {
   model: 'model',
 } as const;
 
+export type BudgetStatusTokenCounting = typeof BudgetStatusTokenCounting[keyof typeof BudgetStatusTokenCounting];
+
+
+export const BudgetStatusTokenCounting = {
+  estimated: 'estimated',
+  accurate: 'accurate',
+  adaptive: 'adaptive',
+} as const;
+
 export interface BudgetStatus {
   available: string;
   id: string;
@@ -848,11 +887,17 @@ export interface BudgetStatus {
   reset: number;
   /** @minimum 1 */
   revision: number;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  safety_margin_pct?: number;
   scope: BudgetStatusScope;
   spent: string;
   start: number;
   /** @maxLength 256 */
   subject?: string;
+  token_counting?: BudgetStatusTokenCounting;
   unresolved: number;
 }
 

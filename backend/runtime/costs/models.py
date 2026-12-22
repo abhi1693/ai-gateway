@@ -69,6 +69,8 @@ class CostBudget(SQLModel, table=True):
     period: str
     period_count: int = 1
     mode: str
+    token_counting: str = "estimated"
+    safety_margin_pct: int = 10
     limit_usd: Decimal = Field(sa_column=amount())
     revision: int = 1
 

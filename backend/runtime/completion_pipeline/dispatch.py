@@ -4,6 +4,7 @@ import ssl
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 
 import claude_messages
 import grok_responses
@@ -26,6 +27,7 @@ from upstream import ProviderCall
 
 from catalog import resolve_headers
 
+from . import counting
 from .admission import CallAdmission
 
 
@@ -307,6 +309,23 @@ class ProviderDispatch:
         if isinstance(prepared, JSONResponse):
             return prepared
         http = prepared if isinstance(prepared, PreparedHTTP) else None
+        counter = None
+        if (
+            http
+            and call.meter
+            and not decision
+            and not external_search
+            and not (run and run.batch)
+            and counting.supported(
+                self.cfg.providers[member], http.support.protocol, original
+            )
+        ):
+            counter = partial(
+                counting.count_input,
+                http,
+                provider=self.cfg.providers[member],
+                transport=self.transport,
+            )
         admitted = await self.calls.admit_call(
             call,
             request.scope,
@@ -317,6 +336,7 @@ class ProviderDispatch:
             http.data if http else original,
             protocol=http.support.protocol if http else "codex",
             headers=http.headers if http else None,
+            counter=counter,
         )
         if isinstance(admitted, Response):
             return admitted

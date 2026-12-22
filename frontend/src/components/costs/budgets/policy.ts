@@ -19,6 +19,22 @@ export const kinds: Record<Kind, string> = {
 
 export const modes = { track: "Track only", enforce: "Enforce" };
 
+export type Counting = NonNullable<BudgetPolicy["token_counting"]>;
+
+export const countingModes: Record<Counting, string> = {
+  estimated: "Estimated",
+  accurate: "Accurate",
+  adaptive: "Adaptive",
+};
+
+export const countingHints: Record<Counting, string> = {
+  estimated: "Estimate input tokens locally. No extra provider request.",
+  accurate:
+    "Ask the provider to count input tokens before each eligible request. This adds latency.",
+  adaptive:
+    "Ask the provider only when the local estimate would exceed the available budget.",
+};
+
 export const tidy = (value: string) =>
   value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 

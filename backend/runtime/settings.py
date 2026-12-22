@@ -34,6 +34,7 @@ def private_endpoint(host: str) -> bool:
 
 
 OPENAI_BASE = "https://api.openai.com/v1"
+ANTHROPIC_BASE = "https://api.anthropic.com/v1"
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
 
@@ -52,6 +53,14 @@ class Provider(Strict):
             self.provider_id in (None, "openai")
             and self.oauth is None
             and self.base_url.rstrip("/") == OPENAI_BASE
+        )
+
+    @property
+    def anthropic_api(self):
+        return (
+            self.provider_id in (None, "anthropic")
+            and self.oauth is None
+            and self.base_url.rstrip("/") == ANTHROPIC_BASE
         )
 
     @property

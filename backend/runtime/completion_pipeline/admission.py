@@ -68,8 +68,18 @@ def _denial(meter, error):
     )
 
 
-async def _admit_meter(meter, job, scope, original, routed, stack):
-    error = await meter.admit(continuation=bool(job and job.registered))
+async def _admit_meter(
+    meter, job, scope, original, routed, stack, counter, data, headers
+):
+    continuation = bool(job and job.registered)
+    meter.can_count_input = counter is not None
+    meter.provider_input_tokens = None
+    error = await meter.admit(continuation=continuation)
+    if error == "count_input":
+        # The tentative reservation rolled back. No SQL locks or RPM slots
+        # are held while the provider counts. Revalidate every grant afterward.
+        meter.provider_input_tokens = await counter(data, headers) or 0
+        error = await meter.admit(continuation=continuation)
     if error:
         return _denial(meter, error)
     meter.include_search_query = scope.get("include_query", True)
@@ -114,6 +124,7 @@ class CallAdmission:
         *,
         protocol,
         headers=None,
+        counter=None,
     ):
         """Return the admitted payload and headers, or a rejection before dispatch."""
         if call.native and call.native.count_only:
@@ -160,7 +171,15 @@ class CallAdmission:
             if needs_quote and (denied := _check_call_cost(job, meter)):
                 return denied
         if rejected := await _admit_meter(
-            meter, job, scope, original, routed or parent is not None, call.stack
+            meter,
+            job,
+            scope,
+            original,
+            routed or parent is not None,
+            call.stack,
+            counter,
+            data,
+            headers,
         ):
             return rejected
         return data, headers

@@ -1,0 +1,73 @@
+"""Optional provider input estimates, between two atomic admission attempts."""
+
+import asyncio
+from contextlib import AsyncExitStack
+from dataclasses import replace
+
+import grok_responses
+import httpx
+from async_work import compute, unpack
+from native_api import COUNT_FIELDS, Native
+from upstream import ProviderCall
+
+
+def supported(provider, protocol, data):
+    if provider is None or data.get("web_search_options") is not None:
+        return False
+    if protocol in ("chat", "responses"):
+        return provider.openai_api
+    return protocol == "messages" and provider.anthropic_api
+
+
+def count_request(http, data):
+    """Count the prepared prompt, excluding output and generation controls."""
+    body = http.payload(data, external_search=False)
+    protocol = http.support.protocol
+    if protocol == "chat":
+        # OpenAI counts Responses inputs. Preserve message order and text.
+        if any("name" in m for m in body["messages"]):
+            raise ValueError
+        body = grok_responses.translate(
+            {k: v for k, v in body.items() if k not in grok_responses.UNSUPPORTED},
+            http.token_field,
+        )
+        protocol = "responses"
+    fields = COUNT_FIELDS[protocol]
+    return Native(
+        protocol, {k: v for k, v in body.items() if k in fields}, None, count_only=True
+    )
+
+
+async def count_input(http, data, headers, provider, transport):
+    """Keep the transport and usage meter separate from the actual generation."""
+    try:
+        async with asyncio.timeout(5), AsyncExitStack() as stack:
+            native = await compute(count_request, http, data)
+            call = ProviderCall(data["model"], None, None, stack, native=native)
+            response = await call.http(
+                native.body,
+                url=provider.base_url.rstrip("/") + "/" + native.path,
+                headers=headers,
+                tls=http.tls,
+                source_name=None,
+                provider=provider,
+                support=replace(http.support, protocol=native.protocol),
+                sockets=None,
+                transport=transport,
+                decision=False,
+                include_usage=False,
+                policy=None,
+            )
+            if response.status_code == 200:
+                return (await unpack(response))["input_tokens"]
+    except (
+        TimeoutError,
+        httpx.HTTPError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        RecursionError,
+    ):
+        pass
+    return None

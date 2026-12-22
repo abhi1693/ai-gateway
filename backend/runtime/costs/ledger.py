@@ -62,7 +62,9 @@ async def prepare(meter, model, info, data, protocol, project):
     meter.call["subscription"] = meter.pricing.channel == "subscription"
 
 
-def candidate_filter(rules, meter, registered, alias_name, additional, denials):
+def candidate_filter(
+    rules, meter, registered, alias_name, additional, denials, *, can_count=None
+):
     """Keep full denials for the final error while returning their public detail."""
 
     def financial(c, quote, issue):
@@ -78,11 +80,42 @@ def candidate_filter(rules, meter, registered, alias_name, additional, denials):
             additional=additional,
         )
         if reason:
+            # Defer only a potentially affordable answer to locked admission.
+            # Never send prompts to unselected providers while ranking.
+            if quote and reason.reset_at and can_count and can_count(c):
+                target = registered.get(c.connection)
+                candidate = _target(meter, target, c.model, alias_name, c.alias_path)
+                matched = [(b, p) for b, p in rules if budgets.matches(b, candidate)]
+                if budgets.count_margin(matched, quote) is not None and not check_rules(
+                    rules,
+                    meter,
+                    target,
+                    c.model,
+                    alias_name,
+                    c.alias_path,
+                    ZERO,
+                    additional=additional,
+                ):
+                    return None
             denials.append(reason)
             return reason.detail
         return None
 
     return financial
+
+
+def _target(meter, source, name, alias, path):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        owner=meter.owner,
+        model=name,
+        token_id=meter.identifier,
+        connection_id=source.connection_id if source else None,
+        provider=source.service if source else None,
+        alias=alias,
+        alias_path=path or [],
+    )
 
 
 def check_rules(
@@ -91,23 +124,10 @@ def check_rules(
     """Read-only prefilter. Sum planned calls only for the caps each would use."""
     if not rules:
         return None
-    from types import SimpleNamespace
-
-    def candidate(source, name, path):
-        return SimpleNamespace(
-            owner=meter.owner,
-            model=name,
-            token_id=meter.identifier,
-            connection_id=source.connection_id if source else None,
-            provider=source.service if source else None,
-            alias=alias,
-            alias_path=path or [],
-        )
-
     calls = [
-        (candidate(binding, model, alias_path), quote, issue),
+        (_target(meter, binding, model, alias, alias_path), quote, issue),
         *(
-            (candidate(source, name, None), value, role)
+            (_target(meter, source, name, alias, None), value, role)
             for source, name, value, role in additional
         ),
     ]

@@ -31,6 +31,8 @@ class BudgetPolicy(Strict):
     period: Literal["hour", "day", "month"]
     period_count: int = Field(default=1, ge=1, le=840, strict=True)
     mode: Literal["track", "enforce"]
+    token_counting: Literal["estimated", "accurate", "adaptive"] = "estimated"
+    safety_margin_pct: int = Field(default=10, ge=0, le=100, strict=True)
     limit_usd: USD
 
     @model_validator(mode="after")
@@ -211,6 +213,10 @@ async def save(engine, who, owner, body=None, key=None, revision=None):
             budget.period = body.period
             budget.period_count = body.period_count
             budget.mode = body.mode
+            if not key or "token_counting" in body.model_fields_set:
+                budget.token_counting = body.token_counting
+            if not key or "safety_margin_pct" in body.model_fields_set:
+                budget.safety_margin_pct = body.safety_margin_pct
             budget.limit_usd = decimal(body.limit_usd)
             await s.flush()
             period = await budgets.balance(s, budget, now)

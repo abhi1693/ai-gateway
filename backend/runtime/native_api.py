@@ -63,11 +63,7 @@ class Native:
     def matches(self, provider):
         if self.protocol == "responses":
             return provider.openai_api
-        return (
-            provider.provider_id in (None, "anthropic")
-            and provider.oauth is None
-            and provider.base_url.rstrip("/") == Anthropic.url
-        )
+        return provider.anthropic_api
 
     def outbound(self, model, limit):
         if self.count_only:

@@ -42,7 +42,7 @@ Open [Activity](http://localhost:4501/account/activity) to compare usage across 
 
 Open **Account → Activity → Costs** to compare API spend across workspaces, providers, models and tokens. Within a workspace, **Overview → Costs** shows its own calls and lets you reconcile them against provider statements. Known spend includes estimates. The report separates provider charges, estimates, incomplete results, local usage and subscription calls.
 
-Use **Budgets** in either sidebar to add a USD limit that resets every specified number of hours, days or calendar months. A workspace limit covers every metered request in it, including API calls, jobs, Playground and evaluations. **Track only** leaves traffic unchanged. **Enforce** reserves funds before each paid call and blocks requests whose maximum price is unknown. All matching limits apply together. Read [Costs and budgets](docs/costs.md) before enabling enforcement.
+Use **Budgets** in either sidebar to add a USD limit that resets every specified number of hours, days or calendar months. A workspace limit covers every metered request in it, including API calls, jobs, Playground and evaluations. **Track only** leaves traffic unchanged. **Enforce** reserves funds before each paid call and blocks requests whose maximum price is unknown. Enforced budgets can also use provider input counts with an adjustable safety margin. All matching limits apply together. Read [Costs and budgets](docs/costs.md) before enabling enforcement.
 
 ### Console logs
 

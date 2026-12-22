@@ -10,7 +10,7 @@ from sqlmodel import select
 from .balances import INCOMPLETE, SCOPES, CallBalance, RetainedBalance
 from .messages import Blocked
 from .models import CostBudget, CostPeriod
-from .pricing import NON_METERED, ZERO
+from .pricing import NON_METERED, ZERO, money
 
 
 def interval(period, at, count=1):
@@ -119,8 +119,51 @@ def binding_limit(blocks):
     return max((b for b in blocks if b), key=lambda b: b.reset_at or 0, default=None)
 
 
+def count_margin(pairs, quote):
+    """One count per attempt. Use the largest requested safety margin."""
+    margins = []
+    for b, p in pairs:
+        if b.mode != "enforce":
+            continue
+        remaining = b.limit_usd - p.spent - p.reserved
+        if remaining <= 0:
+            return None
+        if b.token_counting == "accurate" or (
+            b.token_counting == "adaptive" and quote > remaining
+        ):
+            margins.append(b.safety_margin_pct)
+    return max(margins, default=None)
+
+
+def counted_quote(meter, call, quote, margin):
+    tokens = meter.provider_input_tokens
+    if not tokens:
+        call.details["count_fallback"] = True
+        return quote
+    # Round up the padded input. Preserve the full output limit and all rates.
+    inputs = (tokens * (100 + margin) + 99) // 100
+    adjusted = meter.pricing.quote(inputs, meter.output_bound)
+    if adjusted is None:
+        call.details["quote_issue"] = meter.pricing.issue
+        return None
+    call.details.update(
+        provider_input_tokens=tokens,
+        input_bound=inputs,
+        safety_margin_pct=margin,
+        quote=money(adjusted),
+    )
+    meter.call["estimated_usd"] = float(adjusted)
+    return adjusted
+
+
 async def hold(s, meter, call, quote):
     pairs = await locked(s, meter.identity, call)
+    if quote and getattr(meter, "can_count_input", False):
+        margin = count_margin(pairs, quote)
+        if margin is not None:
+            if meter.provider_input_tokens is None:
+                return "count_input"
+            quote = counted_quote(meter, call, quote, margin)
     meter.cost_denial = binding_limit(
         denial(b, p, quote, call.created, call.details.get("quote_issue"))
         for b, p in pairs
@@ -160,6 +203,8 @@ def describe(b, p, now):
         "provider": b.provider,
         "revision": b.revision,
         "mode": b.mode,
+        "token_counting": b.token_counting,
+        "safety_margin_pct": b.safety_margin_pct,
         "limit_usd": format(b.limit_usd, ".12f"),
         "start": start,
         "reset": end,

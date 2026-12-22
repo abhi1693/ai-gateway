@@ -50,7 +50,17 @@ Intervals use fixed UTC boundaries. The editor previews the next reset. A limit 
 
 ### How enforcement works
 
-Before dispatch the gateway reserves a maximum charge in PostgreSQL. Every retry and internal provider call is checked separately. Concurrent requests share the same balances. If a $1 limit has $0.70 spent and $0.20 reserved, the next request has $0.10 available. Preflight alone makes no reservation.
+Before dispatch the gateway reserves an estimated charge in PostgreSQL. Every retry and internal provider call is checked separately. Concurrent requests share the same balances. If a $1 limit has $0.70 spent and $0.20 reserved, the next request has $0.10 available. Preflight alone makes no reservation.
+
+Choose **Input token counting** when creating or editing an enforced budget.
+
+- **Estimated** uses a local estimate by default and adds no network call.
+- **Accurate** asks the provider for an input count before each eligible paid call while funds remain.
+- **Adaptive** asks only when the local estimate exceeds a positive remaining balance.
+
+For Accurate and Adaptive, set **Safety margin (%)** to a whole number from 0 to 100. The default is 10%. The gateway rounds padded input up and reserves the full output allowance. With a 15% margin, 1,000 counted input tokens become 1,150 for the reservation. Matching budgets share one count and use the highest margin among those requesting it. The gateway rechecks balances after counting. Settlement uses reported usage.
+
+Counting supports direct OpenAI and Anthropic API connections for eligible text requests, including selected alias targets. OpenAI Chat Completions prompts use the Responses input format for counting. Preflight and candidate ranking use local estimates. Unsupported requests, including batch jobs, keep the local estimate. The same fallback applies if counting fails or exceeds five seconds.
 
 The charge belongs to the interval in which the call was admitted, even if it finishes after reset. Settlement releases unused funds. The gateway releases a hold for an initial HTTP 400, 422 or 429 rejection with a readable error and no evidence of usage, generation or external billing. It keeps the failed call in the ledger at zero cost. If a stream is interrupted or a charge is incomplete, an unresolved reservation can remain until there is evidence to settle it. The gateway records the actual charge even if it exceeds its estimate. Enforcement controls new admissions through this gateway and cannot cap a provider invoice.
 

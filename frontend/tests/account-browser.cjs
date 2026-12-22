@@ -608,10 +608,17 @@ async function run({ origin, cookies, first }) {
     await pickOption(modal.getByLabel("Reset unit"), "day");
     await modal.getByLabel("Limit in USD").fill("5");
     await pickOption(modal.getByLabel("When the limit is reached"), "enforce");
+    const counting = modal.getByLabel("Input token counting");
+    assert.equal(await counting.inputValue(), "Estimated");
+    await pickOption(counting, "adaptive");
+    const margin = modal.getByLabel("Safety margin (%)");
+    assert.equal(await margin.inputValue(), "10");
+    await margin.fill("15");
     await button("Create budget").click();
     await p
       .getByRole("progressbar", { name: "Spend against Default workspace" })
       .waitFor();
+    await p.getByText("Adaptive · +15%", { exact: true }).waitFor();
     await shot("account-budgets");
     await link("Activity").click();
     await button("Costs").click();

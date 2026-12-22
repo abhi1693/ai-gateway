@@ -1368,6 +1368,13 @@
             "title": "Revision",
             "type": "integer"
           },
+          "safety_margin_pct": {
+            "default": 10,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Safety Margin Pct",
+            "type": "integer"
+          },
           "scope": {
             "enum": [
               "account",
@@ -1385,6 +1392,16 @@
             "default": "",
             "maxLength": 256,
             "title": "Subject",
+            "type": "string"
+          },
+          "token_counting": {
+            "default": "estimated",
+            "enum": [
+              "estimated",
+              "accurate",
+              "adaptive"
+            ],
+            "title": "Token Counting",
             "type": "string"
           }
         },
@@ -1443,6 +1460,13 @@
             ],
             "title": "Provider"
           },
+          "safety_margin_pct": {
+            "default": 10,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Safety Margin Pct",
+            "type": "integer"
+          },
           "scope": {
             "enum": [
               "account",
@@ -1460,6 +1484,16 @@
             "default": "",
             "maxLength": 256,
             "title": "Subject",
+            "type": "string"
+          },
+          "token_counting": {
+            "default": "estimated",
+            "enum": [
+              "estimated",
+              "accurate",
+              "adaptive"
+            ],
+            "title": "Token Counting",
             "type": "string"
           }
         },
@@ -1538,6 +1572,13 @@
             "title": "Revision",
             "type": "integer"
           },
+          "safety_margin_pct": {
+            "default": 10,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Safety Margin Pct",
+            "type": "integer"
+          },
           "scope": {
             "enum": [
               "account",
@@ -1563,6 +1604,16 @@
             "default": "",
             "maxLength": 256,
             "title": "Subject",
+            "type": "string"
+          },
+          "token_counting": {
+            "default": "estimated",
+            "enum": [
+              "estimated",
+              "accurate",
+              "adaptive"
+            ],
+            "title": "Token Counting",
             "type": "string"
           },
           "unresolved": {

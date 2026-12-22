@@ -19,6 +19,9 @@ import { Field } from "@/ui/molecules/fields";
 import { useRefreshCosts, type Scope } from "@/components/costs/shared";
 import { Warning } from "@/components/costs/warning";
 import {
+  type Counting,
+  countingHints,
+  countingModes,
   type Kind,
   kinds,
   modes,
@@ -66,6 +69,12 @@ export function BudgetEditor({
   const [mode, setMode] = useState<BudgetPolicy["mode"]>(
     existing?.mode ?? "track",
   );
+  const [counting, setCounting] = useState<Counting>(
+    existing?.token_counting ?? "estimated",
+  );
+  const [margin, setMargin] = useState(
+    String(existing?.safety_margin_pct ?? 10),
+  );
   const [period, setPeriod] = useState<Unit>(existing?.period ?? "month");
   const [countText, setCount] = useState(String(existing?.period_count ?? 1));
   const count = Number(countText);
@@ -112,6 +121,11 @@ export function BudgetEditor({
               existing?.subject ??
               (hidden ? choices[0][0] : String(values.get("subject")).trim()),
             mode,
+            token_counting: counting,
+            safety_margin_pct:
+              mode === "enforce" && counting !== "estimated"
+                ? Number(margin)
+                : (existing?.safety_margin_pct ?? 10),
             period,
             period_count: count,
             provider: scope === "model" && provider ? provider : null,
@@ -278,6 +292,58 @@ export function BudgetEditor({
             </Select>
           )}
         </Field>
+        {mode === "enforce" && (
+          <Field
+            label="Input token counting"
+            hint={
+              countingHints[counting] +
+              (counting === "estimated"
+                ? ""
+                : " Available for OpenAI and Anthropic text calls. If counting is unavailable, the local estimate applies.")
+            }
+          >
+            {(props) => (
+              <Select
+                {...props}
+                value={counting}
+                onChange={(e) => setCounting(e.target.value as Counting)}
+              >
+                {Object.entries(countingModes).map(([id, text]) => (
+                  <option key={id} value={id}>
+                    {text}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
+        {mode === "enforce" && counting !== "estimated" && (
+          <Field
+            label="Safety margin (%)"
+            hint={
+              margin &&
+              Number.isInteger(Number(margin)) &&
+              Number(margin) >= 0 &&
+              Number(margin) <= 100
+                ? `For 1,000 input tokens, reserve for ${(1000 + Number(margin) * 10).toLocaleString("en-US")} plus the full output limit. Billing uses actual usage.`
+                : "Enter a whole percentage from 0 to 100."
+            }
+          >
+            {(props) => (
+              <Input
+                {...props}
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max="100"
+                step="1"
+                required
+                value={margin}
+                onChange={(e) => setMargin(e.target.value)}
+              />
+            )}
+          </Field>
+        )}
         <Warning error={save.error} />
         <div className="actions">
           <Button type="button" disabled={save.isPending} onClick={close}>
