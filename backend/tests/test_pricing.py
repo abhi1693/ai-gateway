@@ -13,13 +13,15 @@ from pydantic import ValidationError
 from usage import Usage
 
 
-def rate(direction, amount, medium="text", unit="token", **selectors):
+def rate(
+    direction, amount, medium="text", unit="token", *, source="Registry", **selectors
+):
     return dict(
         direction=direction,
         medium=medium,
         unit=unit,
         usd=amount,
-        source="Registry",
+        source=source,
         **selectors,
     )
 
@@ -538,3 +540,43 @@ def test_media_quote_fallback_and_mixed_rate_guard(medium):
 def test_video_quote_rounds_up_after_duration_conversion():
     price = calc(rate("output", 1, "video", "minute"), op="video", duration=1)
     assert price.quote(0, 0) == D("0.016666666667")
+
+
+def test_winning_rate_is_independent_of_source_order():
+    from itertools import permutations
+
+    from costs.rates import rates_for
+
+    registry = rate("input", 1, tier="priority", min_context=100)
+    feed = rate("input", 2, source="genai-prices")
+    provider = rate("input", 3, source="Provider")
+    override = rate("input", 4, source="Override")
+    conflict = rate("input", 5, source="Override")
+    for rows, expected in (
+        ([registry, feed], feed),
+        ([registry, feed, provider], provider),
+        ([provider, override, conflict], None),
+        ([provider, {**override, "variable": True}], None),
+        (
+            [provider, override, conflict, {**override, "tier": "priority"}],
+            {**override, "tier": "priority"},
+        ),
+    ):
+        for ordered in permutations(rows):
+            prices = rates_for(ordered, TODAY, 100, {"tier": "priority"})
+            assert prices["text", "input"] == expected
+
+
+def test_private_media_rates_allow_disjoint_request_and_output_windows():
+    from costs.rates import valid_private_rates
+
+    request = Price(
+        medium="video", direction="request", unit="request", usd=1, ends=TODAY
+    )
+    output = Price(
+        medium="video", direction="output", unit="second", usd=2, starts=TODAY
+    )
+    assert valid_private_rates([request, output])
+    assert not valid_private_rates(
+        [request, output.model_copy(update={"starts": None})]
+    )

@@ -4,6 +4,7 @@ from datetime import date
 from hashlib import sha256
 from typing import Annotated, Literal
 
+from costs.rates import SELECTORS
 from model_facts import reference_id
 from providers.profile import Description, Profile
 from pydantic import Field, field_validator, model_validator
@@ -78,18 +79,7 @@ class Price(Strict):
 
     @property
     def conditional(self):
-        return any(
-            v is not None
-            for v in (
-                self.starts,
-                self.ends,
-                self.min_context,
-                self.max_context,
-                self.tier,
-                self.resolution,
-                self.quality,
-            )
-        )
+        return any(getattr(self, key) is not None for key in SELECTORS)
 
     @model_validator(mode="after")
     def constraints(self):
@@ -111,13 +101,7 @@ class Price(Strict):
             self.medium,
             self.unit,
             self.direction,
-            self.starts,
-            self.ends,
-            self.min_context,
-            self.max_context,
-            self.tier,
-            self.resolution,
-            self.quality,
+            *(getattr(self, key) for key in SELECTORS),
         )
 
 

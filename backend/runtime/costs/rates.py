@@ -117,7 +117,7 @@ def applies(rate, day, inputs, options):
 
 
 TOKEN_UNITS = {"input": ("token",), "output": ("token",), "cache_read": ("token",)}
-TIME_UNITS = ("second", "minute", "hour")
+TIME_UNITS = tuple(SECONDS_PER_UNIT)
 PRIVATE_UNITS = {
     "text": {**TOKEN_UNITS, "cache_write": ("token",), "request": ("request",)},
     "image": {
@@ -153,25 +153,31 @@ def overlap(a, b):
     return True
 
 
-def valid_private_rates(prices):
-    rows = [p.model_dump(exclude_none=True) for p in prices]
-    if any(
-        r.get("variable")
-        or r["unit"] not in PRIVATE_UNITS[r["medium"]].get(r["direction"], ())
-        for r in rows
-    ):
+def _conflict(a, b):
+    if a["medium"] != b["medium"]:
         return False
-    for a, b in combinations(rows, 2):
-        if a["medium"] != b["medium"] or not overlap(a, b):
-            continue
-        if a["direction"] == b["direction"] and specificity(a) == specificity(b):
+    if a["direction"] == b["direction"]:
+        return specificity(a) == specificity(b) and overlap(a, b)
+    # Request and output prices would charge for the same generated media.
+    return (
+        a["medium"] in ("image", "video")
+        and {a["direction"], b["direction"]} == {"request", "output"}
+        and overlap(a, b)
+    )
+
+
+def valid_private_rates(prices):
+    rows = []
+    for price in prices:
+        units = PRIVATE_UNITS[price.medium].get(price.direction, ())
+        if price.variable or price.unit not in units:
             return False
-        if a["medium"] in ("image", "video") and {a["direction"], b["direction"]} == {
-            "request",
-            "output",
-        }:
-            return False
-    return True
+        rows.append(price.model_dump(exclude_none=True))
+    return not any(_conflict(a, b) for a, b in combinations(rows, 2))
+
+
+# Synced feeds rank between reviewed registry prices and OpenRouter.
+_SOURCE_PRIORITY = {"Registry": 0, "OpenRouter": 2, "Provider": 3, "Override": 4}
 
 
 def rates_for(rows, day, inputs, options):
@@ -191,21 +197,16 @@ def rates_for(rows, day, inputs, options):
         key = (r["medium"], r["direction"])
         if not r.get("variant") and (r["source"], *key) in replaced:
             continue
-        weight = (
-            {"Registry": 0, "OpenRouter": 2, "Provider": 3, "Override": 4}.get(
-                r["source"], 1
-            ),
-            specificity(r),
-        )
-        if key in order and weight < order[key]:
+        weight = (_SOURCE_PRIORITY.get(r["source"], 1), specificity(r))
+        previous = order.get(key)
+        if previous is not None and weight < previous:
             continue
-        if weight == order.get(key):
+        order[key] = weight
+        # A tie or an unusable winning rate must block lower-priority fallbacks.
+        if weight == previous or r.get("variable") or decimal(r.get("usd")) is None:
             rates[key] = None
         else:
-            rates[key] = (
-                None if r.get("variable") or decimal(r.get("usd")) is None else r
-            )
-        order[key] = weight
+            rates[key] = r
     return rates
 
 
