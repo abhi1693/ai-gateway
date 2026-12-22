@@ -10,6 +10,8 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | --- | --- |
 | `GET /v1/models` | Token-scoped OpenAI model list. Each entry includes `id`, `object`, `created`, `owned_by` and `is_alias`. `X-AI-Provider: name` narrows discovery to a permitted account. |
 | `GET /v1/models/{model_id}` | Retrieve one visible catalog entry by exact ID. The same purpose and provider filters apply. Hidden and unknown IDs return 404. |
+| `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
+| `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
 | `POST /v1/chat/completions` | One chat response or an SSE stream. A named policy may call more than one upstream. |
@@ -35,6 +37,30 @@ Clients can group choices by `is_alias`. Internal aliases are omitted from the l
 Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Direct Claude chat supports client-side function calls. Multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Embeddings
+
+Use a bearer token and choose a model or alias from `GET /v1/models?purpose=embedding`. The ordinary model list remains scoped to chat. For limits, known native dimensions and per-token pricing, request `GET /v1/models/{model_id}?purpose=embedding`.
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(base_url=os.environ["GATEWAY_ORIGIN"].rstrip("/") + "/v1",
+                api_key=os.environ["API_TOKEN"])
+result = client.embeddings.create(
+    model=os.environ["EMBEDDING_MODEL"],
+    input=["first document", "second document"],
+    dimensions=256,
+)
+vectors = [item.embedding for item in result.data]
+```
+
+The [OpenAI embeddings request](https://developers.openai.com/api/reference/resources/embeddings/methods/create/) accepts a nonempty string, an array of strings, a token ID array or an array of token ID arrays. Batches contain up to 2,048 inputs. Token arrays allow up to 8,192 IDs each and 300,000 IDs per request. The provider enforces its own text tokenizer and model limits. The gateway accepts optional `user`, `dimensions` and `encoding_format` fields. Providers may restrict dimensions or input types. Raw HTTP defaults to `float`. Use `base64` for encoded float32 vectors. Responses are buffered, limited to 64 MiB and ordered by input index.
+
+The gateway recognizes OpenAI embedding IDs, explicit embedding declarations from compatible providers and registered embedding offerings. Official OpenRouter connections use the [dedicated embedding catalog](https://openrouter.ai/api/v1/embeddings/models). Only models available through the connection and permitted by the token can serve requests.
+
+Use a dedicated alias with pinned targets that share a vector space. Failover can select another eligible target. Equal dimensions alone do not guarantee comparable vectors. Chat-specific classifiers, output validation, evaluations and required search are incompatible. The gateway uses input-only reservations based on UTF-8 byte counts for text or exact counts for supplied token IDs. Actual charges use reported usage and applicable rates. Batches are sent as one request.
 
 ## Native SDK endpoints
 

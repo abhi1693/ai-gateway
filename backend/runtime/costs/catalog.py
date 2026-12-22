@@ -28,6 +28,8 @@ def _prices_at(book, inputs):
 
 def catalog_pricing(book, context=None, *, provider_search=True):
     """Publish only fields priced across all reachable prompt lengths."""
+    if book.operation == "embedding" and book.channel in NON_METERED:
+        return {"prompt": "0"}
     if book.channel in NON_METERED:
         return {"prompt": "0", "completion": "0"}
     boundaries = {1}
@@ -43,6 +45,8 @@ def catalog_pricing(book, context=None, *, provider_search=True):
     ]
     # A missing tier cannot be expressed as a fallback to the base price.
     common = set.intersection(*(set(prices) for _, prices in tiers))
+    if book.operation == "embedding":
+        common.intersection_update({"prompt", "request"})
     if not provider_search:
         common.discard("web_search")
     if not common:

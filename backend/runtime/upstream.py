@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import claude_output
 import codex_chat
 import content_files
+import embeddings
 import failover
 import grok_responses
 import httpx
@@ -462,6 +463,8 @@ class ProviderCall:
                 else "empty_response"
             )
             raise ValueError
+        if protocol == "embeddings":
+            return await embeddings.receive(upstream, mime, data, self)
         if self.native:
             return await native_output.receive(
                 upstream, mime, data, self.native, meter, stack

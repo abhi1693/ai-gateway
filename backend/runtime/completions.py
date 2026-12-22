@@ -13,6 +13,7 @@ import console
 import content_files
 import discovery
 import eligibility
+import embeddings
 import execution
 import intent
 import jobs
@@ -26,6 +27,7 @@ from caching import keys as cache_keys
 from caching import runtime as cache_runtime
 from chat_output import Stream
 from chat_protocol import (
+    AliasOptions,
     chat_target,
     denied_feature,
     failure,
@@ -54,7 +56,7 @@ from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
 
-from catalog import Cache, connection, http_models
+from catalog import OperationCatalog, connection
 
 
 class Admission:
@@ -197,7 +199,13 @@ def install(
     capabilities = {name: {} for name in cfg.providers}
     for provider_name, provider in cfg.providers.items():
         headers, tls = connection(provider, (keys or {}).get(provider_name))
-        caches[provider_name] = Cache()
+        caches[provider_name] = OperationCatalog(
+            provider,
+            transport,
+            (headers, tls),
+            capabilities[provider_name],
+            registered.get(provider_name),
+        )
         services[provider_name] = definition(provider.base_url, provider.provider_id)
         decision = services[provider_name].decision_only
         if decision:
@@ -229,19 +237,17 @@ def install(
 
     jobs.install(api, cfg, selection, disabled)
 
-    async def lookup(source):
+    async def lookup(source, *, embedding=False):
         if source in cfg.accounts:
+            if embedding:
+                return set()
             return await pool.visible_models(source) if pool else None
-        return await caches[source].get(
-            http_models,
-            cfg.providers[source],
-            transport,
-            bindings[source][1:3],
-            capabilities[source],
-        )
+        return await caches[source].get(embedding=embedding)
 
-    async def discover(selected, policy, *, model=None, partial=False):
-        catalogs = await discovery.lookup_catalogs(selected, lookup)
+    async def discover(selected, policy, *, model=None, partial=False, embedding=False):
+        catalogs = await discovery.lookup_catalogs(
+            selected, lambda n: lookup(n, embedding=embedding)
+        )
         available = {selected[n] for n, ids in catalogs.items() if ids is not None}
         if set(selected.values()) - available and not (partial and available):
             return None
@@ -366,7 +372,10 @@ def install(
     ):
         if not meter:
             return None
-        sources = await discovery.alias_sources(cfg, run, lookup, pool, preview=preview)
+        resolve = partial(lookup, embedding=True) if "_embedding" in data else lookup
+        sources = await discovery.alias_sources(
+            cfg, run, resolve, pool, preview=preview
+        )
         if sources is None:
             return None
         alias = run.alias
@@ -431,7 +440,9 @@ def install(
                 details,
                 data,
                 run.input_tokens,
-                data.get(
+                0
+                if "_embedding" in data
+                else data.get(
                     "max_tokens", data.get("max_completion_tokens", project.max_tokens)
                 ),
                 assessment=assessment,
@@ -537,6 +548,11 @@ def install(
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
 
+    @api.post(embeddings.PATH, max_body_size=content_files.WIRE_LIMIT)
+    async def embed(request: Request):
+        request.scope["embedding_request"] = True
+        return await inference(request, decision=False)
+
     @api.post("/v1/messages/count_tokens", max_body_size=content_files.WIRE_LIMIT)
     async def message_tokens(request: Request):
         request.scope["native_protocol"] = "messages/count_tokens"
@@ -594,7 +610,15 @@ def install(
         scope = request.scope
         scope["execution_start"] = started
         alias = cfg.published(model) if routed else None
-        if not (nested or decision or preview or native):
+        if (
+            scope.get("embedding_request")
+            and alias
+            and not embeddings.compatible(alias)
+        ):
+            raise HTTPException(400, "incompatible_embedding_alias")
+        if not (
+            nested or decision or preview or native or scope.get("embedding_request")
+        ):
             await cache_runtime.prepare(request, data, alias)
         alias = policies.tighten(alias, data)
         timeout = (
@@ -832,7 +856,11 @@ def install(
         run = execution.Execution(
             request, effective, data, task, schema, project=project, task_id=task_id
         )
-        run.input_tokens = routing.input_estimate(data)
+        run.input_tokens = (
+            data["_embedding"].total
+            if "_embedding" in data
+            else routing.input_estimate(data)
+        )
         run.report["policy_id"] = execution.policy_id(config, cfg.aliases)
         return run
 
@@ -847,7 +875,12 @@ def install(
             run = await compute(
                 prepare_alias, request, data, project, config, effective, options
             )
-            await run.assign(data)
+            if "_embedding" in data and run.alias.strategy == "canary":
+                await run.assign(
+                    data, assignment_input=request.scope["embedding_body"]["input"]
+                )
+            else:
+                await run.assign(data)
             if run.batch and (run.alias.decision or run.alias.evaluator):
                 return failure(400, "batch_unsupported")
             run.plan(decision_cache)
@@ -892,17 +925,23 @@ def install(
         routed,
     ):
         if not decision:
-            selected_search = policies.api_search_provider(request.scope, cfg, alias)
-            request.scope["api_search_provider"] = selected_search
-            if not alias:
-                policies.apply_search(data, provider=selected_search)
-            request.scope["include_query"] = data.get("include_input", True)
-            if searxng.endpoint():
-                request.scope["search_query"] = data.get("web_search_options", {}).get(
-                    "query"
-                ) or searxng.query(data["messages"])
-            await content_files.prepare(data, request.scope)
-            options = normalize_chat_options(data, routed=routed)
+            if "_embedding" in data:
+                request.scope["api_search_provider"] = None
+                options = AliasOptions(None, None, None)
+            else:
+                selected_search = policies.api_search_provider(
+                    request.scope, cfg, alias
+                )
+                request.scope["api_search_provider"] = selected_search
+                if not alias:
+                    policies.apply_search(data, provider=selected_search)
+                request.scope["include_query"] = data.get("include_input", True)
+                if searxng.endpoint():
+                    request.scope["search_query"] = data.get(
+                        "web_search_options", {}
+                    ).get("query") or searxng.query(data["messages"])
+                await content_files.prepare(data, request.scope)
+                options = normalize_chat_options(data, routed=routed)
             if routed:
                 return await process_alias(
                     request,
@@ -953,7 +992,10 @@ def install(
         before = time.monotonic()
         try:
             catalog = await discover(
-                selection(project, [target], decision), policy, model=model
+                selection(project, [target], decision),
+                policy,
+                model=model,
+                embedding="_embedding" in data,
             )
         except ValueError:
             return failure(404, "provider_not_found")
@@ -963,6 +1005,10 @@ def install(
             return failure(503, "model_catalog_unavailable")
         if model not in catalog:
             return failure(404, "model_not_found")
+        if (plan := data.get("_embedding")) and not plan.supported(
+            registered.get(target), model
+        ):
+            return failure(400, "unsupported_embedding_dimensions")
         return target
 
     pipeline = CompletionPipeline(

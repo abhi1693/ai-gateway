@@ -16,16 +16,8 @@ from settings import Settings
 def _begin_call(cfg, registered, job, meter, role, original, decision):
     model = original["model"]
     meter.registry = registered
-    meter.operation = next(
-        (
-            m
-            for m in ("image", "video", "audio")
-            if m in (original.get("modalities") or ())
-        ),
-        None,
-    )
-    if decision:
-        meter.operation = "decision"
+    operation = "decision" if decision else ledger.operation(original)
+    meter.operation = None if operation == "chat" else operation
     job.begin_call(meter, role, model)
     name = meter.connection
     if name and not job.batch:
@@ -153,6 +145,7 @@ class CallAdmission:
                 source_name != "codex"
                 and not decision
                 and not scope.get("native_request")
+                and protocol != "embeddings"
             ):
                 data, headers, priced = await prompt_cache.prepare(
                     self.cfg.providers[meter.connection],

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import alias_graph
 import content_files
+import embeddings
 import image_inputs
 import intent
 import policies
@@ -35,7 +36,7 @@ from native_api import COUNT_PATHS, native_protocol
 from pool import Account
 from settings import DecisionModel, FeaturePolicy
 
-MODEL_PURPOSES = ("chat", "decision", "image", "video")
+MODEL_PURPOSES = ("chat", "decision", "image", "video", "embedding")
 
 
 async def lookup_catalogs(sources, lookup):
@@ -156,6 +157,8 @@ def summarize(profiles):
 def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
+    if purpose == "embedding":
+        return [embeddings.PATH]
     if purpose == "decision":
         return ["/v1/systemone"]
     paths = ["/v1/chat/completions", "/v1/chat/completions/validate"]
@@ -197,12 +200,14 @@ def model_metadata(profiles, limit, purpose, provider):
         }
         variant = {
             "context_window": context,
-            "max_output_tokens": output,
+            "max_output_tokens": None if purpose == "embedding" else output,
             "input_modalities": shape.input_modalities,
             "output_modalities": shape.output_modalities,
             "reasoning_efforts": shape.reasoning_efforts,
             **flags,
         }
+        if purpose == "embedding":
+            variant["dimensions"] = facts.get("dimensions")
         variant["pricing"] = catalog_pricing(
             book, context, provider_search="provider" in shape.engines
         )
@@ -603,7 +608,9 @@ def install(
             if purpose == "video":
                 # Subscription workers expose text and image output only.
                 selected = {n: t for n, t in selected.items() if n not in cfg.accounts}
-            catalogs = await discover(selected, policy, partial=True)
+            catalogs = await discover(
+                selected, policy, partial=True, embedding=purpose == "embedding"
+            )
         except ValueError:
             return failure(404, "provider_not_found")
         if catalogs is None:
@@ -647,6 +654,30 @@ def install(
                     if name not in catalogs[model] or (leaf and not leaf.allows(model)):
                         continue
                     info = details.get(name, {}).get("insights", {}).get(model, {})
+                    if purpose == "embedding":
+                        if leaf and not embeddings.compatible(leaf.policy):
+                            continue
+                        book = ledger.calculator(
+                            registered.get(name),
+                            model,
+                            info,
+                            "embedding",
+                            {},
+                            "embeddings",
+                            at,
+                        )
+                        binding = registered.get(name)
+                        contract = binding.resolve(model) if binding else None
+                        facts = routing.current_values(info)
+                        if contract and contract.dimensions:
+                            facts["dimensions"] = contract.dimensions
+                        yield (
+                            embeddings.profile(),
+                            facts,
+                            leaf.policy if leaf else None,
+                            book,
+                        )
+                        continue
                     book = ledger.calculator(
                         registered.get(name), model, info, "chat", {}, "chat", at
                     )
@@ -657,6 +688,8 @@ def install(
 
         def listing():
             def eligible(name, model, alias=None):
+                if purpose == "embedding":
+                    return not alias or embeddings.compatible(alias)
                 if purpose not in ("image", "video"):
                     return True
                 return (
@@ -679,7 +712,11 @@ def install(
                     "object": "model",
                     "owned_by": source,
                     "is_alias": False,
-                    **advertised_efforts(model, sources[source]),
+                    **(
+                        {}
+                        if purpose == "embedding"
+                        else advertised_efforts(model, sources[source])
+                    ),
                 }
                 for model, sources in catalogs.items()
                 for source in sources

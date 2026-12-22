@@ -215,6 +215,8 @@ MEDIA_COUNTS = {"image": "images", "audio": "audio", "video": "video"}
 
 
 def token_sides(operation, prices):
+    if operation == "embedding":
+        return ("input",)
     # A decision can be input-only. An ambiguous output rate still needs checking.
     if operation == "decision" and ("text", "output") not in prices:
         return ("input",)

@@ -44,7 +44,7 @@ class QuoteCalculator:
             raise Unavailable(self.operation + "_output")
         if self.options.get("images"):
             raise Unavailable("image_input")
-        if self.operation in ("chat", "decision"):
+        if self.operation in ("chat", "decision", "embedding"):
             return TextQuote(self)
         raise Unavailable(None)
 

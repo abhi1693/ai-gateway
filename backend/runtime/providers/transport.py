@@ -19,11 +19,11 @@ class CatalogError(ValueError):
     """Only locally defined messages may reach the workspace."""
 
 
-async def bounded(response):
+async def bounded(response, *, limit=8 * 1024**2):
     size = 0
     async for chunk in response.aiter_bytes():
         size += len(chunk)
-        if size > 8 * 1024**2:
+        if size > limit:
             raise ValueError
         yield chunk
 

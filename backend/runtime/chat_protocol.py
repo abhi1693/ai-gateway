@@ -281,6 +281,11 @@ async def _read_payload(request, decision, allow_tools):
             ):
                 raise OverflowError
             body.extend(chunk)
+    if request.scope.get("embedding_request"):
+        from embeddings import parse as parse_embedding
+
+        request.scope["embedding_body"], view = await compute(parse_embedding, body)
+        return view
     if protocol := request.scope.get("native_protocol"):
         try:
             native, view = await compute(

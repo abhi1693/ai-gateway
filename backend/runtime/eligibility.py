@@ -48,6 +48,10 @@ class CandidateChecks:
             or effective.decision
         ):
             return "Batch unsupported"
+        if "_embedding" in options:
+            if (name, model) in self.failed_targets:
+                return "Already failed"
+            return self._availability(name, model)
         caps = self.support_for(name, model).for_request(options)
         unsupported = caps.unsupported(
             options,

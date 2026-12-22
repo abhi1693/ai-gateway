@@ -5,7 +5,7 @@ from typing import ClassVar, Literal
 
 from async_work import compute, decode
 from models import Model
-from models.capabilities import reasoning_levels
+from models.capabilities import Capabilities, reasoning_levels
 from pydantic import Field
 from settings import FEATURE_DEFAULTS, Strict
 
@@ -70,6 +70,8 @@ class Definition:
     model_families: ClassVar[tuple[type[Model], ...]] = ()
     subscription_model: ClassVar[type[Model] | None] = None
     decision_only: ClassVar[bool] = False
+    embeddings: ClassVar[bool] = True
+    embedding_models_path: ClassVar[str | None] = None
     oauth_description: ClassVar[str | None] = None
 
     def connection_choice(self, *, oauth_clients, configured):
@@ -102,8 +104,31 @@ class Definition:
         return self.model(name)
 
     def supports_operation(self, channel, model, operation, protocols):
+        if operation == "embedding":
+            return (
+                channel != "subscription"
+                and "embeddings" in protocols
+                and self.embeddings
+                and not self.decision_only
+            )
         listing = self.listing(model, channel)
         return listing is not None and listing.supports_operation(operation, protocols)
+
+    async def list_embeddings(self, client, provider, facts=None):
+        async with client.stream(
+            "GET", provider.base_url.rstrip("/") + self.embedding_models_path
+        ) as response:
+            await self.check_access(response)
+            data = await decode(b"".join([part async for part in bounded(response)]))
+        found = {}
+        for row in data["data"]:
+            if row.get("active") is False:
+                continue
+            name = model_id(row["id"])
+            found[name] = "listed"
+            if facts is not None:
+                facts[name] = self.model_facts(row)
+        return found
 
     async def list_models(self, client, provider, *, capabilities=None, facts=None):
         """List models through an authenticated client bound to this connection."""
@@ -179,6 +204,24 @@ class Definition:
             data["last_id"] = rows[-1]["id"]
         supported = []
         for row in rows:
+            if row.get("type") == "embedding" or (
+                isinstance(row.get("id"), str)
+                and row["id"].startswith("text-embedding-")
+            ):
+                if (
+                    discovered is not None
+                    and row.get("active") is not False
+                    and self.embeddings
+                    and not self.decision_only
+                ):
+                    name = model_id(row["id"])
+                    discovered[name] = Capabilities(
+                        protocol="embeddings", inputs=("text",), outputs=("embedding",)
+                    )
+                    if facts is not None:
+                        facts[name] = self.model_facts(row)
+                        supported.append({"id": name})
+                continue
             if not self.supports_chat(row):
                 continue
             name = model_id(row["id"])

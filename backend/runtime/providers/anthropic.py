@@ -15,6 +15,7 @@ class Anthropic(Definition):
     name: str = "Anthropic (Claude)"
     url: str = ANTHROPIC_BASE
     model_type = Claude
+    embeddings = False
     cursor_param = "after_id"
     catalog_headers: ClassVar = {"anthropic-version": "2026-10-21"}
 

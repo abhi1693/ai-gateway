@@ -24,9 +24,13 @@ def hints(item):
     """No subscription prices, cross-channel assumptions or variable-rate estimates."""
     facts = item.facts
     result = {}
-    if facts.operation == "chat":
+    if facts.operation in ("chat", "embedding"):
         for key, val in (
-            ("context", facts.context),
+            (
+                "context",
+                facts.context
+                or (facts.input_limit if facts.operation == "embedding" else None),
+            ),
             ("output", facts.output_limit),
             ("reasoning", facts.reasoning),
             ("structured_outputs", facts.structured),

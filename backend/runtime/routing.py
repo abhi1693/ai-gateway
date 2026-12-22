@@ -500,7 +500,13 @@ def evaluate(
         and (not codex or "web_search_options" not in data)
     ):
         return "Requires a verifiable web search"
-    if issue := limit_issue(alias, values, inputs, outputs):
+    # Context limits apply per vector. Cost and budget checks cover the batch.
+    length = inputs
+    if plan := data.get("_embedding"):
+        if not plan.supported(binding, model):
+            return "Unsupported embedding dimensions"
+        length = plan.longest
+    if issue := limit_issue(alias, values, length, outputs):
         return issue
     stats = info.get("windows", {}).get("24h", {})
     if stats.get("success_pct") == 0 and alias.strategy in (

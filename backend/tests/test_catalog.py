@@ -206,6 +206,13 @@ async def test_openrouter_media_catalogs_preserve_chat_models(video_status):
         calls.append(url)
         if url == OPENROUTER_BASE + "/models/user":
             return httpx.Response(200, json={"data": [{"id": "vendor/chat"}]})
+        if url == OPENROUTER_BASE + "/embeddings/models":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [{"id": "vendor/vector", "pricing": {"prompt": "0.000001"}}]
+                },
+            )
         if url == OPENROUTER_BASE + "/images/models":
             return httpx.Response(200, json={"data": None})
         assert url == OPENROUTER_BASE + "/videos/models"
@@ -220,7 +227,9 @@ async def test_openrouter_media_catalogs_preserve_chat_models(video_status):
         caps,
         facts,
     )
-    assert len(calls) == 3
+    assert len(calls) == 4
+    assert models["vendor/vector"] == "listed"
+    assert facts["vendor/vector"]["input_usd"] == 1
     assert models["vendor/chat"] == "listed"
     assert not caps["vendor/chat"].video_only
     if video_status == 200:
@@ -231,7 +240,7 @@ async def test_openrouter_media_catalogs_preserve_chat_models(video_status):
         assert "vendor/clip" not in models
 
 
-async def test_chat_page_uses_filtered_last_row_as_cursor():
+async def test_inventory_keeps_embedding_facts_and_uses_last_row_as_cursor():
     provider = Provider(base_url="https://example.org/v1")
 
     def handler(request):
@@ -245,7 +254,7 @@ async def test_chat_page_uses_filtered_last_row_as_cursor():
     models = await catalog.http_models(
         provider, httpx.MockTransport(handler), facts=facts
     )
-    assert set(models) == set(facts) == {"first", "second"}
+    assert set(models) == set(facts) == {"first", "second", "vector"}
 
 
 @pytest.mark.parametrize("wrapper", [None, "models", "data"])

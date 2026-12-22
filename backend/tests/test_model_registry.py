@@ -311,7 +311,7 @@ def test_authenticated_catalog_is_workspace_independent(storage):
         }
         assert [path.method for path in offers[SUBSCRIPTION].media] == ["codex"]
         vector = offers[offering_id("openai", False, VECTOR)]
-        assert not vector.implemented and not vector.media
+        assert vector.implemented and not vector.media
         assert "provider.test" not in response.text
         assert '"base_url"' not in response.text and "credentials" not in response.text
         assert "accounts" not in response.json() and owner not in response.text
@@ -499,7 +499,9 @@ async def test_workspace_inventory_never_promotes_private_or_spoofed_ids(storage
     with_view = api.WorkspaceCatalog.model_validate_json(
         await api.overlay(storage, first)
     )
-    assert set(with_view.accounts) == {STANDARD, SUBSCRIPTION}
+    vector_id = offering_id("openai", False, VECTOR)
+    assert set(with_view.accounts) == {STANDARD, SUBSCRIPTION, vector_id}
+    assert [row.name for row in with_view.accounts[vector_id]] == ["official"]
     assert (
         with_view.accounts[STANDARD][0].name == "official"
         and not with_view.accounts[STANDARD][0].enabled
@@ -524,7 +526,7 @@ async def test_workspace_inventory_never_promotes_private_or_spoofed_ids(storage
         "release", "openai/" + MODEL
     )
     assert entries[0]["insights"][MODEL]["sources"]["context"] == "Registry"
-    assert VECTOR not in entries[0]["models"]
+    assert VECTOR in entries[0]["models"]
     assert "private-model" in entries[0]["models"]
     for url, expected in [
         ("https://proxy.example/v1", (None, False)),

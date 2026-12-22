@@ -83,7 +83,9 @@ def modalities(row, kind):
 class Capabilities:
     efforts: tuple[str, ...] | None = None
     protocol: (
-        Literal["chat", "responses", "messages"] | ImageProtocol | VideoProtocol
+        Literal["chat", "responses", "messages", "embeddings"]
+        | ImageProtocol
+        | VideoProtocol
     ) = "chat"
     streaming: bool | None = None
     web_search: bool | None = None

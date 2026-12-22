@@ -51,12 +51,16 @@ async def prepare(meter, model, info, data, protocol, project):
     meter.pricing = calculator(
         binding, model, info, meter.operation or "chat", data, protocol, time.time()
     )
-    meter.input_bound = (
-        await compute(input_bound, data) if meter.pricing.channel == "api" else 0
-    )
-    meter.output_bound = data.get(
-        "max_tokens", data.get("max_completion_tokens", project.max_tokens)
-    )
+    if protocol == "embeddings":
+        meter.input_bound = data["_embedding"].total
+        meter.output_bound = 0
+    else:
+        meter.input_bound = (
+            await compute(input_bound, data) if meter.pricing.channel == "api" else 0
+        )
+        meter.output_bound = data.get(
+            "max_tokens", data.get("max_completion_tokens", project.max_tokens)
+        )
     meter.unbounded = protocol == "codex"
     meter.stream_requested = bool(data.get("stream"))
     meter.call["subscription"] = meter.pricing.channel == "subscription"
@@ -144,6 +148,8 @@ def check_rules(
 
 
 def operation(data):
+    if "_embedding" in data:
+        return "embedding"
     return next(
         (m for m in ("image", "video", "audio") if m in (data.get("modalities") or ())),
         "chat",

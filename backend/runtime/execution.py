@@ -287,14 +287,19 @@ class Execution:
                 self.meter.digest.encode(), (task_id or self.task).encode(), "sha256"
             ).hex()[:32]
 
-    async def assign(self, data):
+    async def assign(self, data, *, assignment_input=None):
         if self.alias.strategy != "canary":
             await affinity.load(self)
             return
         # Sticky for identical input within this policy and credential. Never
         # persist the input or use a caller-supplied flag to choose a variant.
         key = await compute(
-            policies.canonical, [data["model"], self.task, data["messages"]]
+            policies.canonical,
+            [
+                data["model"],
+                self.task,
+                data["messages"] if assignment_input is None else assignment_input,
+            ],
         )
         bucket = (
             int.from_bytes(

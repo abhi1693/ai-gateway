@@ -82,7 +82,13 @@ async def resolve_headers(headers):
 
 
 async def http_models(
-    provider, transport=None, credentials=None, capabilities=None, facts=None
+    provider,
+    transport=None,
+    credentials=None,
+    capabilities=None,
+    facts=None,
+    *,
+    embeddings_only=False,
 ):
     item = catalog_adapter(provider)
     headers, tls = credentials or connection(provider)
@@ -96,6 +102,8 @@ async def http_models(
             follow_redirects=False,
         ) as client,
     ):
+        if embeddings_only:
+            return await item.list_embeddings(client, provider)
         return await item.list_models(
             client, provider, capabilities=capabilities, facts=facts
         )
@@ -129,6 +137,48 @@ class Cache:
                     self.models = None
                 self.until = loop.time() + (60 if self.models is not None else 5)
             return self.models
+
+
+class OperationCatalog:
+    """Partition listings once per refresh. Fetch dedicated catalogs only on demand."""
+
+    def __init__(self, provider, transport, credentials, capabilities, binding):
+        self.provider = provider
+        self.transport = transport
+        self.credentials = credentials
+        self.capabilities = capabilities
+        self.binding = binding
+        self.chat = Cache()
+        self.vectors = set()
+        self.dedicated = Cache() if provider.openrouter_api else None
+
+    async def refresh(self):
+        models = await http_models(
+            self.provider, self.transport, self.credentials, self.capabilities
+        )
+        ids = {
+            m for m, caps in self.capabilities.items() if caps.protocol == "embeddings"
+        }
+        if self.binding and self.binding.index:
+            for name in visible_names(models):
+                contract = self.binding.resolve(name)
+                if contract and contract.operation == "embedding":
+                    ids.add(name)
+        self.vectors = ids
+        return (
+            {m: state for m, state in models.items() if m not in ids} if ids else models
+        )
+
+    async def get(self, *, embedding=False):
+        if embedding and self.dedicated:
+            return await self.dedicated.get(self._embedding_models)
+        chat = await self.chat.get(self.refresh)
+        return self.vectors if embedding and chat is not None else chat
+
+    async def _embedding_models(self):
+        return await http_models(
+            self.provider, self.transport, self.credentials, embeddings_only=True
+        )
 
 
 def _describe(source, models, binding, disabled):

@@ -106,6 +106,12 @@ def apply_search(data, alias=None, *, provider=None):
 
 
 def apply(alias, data, project, *, task=None, supply_limit=True, search_provider=None):
+    if "_embedding" in data:
+        from embeddings import compatible
+
+        if not compatible(alias):
+            raise HTTPException(400, "incompatible_embedding_alias")
+        return
     for feature, used in image_inputs.requested(data).items():
         if used and not getattr(alias, feature):
             raise HTTPException(403, feature + "_disabled")

@@ -1,6 +1,6 @@
 # AI Gateway
 
-Self-host OpenAI-compatible chat and isolated Codex workers. Applications choose an exact model ID or an alias. A verified account can manage multiple workspaces. Each API token belongs to exactly one workspace.
+Self-host OpenAI-compatible chat, embeddings and isolated Codex workers. Applications choose an exact model ID or an alias. A verified account can manage multiple workspaces. Each API token belongs to exactly one workspace.
 
 See the [v1 client contract](docs/api-v1.md) for an executable Python example, preflight, idempotency and failure handling. The [reliability and operations guide](docs/reliability.md) covers the release checks, measurements, upgrades and recovery.
 
@@ -130,6 +130,17 @@ curl -sS -X OPTIONS -H "Authorization: Bearer $API_TOKEN" \
 For a target, `common_parameters` lists fields permitted across the returned candidates. `common_reasoning_efforts` lists levels explicitly advertised by all of them. Omit the effort if this list is empty and you need a portable request. Each `variants` entry groups matching connection, target and model combinations. Keep parameters and levels from the same variant together. A null `reasoning_efforts` means unknown levels. An empty list means explicit levels are unavailable. `unconfirmed_features` lists permitted features without confirmed provider support.
 
 This is a capability check. It does not reserve capacity, test a prompt, classify intent, or charge token usage. Target lookups may refresh model catalogs. Only available catalogs contribute to the result. Quotas, alias limits, prompt size, model availability and final authorization can still affect dispatch. The endpoints require a bearer token and return `Cache-Control: no-store`. They do not enable cross-origin browser access.
+
+### Embeddings
+
+List accessible vector models and aliases with `GET /v1/models?purpose=embedding`. Pass a returned ID and one or more inputs to [`POST /v1/embeddings`](docs/api-v1.md#embeddings). Keep the same embedding model and dimensions for indexing and querying a collection.
+
+```sh
+curl http://localhost:4501/v1/embeddings \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"openai/text-embedding-3-small","input":["first document","second document"],"dimensions":256}'
+```
 
 ### Aliases
 

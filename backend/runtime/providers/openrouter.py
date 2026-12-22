@@ -23,6 +23,7 @@ class OpenRouter(Definition, ReportedBilling):
     oauth: Literal["pkce"] = "pkce"
     oauth_description = "Authorize a new key on OpenRouter"
     models_path: str = "/models/user"
+    embedding_models_path = "/embeddings/models"
 
     model_type = OpenRouterModel
 
@@ -44,6 +45,11 @@ class OpenRouter(Definition, ReportedBilling):
         # Never send credentials to dedicated endpoints for a custom origin.
         if not provider.openrouter_api:
             return
+        if facts is not None:
+            try:
+                models.update(await self.list_embeddings(client, provider, facts))
+            except ERRORS:
+                pass
         await _images(client, models, discovered, facts)
         if provider.video_generation:
             await _videos(client, models, discovered, facts)

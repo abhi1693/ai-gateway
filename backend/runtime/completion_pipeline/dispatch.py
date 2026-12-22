@@ -181,26 +181,33 @@ class ProviderDispatch:
                 translated = grok_responses.translate(data, token_field)
             except (TypeError, KeyError, AttributeError, ValueError):
                 return failure(400, responses_error(support, data))
+        return await self.authorize_http(
+            PreparedHTTP(
+                url=url,
+                headers=headers,
+                tls=tls,
+                support=support,
+                data=data,
+                include_usage=include_usage,
+                token_field=token_field,
+                translated=translated,
+            ),
+            native,
+        )
+
+    @staticmethod
+    async def authorize_http(prepared, native=None):
         # Credential refresh can wait on both the identity provider and database.
         # Revalidate all grants after it, immediately before the actual request.
         try:
-            outgoing_headers = await resolve_headers(headers)
+            outgoing_headers = await resolve_headers(prepared.headers)
         except (ValueError, httpx.HTTPError):
             return failure(503, "provider_credentials_unavailable")
-        if support.protocol == "messages":
+        if prepared.support.protocol == "messages":
             outgoing_headers = {**outgoing_headers, **Anthropic.catalog_headers}
             if native and native.version:
                 outgoing_headers["anthropic-version"] = native.version
-        return PreparedHTTP(
-            url=url,
-            headers=outgoing_headers,
-            tls=tls,
-            support=support,
-            data=data,
-            include_usage=include_usage,
-            token_field=token_field,
-            translated=translated,
-        )
+        return replace(prepared, headers=outgoing_headers)
 
     def validate(self, request, project, policy, data, member, decision, run):
         model = data["model"]
@@ -212,6 +219,8 @@ class ProviderDispatch:
         ):
             return failure(400, "batch_unsupported")
         flags = self.cfg.features.get(member, self.default_policy).effective(model)
+        if request.scope.get("embedding_request"):
+            return flags
         native = request.scope.get("native_request")
         if (
             native
@@ -234,9 +243,26 @@ class ProviderDispatch:
             return failure(400, unsupported)
         return flags
 
-    async def prepare(self, call, source_name, member, original, project, decision):
+    async def prepare(
+        self, call, source_name, member, original, project, decision, *, embedding=None
+    ):
         if source_name == "codex":
             return await call.prepare_codex(original, self.pool, member)
+        if embedding is not None:
+            _, headers, tls, _ = self.bindings[source_name]
+            return await self.authorize_http(
+                PreparedHTTP(
+                    url=self.cfg.providers[source_name].base_url.rstrip("/")
+                    + "/embeddings",
+                    headers=headers,
+                    tls=tls,
+                    support=Capabilities(protocol="embeddings"),
+                    data={**embedding, "model": original["model"]},
+                    include_usage=False,
+                    token_field="",
+                    translated=None,
+                )
+            )
         return await self.prepare_http(
             source_name,
             original,
@@ -304,7 +330,13 @@ class ProviderDispatch:
                 source_name == "codex" and self.cfg.accounts[member].auth == "chatgpt"
             )
         prepared = await self.prepare(
-            call, source_name, member, original, project, decision
+            call,
+            source_name,
+            member,
+            original,
+            project,
+            decision,
+            embedding=request.scope.get("embedding_body"),
         )
         if isinstance(prepared, JSONResponse):
             return prepared

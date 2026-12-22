@@ -28,6 +28,7 @@ class Contract:
     reviewed: int = 0
     creator: str | None = None
     batch: bool | None = None
+    dimensions: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +73,7 @@ async def bindings(session, row, revision=None):
         result = await session.exec(
             text("""
             SELECT o.revision,o.id,provider,channel,model_id,upstream_id,
+                (facts->>'dimensions')::bigint AS dimensions,
                 (facts->>'batch')::boolean AS batch, facts->>'operation' AS kind, facts->'protocols' AS protocols,
                 facts->'prices' AS prices,split_part(m.canonical_id,'/',1) AS creator,
                 extract(epoch FROM reviewed::date::timestamp AT TIME ZONE 'UTC')::bigint AS checked
@@ -93,6 +95,7 @@ async def bindings(session, row, revision=None):
                 r.checked,
                 r.creator,
                 r.batch,
+                r.dimensions,
             )
     # An untrusted endpoint never gains a trusted provider's rates or parser.
     return {

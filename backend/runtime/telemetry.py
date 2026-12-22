@@ -418,6 +418,7 @@ class Observer:
             "/v1/chat/completions": "chat",
             "/v1/chat/completions/validate": "preflight",
             "/v1/models": "models",
+            "/v1/embeddings": "embedding",
             "/v1/systemone": "decision",
             "/v1/feedback": "feedback",
             "/v1/traces": "traces",
