@@ -218,3 +218,26 @@ async def test_reset_skips_changed_subscription_identity(ledger):
     await Pool([account], ledger, True).before_turn(account, None)
     assert not spends(account)
     assert not await ledger.recent()
+
+
+async def test_acquire_rechecks_pool_after_refresh(ledger):
+    removed, current = worker("a", quota(1)), worker("b", quota(1))
+    pool = Pool([removed, current], ledger, True)
+
+    async def remove_during_refresh():
+        removed.limits = Limits(False)
+        pool.accounts.remove(removed)
+
+    removed.refresh = remove_during_refresh
+    assert await pool.acquire(frozenset({"a", "b"})) is current
+    assert removed.active == 0 and current.active == 1
+
+
+async def test_acquire_prefers_reset_eligible_account_before_load(ledger):
+    exhausted = worker("a", quota(credits=1))
+    eligible = worker("b", quota())
+    eligible.active = 2
+    pool = Pool([exhausted, eligible], ledger, True)
+    assert await pool.acquire(None) is eligible
+    assert not spends(eligible)
+    assert await pool.acquire("a") is exhausted

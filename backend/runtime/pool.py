@@ -186,6 +186,9 @@ class Pool:
         self.ledger = ledger
         self.auto_reset = auto_reset
 
+    def _eligible(self, pin):
+        return [account for account in self.accounts if matches(account.name, pin)]
+
     def can_reset(self, eligible):
         now = time.time()
         return (
@@ -217,7 +220,7 @@ class Pool:
 
     async def visible_models(self, pin):
         catalogs = await asyncio.gather(
-            *(a.visible_models() for a in self.accounts if matches(a.name, pin))
+            *(a.visible_models() for a in self._eligible(pin))
         )
         available = [models for models in catalogs if models is not None]
         return set().union(*available) if available else None
@@ -227,7 +230,7 @@ class Pool:
             return await self._acquire(pin, model)
 
     async def _acquire(self, pin, model):
-        eligible = [a for a in self.accounts if matches(a.name, pin)]
+        eligible = self._eligible(pin)
         if model is not None:
             supported = await asyncio.gather(*(a.supports(model) for a in eligible))
             if not any(supported):
@@ -238,20 +241,20 @@ class Pool:
         # Each account coalesces its own refresh. No pool-wide lock spans I/O.
         await asyncio.gather(*(a.refresh() for a in eligible))
         resettable = await self.candidates(eligible)
-        # From this check through reservation there is no suspension point.
-        current = [
-            a
-            for a in eligible
-            if a in self.accounts and matches(a.name, pin) and a.limits
-        ]
-        choices = (
-            [a for a in current if not a.limits.exhausted]
-            or [a for a in current if a in resettable]
-            or current
+        # Recheck membership after I/O and reserve without suspending.
+        current = set(self._eligible(pin))
+        account = min(
+            (a for a in eligible if a in current and a.limits),
+            key=lambda a: (
+                a.limits.exhausted,
+                a.limits.exhausted and a not in resettable,
+                a.active,
+                a.last,
+            ),
+            default=None,
         )
-        if not choices:
+        if account is None:
             return None
-        account = min(choices, key=lambda a: (a.active, a.last))
         account.active += 1
         account.last = time.monotonic()
         return account
@@ -270,7 +273,7 @@ class Pool:
                 await self._consume_reset(account, key)
 
     async def _reserve_reset(self, account, pin, meter):
-        eligible = [a for a in self.accounts if matches(a.name, pin)]
+        eligible = self._eligible(pin)
         await asyncio.gather(*(a.refresh(True) for a in eligible))
         candidates = await self.candidates(eligible)
         identity = candidates.get(account)
@@ -279,7 +282,7 @@ class Pool:
             or await file_io(account.budget_id) != identity
             or not self.can_reset(eligible)
             or account.limits.credits < 2
-            or eligible != [a for a in self.accounts if matches(a.name, pin)]
+            or eligible != self._eligible(pin)
         ):
             console.signal("reset", "gate_denied")
             return None
