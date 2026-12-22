@@ -1424,10 +1424,17 @@ async def test_duplicate_request_fields_rejected_before_dispatch(storage):
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         raw = json.dumps(DATA)[:-1] + ',"model":"test"}'
-        r = c.post(
-            CHAT, headers={**AUTH, "Content-Type": "application/json"}, content=raw
-        )
-        assert r.status_code == 400 and not calls
+        for path in (CHAT, PREVIEW, "/v1/jobs"):
+            for media_type, status, code in (
+                ("text/plain", 415, "expected_json"),
+                ("Application/JSON; charset=utf-8", 400, "invalid_request"),
+            ):
+                r = c.post(
+                    path, headers={**AUTH, "Content-Type": media_type}, content=raw
+                )
+                assert r.status_code == status, r.text
+                assert r.json()["error"]["code"] == code
+        assert not calls
 
 
 async def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage):

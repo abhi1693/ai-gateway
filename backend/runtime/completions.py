@@ -41,6 +41,7 @@ from chat_protocol import (
     failure,
     image_output_blocks,
     is_alias,
+    is_json_request,
     normalize_chat_options,
     payload,
     qualified_model,
@@ -685,10 +686,7 @@ def install(
         if name is None:
             return failure(401, "invalid_api_key")
         project, policy = policies.request_project(cfg, name, request.scope)
-        if (
-            request.headers.get("content-type", "").split(";")[0].strip().lower()
-            != "application/json"
-        ):
+        if not is_json_request(request):
             return failure(415, "expected_json")
         now = time.monotonic()
         admission = request.scope.get("admission", local_admission)
@@ -712,14 +710,9 @@ def install(
         async with AsyncExitStack() as stack:
             if not nested:
                 admission.reserve(stack, admission.projects, name)
-            try:
-                data = await payload(request, decision)
-            except OverflowError:
-                return failure(413, "request_too_large")
-            except content_files.FileProblem as exc:
-                return failure(400, str(exc))
-            except (TypeError, ValueError, RecursionError, TimeoutError):
-                return failure(400, "invalid_request")
+            data = await payload(request, decision)
+            if isinstance(data, JSONResponse):
+                return data
             routed = not decision and is_alias(
                 cfg, data["model"], request.headers, data
             )

@@ -242,7 +242,25 @@ def decision_result(result, questions):
     return {"model": model_id(result.get("model")), "answers": answers, "usage": counts}
 
 
-async def payload(request, decision=False):
+def is_json_request(request):
+    return (
+        request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        == "application/json"
+    )
+
+
+async def payload(request, decision=False) -> dict | JSONResponse:
+    try:
+        return await _read_payload(request, decision)
+    except OverflowError:
+        return failure(413, "request_too_large")
+    except content_files.FileProblem as exc:
+        return failure(400, str(exc))
+    except (TypeError, ValueError, RecursionError, TimeoutError):
+        return failure(400, "invalid_request")
+
+
+async def _read_payload(request, decision):
     body = bytearray()
     async with asyncio.timeout(15):
         async for chunk in request.stream():

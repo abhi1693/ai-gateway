@@ -18,6 +18,7 @@ from chat_protocol import (
     chat_target,
     failure,
     is_alias,
+    is_json_request,
     parse,
     payload,
     qualified_model,
@@ -152,19 +153,11 @@ def install(api, cfg, selection, disabled):
         queue = request.scope["job_queue"]
         if queue.stopping:
             return failure(503, "job_queue_stopping")
-        if (
-            request.headers.get("content-type", "").split(";")[0].strip().lower()
-            != "application/json"
-        ):
+        if not is_json_request(request):
             return failure(415, "expected_json")
-        try:
-            body = await payload(request)
-        except OverflowError:
-            return failure(413, "request_too_large")
-        except content_files.FileProblem as exc:
-            return failure(400, str(exc))
-        except (TypeError, ValueError, RecursionError, TimeoutError):
-            return failure(400, "invalid_request")
+        body = await payload(request)
+        if isinstance(body, JSONResponse):
+            return body
         return await enqueue(request, body, request.headers)
 
     @api.post("/v1/jobs/{job_id}/continue", max_body_size=content_files.TEXT_LIMIT)
@@ -174,10 +167,7 @@ def install(api, cfg, selection, disabled):
             return failure(503, "job_queue_stopping")
         if forwarded(request.headers):
             return failure(400, "invalid_request")
-        if (
-            request.headers.get("content-type", "").split(";")[0].strip().lower()
-            != "application/json"
-        ):
+        if not is_json_request(request):
             return failure(415, "expected_json")
         meter = request.scope["token_meter"]
         try:
