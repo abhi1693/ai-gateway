@@ -110,7 +110,8 @@ def inventory_payload(items, facts):
         if "models" not in item:
             continue
         name = item["source"].split("/", 1)[1]
-        visible = {k: v for k, v in item["models"].items() if v != "hidden"}
+        models = item["models"]
+        visible = {k: models[k] for k in catalog.visible_names(models)}
         snapshots[name] = {
             "models": visible,
             "defaults": item["defaults"],

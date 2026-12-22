@@ -293,3 +293,37 @@ async def test_disabled_model_stays_hidden_in_inventory_snapshot():
     assert items[0]["models"] == {"secret": "hidden"}
     snapshot = json.loads(inventory_payload(items, facts))["personal"]
     assert snapshot == {"models": {}, "facts": {}, "defaults": []}
+
+
+async def test_inventory_scopes_credentials_and_missing_workers(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    cfg = Settings(
+        accounts={"present": {}, "offline": {}, "excluded": {}},
+        providers={
+            name: {"base_url": "https://example.org/v1"} for name in ("first", "second")
+        },
+        projects={"app": {"providers": ["codex", "first", "second"]}},
+    )
+    row = SimpleNamespace(disabled={"first": ["default"]})
+    credentials = Mock(return_value=None)
+    original = {"default": "default", "hidden": "hidden"}
+    lookup = AsyncMock(return_value=original)
+    monkeypatch.setattr(catalog, "credential", credentials)
+    monkeypatch.setattr(catalog, "http_models", lookup)
+    account = Account("present", "ws://unused")
+    account.rpc = AsyncMock()
+    results = await catalog.inventory(cfg, row, [account], names={"first", "offline"})
+    credentials.assert_called_once_with(None, row, "first")
+    lookup.assert_awaited_once()
+    account.rpc.assert_not_awaited()
+    assert original["default"] == "default"
+    assert results == [
+        {
+            "source": "provider/first",
+            "models": {"default": "disabled", "hidden": "hidden"},
+            "defaults": ["default"],
+        },
+        {"source": "codex/offline", "error": "worker unavailable"},
+    ]

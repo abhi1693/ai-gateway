@@ -101,6 +101,11 @@ async def http_models(
         )
 
 
+def visible_names(models):
+    """Disabled models remain visible to workspace administrators."""
+    return (name for name, status in models.items() if status != "hidden")
+
+
 class Cache:
     """Coalesce concurrent catalog reads and retry failed lookups quickly."""
 
@@ -115,13 +120,41 @@ class Cache:
             if loop.time() >= self.until:
                 try:
                     models = await lookup(*args)
-                    self.models = {
-                        name for name, status in models.items() if status != "hidden"
-                    }
+                    self.models = set(visible_names(models))
                 except ERRORS:
                     self.models = None
                 self.until = loop.time() + (60 if self.models is not None else 5)
             return self.models
+
+
+def _describe(source, models, binding, disabled):
+    defaults = []
+    statuses = {}
+    for model, status in models.items():
+        if binding and not binding.compatible(model):
+            continue
+        if status == "default":
+            defaults.append(model)
+        if status != "hidden" and model in disabled:
+            status = "disabled"
+        statuses[model] = status
+    return {"source": source, "models": statuses, "defaults": defaults}
+
+
+async def _check(source, lookup, binding, disabled):
+    try:
+        return await compute(_describe, source, await lookup, binding, disabled)
+    except CatalogError as exc:
+        return {"source": source, "error": str(exc)}
+    except ERRORS:
+        return {"source": source, "error": "catalog unavailable"}
+
+
+def _connections(providers, engine, row):
+    return {
+        name: connection(p, credential(engine, row, name))
+        for name, p in providers.items()
+    }
 
 
 async def inventory(cfg, row=None, accounts=(), engine=None, facts=None, *, names=None):
@@ -129,71 +162,43 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None, *, name
     providers = {
         name: p for name, p in cfg.providers.items() if names is None or name in names
     }
-    subscriptions = (
-        cfg.accounts.keys() if names is None else cfg.accounts.keys() & names
-    )
-
-    def details(name):
-        return facts.setdefault(name, {}) if facts is not None else None
-
-    def describe(name, models):
-        if binding := registered.get(name.split("/", 1)[1]):
-            models = {
-                m: status for m, status in models.items() if binding.compatible(m)
-            }
-        defaults = [model for model, status in models.items() if status == "default"]
-        if row:
-            blocked = row.disabled.get(name.split("/", 1)[1], [])
-            for model in blocked:
-                if model in models and models[model] != "hidden":
-                    models[model] = "disabled"
-        return {"source": name, "models": models, "defaults": defaults}
-
-    async def check(name, lookup):
-        try:
-            return await compute(describe, name, await lookup)
-        except CatalogError as exc:
-            return {"source": name, "error": str(exc)}
-        except ERRORS:
-            return {"source": name, "error": "catalog unavailable"}
-
-    def connections():
-        return {
-            name: connection(p, credential(engine, row, name))
-            for name, p in providers.items()
-        }
-
-    keys = await compute(connections) if row else {}
+    subscriptions = set(cfg.accounts)
+    if names is not None:
+        subscriptions.intersection_update(names)
+    keys = await compute(_connections, providers, engine, row) if row else {}
     registered = {}
     if row and engine is not None:
         from model_registry.resolve import bindings
 
         async with database.AsyncSession(engine) as session:
             registered = await bindings(session, row)
-    jobs = [
-        check(
-            "provider/" + name,
-            http_models(
-                p,
-                credentials=keys[name],
-                facts=details(name),
-            )
+
+    def check(kind, name, lookup):
+        disabled = frozenset(row.disabled.get(name, ())) if row else ()
+        return _check(f"{kind}/{name}", lookup, registered.get(name), disabled)
+
+    def details(name):
+        return facts.setdefault(name, {}) if facts is not None else None
+
+    jobs = []
+    for name, provider in providers.items():
+        lookup = (
+            http_models(provider, credentials=keys[name], facts=details(name))
             if row
-            else http_models(p),
+            else http_models(provider)
         )
-        for name, p in providers.items()
-    ]
+        jobs.append(check("provider", name, lookup))
+    missing = subscriptions.copy()
     for account in accounts:
-        if account.name in subscriptions:
-            jobs.append(
-                check(
-                    "codex/" + account.name,
-                    codex_models(account, details(account.name)),
-                )
-            )
-    results = list(await asyncio.gather(*jobs))
-    for name in subscriptions - {account.name for account in accounts}:
-        results.append({"source": "codex/" + name, "error": "worker unavailable"})
+        name = account.name
+        if name in subscriptions:
+            missing.discard(name)
+            jobs.append(check("codex", name, codex_models(account, details(name))))
+    results = await asyncio.gather(*jobs)
+    results.extend(
+        {"source": "codex/" + name, "error": "worker unavailable"}
+        for name in sorted(missing)
+    )
     return results
 
 

@@ -643,7 +643,7 @@ def workspace_app(
                 "Could not read the model catalog. Check the endpoint, credentials and network access.",
             ) from None
         return ConnectionReport(
-            models=sum(v != "hidden" for v in models.values()),
+            models=sum(1 for _ in discovery.visible_names(models)),
             duration_ms=round((monotonic() - start) * 1000),
         )
 
