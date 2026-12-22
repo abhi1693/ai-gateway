@@ -24,38 +24,16 @@ _UPSTREAM = re.compile(
 )
 
 
-def classify(status, body=None):
-    """Recognize availability errors without retrying ordinary 4xx rejections."""
-    if status in (401, 403):
-        return "authentication" if status == 401 else "forbidden"
-    error = body.get("error", body) if isinstance(body, dict) else {}
-    if isinstance(error, str):
-        error = {"message": error}
-    if not isinstance(error, dict):
-        error = {}
-    fields = [error.get(k) for k in ("code", "type", "message")]
-    text = "\n".join(
-        value[:1024].lower().replace("_", " ")
-        for value in fields
-        if isinstance(value, str)
-    )
-    if any(
-        term in text
-        for term in (
-            "invalid api key",
-            "authentication",
-            "incorrect api key",
-            "unauthorized",
-        )
-    ):
-        return "authentication"
-    if any(
-        term in text for term in ("permission denied", "access denied", "forbidden")
-    ):
-        return "forbidden"
-    if any(
-        term in text
-        for term in (
+# Match non-retryable signals in priority order, even on a provider 5xx.
+_REJECTION_TERMS = (
+    (
+        "authentication",
+        ("invalid api key", "authentication", "incorrect api key", "unauthorized"),
+    ),
+    ("forbidden", ("permission denied", "access denied", "forbidden")),
+    (
+        "rejected",
+        (
             "content policy",
             "content filter",
             "moderation",
@@ -63,9 +41,35 @@ def classify(status, body=None):
             "refusal",
             "invalid prompt",
             "context length exceeded",
-        )
-    ):
-        return "rejected"
+        ),
+    ),
+)
+
+
+def _error_fields(body):
+    error = body.get("error", body) if isinstance(body, dict) else None
+    if isinstance(error, str):
+        return {"message": error}
+    return error if isinstance(error, dict) else {}
+
+
+def classify(status, body=None):
+    """Recognize availability errors without retrying ordinary 4xx rejections."""
+    return _classify(status, _error_fields(body))
+
+
+def _classify(status, error):
+    if status in (401, 403):
+        return "authentication" if status == 401 else "forbidden"
+    fields = (error.get(k) for k in ("code", "type", "message"))
+    text = "\n".join(
+        value[:1024].lower().replace("_", " ")
+        for value in fields
+        if isinstance(value, str)
+    )
+    for reason, terms in _REJECTION_TERMS:
+        if any(term in text for term in terms):
+            return reason
     if status == 429:
         return "rate_limit"
     if status == 408:
@@ -91,16 +95,8 @@ def classify(status, body=None):
     return "rejected"
 
 
-def in_band(meter, body):
-    """An error event can carry an HTTP-like status inside an HTTP 200."""
-    if not meter:
-        return
-    if not isinstance(body, dict):
-        body = {}
-    item = body.get("error", body)
-    if not isinstance(item, dict):
-        item = {}
-    status = 502
+def _event_status(body, item):
+    """Prefer explicit status fields over inferred provider error codes."""
     for value in (
         item.get("status"),
         item.get("status_code"),
@@ -111,27 +107,35 @@ def in_band(meter, body):
         if isinstance(value, str) and re.fullmatch(r"[45]\d\d", value):
             value = int(value)
         if type(value) is int and 400 <= value <= 599:
-            status = value
-            break
-    else:
-        code = item.get("code") or item.get("type")
-        if code in ("rate_limit_exceeded", "rate_limit_error", "insufficient_quota"):
-            status = 429
-        elif (
-            code
-            in (
-                "invalid_request_error",
-                "invalid_value",
-                "model_not_found",
-                "context_length_exceeded",
-                "bad_request",
-            )
-            or item.get("type") == "invalid_request_error"
-        ):
-            status = 400
-        elif code in ("authentication_error", "invalid_api_key"):
-            status = 401
-    meter.observation.failure = classify(status, body)
+            return value
+    code = item.get("code") or item.get("type")
+    if code in ("rate_limit_exceeded", "rate_limit_error", "insufficient_quota"):
+        return 429
+    if (
+        code
+        in (
+            "invalid_request_error",
+            "invalid_value",
+            "model_not_found",
+            "context_length_exceeded",
+            "bad_request",
+        )
+        or item.get("type") == "invalid_request_error"
+    ):
+        return 400
+    if code in ("authentication_error", "invalid_api_key"):
+        return 401
+    return 502
+
+
+def in_band(meter, body):
+    """An error event can carry an HTTP-like status inside an HTTP 200."""
+    if not meter:
+        return
+    body = body if isinstance(body, dict) else {}
+    error = _error_fields(body)
+    status = _event_status(body, error)
+    meter.observation.failure = _classify(status, error)
     meter.observation.status = status
 
 

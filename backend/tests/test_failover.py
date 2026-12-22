@@ -7,6 +7,7 @@ import time
 import analytics
 import circuits
 import database as db
+import failover
 import httpx
 import job_store
 import monitoring
@@ -31,6 +32,31 @@ async def configure(storage, breaker):
             "features": {"a": {"circuit_breaker": breaker}},
         }
         db.configuration(ws)
+
+
+@pytest.mark.parametrize(
+    "body,status,reason",
+    [
+        (
+            {"error": {"status": "403", "code": "rate_limit_error"}, "status": 503},
+            403,
+            "forbidden",
+        ),
+        ({"error": "invalid_api_key", "status_code": 503}, 503, "authentication"),
+        ({"error": {"message": "content_filter", "status": 429}}, 429, "rejected"),
+        ({"error": {"code": "model_not_found"}}, 400, "model_unavailable"),
+        ({"type": "rate_limit_exceeded"}, 429, "rate_limit"),
+        ({"error": {"code": [], "type": "invalid_request_error"}}, 400, "rejected"),
+        ({"error": None}, 502, "server_error"),
+    ],
+)
+def test_in_band_failure_precedence(body, status, reason):
+    from types import SimpleNamespace
+
+    meter = SimpleNamespace(observation=SimpleNamespace())
+    failover.in_band(meter, body)
+    assert meter.observation.status == status
+    assert meter.observation.failure == failover.classify(status, body) == reason
 
 
 async def test_provider_failure_preserves_validation_attempts(storage):
