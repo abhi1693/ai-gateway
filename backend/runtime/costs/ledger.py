@@ -208,13 +208,16 @@ def receipt(meter):
     return result
 
 
+def record_cost(record, cost):
+    """Keep the precise receipt and the numeric estimate used by monitoring in sync."""
+    record["cost"] = cost
+    value = cost.get("usd")
+    record["usage_estimate_usd"] = float(value) if value is not None else None
+
+
 def describe(meter):
     if hasattr(meter, "pricing") and meter.observation.dispatched is not None:
-        bill = receipt(meter)
-        meter.call["cost"] = bill.summary()
-        meter.call["usage_estimate_usd"] = (
-            float(bill.amount) if bill.amount is not None else None
-        )
+        record_cost(meter.call, receipt(meter).summary())
 
 
 def summary(calls):

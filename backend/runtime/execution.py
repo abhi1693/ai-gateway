@@ -633,11 +633,10 @@ class Execution:
             if calls and all(x.get("estimated_usd") is not None for x in calls)
             else None
         )
-        summary = ledger.summary(calls)
-        if summary:
-            self.report["cost"] = summary
-        value = summary.get("usd")
-        self.report["usage_estimate_usd"] = float(value) if value is not None else None
+        if summary := ledger.summary(calls):
+            ledger.record_cost(self.report, summary)
+        else:
+            self.report["usage_estimate_usd"] = None
         if self.replayed:
             self.report.update(
                 total_tokens=0,

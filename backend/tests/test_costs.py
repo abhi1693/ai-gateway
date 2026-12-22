@@ -1313,3 +1313,70 @@ async def test_settlement_paths_keep_only_unresolved_reservations(storage):
         period = await budgets.balance(s, cap, now)
         assert period.spent == D("0.18")
         assert period.reserved == D("0.17") and period.unresolved == 3
+
+
+async def test_journal_correction_preserves_legacy_and_current_receipts(storage):
+    from costs import reconcile
+
+    await seed(storage, Policy())
+    now = time.time()
+    trace = "f" * 32
+    existing = {"state": "reported", "usd": "0.04", "basis": "Provider evidence"}
+    data = {
+        "attempts": [
+            {"dispatched": True, "usage_estimate_usd": 0.01},
+            {"dispatched": True, "usage_estimate_usd": 0},
+            {"dispatched": True, "cost": existing},
+            {"dispatched": False, "usage_estimate_usd": 99},
+        ],
+        "auxiliary": [
+            {"dispatched": True},
+            {"dispatched": True, "subscription": True},
+            {"dispatched": True},
+        ],
+    }
+    async with db.AsyncSession(storage) as s, s.begin():
+        s.add(
+            db.RequestLog(
+                trace_id=trace,
+                owner="local",
+                token_id="test",
+                scope="app",
+                requested="m",
+                created=now,
+                data=data,
+            )
+        )
+    changes = {
+        trace: [
+            call(
+                now,
+                role="classifier",
+                source="simulation",
+                state="reported",
+                usd=D("0.02"),
+            ),
+            call(now, role="evaluator", state="free", usd=D("0")),
+        ]
+    }
+    async with db.AsyncSession(storage) as s, s.begin():
+        await reconcile.update_journal(s, "other", changes)
+        assert (await s.get(db.RequestLog, trace)).data == data
+        await reconcile.update_journal(s, "local", changes)
+    async with db.AsyncSession(storage) as s:
+        saved = (await s.get(db.RequestLog, trace)).data
+    assert saved["usage_estimate_usd"] == 0.06
+    assert saved["cost"] == {
+        "usd": "0.06",
+        "calls": 6,
+        "metered": 5,
+        "unresolved": 1,
+        "subscription": 1,
+        "local": 0,
+    }
+    attempts = saved["attempts"]
+    assert attempts[0]["usage_estimate_usd"] == 0.02
+    assert attempts[1]["cost"] == {"state": "estimated", "usd": "0"}
+    assert attempts[2]["cost"] == existing
+    assert "cost" not in attempts[3]
+    assert saved["auxiliary"][0]["cost"]["state"] == "free"

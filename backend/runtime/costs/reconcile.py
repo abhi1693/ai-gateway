@@ -11,6 +11,7 @@ import database as db
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 from settings import Strict
+from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import select
 
 from . import budgets, ledger, totals
@@ -108,52 +109,43 @@ def snap(call):
     }
 
 
+def _legacy_cost(record):
+    """Older traces stored only a numeric estimate and a subscription flag."""
+    value = record.get("usage_estimate_usd")
+    state = "estimated" if value is not None else "unknown"
+    return {
+        "usd": str(value) if value is not None else None,
+        "state": "subscription" if record.get("subscription") else state,
+    }
+
+
+def _sync_receipts(data, items):
+    for item in items:
+        # Standalone simulation classifiers were recorded as attempts.
+        attempt = item.role == "answer" or item.source == "simulation"
+        records = data.get("attempts" if attempt else "auxiliary", [])
+        if 0 <= item.ordinal < len(records):
+            bill = Receipt(item.state, item.usd, item.details)
+            ledger.record_cost(records[item.ordinal], bill.summary())
+
+    calls = [
+        record
+        for group in ("attempts", "auxiliary")
+        for record in data.get(group, [])
+        if record.get("dispatched")
+    ]
+    for record in calls:
+        if "cost" not in record:
+            record["cost"] = _legacy_cost(record)
+    ledger.record_cost(data, ledger.summary(calls))
+
+
 async def update_journal(s, owner, by_trace):
     for trace, items in by_trace.items():
         log = await s.get(db.RequestLog, trace, with_for_update=True)
-        if not log or log.owner != owner:
-            continue
-        data = log.data
-        for item in items:
-            # Historical standalone classifiers were recorded as attempts.
-            group = (
-                "attempts"
-                if item.role == "answer" or item.source == "simulation"
-                else "auxiliary"
-            )
-            if item.ordinal >= len(data.get(group, [])):
-                continue
-            record = data[group][item.ordinal]
-            record["usage_estimate_usd"] = (
-                float(item.usd) if item.usd is not None else None
-            )
-            record["cost"] = Receipt(item.state, item.usd, item.details).summary()
-        all_calls = [
-            c
-            for c in data.get("attempts", []) + data.get("auxiliary", [])
-            if c.get("dispatched")
-        ]
-        for c in all_calls:
-            if "cost" not in c:
-                value = c.get("usage_estimate_usd")
-                c["cost"] = {
-                    "usd": str(value) if value is not None else None,
-                    "state": "subscription"
-                    if c.get("subscription")
-                    else "estimated"
-                    if value is not None
-                    else "unknown",
-                }
-        costs = ledger.summary(all_calls)
-        new = costs.get("usd")
-        log.data = {
-            **data,
-            "cost": costs,
-            "usage_estimate_usd": float(new) if new is not None else None,
-        }
-        from sqlalchemy.orm.attributes import flag_modified
-
-        flag_modified(log, "data")
+        if log and log.owner == owner:
+            _sync_receipts(log.data, items)
+            flag_modified(log, "data")
 
 
 def _preview(row, bill):
