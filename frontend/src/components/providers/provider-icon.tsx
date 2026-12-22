@@ -1,5 +1,6 @@
 import { Image } from "@/ui/atoms";
 import { Box, Server } from "lucide-react";
+import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg";
 import bfl from "@lobehub/icons-static-svg/icons/bfl.svg";
 import google from "@lobehub/icons-static-svg/icons/google-color.svg";
 import meta from "@lobehub/icons-static-svg/icons/meta-color.svg";
@@ -22,6 +23,7 @@ import xai from "@lobehub/icons-static-svg/icons/xai.svg";
 
 const icons: Record<string, { src: string }> = {
   openai,
+  anthropic,
   gemini,
   xai,
   deepseek,

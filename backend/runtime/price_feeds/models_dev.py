@@ -46,6 +46,7 @@ def model_table(cost):
 class ModelsDev(Feed):
     url = "https://models.dev/api.json"
     providers: ClassVar = {
+        "anthropic": "anthropic",
         "openai": "openai",
         "gemini": "google",
         "groq": "groq",

@@ -127,3 +127,68 @@ def test_custom_catalog_choice_uses_local_fallback_without_brand_metadata():
     assert custom.profile is None
     assert custom.oauth_description is None
     assert custom.methods == ["api_key", "keyless"]
+
+
+async def test_anthropic_workspace_key_and_native_model_pages():
+    from catalog import connection, http_models
+
+    entries, choices = catalog(["anthropic"])
+    adapter = entries["anthropic"]
+    choice = next(item for item in choices if item.id == adapter.id)
+    assert choice.methods == ["api_key"]
+    provider = Provider(provider_id=adapter.id, base_url=adapter.url)
+    pages = []
+
+    def dispatch(request):
+        assert request.headers["authorization"] == "Bearer synthetic"
+        assert request.headers["anthropic-version"] == "2026-10-21"
+        assert request.url.path == "/v1/models"
+        pages.append(dict(request.url.params))
+        if len(pages) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "claude-test",
+                            "type": "model",
+                            "max_input_tokens": 200000,
+                            "max_tokens": 8192,
+                            "capabilities": {
+                                "image_input": {"supported": True},
+                                "structured_outputs": {"supported": True},
+                            },
+                        },
+                        {"id": "old", "lifecycle": "retired"},
+                    ],
+                    "has_more": True,
+                    "last_id": "old",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "text-only",
+                        "capabilities": {"image_input": {"supported": False}},
+                    }
+                ]
+            },
+        )
+
+    capabilities, facts = {}, {}
+    models = await http_models(
+        provider,
+        httpx.MockTransport(dispatch),
+        connection(provider, "synthetic"),
+        capabilities,
+        facts,
+    )
+    assert pages == [{}, {"after_id": "old"}]
+    assert set(models) == {"claude-test", "text-only"}
+    assert capabilities["text-only"].inputs == ("text",)
+    assert capabilities["claude-test"].inputs == ("text", "image")
+    assert capabilities["claude-test"].efforts == ()
+    assert facts["claude-test"]["context"] == 200000
+    assert facts["claude-test"]["output"] == 8192

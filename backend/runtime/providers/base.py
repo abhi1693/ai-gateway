@@ -62,6 +62,8 @@ class Definition:
     local: bool = False
     models_path: str = "/models"
 
+    cursor_param: ClassVar[str] = "after"
+    catalog_headers: ClassVar[dict[str, str] | None] = None
     oauth_url: ClassVar[str | None] = None
     requires_oauth_client: ClassVar[bool] = False
     model_type: ClassVar[type[Model]] = Model
@@ -113,7 +115,8 @@ class Definition:
             async with client.stream(
                 "GET",
                 provider.base_url.rstrip("/") + self.models_path,
-                params={"after": cursor} if cursor else {},
+                headers=self.catalog_headers,
+                params={self.cursor_param: cursor} if cursor else {},
             ) as response:
                 await self.check_access(response)
                 data = await decode(

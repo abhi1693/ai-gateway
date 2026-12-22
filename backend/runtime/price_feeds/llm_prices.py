@@ -16,6 +16,7 @@ class LLMPrices(PairedFeed):
     }
     vendors: ClassVar = {
         "google": "gemini",
+        "anthropic": "anthropic",
         "openai": "openai",
         "xai": "xai",
         "mistral": "mistral",

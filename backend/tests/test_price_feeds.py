@@ -710,3 +710,11 @@ def test_stale_provider_keeps_reviewed_prices_and_private_override():
     assert result["values"] == {"input_usd": 5, "output_usd": 0}
     assert result["sources"] == {"input_usd": "Registry", "output_usd": "Override"}
     assert result["stale"] == ["Provider"]
+
+
+def test_anthropic_runtime_prices_are_provider_scoped():
+    model = {"id": "claude-test", "cost": {"input": 1, "output": 2}}
+    prices = FEEDS["models.dev"].parse(
+        {"anthropic": {"models": {"claude-test": model}}}
+    )
+    assert set(prices) == {"anthropic/claude-test"}

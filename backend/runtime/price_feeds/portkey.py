@@ -6,6 +6,7 @@ from .base import PairedFeed
 from .rates import amount, complete, rate
 
 PROVIDERS = {
+    "anthropic": "anthropic",
     "openai": "openai",
     "gemini": "google",
     "xai": "x-ai",

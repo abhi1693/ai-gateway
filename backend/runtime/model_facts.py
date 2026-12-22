@@ -31,6 +31,7 @@ class SyncSettings(Environment):
 
 # Exact provider keys and exact model names only. Never approximate aliases.
 AUTHORS = {
+    "anthropic": "anthropic",
     "openai": "openai",
     "xai": "x-ai",
     "gemini": "google",

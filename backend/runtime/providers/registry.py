@@ -9,6 +9,7 @@ from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 from settings import Environment, Provider
 
+from .anthropic import Anthropic
 from .base import Definition
 from .deepseek import DeepSeek
 from .fireworks import Fireworks
@@ -34,6 +35,7 @@ class LocalEndpoints(Environment):
 
 BUILTINS = (
     OpenAI(),
+    Anthropic(),
     Gemini(),
     XAI(),
     DeepSeek(),

@@ -586,6 +586,7 @@ The picker lists the entries enabled in `PROVIDER_ENDPOINT_ALLOWLIST`. A choice 
 | ID | Provider | Authentication | API base |
 | --- | --- | --- | --- |
 | `openai` | OpenAI | ChatGPT device login or API key | `https://api.openai.com/v1` for keys |
+| `anthropic` | Anthropic (Claude) | Workspace API key | `https://api.anthropic.com/v1` |
 | `gemini` | Google Gemini | API key or configured Google OAuth | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | `xai` | xAI | Device login or API key | `https://api.x.ai/v1` for keys |
 | `deepseek` | DeepSeek | API key | `https://api.deepseek.com` |
@@ -598,6 +599,10 @@ The picker lists the entries enabled in `PROVIDER_ENDPOINT_ALLOWLIST`. A choice 
 | `ollama` | Ollama | Keyless or API key | Editable, e.g. `http://ollama:11434/v1` |
 | `vllm` | vLLM | Keyless or API key | Editable, e.g. `http://vllm:8000/v1` |
 | `lmstudio` | LM Studio | Keyless or API key | Editable, e.g. `http://host.docker.internal:1234/v1` |
+
+For **Anthropic (Claude)**, add `anthropic` to `PROVIDER_ENDPOINT_ALLOWLIST` and recreate the router. In **Provider accounts → Anthropic (Claude) → Add API key**, enter a [workspace-scoped Developer API key](https://platform.claude.com/docs/en/manage-claude/api-keys). Organization-scoped keys require a workspace header that this adapter does not send. [Claude Pro and Max subscriptions](https://code.claude.com/docs/en/legal-and-compliance) do not authorize gateway inference. Anthropic bills API usage separately.
+
+Choose an ID returned by `GET /v1/models` for your connection and send it to `POST /v1/chat/completions`. The [compatibility endpoint](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) supports streaming and image inputs. It ignores `reasoning_effort` and does not support native prompt caching, audio or file inputs.
 
 OpenAI device login is independently available. For [OpenRouter PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth), choose **Provider accounts → OpenRouter → Add with OAuth**. Enter an account name and select **Continue with OpenRouter**. Choose a credit limit and expiry when approving the key.
 

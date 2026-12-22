@@ -6,6 +6,12 @@ providers:
     docs: https://platform.openai.com/docs/models
     homepage: https://openai.com
     status: https://status.openai.com
+  anthropic:
+    kind: direct
+    description: Claude chat and vision through the Anthropic API. API usage is billed separately from Claude Pro and Max.
+    docs: https://platform.claude.com/docs/en/about-claude/models/overview
+    homepage: https://www.anthropic.com
+    status: https://status.claude.com
   gemini:
     kind: direct
     description: Google's Gemini models for multimodal tasks, plus specialized audio, video and embedding models.
