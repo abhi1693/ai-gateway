@@ -273,12 +273,15 @@ class Exchange:
             result.record, validate, stack, remaining=result.remaining
         )
         if response is None:
-            try:
-                async with asyncio.timeout(0.5):
-                    await self.store.delete(self.key, result.record.generation)
-            except STORE_ERRORS:
-                self.activity.errors += 1
+            await self.discard_record(result.record.generation)
         return response
+
+    async def discard_record(self, generation):
+        try:
+            async with asyncio.timeout(0.5):
+                await self.store.delete(self.key, generation)
+        except STORE_ERRORS:
+            self.activity.errors += 1
 
     async def reuse(self, record, validate, stack, *, remaining=None):
         run = self.run
@@ -295,6 +298,19 @@ class Exchange:
         if candidate is None:
             return None
         choice, effective = candidate
+        self.prepare_replay(record, choice, effective, remaining)
+        if error := await run.meter.admit_replay(run, self):
+            return admission_error(error, run.meter)
+        trace = run.report["trace_id"]
+        if self.claim:
+            self.claim.group.traces.add(trace)
+        if self.effective.mode == "exact":
+            await self.track(trace, record.generation)
+        self.avoided = answer.get("estimated_usd")
+        return await delivery.replay(answer, run, self.scope, stack, self.include_usage)
+
+    def prepare_replay(self, record, choice, effective, remaining):
+        run = self.run
         self.record = record
         self.effective = effective
         if remaining is not None:
@@ -317,15 +333,6 @@ class Exchange:
             estimated_usd=0,
             usage_estimate_usd=0,
         )
-        if error := await run.meter.admit_replay(run, self):
-            return admission_error(error, run.meter)
-        trace = run.report["trace_id"]
-        if self.claim:
-            self.claim.group.traces.add(trace)
-        if self.effective.mode == "exact":
-            await self.track(trace, record.generation)
-        self.avoided = answer.get("estimated_usd")
-        return await delivery.replay(answer, run, self.scope, stack, self.include_usage)
 
     async def track(self, trace, generation):
         try:
@@ -333,11 +340,7 @@ class Exchange:
                 return await self.store.track(trace, self.key, generation)
         except STORE_ERRORS:
             self.activity.errors += 1
-            try:
-                async with asyncio.timeout(0.5):
-                    await self.store.delete(self.key, generation)
-            except STORE_ERRORS:
-                self.activity.errors += 1
+            await self.discard_record(generation)
             return False
 
     async def fresh_limits(self, session):
@@ -357,18 +360,21 @@ class Exchange:
             return None
         return self.cache.limits(now.owner, self.policy.connection_id, connection)
 
-    async def valid(self, session, *, locked=False):
-        """Recheck inside ordinary replay admission, with the token and workspace locked."""
+    async def valid_for_admission(self, session):
+        """Check workspace limits and session affinity under the admission locks."""
         run = self.run
-        if not locked:
-            limits = await self.fresh_limits(session)
-            if not limits or len(self.record.payload) > limits.entry:
+        limits = await self.fresh_limits(session)
+        if not limits or len(self.record.payload) > limits.entry:
+            return False
+        if run.pin_key:
+            pin = await session.get(db.SessionPin, run.pin_key)
+            current_pin = pin.target if pin and pin.expires > time.time() else None
+            if current_pin != run.pinned:
                 return False
-            if run.pin_key:
-                pin = await session.get(db.SessionPin, run.pin_key)
-                current_pin = pin.target if pin and pin.expires > time.time() else None
-                if current_pin != run.pinned:
-                    return False
+        return await self.owns_record()
+
+    async def owns_record(self):
+        """The cache generation can change independently of the database locks."""
         if self.claim and self.claim.group.invalidated:
             return False
         if self.status == "COALESCED" and self.effective.mode == "deduplicate":

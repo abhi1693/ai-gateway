@@ -1192,7 +1192,10 @@ async def test_cancelled_hit_accounting_releases_fill(storage, monkeypatch):
         assert len(calls) == 1
 
 
-async def test_response_cache_failed_store_recheck(storage, monkeypatch):
+@pytest.mark.parametrize(
+    "fail_at", [2, 3], ids=["before_reservation", "after_reservation"]
+)
+async def test_response_cache_failed_store_recheck(storage, monkeypatch, fail_at):
     await setup(storage, {"test": BRIEF})
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
@@ -1204,7 +1207,7 @@ async def test_response_cache_failed_store_recheck(storage, monkeypatch):
         async def fail_on_recheck(key):
             nonlocal reads
             reads += 1
-            if reads > 1:
+            if reads >= fail_at:
                 raise OSError("private store failure")
             return await read(key)
 
@@ -1215,6 +1218,15 @@ async def test_response_cache_failed_store_recheck(storage, monkeypatch):
             assert response.json()["error"]["code"] == "cache_fill_invalidated"
             assert "private" not in response.text
             assert len(calls) == 1
+            async with AsyncSession(storage) as session:
+                token = (await session.exec(select(db.ApiToken))).one()
+                assert token.activity["requests"] == 1
+                assert len((await session.exec(select(db.RequestLog))).all()) == 1
+                assert not (
+                    await session.exec(
+                        select(db.AdmissionLease).where(db.AdmissionLease.expires > 0)
+                    )
+                ).all()
             post(c, "BYPASS")
         post(c, "HIT")
         assert len(calls) == 2

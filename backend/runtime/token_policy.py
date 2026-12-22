@@ -322,7 +322,7 @@ class Meter:
                     return "token_budget_pending"
                 if not self.replay:
                     a["pending"] = now
-            if self.replay and not await self.replay.valid(s):
+            if self.replay and not await self.replay.valid_for_admission(s):
                 return "cache_fill_invalidated"
             activity = {
                 **a,
@@ -335,7 +335,7 @@ class Meter:
 
                 if error := await reserve(s, self, now, activity):
                     return error
-                if self.replay and not await self.replay.valid(s, locked=True):
+                if self.replay and not await self.replay.owns_record():
                     await s.rollback()
                     return "cache_fill_invalidated"
             else:
