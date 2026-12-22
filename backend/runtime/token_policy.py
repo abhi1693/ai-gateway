@@ -254,13 +254,13 @@ class Meter:
         self.probe = None
         self.replay = None
 
-    async def authorized(self, session, *, read=False):
+    async def authorized(self, session, *, read=False, admission=False):
         """Acquire locks in the same order as owner and permission changes."""
         import journal
 
         row = (
             await session.exec(
-                journal.AUTHORIZATION[read],
+                journal.ADMISSION if admission else journal.AUTHORIZATION[read],
                 params={
                     "owner_id": self.owner,
                     "subject": self.identity,
@@ -367,7 +367,7 @@ class Meter:
         async with db.AsyncSession(self.engine) as s, s.begin():
             await self._checkout(s)
             locked = time.monotonic()
-            grant, error = await self.authorized(s)
+            grant, error = await self.authorized(s, admission=True)
             if self.run:
                 self.run.timeline.mark("authorization_query", locked)
             if error:

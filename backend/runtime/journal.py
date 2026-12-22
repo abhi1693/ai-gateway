@@ -30,7 +30,7 @@ from sqlalchemy.orm import load_only
 
 # Keep SQL construction outside the workspace lock. These statements store
 # only the shape of the queries. All identity and activity data is bound per call.
-def _authorization(*, read):
+def _authorization(*, read, activity=False):
     owner = (
         db.select(db.Workspace.id, db.Workspace.revision)
         .where(
@@ -47,8 +47,8 @@ def _authorization(*, read):
         .where(db.ApiToken.digest == bindparam("credential"))
         .with_for_update(of=db.ApiToken, read=read)
     )
-    if read:
-        # Rechecks need live grants, but never the rolling request history.
+    if not activity:
+        # Only admission updates rolling counters. Lock strength is independent.
         query = query.options(
             load_only(
                 db.ApiToken.id,
@@ -63,6 +63,7 @@ def _authorization(*, read):
 
 
 AUTHORIZATION = {read: _authorization(read=read) for read in (False, True)}
+ADMISSION = _authorization(read=False, activity=True)
 CONTROLLED = (
     budgets.applicable(bindparam("subject"), bindparam("owner_id"))
     .order_by(None)

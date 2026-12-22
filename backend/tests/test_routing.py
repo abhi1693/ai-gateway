@@ -1225,7 +1225,8 @@ async def test_admission_prepares_scope_and_reuses_locked_policy(storage, monkey
     assert events == ["scope", "authorize", "validate"]
 
 
-async def test_read_authorization_skips_activity_and_rechecks_policy(storage):
+@pytest.mark.parametrize("read", [True, False])
+async def test_authorization_skips_activity_and_rechecks_policy(storage, read):
     from sqlalchemy import inspect
     from token_policy import Meter
 
@@ -1238,12 +1239,12 @@ async def test_read_authorization_skips_activity_and_rechecks_policy(storage):
         meter = Meter(storage, token, workspace.revision)
 
     async with AsyncSession(storage) as session:
-        grant, error = await meter.authorized(session, read=True)
+        grant, error = await meter.authorized(session, read=read)
         assert error is None
         assert "activity" in inspect(grant[0]).unloaded
 
     async with AsyncSession(storage) as session, session.begin():
-        grant, error = await meter.authorized(session)
+        grant, error = await meter.authorized(session, admission=True)
         assert error is None
         token, _ = grant
         assert len(token.activity["recent"]) == 10000
