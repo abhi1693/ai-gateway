@@ -643,3 +643,37 @@ async def test_native_metered_turn_reads_the_same_snapshot(storage, monkeypatch)
         row = (await s.exec(select(CostCall))).one()
         assert row.state == "estimated" and row.usd == Decimal("0.00022")
         assert row.details["lines"][0]["source"] == "genai-prices"
+
+    assert await socket.start({"threadId": "t"}, 2) is None
+    key = socket.active["t"].key
+    for counts in (
+        {"inputTokens": 15, "outputTokens": 22},
+        {"inputTokens": 15, "outputTokens": 22},
+        {"inputTokens": 11, "outputTokens": False, "totalTokens": 10**13},
+    ):
+        await socket.handle(
+            {
+                "method": "thread/tokenUsage/updated",
+                "params": {"threadId": "t", "tokenUsage": {"total": counts}},
+            }
+        )
+    await socket.close()
+    async with db.AsyncSession(storage) as s:
+        row = await s.get(CostCall, key)
+        assert row.outcome == "interrupted" and row.state == "partial"
+        assert row.tokens == 7 and row.usd == Decimal("0.00003")
+
+
+def test_turn_usage_advances_cached_and_reasoning_counters_once():
+    from costs.socket import TurnUsage
+
+    previous = {"cachedInputTokens": 3, "reasoningOutputTokens": 5}
+    usage = TurnUsage()
+    counts = {"cachedInputTokens": 10, "reasoningOutputTokens": 8}
+    usage.observe(counts, previous)
+    usage.observe(counts, previous)
+    usage.observe({"cachedInputTokens": 1, "reasoningOutputTokens": 7}, previous)
+    assert usage["prompt_tokens_details"] == {"cached_tokens": 7}
+    assert usage["completion_tokens_details"] == {"reasoning_tokens": 3}
+    usage.advance(previous)
+    assert previous == counts

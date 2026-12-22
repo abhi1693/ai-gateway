@@ -35,14 +35,26 @@ def money(value):
     return format(value, "f") if value is not None else None
 
 
+def private_rates(override):
+    return {
+        "values": override,
+        "sources": dict.fromkeys(override, "Override"),
+        "overrides": override,
+    }
+
+
+def reviewed_rates(contract, at):
+    if contract and contract.reviewed + REVIEW_TTL > at:
+        return contract.prices
+    return ()
+
+
 def price_book(contract, insight, at):
     """Keep a small, immutable copy. Stale/missing metadata grants no rate."""
-    rows = []
-    if contract and contract.reviewed + REVIEW_TTL > at:
-        rows.extend(
-            {**r, "source": "Registry", "checked": contract.reviewed}
-            for r in contract.prices
-        )
+    rows = [
+        {**r, "source": "Registry", "checked": contract.reviewed}
+        for r in reviewed_rates(contract, at)
+    ]
     public = insight.get("public_prices")
     if (
         public

@@ -9,21 +9,51 @@ from insights import projected_feeds
 from model_facts import SyncSettings
 from price_feeds import select_prices
 from price_feeds.rates import price_id
-from usage import Usage
+from usage import Usage, valid_count
 
 from . import budgets, ledger
 from .models import CostCall
-from .pricing import REVIEW_TTL, ZERO
+from .pricing import ZERO, Pricing
+from .rates import private_rates, reviewed_rates
 from .settlement import BudgetSettlement, pending
+
+
+class TurnUsage(Usage):
+    """Convert cumulative thread counters to usage for one turn."""
+
+    counters = (
+        ("inputTokens", "prompt_tokens", None),
+        ("outputTokens", "completion_tokens", None),
+        ("totalTokens", "total_tokens", None),
+        ("cachedInputTokens", "cached_tokens", "prompt_tokens_details"),
+        ("reasoningOutputTokens", "reasoning_tokens", "completion_tokens_details"),
+    )
+
+    def observe(self, counts, previous):
+        update = {}
+        for key, name, group in self.counters:
+            value = counts.get(key)
+            baseline = previous.get(key, 0)
+            if not valid_count(value) or value < baseline:
+                continue
+            target = update.setdefault(group, {}) if group else update
+            target[name] = value - baseline
+        self.update(update)
+
+    def advance(self, previous):
+        for key, name, group in self.counters:
+            source = self.get(group, {}) if group else self
+            if (value := source.get(name)) is not None:
+                previous[key] = previous.get(key, 0) + value
 
 
 @dataclass
 class Turn:
     key: str
     request_id: str | int
-    price: object
+    price: Pricing
     started: float = field(default_factory=time.monotonic)
-    usage: Usage = field(default_factory=Usage)
+    usage: TurnUsage = field(default_factory=TurnUsage)
     searches: set = field(default_factory=set)
 
 
@@ -55,71 +85,16 @@ class Socket:
             _, error = await meter.authorized(s)
             if error:
                 return error
-            binding = self.binding
-            info = {"subscription": not self.account.api}
-            if self.account.api:
-                if not model:
-                    return "explicit_model_required"
-                override = await s.get(
-                    db.ModelOverride, (meter.owner, self.account.name, model)
-                )
-                if override:
-                    info.update(
-                        values=override.data,
-                        sources=dict.fromkeys(override.data, "Override"),
-                        overrides=override.data,
-                    )
+            if self.account.api and not model:
+                return "explicit_model_required"
             model = model or "~unattributed"
-            contract = binding.resolve(model) if binding else None
+            contract = self.binding.resolve(model) if self.binding else None
             now = time.time()
-            # Native API turns bypass the HTTP inventory snapshot. Look up
-            # only their exact public ID in the same worker snapshots.
-            if (
-                self.account.api
-                and binding
-                and binding.provider == "openai"
-                and not binding.subscription
-                and self.sync.metadata_public_sync
-            ):
-                key = price_id(binding.provider, model)
-                feeds = await projected_feeds(s, set(), {key})
-                reviewed = (
-                    contract.prices
-                    if contract and contract.reviewed + REVIEW_TTL > now
-                    else ()
-                )
-                if public := select_prices(
-                    feeds, key, now, self.sync.metadata_price_seconds, reviewed
-                ):
-                    source = public["source"]
-                    info.update(
-                        public_prices=public, times={source: feeds[source].checked}
-                    )
-            price = ledger.calculator(binding, model, info, "chat", {}, "codex", now)
-            item = CostCall(
-                owner=meter.owner,
-                trace_id=uuid4().hex,
-                ordinal=0,
-                role="answer",
-                created=now,
-                token_id=meter.identifier,
-                provider="openai",
-                connection=self.account.name,
-                connection_id=binding.connection_id if binding else None,
-                channel=price.channel,
-                model=model,
-                canonical=contract.model_id if contract else None,
-                offering=contract.offering_id if contract else None,
-                operation="chat",
-                source="socket",
-                details={
-                    "quote_issue": "codex" if self.account.api else None,
-                    "rates": price.rates,
-                    "day": price.day,
-                    "catalog": contract.revision if contract else None,
-                    "creator": contract.creator if contract else None,
-                },
+            info = await self._pricing_info(s, model, contract, now)
+            price = ledger.calculator(
+                self.binding, model, info, "chat", {}, "codex", now
             )
+            item = self._intent(model, contract, price, now)
             if error := await budgets.hold(
                 s, meter, item, None if self.account.api else ZERO
             ):
@@ -128,6 +103,63 @@ class Socket:
         self.models[thread] = model
         self.active[thread] = turn
         return None
+
+    async def _pricing_info(self, s, model, contract, now):
+        if not self.account.api:
+            return {"subscription": True}
+        override = await s.get(
+            db.ModelOverride, (self.meter.owner, self.account.name, model)
+        )
+        info = private_rates(override.data) if override else {}
+        binding = self.binding
+        # Native API turns bypass HTTP inventory. Only use the exact public ID.
+        if (
+            binding
+            and binding.provider == "openai"
+            and not binding.subscription
+            and self.sync.metadata_public_sync
+        ):
+            key = price_id(binding.provider, model)
+            feeds = await projected_feeds(s, set(), {key})
+            public = select_prices(
+                feeds,
+                key,
+                now,
+                self.sync.metadata_price_seconds,
+                reviewed_rates(contract, now),
+            )
+            if public:
+                source = public["source"]
+                info.update(public_prices=public, times={source: feeds[source].checked})
+        return info
+
+    def _intent(self, model, contract, price, now):
+        meter = self.meter
+        binding = self.binding
+        return CostCall(
+            owner=meter.owner,
+            trace_id=uuid4().hex,
+            ordinal=0,
+            role="answer",
+            created=now,
+            token_id=meter.identifier,
+            provider="openai",
+            connection=self.account.name,
+            connection_id=binding.connection_id if binding else None,
+            channel=price.channel,
+            model=model,
+            canonical=contract.model_id if contract else None,
+            offering=contract.offering_id if contract else None,
+            operation="chat",
+            source="socket",
+            details={
+                "quote_issue": "codex" if self.account.api else None,
+                "rates": price.rates,
+                "day": price.day,
+                "catalog": contract.revision if contract else None,
+                "creator": contract.creator if contract else None,
+            },
+        )
 
     async def handle(self, msg):
         if "error" in msg and "method" not in msg:
@@ -143,22 +175,7 @@ class Socket:
         if msg.get("method") == "thread/tokenUsage/updated":
             # Thread totals accumulate over multiple turns and may repeat.
             counts = (params.get("tokenUsage") or {}).get("total") or {}
-            prev = self.previous.get(thread, {})
-
-            def delta(k):
-                n = counts.get(k)
-                if type(n) is int and prev.get(k, 0) <= n <= 10**12:
-                    return n - prev.get(k, 0)
-
-            turn.usage.update(
-                prompt_tokens=delta("inputTokens"),
-                completion_tokens=delta("outputTokens"),
-                total_tokens=delta("totalTokens"),
-                prompt_tokens_details={"cached_tokens": delta("cachedInputTokens")},
-                completion_tokens_details={
-                    "reasoning_tokens": delta("reasoningOutputTokens")
-                },
-            )
+            turn.usage.observe(counts, self.previous.get(thread, {}))
         elif msg.get("method") == "item/completed":
             item = params.get("item") or {}
             if item.get("type") == "webSearch":
@@ -172,22 +189,7 @@ class Socket:
     async def finish(self, thread, outcome):
         turn = self.active.pop(thread)
         u = turn.usage
-        previous = self.previous.setdefault(thread, {})
-        for k, n in (
-            ("inputTokens", u.get("prompt_tokens")),
-            ("outputTokens", u.get("completion_tokens")),
-            ("totalTokens", u.get("total_tokens")),
-            (
-                "cachedInputTokens",
-                u.get("prompt_tokens_details", {}).get("cached_tokens"),
-            ),
-            (
-                "reasoningOutputTokens",
-                u.get("completion_tokens_details", {}).get("reasoning_tokens"),
-            ),
-        ):
-            if n is not None:
-                previous[k] = previous.get(k, 0) + n
+        u.advance(self.previous.setdefault(thread, {}))
         if turn.searches:
             turn.price.count("searches", len(turn.searches))
         receipt = turn.price.receipt(u, interrupted=outcome != "completed")

@@ -8,6 +8,7 @@ from sqlmodel import select
 
 from . import budgets, totals
 from .pricing import NON_METERED, Pricing, Receipt, day_at, decimal, price_book
+from .rates import private_rates
 
 
 class CorrectionPolicy(ABC):
@@ -93,12 +94,7 @@ class PrivateRates(CorrectionPolicy):
     @staticmethod
     def _pricing(row, override):
         old = row.details
-        info = {
-            "values": override,
-            "sources": dict.fromkeys(override, "Override"),
-            "overrides": override,
-        }
-        replacements = price_book(None, info, row.created)
+        replacements = price_book(None, private_rates(override), row.created)
         if old.get("options", {}).get("tier") == "batch":
             replacements = [r for r in replacements if r.get("tier") == "batch"]
         if not replacements:
