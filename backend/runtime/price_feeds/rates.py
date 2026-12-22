@@ -11,6 +11,16 @@ from providers import BUILTINS
 HOSTED = {p.id for p in BUILTINS if not p.local}
 
 
+def media_token_fields(token, cached):
+    """Map source field names to the same billable media counters."""
+    fields = {}
+    for medium in ("image", "audio", "video"):
+        for side in ("input", "output"):
+            fields[token.format(side=side, medium=medium)] = (medium, side)
+        fields[cached.format(medium=medium)] = (medium, "cache_read")
+    return fields
+
+
 def price_id(provider, model):
     if provider in HOSTED:
         return provider + "/" + reference_id(provider, model)

@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from model_facts import SyncSettings, public_catalog
 from model_registry.resolve import Binding
 from model_registry.schema import offering_id
-from price_feeds import FEEDS, genai, portkey, sources
+from price_feeds import FEEDS
 from sqlmodel import select
 from test_alias_execution import CHAT, DIRECT, TRACE, make, provider
 from test_routing import seed
@@ -145,7 +145,7 @@ def test_genai_exact_keys_isolation_and_bad_units():
         slug="google",
     )
     d["providers"].append({"id": "azure", "models": [model()]})
-    prices = genai.parse(d)
+    prices = FEEDS["genai-prices"].parse(d)
     assert prices.keys() == {"gemini/m", "gemini/Alias-X", "gemini/other"}
     feeds = {"genai-prices": feed(prices)}
     for name in ("private-m", "alias-x", "unpriced", "invalid"):
@@ -157,11 +157,11 @@ def test_genai_exact_keys_isolation_and_bad_units():
     assert not info(feeds)["public_prices"]
     d["units"]["input_tokens"]["per"] = 1000
     with pytest.raises(ValueError):
-        genai.parse(d)
+        FEEDS["genai-prices"].parse(d)
     d = dataset(model())
     d["units"]["web_searches"]["dimensions"]["tool_type"] = "another_tool"
     with pytest.raises(ValueError):
-        genai.parse(d)
+        FEEDS["genai-prices"].parse(d)
 
 
 def test_genai_context_cache_variants_and_requests():
@@ -190,7 +190,7 @@ def test_genai_context_cache_variants_and_requests():
             },
         ],
     )
-    feeds = {"genai-prices": feed(genai.parse(dataset(m)))}
+    feeds = {"genai-prices": feed(FEEDS["genai-prices"].parse(dataset(m)))}
     assert info(feeds)["values"] == {"request_usd": 0.002}
     p = calc(feeds, service_tier="default")
     assert p.quote(101, 10) == Decimal("0.002282")
@@ -232,7 +232,7 @@ def test_effective_prices_across_utc_midnight_and_peaks():
             ]
         )
     )
-    feeds = {"genai-prices": feed(genai.parse(d), NOW + 10 * 3600)}
+    feeds = {"genai-prices": feed(FEEDS["genai-prices"].parse(d), NOW + 10 * 3600)}
     start = NOW + 11 * 3600
     before = info(feeds, start - 1)
     assert before["values"]["input_usd"] == 2 and start in before["expires"]
@@ -250,7 +250,7 @@ def test_litellm_thresholds_exact_provider_and_malformed_prices():
         "output_cost_per_token": 0.00001,
         "input_cost_per_token_above_2k_tokens": 0.000009,
     }
-    prices = sources.litellm(
+    prices = FEEDS["litellm"].parse(
         {
             "groq/vendor/m": model,
             "another/vendor/m": model,
@@ -275,7 +275,7 @@ def test_models_dev_explicit_threshold_audio_and_reasoning():
         "partial": {**normal, "tiers": [{"tier": step["tier"], "input": 2}]},
     }
     models = {k: {"id": k, "cost": cost} for k, cost in costs.items()}
-    data = sources.models_dev({"openai": {"models": models}})
+    data = FEEDS["models.dev"].parse({"openai": {"models": models}})
     assert set(data) == {"openai/m"}
     p = calc({"models.dev": feed(data)})
     assert p.quote(100, 10) == Decimal("0.00013")
@@ -286,9 +286,9 @@ def test_models_dev_explicit_threshold_audio_and_reasoning():
 
 
 def test_fallback_priority_expiry_and_trust():
-    a = feed(genai.parse(dataset(model())))
+    a = feed(FEEDS["genai-prices"].parse(dataset(model())))
     b = feed(
-        sources.llm_prices(
+        FEEDS["llm-prices"].parse(
             {
                 "prices": [
                     {
@@ -333,7 +333,7 @@ def test_reviewed_prices_take_precedence_and_flat_cannot_replace_variable():
     )
     feeds = {
         "registry": {offering_id("openai", False, "m"): entry},
-        "genai-prices": feed(genai.parse(dataset(model()))),
+        "genai-prices": feed(FEEDS["genai-prices"].parse(dataset(model()))),
     }
     assert info(feeds)["values"] == {"input_usd": 5}
     entry.prices[0]["variable"] = True
@@ -341,15 +341,19 @@ def test_reviewed_prices_take_precedence_and_flat_cannot_replace_variable():
     assert info(feeds)["public_prices"] is None
     tier = {"base": 2, "tiers": [{"start": 100, "price": 3}]}
     feeds["genai-prices"] = feed(
-        genai.parse(dataset(model(prices={**BASE, "cache_read_mtok": tier})))
+        FEEDS["genai-prices"].parse(
+            dataset(model(prices={**BASE, "cache_read_mtok": tier}))
+        )
     )
     assert info(feeds)["public_prices"] is None
     feeds["genai-prices"] = feed(
-        genai.parse(dataset(model(prices={"input_mtok": tier, "output_mtok": tier})))
+        FEEDS["genai-prices"].parse(
+            dataset(model(prices={"input_mtok": tier, "output_mtok": tier}))
+        )
     )
     assert calc(feeds).quote(101, 1) == Decimal("0.000306")
     entry.checked = NOW - REVIEW_TTL
-    feeds["genai-prices"] = feed(genai.parse(dataset(model())))
+    feeds["genai-prices"] = feed(FEEDS["genai-prices"].parse(dataset(model())))
     assert calc(feeds).quote(100, 1) == Decimal("0.00021")
 
 
@@ -500,10 +504,10 @@ def test_paired_thresholds_are_model_prices_not_synthetic_ids():
             }
         }
     }
-    paired = portkey.parse(
-        "gemini", {"m-lte-2k": lo, "m-gt-2k": hi, "unmatched-lte-5k": lo}
+    paired = FEEDS["portkey-gemini"].parse(
+        {"m-lte-2k": lo, "m-gt-2k": hi, "unmatched-lte-5k": lo}
     )
-    simon = sources.llm_prices(
+    simon = FEEDS["llm-prices"].parse(
         {
             "prices": [
                 {
@@ -531,7 +535,7 @@ def test_paired_thresholds_are_model_prices_not_synthetic_ids():
     # A cache rate published only for long requests does not apply below
     # that threshold, even when both ordinary token prices are available.
     hi["pricing_config"]["pay_as_you_go"]["cache_read_input_token"] = {"price": 0.00001}
-    data = portkey.parse("gemini", {"m-lte-2k": lo, "m-gt-2k": hi})
+    data = FEEDS["portkey-gemini"].parse({"m-lte-2k": lo, "m-gt-2k": hi})
     detail = info({"portkey-gemini": feed(data)}, provider="gemini")
     p = ledger.calculator(None, "m", detail, "chat", {}, None, NOW)
     assert (
@@ -543,7 +547,7 @@ def test_paired_thresholds_are_model_prices_not_synthetic_ids():
 
 
 def test_litellm_alias_and_identical_reasoning_rates():
-    rates = sources.litellm(
+    rates = FEEDS["litellm"].parse(
         {
             "gemini/m": {
                 "litellm_provider": "gemini",
@@ -566,7 +570,7 @@ def test_litellm_alias_and_identical_reasoning_rates():
 
 def test_explicit_zeros_remain_distinct_from_missing_and_conflicting_rates():
     data = dataset(model(prices={"input_mtok": 0, "output_mtok": 0}))
-    prices = genai.parse(data)
+    prices = FEEDS["genai-prices"].parse(data)
     assert (
         calc({"genai-prices": feed(prices)})
         .calculate({"input": 10, "output": 20})
@@ -574,7 +578,7 @@ def test_explicit_zeros_remain_distinct_from_missing_and_conflicting_rates():
         == "free"
     )
     data["providers"][0]["models"].append(model("different", match={"equals": "m"}))
-    assert "openai/m" not in genai.parse(data)
+    assert "openai/m" not in FEEDS["genai-prices"].parse(data)
     assert calc({}).calculate({"input": 10, "output": 20}).state == "unknown"
 
 
@@ -590,7 +594,7 @@ def test_per_request_price_is_not_mistaken_for_a_free_media_model():
     assert receipt.state == "estimated" and receipt.amount == Decimal("0.35")
     pricing["request"] = "invalid"
     assert not public_catalog(body)
-    assert not sources.litellm(
+    assert not FEEDS["litellm"].parse(
         {
             "gemini/m": {
                 "litellm_provider": "gemini",
@@ -606,7 +610,7 @@ def test_per_request_price_is_not_mistaken_for_a_free_media_model():
         "cost": {"input": 0, "output": 0},
         "modalities": {"output": ["text", "audio"]},
     }
-    assert not sources.models_dev({"google": {"models": {"m": row}}})
+    assert not FEEDS["models.dev"].parse({"google": {"models": {"m": row}}})
 
 
 async def test_native_metered_turn_reads_the_same_snapshot(storage, monkeypatch):
@@ -621,7 +625,7 @@ async def test_native_metered_turn_reads_the_same_snapshot(storage, monkeypatch)
             db.PublicFeed(
                 key="genai-prices",
                 checked=int(time.time()),
-                data=genai.parse(dataset(model())),
+                data=FEEDS["genai-prices"].parse(dataset(model())),
             )
         )
     meter = SimpleNamespace(

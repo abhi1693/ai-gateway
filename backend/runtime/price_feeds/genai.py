@@ -3,7 +3,8 @@
 import re
 from datetime import date, time
 
-from .rates import HOSTED, amount, collect, complete, context_rates, rate
+from .base import Feed
+from .rates import HOSTED, amount, complete, context_rates, media_token_fields, rate
 
 # Only dimensions the gateway can measure. Other units cannot be treated as
 # ordinary tokens. File search is not an available gateway tool.
@@ -13,15 +14,7 @@ TOKENS = {
     "cache_read_tokens": ("text", "cache_read"),
     "cache_write_tokens": ("text", "cache_write"),
     "output_reasoning_tokens": ("reasoning", "output"),
-    **{
-        f"{side}_{medium}_tokens": (medium, side)
-        for medium in ("image", "audio", "video")
-        for side in ("input", "output")
-    },
-    **{
-        f"cache_{medium}_read_tokens": (medium, "cache_read")
-        for medium in ("image", "audio", "video")
-    },
+    **media_token_fields("{side}_{medium}_tokens", "cache_{medium}_read_tokens"),
 }
 REQUESTS = {
     "web_searches": {"family": "tool_calls", "tool_type": "web_search"},
@@ -134,26 +127,25 @@ def tables(provider, model, registry):
     return blocks
 
 
-def entries(body):
-    registry = units(body["units"])
-    for source in body["providers"]:
-        slug = source["id"]
-        provider = {"google": "gemini", "x-ai": "xai"}.get(slug, slug)
-        if provider not in HOSTED:
-            continue
-        for model in source["models"]:
-            try:
-                blocks = tables(provider, model, registry)
-                match = model["match"]
-                names = {model["id"]}
-                for clause in match.get("or", [match]):
-                    if clause.keys() == {"equals"}:
-                        names.add(clause["equals"])
-            except (ValueError, KeyError, TypeError, AttributeError):
+class GenAIPrices(Feed):
+    url = "https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/v3/data.json"
+
+    def entries(self, body):
+        registry = units(body["units"])
+        for source in body["providers"]:
+            slug = source["id"]
+            provider = {"google": "gemini", "x-ai": "xai"}.get(slug, slug)
+            if provider not in HOSTED:
                 continue
-            for name in names:
-                yield provider, name, blocks
-
-
-def parse(body):
-    return collect(entries(body))
+            for model in source["models"]:
+                try:
+                    blocks = tables(provider, model, registry)
+                    match = model["match"]
+                    names = {model["id"]}
+                    for clause in match.get("or", [match]):
+                        if clause.keys() == {"equals"}:
+                            names.add(clause["equals"])
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                for name in names:
+                    yield provider, name, blocks

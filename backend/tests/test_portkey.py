@@ -148,7 +148,7 @@ def test_only_fireworks_serverless_prefix_matches_short_ids():
         "16b": card(0.0001, 0.0005),
         "owner/m": card(0.0002, 0.0003),
     }
-    data = portkey.parse("fireworks", body)
+    data = FEEDS["portkey-fireworks"].parse(body)
     assert data["fireworks/accounts/fireworks/models/m"] == data["fireworks/m"]
     assert "fireworks/accounts/private/models/m" not in data
     assert "fireworks/accounts/fireworks/models/owner/m" not in data
@@ -188,4 +188,4 @@ def test_image_tokens_require_image_operation_and_breakdown():
     )
     assert receipt.state == "estimated" and receipt.amount == Decimal("0.00297")
     fields["cached_image_input_token"]["price"] = 1
-    assert not portkey.parse("openai", body)
+    assert not FEEDS["portkey-openai"].parse(body)

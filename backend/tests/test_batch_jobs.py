@@ -14,7 +14,7 @@ import pytest
 from costs import ledger
 from costs.models import CostCall
 from model_registry.schema import offering_id
-from price_feeds import genai
+from price_feeds import FEEDS
 from service import Router
 from sqlmodel import select
 from test_alias_execution import DIRECT, TRACE
@@ -161,14 +161,14 @@ def test_batch_rates():
             }
         ]
     )
-    feeds = {"genai-prices": feed(genai.parse(dataset(m)))}
+    feeds = {"genai-prices": feed(FEEDS["genai-prices"].parse(dataset(m)))}
     snapshot = info(feeds)
     broken = model(
         price_variants=[
             {"when": {"processing": "batch"}, "prices": {"unknown_mtok": 5}}
         ]
     )
-    safe = info({"genai-prices": feed(genai.parse(dataset(broken)))})
+    safe = info({"genai-prices": feed(FEEDS["genai-prices"].parse(dataset(broken)))})
     assert safe["values"]["input_usd"] == 2 and len(safe["public_prices"]["rates"]) == 2
     entry = SimpleNamespace(
         prices=[{"direction": "input", "usd": 8}],

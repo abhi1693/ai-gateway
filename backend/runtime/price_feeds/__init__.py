@@ -1,38 +1,19 @@
 """Public price downloads, in fallback order. Each has an independent snapshot."""
 
-from collections.abc import Callable
-from functools import partial
-from typing import NamedTuple
-
-from . import genai, portkey, sources
+from .base import Feed
+from .genai import GenAIPrices
+from .litellm import LiteLLM
+from .llm_prices import LLMPrices
+from .models_dev import ModelsDev
+from .portkey import PROVIDERS, Portkey
 from .rates import effective
 
-
-class Feed(NamedTuple):
-    url: str
-    parse: Callable[[dict], dict]
-
-
-FEEDS = {
-    "genai-prices": Feed(
-        "https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/v3/data.json",
-        genai.parse,
-    ),
-    "litellm": Feed(
-        "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-        sources.litellm,
-    ),
-    "models.dev": Feed("https://models.dev/api.json", sources.models_dev),
-    **{
-        "portkey-" + provider: Feed(
-            f"https://configs.portkey.ai/pricing/{slug}.json",
-            partial(portkey.parse, provider),
-        )
-        for provider, slug in portkey.PROVIDERS.items()
-    },
-    "llm-prices": Feed(
-        "https://www.llm-prices.com/current-v1.json", sources.llm_prices
-    ),
+FEEDS: dict[str, Feed] = {
+    "genai-prices": GenAIPrices(),
+    "litellm": LiteLLM(),
+    "models.dev": ModelsDev(),
+    **{"portkey-" + provider: Portkey(provider) for provider in PROVIDERS},
+    "llm-prices": LLMPrices(),
 }
 
 

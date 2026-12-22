@@ -2,7 +2,8 @@
 
 import re
 
-from .rates import amount, collect, complete, paired, rate
+from .base import PairedFeed
+from .rates import amount, complete, rate
 
 PROVIDERS = {
     "openai": "openai",
@@ -150,38 +151,46 @@ def tables(provider, model, row, currency):
     return blocks
 
 
-def entries(provider, body):
-    currency = body.get("default", {}).get("pricing_config", {}).get("currency", "USD")
-    for model, row in body.items():
-        if model == "default" or (
-            provider == "fireworks" and re.fullmatch(r"\d+b", model)
-        ):
-            continue
-        try:
-            blocks = tables(provider, model, row, currency)
-        except (ValueError, TypeError, KeyError, AttributeError):
-            continue
-        if not blocks:
-            continue
-        threshold, high = 0, False
-        if match := re.fullmatch(r"(.+)-(lte|gt)-([1-9][0-9]{0,6})k", model):
-            if "context_tier_map" in row.get("custom_pricing", {}):
+class Portkey(PairedFeed):
+    def __init__(self, provider):
+        self.provider = provider
+        self.url = f"https://configs.portkey.ai/pricing/{PROVIDERS[provider]}.json"
+
+    def parts(self, body):
+        provider = self.provider
+        currency = (
+            body.get("default", {}).get("pricing_config", {}).get("currency", "USD")
+        )
+        for model, row in body.items():
+            if model == "default" or (
+                provider == "fireworks" and re.fullmatch(r"\d+b", model)
+            ):
                 continue
-            model, high, threshold = match[1], match[2] == "gt", int(match[3]) * 1000
-        yield provider, model, blocks, threshold, high
-        # Fireworks publishes short names for its own serverless models.
-        # Never expand other accounts, provider paths or size-based defaults.
-        if provider == "fireworks" and re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_.-]*", model
-        ):
-            yield (
-                provider,
-                "accounts/fireworks/models/" + model,
-                blocks,
-                threshold,
-                high,
-            )
-
-
-def parse(provider, body):
-    return collect(paired(entries(provider, body)))
+            try:
+                blocks = tables(provider, model, row, currency)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+            if not blocks:
+                continue
+            threshold, high = 0, False
+            if match := re.fullmatch(r"(.+)-(lte|gt)-([1-9][0-9]{0,6})k", model):
+                if "context_tier_map" in row.get("custom_pricing", {}):
+                    continue
+                model, high, threshold = (
+                    match[1],
+                    match[2] == "gt",
+                    int(match[3]) * 1000,
+                )
+            yield provider, model, blocks, threshold, high
+            # Fireworks publishes short names for its own serverless models.
+            # Never expand other accounts, provider paths or size-based defaults.
+            if provider == "fireworks" and re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]*", model
+            ):
+                yield (
+                    provider,
+                    "accounts/fireworks/models/" + model,
+                    blocks,
+                    threshold,
+                    high,
+                )

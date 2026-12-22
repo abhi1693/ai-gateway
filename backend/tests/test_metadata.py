@@ -435,7 +435,7 @@ async def test_postgres_filters_feed_keys_before_returning_reference_data(storag
 
 async def test_public_price_projection_and_expiry(storage):
     from costs.pricing import price_book
-    from price_feeds.sources import models_dev
+    from price_feeds import FEEDS
 
     costs = {
         MODEL: {"input": 2, "output": 8, "cache_read": 0},
@@ -444,7 +444,7 @@ async def test_public_price_projection_and_expiry(storage):
         "invalid": {"input": -1, "output": 8},
     }
     models = {k: {"id": k, "cost": v} for k, v in costs.items()}
-    prices = models_dev({"openai": {"models": models}})
+    prices = FEEDS["models.dev"].parse({"openai": {"models": models}})
     assert set(prices) == {KEY}
     await seed(storage)
     config = {"accounts": {"one": {"auth": "api"}}, "providers": {}}
