@@ -116,6 +116,57 @@ async def test_shared_connection_counts_both_tokens(storage):
             ] == 20
 
 
+def admission_meter(storage, token, revision, *, capacity=1, rpm=100):
+    meter = Meter(storage, token, revision)
+    meter.connection = "a"
+    meter.capacity = capacity
+    meter.run = SimpleNamespace(
+        project=SimpleNamespace(requests_per_minute=rpm, concurrency=1),
+        report={"requested": "a/m", "trace_id": "waiting"},
+        alias_path=[],
+        lease_seconds=60,
+        dedupe=None,
+        snapshot=dict,
+        timeline=SimpleNamespace(snapshot=dict),
+    )
+    return meter
+
+
+@pytest.mark.parametrize(
+    "project, connection, created, expires, error, retry",
+    [
+        ("app", None, 941, 0, "project_limit", 2),  # released, still in RPM window
+        ("app", "a", 940, 1000, None, 1),  # both windows end exactly now
+        ("app", "b", 939, 1001, "project_limit", 1),  # long-running request
+        ("other", "a", 939, 1001, "provider_busy", 1),
+        ("other", "b", 999, 1001, None, 1),
+    ],
+)
+async def test_lease_windows(
+    storage, project, connection, created, expires, error, retry
+):
+    revision = await seed(storage, Policy())
+    async with AsyncSession(storage) as session:
+        token = await session.get(db.ApiToken, db.digest("air_test"))
+        meter = admission_meter(storage, token, revision, rpm=1)
+        session.add(
+            db.AdmissionLease(
+                trace_id="prior",
+                owner="local",
+                project=project,
+                connection=connection,
+                created=created,
+                expires=expires,
+            )
+        )
+        await session.flush()
+        result, _, _ = await journal.register(
+            session, meter, None, "scope", now=1000, activity={}
+        )
+        assert result == error
+        assert meter.retry_after == retry
+
+
 @pytest.mark.parametrize(
     "project, provider, expected",
     [
@@ -140,17 +191,8 @@ async def test_registration_capacity_locks(storage, project, provider, expected)
     async with AsyncSession(storage) as reader, asyncio.TaskGroup() as tasks:
         token = await reader.get(db.ApiToken, db.digest("air_test"))
         workspace = await reader.get(db.Workspace, "local")
-        meter = Meter(storage, token, workspace.revision)
-        meter.connection = "a"
-        meter.capacity = 1 if project else None
-        meter.run = SimpleNamespace(
-            project=SimpleNamespace(requests_per_minute=100, concurrency=1),
-            report={"requested": "a/m", "trace_id": "waiting"},
-            alias_path=[],
-            lease_seconds=60,
-            dedupe=None,
-            snapshot=dict,
-            timeline=SimpleNamespace(snapshot=dict),
+        meter = admission_meter(
+            storage, token, workspace.revision, capacity=1 if project else None
         )
         pid = await reader.scalar(text("SELECT pg_backend_pid()"))
         async with AsyncSession(storage) as writer, writer.begin():
