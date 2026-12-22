@@ -33,14 +33,14 @@ async def test_direct_request_combines_authorization_and_registration(storage):
 SECOND = {"authorization": "Bearer air_second"}
 
 
-async def seed_pair(storage):
+async def seed_pair(storage, project="app"):
     await seed(storage, Policy())
     async with AsyncSession(storage) as s, s.begin():
         s.add(
             db.ApiToken(
                 owner="local",
                 issued_to="owner",
-                project="app",
+                project=project,
                 digest=db.digest("air_second"),
                 id="second",
                 label="second",
@@ -116,14 +116,33 @@ async def test_shared_connection_counts_both_tokens(storage):
             ] == 20
 
 
-@pytest.mark.parametrize("direct", [False, True])
-async def test_registration_sees_lease_committed_during_lock_wait(storage, direct):
-    await seed_pair(storage)
+@pytest.mark.parametrize(
+    "project, provider, expected",
+    [
+        (None, "a", "project_limit"),  # staged workspace lock
+        ("app", "b", "project_limit"),
+        ("other", "a", "provider_busy"),
+        ("other", "b", None),
+    ],
+)
+async def test_registration_capacity_locks(storage, project, provider, expected):
+    await seed_pair(storage, project or "app")
+    # Isolate capacity locks from concurrent creation of the first hourly
+    # monitoring marker. Include the next hour for boundary crossings.
+    async with AsyncSession(storage) as session, session.begin():
+        await session.exec(
+            text("""
+            INSERT INTO monitorhour(owner, bucket)
+            SELECT 'local', floor(extract(epoch FROM now()) / 3600)::bigint * 3600 + delta
+            FROM (VALUES (0), (3600)) AS offsets(delta)
+        """)
+        )
     async with AsyncSession(storage) as reader, asyncio.TaskGroup() as tasks:
         token = await reader.get(db.ApiToken, db.digest("air_test"))
         workspace = await reader.get(db.Workspace, "local")
         meter = Meter(storage, token, workspace.revision)
         meter.connection = "a"
+        meter.capacity = 1 if project else None
         meter.run = SimpleNamespace(
             project=SimpleNamespace(requests_per_minute=100, concurrency=1),
             report={"requested": "a/m", "trace_id": "waiting"},
@@ -135,24 +154,31 @@ async def test_registration_sees_lease_committed_during_lock_wait(storage, direc
         )
         pid = await reader.scalar(text("SELECT pg_backend_pid()"))
         async with AsyncSession(storage) as writer, writer.begin():
-            if direct:
+            if project:
                 other = await writer.get(db.ApiToken, db.digest("air_second"))
                 first = Meter(storage, other, workspace.revision)
-                first.connection = "a"
+                first.connection = provider
+                first.capacity = 1
                 first.run = SimpleNamespace(**vars(meter.run))
-                first.run.report = {"requested": "a/m", "trace_id": "first"}
+                first.run.report = {"requested": f"{provider}/m", "trace_id": "first"}
                 error, _, now = await journal.register(writer, first, None, "scope")
                 assert error is None
             else:
                 await writer.get(db.Workspace, "local", with_for_update=True)
             pending = tasks.create_task(journal.register(reader, meter, None, "scope"))
             async with asyncio.timeout(3):
+                if expected is None:
+                    # Independent resources must admit before the writer commits.
+                    error, _, _ = await pending
+                    assert error is None
+                    assert await reader.get(db.AdmissionLease, "waiting")
+                    return
                 while not await writer.scalar(
                     text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"),
                     {"pid": pid},
                 ):
                     await asyncio.sleep(0.01)
-            if not direct:
+            if not project:
                 now = await writer.scalar(
                     text(
                         "SELECT extract(epoch FROM clock_timestamp())::double precision"
@@ -170,7 +196,7 @@ async def test_registration_sees_lease_committed_during_lock_wait(storage, direc
                 )
         error, _, started = await pending
         assert started >= now
-        assert error == "project_limit"
+        assert error == expected
         assert await reader.get(db.AdmissionLease, "waiting") is None
         assert await reader.get(db.RequestLog, "waiting") is None
 
