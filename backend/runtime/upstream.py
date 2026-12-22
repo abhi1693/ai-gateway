@@ -14,13 +14,12 @@ import embeddings
 import failover
 import grok_responses
 import httpx
+import image_generation
 import native_api
 import native_output
 import openai_batch
-import openai_images
 import openai_video
 import openrouter_audio
-import openrouter_images
 import openrouter_video
 import searxng
 from async_work import compute, decode, json_response
@@ -610,17 +609,13 @@ class ProviderCall:
 
     async def _image_result(self, image, body, data, usage, size):
         meter = self.meter
-        via_tool = image == "openai_responses_image"
         try:
-            if image == "openrouter_images":
-                picture = await openrouter_images.checked_image(body, data)
-            else:
-                picture = await openai_images.checked_image(
-                    body,
-                    responses=via_tool,
-                    options=data["tools"][0] if via_tool else data,
-                    preserve=self.delivery.preserve if self.delivery else None,
-                )
+            picture = await image_generation.checked_result(
+                body,
+                data,
+                via_tool=image == "openai_responses_image",
+                preserve=self.delivery.preserve if self.delivery else None,
+            )
         except content_files.FileProblem as exc:
             if meter:
                 meter.observation.status = 502

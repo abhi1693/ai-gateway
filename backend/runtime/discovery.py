@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import alias_graph
 import content_files
 import embeddings
+import image_generation
 import image_inputs
 import intent
 import policies
@@ -154,7 +155,7 @@ def summarize(profiles):
     }
 
 
-def model_endpoints(variants, purpose, provider):
+def model_endpoints(variants, purpose, provider, generates_images):
     if not variants:
         return []
     if purpose == "embedding":
@@ -172,15 +173,22 @@ def model_endpoints(variants, purpose, provider):
         and (protocol := native_protocol(provider))
     ):
         paths.extend([f"/v1/{protocol}", f"/v1/{COUNT_PATHS[protocol]}"])
+    if generates_images:
+        paths.append(image_generation.PATH)
     return paths
 
 
 def model_metadata(profiles, limit, purpose, provider):
     """Only publish request-facing fields. Collapse indistinguishable paths."""
     variants = {}
+    generates_images = False
     for shape, facts, policy, book in profiles:
         if policy and routing.limit_issue(policy, facts, 0, 0):
             continue
+        if "image" in (shape.output_modalities or ()) and not dict(
+            shape.image_fields
+        ).get("image_min_inputs"):
+            generates_images = True
         params = shape.parameters
         unknown = shape.unconfirmed_features
         context = facts.get("context") or None
@@ -233,7 +241,9 @@ def model_metadata(profiles, limit, purpose, provider):
         },
         "top_provider": {"max_completion_tokens": common("max_output_tokens")},
         "reasoning_efforts": common("reasoning_efforts"),
-        "supported_endpoints": model_endpoints(choices, purpose, provider),
+        "supported_endpoints": model_endpoints(
+            choices, purpose, provider, generates_images
+        ),
         "capabilities": choices,
     }
 

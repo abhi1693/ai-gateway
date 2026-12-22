@@ -9,19 +9,19 @@ import claude_messages
 import codex_chat
 import console
 import content_files
+import image_generation
 import image_inputs
 import native_api
 import policies
 import routing
 import searxng
 from async_work import LARGE, compute
+from catalog import model_id
 from contracts import unique_object
 from costs import messages as cost_messages
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from provider_errors import explanation
-
-from catalog import model_id
 
 MAX_MESSAGES = 1024
 TASK_LIMIT = 2048
@@ -281,6 +281,11 @@ async def _read_payload(request, decision, allow_tools):
             ):
                 raise OverflowError
             body.extend(chunk)
+    if request.scope.get("image_generation"):
+        if len(body) > INPUT_LIMIT:
+            raise OverflowError
+        view = await compute(image_generation.parse, body)
+        return validate_payload(view, len(body), decision=False, allow_tools=False)
     if request.scope.get("embedding_request"):
         from embeddings import parse as parse_embedding
 

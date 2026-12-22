@@ -92,30 +92,3 @@ def translate(request, support):
         if field in options and options[field] != "auto":
             data[field] = options[field]
     return IMAGES, data
-
-
-async def checked_image(body, options):
-    if not isinstance(body, dict) or body.get("error"):
-        raise content_files.FileProblem("invalid_provider_response")
-    items = body.get("data")
-    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
-        raise content_files.FileProblem("image_output_missing")
-    item = items[0]
-    expected = {"jpeg": "jpg", "webp": "webp", "png": "png"}.get(
-        options.get("output_format")
-    )
-    if "media_type" in item:
-        declared = next(
-            (
-                ext
-                for ext in content_files.IMAGE_TYPES
-                if content_files.MEDIA[ext] == item["media_type"]
-            ),
-            None,
-        )
-        if not declared or (expected and expected != declared):
-            raise content_files.FileProblem("invalid_provider_file")
-        expected = declared
-    return await content_files.checked_picture(
-        item.get("b64_json"), expected=expected, ratio=options.get("aspect_ratio")
-    )

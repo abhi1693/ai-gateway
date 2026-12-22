@@ -11,6 +11,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/models` | Token-scoped OpenAI model list. Each entry includes `id`, `object`, `created`, `owned_by` and `is_alias`. `X-AI-Provider: name` narrows discovery to a permitted account. |
 | `GET /v1/models/{model_id}` | Retrieve one visible catalog entry by exact ID. The same purpose and provider filters apply. Hidden and unknown IDs return 404. |
 | `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
+| `POST /v1/images/generations` | Generate one inline PNG from a prompt using a permitted model or alias. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
@@ -210,6 +211,23 @@ The router can turn a text answer into PDF, DOCX, XLSX, CSV, TSV, TXT, Markdown 
 Request images, audio or video through `modalities`. The `output_file` field only supports documents and tables. Use the variant’s `input_modalities`, `output_modalities` and `audio_formats` for direct provider support. A voice ID must be valid for the selected model. The OpenRouter chat audio adapter assembles provider PCM16 chunks into a 24 kHz mono WAV. Other compatible chat providers may support MP3 or WAV.
 
 ### Image generation
+
+Use `POST /v1/images/generations` for prompt-only requests across OpenAI Images, OpenAI Responses image tools, OpenRouter Images, Codex and compatible chat models with verified image output. The same routing, permission and budget checks apply to aliases and direct requests. Check `supported_endpoints` on `GET /v1/models/{id}?purpose=image` first. Models requiring a source or reference cannot generate from a prompt alone.
+
+```python
+import base64
+from pathlib import Path
+
+result = client.images.generate(
+    model="studio/gpt-image-2.5-flare",  # Replace with your model or alias ID
+    prompt="Draw a lakeside meadow at dawn.",
+)
+Path("meadow.png").write_bytes(base64.b64decode(result.data[0].b64_json))
+```
+
+This endpoint supports a subset of [OpenAI Images](https://developers.openai.com/api/reference/resources/images/methods/generate/). Supply `model` and `prompt`. Optional `size` and `quality` must match the same variant or use `auto`. Only `n=1`, `stream=false`, `background="auto"`, `output_format="png"` and `response_format="b64_json"` are supported. The response contains `created`, `data[0].b64_json` and token usage when reported. The gateway converts other supported raster formats to PNG locally. It never retrieves a provider URL.
+
+Use chat or jobs for references, edits, masks, aspect ratios or queued delivery.
 
 Use `GET /v1/models?purpose=image` with the calling token. To list a particular account, set `X-AI-Provider` to its name. Inspect `OPTIONS /v1/chat/completions?model=...`. Match every requested feature on **one variant** with `image` in `output_modalities`.
 

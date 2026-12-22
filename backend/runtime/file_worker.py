@@ -732,6 +732,19 @@ def main():
             response = {"ok": True, "ext": ext}
             if request.get("preserve"):
                 response["data"] = preserve_pixels(raw, request["preserve"])
+        elif request["op"] == "to_png":
+            from PIL import Image
+
+            raw = base64.b64decode(request["data"], validate=True)
+            # Delivery already verified the file in the sandbox.
+            with Image.open(io.BytesIO(raw), formats=["JPEG", "WEBP", "GIF"]) as pic:
+                if getattr(pic, "n_frames", 1) != 1:
+                    raise Invalid("invalid_provider_file")
+                output = io.BytesIO()
+                pic.convert("RGBA").save(output, format="PNG")
+                if output.tell() > 6 * 1024**2:
+                    raise Invalid("invalid_provider_file")
+                response = {"data": base64.b64encode(output.getvalue()).decode("ascii")}
         elif request["op"] == "check_video":
             check_video(
                 base64.b64decode(request["data"], validate=True),

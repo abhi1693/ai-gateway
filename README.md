@@ -391,6 +391,8 @@ The gateway automatically saves submitted turns in the workspace until you delet
 
 #### Generate or edit an image
 
+For an API request, choose a target from `GET /v1/models?purpose=image` and send `model` and `prompt` to [`POST /v1/images/generations`](docs/api-v1.md#image-generation). Direct models and aliases return the same base64 PNG format.
+
 Start in **Playground** or use **Open Playground** on a provider account or alias. Select an API token, choose **Image** under **Output format**, then select a target. The form shows the options available to that token. For a draft on a direct OpenAI connection, choose a listed GPT Image model, **Landscape · 1536 × 864** and **Low**.
 
 - Enter a prompt alone to generate a new image. Add references without a source to guide the new composition.

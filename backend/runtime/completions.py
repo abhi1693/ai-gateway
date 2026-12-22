@@ -15,6 +15,7 @@ import discovery
 import eligibility
 import embeddings
 import execution
+import image_generation
 import intent
 import jobs
 import journal
@@ -25,6 +26,7 @@ import timeline
 from async_work import compute, json_response
 from caching import keys as cache_keys
 from caching import runtime as cache_runtime
+from catalog import OperationCatalog, connection
 from chat_output import Stream
 from chat_protocol import (
     AliasOptions,
@@ -55,8 +57,6 @@ from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
-
-from catalog import OperationCatalog, connection
 
 
 class Admission:
@@ -548,6 +548,11 @@ def install(
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
 
+    @api.post(image_generation.PATH, max_body_size=content_files.WIRE_LIMIT)
+    async def generate_image(request: Request):
+        request.scope["image_generation"] = True
+        return await image_generation.response(await inference(request, decision=False))
+
     @api.post(embeddings.PATH, max_body_size=content_files.WIRE_LIMIT)
     async def embed(request: Request):
         request.scope["embedding_request"] = True
@@ -617,7 +622,12 @@ def install(
         ):
             raise HTTPException(400, "incompatible_embedding_alias")
         if not (
-            nested or decision or preview or native or scope.get("embedding_request")
+            nested
+            or decision
+            or preview
+            or native
+            or scope.get("embedding_request")
+            or scope.get("image_generation")
         ):
             await cache_runtime.prepare(request, data, alias)
         alias = policies.tighten(alias, data)

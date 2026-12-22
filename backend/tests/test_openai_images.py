@@ -268,6 +268,21 @@ async def test_alias_only_image_job_and_safe_failure(storage):
         if req.method == "GET":
             return httpx.Response(200, json={"data": [{"id": ASTRA}]})
         calls.append(req.url.path)
+        if json.loads(req.content)["input"] == "A flower":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "image_generation_call",
+                            "status": "completed",
+                            "result": png(),
+                        }
+                    ],
+                    "usage": {"input_tokens": 4, "output_tokens": 7},
+                },
+            )
         return httpx.Response(
             503,
             headers={"x-request-id": upstream_id},
@@ -301,3 +316,20 @@ async def test_alias_only_image_job_and_safe_failure(storage):
             "provider_error": {"request_id": upstream_id, "reason": "capacity"},
         }
         assert calls == ["/v1/responses"]
+        path = "/v1/images/generations"
+        detail = await c.get("/v1/models/art?purpose=image")
+        assert path in detail.json()["supported_endpoints"]
+        denied = await c.post(
+            path, json={"model": TARGET + ASTRA, "prompt": "A flower"}
+        )
+        assert denied.status_code == 403
+        generated = await c.post(
+            path,
+            json={"model": "art", "prompt": "A flower"},
+            headers={"X-AI-Trace": "true"},
+        )
+        assert generated.status_code == 200, generated.text[:200]
+        assert generated.headers["X-AI-Trace-ID"]
+        assert generated.json()["data"] == [{"b64_json": png()}]
+        assert generated.json()["usage"]["total_tokens"] == 11
+        assert calls == ["/v1/responses"] * 2

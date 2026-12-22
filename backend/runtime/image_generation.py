@@ -1,0 +1,127 @@
+"""OpenAI Images wire format over the shared image delivery pipeline."""
+
+import json
+
+import content_files
+import openai_images
+from async_work import compute, json_response, unpack
+from contracts import unique_object
+
+PATH = "/v1/images/generations"
+FIELDS = {
+    "model",
+    "prompt",
+    "size",
+    "quality",
+    "n",
+    "output_format",
+    "response_format",
+    "stream",
+    "background",
+}
+
+
+def parse(body):
+    data = json.loads(body, object_pairs_hook=unique_object)
+    if not isinstance(data, dict) or not {"model", "prompt"} <= data.keys() <= FIELDS:
+        raise ValueError
+    prompt = data["prompt"]
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError
+    count = data.get("n", 1)
+    if (
+        type(count) is not int
+        or count != 1
+        or data.get("stream", False) is not False
+        or data.get("response_format", "b64_json") != "b64_json"
+        or data.get("output_format", "png") != "png"
+        or data.get("background", "auto") != "auto"
+    ):
+        raise content_files.FileProblem("unsupported_image_generation_options")
+    options = {
+        key: data[key] for key in ("size", "quality") if data.get(key, "auto") != "auto"
+    }
+    return {
+        "model": data["model"],
+        "messages": [{"role": "user", "content": prompt}],
+        "modalities": ["image"],
+        "include_input": False,
+        **({"image": options} if options else {}),
+    }
+
+
+def project(body):
+    # Delivery has already validated the inline media and rejected missing images.
+    images = body["choices"][0]["message"]["images"]
+    result = {
+        "created": body["created"],
+        "data": [
+            {"b64_json": item["image_url"]["url"].split(",", 1)[1]} for item in images
+        ],
+    }
+    if usage := body.get("usage"):
+        result["usage"] = {
+            public: usage[key]
+            for key, public in (
+                ("prompt_tokens", "input_tokens"),
+                ("completion_tokens", "output_tokens"),
+                ("total_tokens", "total_tokens"),
+            )
+            if key in usage
+        }
+    if "routing" in body:
+        result["routing"] = body["routing"]
+    return result
+
+
+async def response(reply):
+    if reply.status_code != 200:
+        return reply
+    result = await compute(project, await unpack(reply))
+    return await json_response(
+        result,
+        size=len(reply.body),
+        headers={k: v for k, v in reply.headers.items() if k != "content-length"},
+    )
+
+
+async def checked_result(body, options, *, via_tool, preserve):
+    """Accept exactly one inline result. Never follow URLs or expose provider metadata."""
+    if not isinstance(body, dict) or body.get("error"):
+        raise content_files.FileProblem("invalid_provider_response")
+    if via_tool:
+        encoded = await compute(openai_images.tool_result, body)
+        options = options["tools"][0]
+        item = {}
+    else:
+        items = body.get("data")
+        if (
+            not isinstance(items, list)
+            or len(items) != 1
+            or not isinstance(items[0], dict)
+        ):
+            raise content_files.FileProblem("image_output_missing")
+        item = items[0]
+        encoded = item.get("b64_json")
+    expected = {"jpeg": "jpg", "webp": "webp", "png": "png"}.get(
+        options.get("output_format")
+    )
+    if "media_type" in item:
+        declared = next(
+            (
+                ext
+                for ext in content_files.IMAGE_TYPES
+                if content_files.MEDIA[ext] == item["media_type"]
+            ),
+            None,
+        )
+        if not declared or (expected and expected != declared):
+            raise content_files.FileProblem("invalid_provider_file")
+        expected = declared
+    return await content_files.checked_picture(
+        encoded,
+        expected=expected,
+        size=options.get("size", "auto"),
+        ratio=options.get("aspect_ratio"),
+        preserve=preserve,
+    )

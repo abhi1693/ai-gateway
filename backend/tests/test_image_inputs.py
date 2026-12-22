@@ -492,6 +492,11 @@ def test_chat_and_codex_receive_ordered_media_and_reject_unavailable_options():
         )
         assert c.post(CHAT, json=plain).status_code == 200
         assert len(sent) == 2
+        generated = c.post(
+            "/v1/images/generations",
+            json={"model": "studio/text-only", "prompt": "A flower"},
+        )
+        assert generated.json()["data"] == [{"b64_json": output}]
     body = edit("test", settings={}, mask=None, parts=[picture(SOURCE), picture(LOGO)])
     thread, turn = codex_chat.translate(body, "test")
     assert "Image 1 is the source" in thread["developerInstructions"]
@@ -512,7 +517,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
     # Retain the PNG signature, IHDR and IEND, but remove the image data.
     raw = base64.b64decode(returned)
     corrupt = base64.b64encode(raw[:33] + raw[-12:]).decode()
-    results = iter((returned, corrupt, returned))
+    results = iter((returned, corrupt, returned, returned))
     turns = []
     tid = str(uuid4())
     saved = tmp_path / "generated_images" / tid / "picture.png"
@@ -608,6 +613,12 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
             assert not saved.exists()
             assert auto.json()["error"]["code"] == "image_references_disabled"
             assert "Return text only" in turns[2][0]
+            generated = await client.post(
+                "/v1/images/generations",
+                json={"model": body["model"], "prompt": "A flower"},
+            )
+            assert generated.json()["data"] == [{"b64_json": returned}]
+            assert not saved.exists()
             assert account.active == 0
 
 

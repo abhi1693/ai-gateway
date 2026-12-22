@@ -49,6 +49,7 @@ FILE_ERRORS = {
     "image_model_input_limit": "The source and references exceed this model's input count. Check the target's image limits.",
     "image_model_dimensions": "An input image is outside this model's minimum edge or maximum pixel limits. Resize it or choose another target.",
     "image_ratio_mismatch": "The provider returned a different aspect ratio. Try another supported ratio or model.",
+    "unsupported_image_generation_options": "Request one non-streamed PNG with b64_json delivery and automatic background.",
     "unsupported_image_request": "Use one user message with a text instruction and optional images. Remove prior turns and chat-only settings.",
     "image_source_required": "Attach a source image to edit or choose generation without a mask.",
     "image_instruction_required": "Describe what to generate or which parts of the source to edit.",
@@ -546,6 +547,7 @@ class Delivery:
     # Validated PNG data is kept only for the duration of an opted-in edit.
     preserve: tuple[str, str] | None = None
     opaque: bool = False
+    generation: bool = False
 
 
 async def prepare(data, scope):
@@ -610,6 +612,7 @@ async def prepare(data, scope):
         visible if echo else None,
         preserve,
         opaque,
+        generation=scope.get("image_generation", False),
     )
 
 
@@ -709,6 +712,15 @@ async def finish(body, delivery, *, checked_media):
             "audio" if mode == "audio" else mode + "s"
         ):
             raise FileProblem(mode + "_output_missing")
+    if delivery.generation:
+        images = message["images"]
+        if len(images) != 1:
+            raise FileProblem("invalid_provider_file")
+        url = images[0]["image_url"]["url"]
+        if not url.startswith("data:image/png;base64,"):
+            _, data = await compute(read_url, url, "image")
+            result = await worker({"op": "to_png", "data": data})
+            images[0] = await compute(media_part, "png", result["data"])
     size = 0
     if doc := delivery.document:
         text = message.get("content")

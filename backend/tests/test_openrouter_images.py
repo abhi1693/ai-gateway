@@ -169,6 +169,12 @@ def test_reject_incompatible_or_oversized_before_dispatch(body, code):
         },
     }
     with client(lambda _: pytest.fail("unexpected paid request"), row=row) as c:
+        if code == "image_inputs_required":
+            detail = c.get("/v1/models/" + TARGET + NAME + "?purpose=image").json()
+            path = "/v1/images/generations"
+            assert path not in detail["supported_endpoints"]
+            rejected = c.post(path, json={"model": TARGET + NAME, "prompt": "A flower"})
+            assert rejected.json()["error"]["code"] == code
         preflight = c.post(CHAT + "/validate", json=body)
         error = preflight.json()["error"]
         # Syntax errors fail parsing, incompatibilities return a preflight report.

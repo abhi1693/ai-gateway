@@ -2,7 +2,6 @@
 
 import content_files
 import image_inputs
-from async_work import compute
 from settings import OPENAI_BASE
 
 # Offer sizes that fit the router's bounded inline media transport. The model
@@ -70,46 +69,23 @@ def translate(request, limit, *, responses, opaque=False):
     }
 
 
-def extract(body, *, responses):
-    if not isinstance(body, dict) or body.get("error"):
+def tool_result(body):
+    if body.get("status") == "incomplete":
+        raise content_files.FileProblem("image_generation_incomplete")
+    output = body.get("output")
+    if body.get("status") != "completed" or not isinstance(output, list):
         raise content_files.FileProblem("invalid_provider_response")
-    if responses:
-        if body.get("status") == "incomplete":
-            raise content_files.FileProblem("image_generation_incomplete")
-        output = body.get("output")
-        if body.get("status") != "completed" or not isinstance(output, list):
+    calls = []
+    for item in output:
+        if not isinstance(item, dict):
             raise content_files.FileProblem("invalid_provider_response")
-        calls = []
-        for item in output:
-            if not isinstance(item, dict):
-                raise content_files.FileProblem("invalid_provider_response")
-            if item.get("type") == "image_generation_call":
-                calls.append(item)
-            if item.get("type") == "message" and any(
-                isinstance(p, dict) and p.get("type") == "refusal"
-                for p in item.get("content") or ()
-            ):
-                raise content_files.FileProblem("image_generation_refused")
-        if len(calls) != 1 or calls[0].get("status") != "completed":
-            raise content_files.FileProblem("image_output_missing")
-        encoded = calls[0].get("result")
-    else:
-        items = body.get("data")
-        if (
-            not isinstance(items, list)
-            or len(items) != 1
-            or not isinstance(items[0], dict)
+        if item.get("type") == "image_generation_call":
+            calls.append(item)
+        if item.get("type") == "message" and any(
+            isinstance(p, dict) and p.get("type") == "refusal"
+            for p in item.get("content") or ()
         ):
-            raise content_files.FileProblem("image_output_missing")
-        encoded = items[0].get("b64_json")
-    # Do not fetch remote URLs or forward tool metadata, prompt rewrites or IDs.
-    if not isinstance(encoded, str) or not encoded:
+            raise content_files.FileProblem("image_generation_refused")
+    if len(calls) != 1 or calls[0].get("status") != "completed":
         raise content_files.FileProblem("image_output_missing")
-    return encoded
-
-
-async def checked_image(body, *, responses, options, preserve=None):
-    encoded = await compute(extract, body, responses=responses)
-    return await content_files.checked_picture(
-        encoded, expected="png", size=options.get("size", "auto"), preserve=preserve
-    )
+    return calls[0].get("result")

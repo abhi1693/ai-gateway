@@ -19,6 +19,7 @@ _context = ContextVar("request_log", default=None)
 _API_PATHS = {
     "/v1/models",
     "/v1/embeddings",
+    "/v1/images/generations",
     "/v1/messages/count_tokens",
     "/v1/responses/input_tokens",
     "/v1/messages",
