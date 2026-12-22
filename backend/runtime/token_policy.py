@@ -399,6 +399,8 @@ class Meter:
                 )
             if error != "recheck":
                 return now, error
+            # Release shared locks before taking the exclusive workspace lock.
+            await s.rollback()
 
         # A changed grant, stale window, day rollover or recovering circuit
         # needs the staged checks. The combined operation made no writes.
@@ -568,11 +570,12 @@ class Meter:
             self.run.refresh_totals()
         total = self.stats.get("total_tokens") or 0
         final = bool(self.run and self.role == "answer" and self.run.status)
-        async with db.AsyncSession(self.engine) as s, s.begin():
+        async with db.AsyncSession(self.engine) as s:
             await self._checkout(s)
             if not final or not await journal.settle_request(s, self, bill):
                 revision, activity = await journal.locked_activity(s, self)
                 await self._persist(s, revision, activity, total, bill, final=final)
+            await s.commit()
         if final:
             self.run.settled = True
         if (

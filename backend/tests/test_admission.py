@@ -4,7 +4,9 @@ import asyncio
 from types import SimpleNamespace
 
 import database as db
+import httpx
 import journal
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -28,8 +30,95 @@ async def test_direct_request_combines_authorization_and_registration(storage):
     assert not any("apitoken" in sql and "FOR UPDATE" in sql for sql in statements)
 
 
-async def test_registration_sees_lease_committed_during_lock_wait(storage):
+SECOND = {"authorization": "Bearer air_second"}
+
+
+async def seed_pair(storage):
     await seed(storage, Policy())
+    async with AsyncSession(storage) as s, s.begin():
+        s.add(
+            db.ApiToken(
+                owner="local",
+                issued_to="owner",
+                project="app",
+                digest=db.digest("air_second"),
+                id="second",
+                label="second",
+                policy=Policy().model_dump(),
+            )
+        )
+
+
+async def test_independent_request_completes_during_settlement(storage, monkeypatch):
+    await seed_pair(storage)
+    held, release = asyncio.Event(), asyncio.Event()
+    settle = journal.settle_request
+
+    async def pause(session, meter, bill):
+        accepted = await settle(session, meter, bill)
+        if accepted and meter.identifier == "test":
+            held.set()
+            await release.wait()
+        return accepted
+
+    monkeypatch.setattr(journal, "settle_request", pause)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make(storage, provider([]))),
+        base_url="http://test",
+        headers=AUTH,
+    ) as client:
+        first = asyncio.create_task(client.post(CHAT, json=DIRECT))
+        second = None
+        try:
+            async with asyncio.timeout(5):
+                await held.wait()
+                async with AsyncSession(storage) as worker:
+                    # The rollup worker must skip both uncommitted buckets.
+                    assert (
+                        await worker.scalar(text("SELECT count(*) FROM costbucket"))
+                        == 2
+                    )
+                    assert (
+                        await worker.scalar(
+                            text("SELECT 1 FROM costbucket FOR UPDATE SKIP LOCKED")
+                        )
+                        is None
+                    )
+                second = asyncio.create_task(
+                    client.post(CHAT, json={**DIRECT, "model": "b/m"}, headers=SECOND)
+                )
+                # Release the first transaction before draining a blocked peer.
+                response = await asyncio.shield(second)
+                assert response.status_code == 200, response.text
+        finally:
+            release.set()
+            if second:
+                await second
+            assert (await first).status_code == 200
+
+
+async def test_shared_connection_counts_both_tokens(storage):
+    await seed_pair(storage)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make(storage, provider([]))),
+        base_url="http://test",
+    ) as client:
+        results = await asyncio.gather(
+            *(client.post(CHAT, json=DIRECT, headers=h) for h in [AUTH, SECOND] * 2)
+        )
+        assert all(r.status_code == 200 for r in results)
+    async with AsyncSession(storage) as s:
+        day = (await s.get(db.ConnectionUsage, ("local", "a"))).activity["day"]
+        assert (day["requests"], day["tokens"]) == (4, 40)
+        for key in ["air_test", "air_second"]:
+            assert (await s.get(db.ApiToken, db.digest(key))).activity["day"][
+                "tokens"
+            ] == 20
+
+
+@pytest.mark.parametrize("direct", [False, True])
+async def test_registration_sees_lease_committed_during_lock_wait(storage, direct):
+    await seed_pair(storage)
     async with AsyncSession(storage) as reader, asyncio.TaskGroup() as tasks:
         token = await reader.get(db.ApiToken, db.digest("air_test"))
         workspace = await reader.get(db.Workspace, "local")
@@ -46,7 +135,16 @@ async def test_registration_sees_lease_committed_during_lock_wait(storage):
         )
         pid = await reader.scalar(text("SELECT pg_backend_pid()"))
         async with AsyncSession(storage) as writer, writer.begin():
-            await writer.get(db.Workspace, "local", with_for_update=True)
+            if direct:
+                other = await writer.get(db.ApiToken, db.digest("air_second"))
+                first = Meter(storage, other, workspace.revision)
+                first.connection = "a"
+                first.run = SimpleNamespace(**vars(meter.run))
+                first.run.report = {"requested": "a/m", "trace_id": "first"}
+                error, _, now = await journal.register(writer, first, None, "scope")
+                assert error is None
+            else:
+                await writer.get(db.Workspace, "local", with_for_update=True)
             pending = tasks.create_task(journal.register(reader, meter, None, "scope"))
             async with asyncio.timeout(3):
                 while not await writer.scalar(
@@ -54,19 +152,22 @@ async def test_registration_sees_lease_committed_during_lock_wait(storage):
                     {"pid": pid},
                 ):
                     await asyncio.sleep(0.01)
-            now = await writer.scalar(
-                text("SELECT extract(epoch FROM clock_timestamp())::double precision")
-            )
-            writer.add(
-                db.AdmissionLease(
-                    trace_id="first",
-                    owner="local",
-                    project="app",
-                    created=now,
-                    expires=now + 60,
-                    connection="a",
+            if not direct:
+                now = await writer.scalar(
+                    text(
+                        "SELECT extract(epoch FROM clock_timestamp())::double precision"
+                    )
                 )
-            )
+                writer.add(
+                    db.AdmissionLease(
+                        trace_id="first",
+                        owner="local",
+                        project="app",
+                        created=now,
+                        expires=now + 60,
+                        connection="a",
+                    )
+                )
         error, _, started = await pending
         assert started >= now
         assert error == "project_limit"

@@ -114,12 +114,11 @@ class SettlementActivity(NamedTuple):
     circuit: db.ProviderCircuit | None
 
 
-# The minute sample must be conditional too. A declined settlement hands
-# the still-locked transaction back to Meter._persist without any writes.
+# A declined settlement must leave the minute sample untouched too.
 SETTLE_REQUEST = text(
     """
     WITH settled AS MATERIALIZED (
-        SELECT settle_request(
+        SELECT shared_settle_request(
             :owner_id, :token_id, :subject, :provider, :circuit_model,
             :revision, :started, :summary, :monitor, :receipt
         ) AS elapsed
@@ -181,6 +180,9 @@ async def settle_request(session, meter, bill):
         },
     )
     if elapsed is None:
+        # Drop the shared lock before staged settlement requests FOR UPDATE.
+        # Two concurrent lock upgrades could otherwise deadlock.
+        await session.rollback()
         return False
     run.timeline.mark("settlement_query", locked)
     summary["elapsed_ms"] = item.elapsed_ms = elapsed
@@ -286,7 +288,7 @@ TOKEN_UPDATE = (
 )
 
 REGISTER = text("""
-    SELECT * FROM register_request(
+    SELECT * FROM shared_register_request(
         :request, :policy, :activity, :summary, :monitor, :bill, :started
     )
 """).bindparams(
