@@ -20,6 +20,7 @@ from sqlalchemy import (
     delete,
     func,
     insert,
+    literal_column,
     or_,
     select,
     text,
@@ -63,7 +64,33 @@ def _authorization(*, read, activity=False):
 
 
 AUTHORIZATION = {read: _authorization(read=read) for read in (False, True)}
-ADMISSION = _authorization(read=False, activity=True)
+ADMISSION = _authorization(read=False, activity=True).add_columns(
+    literal_column("apitoken.rate_window IS NOT NULL").label("has_window")
+)
+
+# Authorization already holds the workspace and token locks. Use the same
+# post-lock timestamp as budget accounting, including on a continuation.
+RATE_WINDOW = text("""
+    WITH live AS MATERIALIZED (
+        SELECT CASE WHEN :cutoff < ALL(rate_window) THEN rate_window
+        ELSE ARRAY(
+            SELECT stamp FROM unnest(rate_window) WITH ORDINALITY AS r(stamp, pos)
+            WHERE stamp > :cutoff ORDER BY pos
+        ) END AS stamps
+        FROM apitoken WHERE digest = :digest
+    ), reserved AS (
+        UPDATE apitoken SET rate_window = CASE
+            WHEN :rpm = 0 THEN NULL
+            WHEN :continuation THEN stamps
+            ELSE array_append(stamps, :stamp)
+        END
+        FROM live WHERE digest = :digest
+          AND (:rpm = 0 OR :continuation OR cardinality(stamps) < :rpm)
+    )
+    SELECT stamps[1] FROM live
+    WHERE :rpm > 0 AND NOT :continuation AND cardinality(stamps) >= :rpm
+""")
+
 CONTROLLED = (
     budgets.applicable(bindparam("subject"), bindparam("owner_id"))
     .order_by(None)
@@ -78,12 +105,7 @@ ACTIVITY = select(
     db.ProviderCircuit,
 ).from_statement(
     text("""
-    SELECT workspace_revision,
-           CASE WHEN token_activity IS NOT NULL THEN (
-               SELECT COALESCE(json_object_agg(key, value), '{}'::json)
-               FROM json_each(token_activity) WHERE key <> 'recent'
-           ) END AS token_activity,
-           connection_activity, controlled, (circuit).*
+    SELECT workspace_revision, token_activity, connection_activity, controlled, (circuit).*
     FROM lock_settlement(:owner_id, :token_id, :subject, :provider, :circuit_model)
 """)
 )
@@ -295,18 +317,6 @@ def _registration():
 
 TOKEN_UPDATE, REGISTER = _registration()
 
-# Admission owns the rolling window. Preserve it under the existing token lock
-# without decoding its timestamps in Python or converting them to JSONB numbers.
-SETTLE_TOKEN = TOKEN_UPDATE.values(
-    activity=text("""
-        (SELECT json_object_agg(key, value) FROM (
-            SELECT key, value FROM json_each(:token_activity)
-            UNION ALL
-            SELECT key, value FROM json_each(apitoken.activity) WHERE key = 'recent'
-        ) AS settled)
-    """).bindparams(bindparam("token_activity", type_=db.ApiToken.activity.type))
-)
-
 
 def token_values(meter, activity):
     return {
@@ -490,7 +500,7 @@ def _settlement(*, final, token, connection, sample, receipt=False):
         )
         statement = statement.add_cte(charge.cte())
     if token:
-        statement = statement.add_cte(SETTLE_TOKEN.cte())
+        statement = statement.add_cte(TOKEN_UPDATE.cte())
     if connection:
         statement = statement.add_cte(CONNECTION_WRITES[connection].cte())
     if sample:

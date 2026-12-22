@@ -270,7 +270,7 @@ class Meter:
         ).first()
         if not row:
             return None, "invalid_api_key"
-        token, revision = row
+        token, revision = row[:2]
         if revision != self.revision:
             return None, "workspace_changed"
         if (
@@ -287,7 +287,7 @@ class Meter:
             return None, "invalid_api_key"
         if self.claim and not await self.claim.valid(session, self, read=read):
             return None, "execution_expired"
-        return (token, policy), None
+        return (token, policy, admission and row.has_window), None
 
     async def recheck(self):
         """For adapters with a potentially slow handshake after admission."""
@@ -318,16 +318,6 @@ class Meter:
 
     def reserve_activity(self, activity, policy, now, *, continuation):
         """Stage token counters on a copy until admission succeeds."""
-        recent = (
-            [t for t in activity.get("recent", []) if t > now - 60]
-            if policy.rpm
-            else []
-        )
-        if policy.rpm and not continuation:
-            if len(recent) >= policy.rpm:
-                self.retry_after = max(1, int(recent[0] + 61 - now))
-                return "token_rate_limit"
-            recent.append(now)
         if policy.budget:
             budget = budget_state(policy, activity, now)
             if budget.exhausted:
@@ -341,7 +331,6 @@ class Meter:
         activity.update(
             requests=activity.get("requests", 0) + int(not continuation),
             last_used=int(now),
-            recent=recent,
         )
         return None
 
@@ -364,7 +353,8 @@ class Meter:
             job_scope = journal.scope(self)
             prepared = ledger.prepare_intent(self, time.time())
             self.run.refresh_totals()
-        async with db.AsyncSession(self.engine) as s, s.begin():
+        # Commit the rate slot only after every admission check succeeds.
+        async with db.AsyncSession(self.engine) as s:
             await self._checkout(s)
             locked = time.monotonic()
             grant, error = await self.authorized(s, admission=True)
@@ -372,7 +362,7 @@ class Meter:
                 self.run.timeline.mark("authorization_query", locked)
             if error:
                 return error
-            token, policy = grant
+            token, policy, has_window = grant
             now = time.time()
             if (
                 self.run
@@ -381,6 +371,20 @@ class Meter:
                 and await journal.duplicate(s, self.run, now)
             ):
                 return "duplicate_request"
+            if policy.rpm or has_window:
+                oldest = await s.scalar(
+                    journal.RATE_WINDOW,
+                    params={
+                        "digest": self.digest,
+                        "cutoff": now - 60,
+                        "rpm": policy.rpm or 0,
+                        "continuation": continuation,
+                        "stamp": now,
+                    },
+                )
+                if oldest is not None:
+                    self.retry_after = max(1, int(oldest + 61 - now))
+                    return "token_rate_limit"
             activity = dict(token.activity)
             if error := self.reserve_activity(
                 activity, policy, now, continuation=continuation
@@ -394,10 +398,10 @@ class Meter:
                 ):
                     return error
                 if self.replay and not await self.replay.owns_record():
-                    await s.rollback()
                     return "cache_fill_invalidated"
             else:
                 token.activity = activity
+            await s.commit()
         self.started = now
         if self.run:
             self.run.registered = True
@@ -481,7 +485,7 @@ class Meter:
         )
         if not self.run:
             if token:
-                await s.exec(journal.SETTLE_TOKEN, params=token)
+                await s.exec(journal.TOKEN_UPDATE, params=token)
             if connection:
                 await s.exec(journal.CONNECTION_WRITES[connection], params=counters)
             return

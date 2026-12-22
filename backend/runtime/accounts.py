@@ -9,8 +9,7 @@ from browser_sessions import BrowserAccounts
 from fastapi import HTTPException, Path, Response
 from pydantic import Field, field_validator
 from settings import Strict
-from sqlalchemy import cast, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from token_policy import Policy, TokenState, snapshot
@@ -158,8 +157,7 @@ def install(api, session, engine, subscriptions, cache):
                 T.owner.label("workspace_id"),
                 T.created,
                 T.policy,
-                # Exclude the per-request rate window, which can have 10,000 timestamps.
-                cast(T.activity, JSONB).delete_path(["recent"]).label("activity"),
+                T.activity,
             )
             .where(T.owner.in_(db.owned_workspaces(user["identity"])))
             .order_by(T.created.desc(), T.id)

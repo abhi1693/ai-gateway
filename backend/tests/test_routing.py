@@ -1234,7 +1234,7 @@ async def test_authorization_skips_activity_and_rechecks_policy(storage, read):
     digest = db.digest("air_test")
     async with AsyncSession(storage) as session, session.begin():
         token = await session.get(db.ApiToken, digest)
-        token.activity = {"recent": [time.time()] * 10000}
+        token.activity = {"requests": 10000}
         workspace = await session.get(db.Workspace, "local")
         meter = Meter(storage, token, workspace.revision)
 
@@ -1246,8 +1246,8 @@ async def test_authorization_skips_activity_and_rechecks_policy(storage, read):
     async with AsyncSession(storage) as session, session.begin():
         grant, error = await meter.authorized(session, admission=True)
         assert error is None
-        token, _ = grant
-        assert len(token.activity["recent"]) == 10000
+        token, _, _ = grant
+        assert token.activity["requests"] == 10000
         token.policy = Policy(paused=True).model_dump()
 
     assert await meter.recheck() == "invalid_api_key"
