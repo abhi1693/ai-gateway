@@ -316,6 +316,11 @@ class ProviderCall:
                 )
         except VideoError as exc:
             return self._job_failure(exc.code, exc.provider_status)
+        return await self._media_result(
+            "videos", clip, usage, len(clip["video_url"]["url"])
+        )
+
+    async def _media_result(self, field, item, usage, size):
         answer = {
             **metadata(self.model),
             "object": "chat.completion",
@@ -326,16 +331,14 @@ class ProviderCall:
                     "message": {
                         "role": "assistant",
                         "content": None,
-                        "videos": [clip],
+                        field: [item],
                     },
                 }
             ],
         }
         if usage:
             answer["usage"] = usage
-        return await self.result(
-            answer, len(clip["video_url"]["url"]), checked_media=True
-        )
+        return await self.result(answer, size, checked_media=True)
 
     async def _send_http(
         self,
@@ -459,32 +462,7 @@ class ProviderCall:
         if meter and status in (200, 429):
             meter.report = header_quota(upstream.headers, model)
         if status != 200:
-            detail = await error_details(upstream, meter, openai=openai)
-            if (
-                meter
-                and meter.observation.failure == "model_unavailable"
-                and not meter.stats
-            ):
-                meter.sent = False
-            if status in (400, 422, 429):
-                delay = upstream.headers.get("retry-after", "")
-                if meter:
-                    meter.sent = bool(meter.stats)
-                return failure(
-                    status,
-                    "provider_rejected_request",
-                    int(delay)
-                    if status == 429 and re.fullmatch("[0-9]{1,8}", delay)
-                    else None,
-                    provider_status=status,
-                    provider_error=detail,
-                )
-            return failure(
-                502,
-                "provider_unavailable",
-                provider_status=status,
-                provider_error=detail,
-            )
+            return await self._http_error(upstream, openai)
         if meter:
             meter.sent = True
         if upstream.headers.get("content-encoding", "identity") != "identity":
@@ -544,6 +522,41 @@ class ProviderCall:
                 if data.get("stream")
                 else "invalid_provider_response",
             )
+        return await self._receive_json(
+            upstream, data, decision, responses, image, openai
+        )
+
+    async def _http_error(self, upstream, openai):
+        meter, status = self.meter, upstream.status_code
+        detail = await error_details(upstream, meter, openai=openai)
+        if (
+            meter
+            and meter.observation.failure == "model_unavailable"
+            and not meter.stats
+        ):
+            meter.sent = False
+        if status in (400, 422, 429):
+            delay = upstream.headers.get("retry-after", "")
+            if meter:
+                meter.sent = bool(meter.stats)
+            return failure(
+                status,
+                "provider_rejected_request",
+                int(delay)
+                if status == 429 and re.fullmatch("[0-9]{1,8}", delay)
+                else None,
+                provider_status=status,
+                provider_error=detail,
+            )
+        return failure(
+            502,
+            "provider_unavailable",
+            provider_status=status,
+            provider_error=detail,
+        )
+
+    async def _receive_json(self, upstream, data, decision, responses, image, openai):
+        model, meter = self.model, self.meter
         raw = b"".join([part async for part in bounded(upstream)])
         if meter and not raw.strip():
             meter.observation.failure = "empty_response"
@@ -566,40 +579,7 @@ class ProviderCall:
                 meter.observation.failure = "invalid_response"
             return failure(502, "invalid_provider_stream")
         if image:
-            via_tool = image == "openai_responses_image"
-            try:
-                if image == "openrouter_images":
-                    picture = await openrouter_images.checked_image(body, data)
-                else:
-                    picture = await openai_images.checked_image(
-                        body,
-                        responses=via_tool,
-                        options=data["tools"][0] if via_tool else data,
-                        preserve=self.delivery.preserve if self.delivery else None,
-                    )
-            except content_files.FileProblem as exc:
-                if meter:
-                    meter.observation.status = 502
-                    meter.observation.success = False
-                return failure(502, str(exc))
-            answer = {
-                **metadata(model),
-                "object": "chat.completion",
-                "choices": [
-                    {
-                        "index": 0,
-                        "finish_reason": "stop",
-                        "message": {
-                            "role": "assistant",
-                            "content": None,
-                            "images": [picture],
-                        },
-                    }
-                ],
-            }
-            if usage:
-                answer["usage"] = usage
-            return await self.result(answer, len(raw), checked_media=True)
+            return await self._image_result(image, body, data, usage, len(raw))
         if decision:
             result = decision_result(body, data["questions"])
         else:
@@ -609,3 +589,23 @@ class ProviderCall:
                 else public_result(body, model, usage=usage)
             )
         return await self.result(result, len(raw))
+
+    async def _image_result(self, image, body, data, usage, size):
+        meter = self.meter
+        via_tool = image == "openai_responses_image"
+        try:
+            if image == "openrouter_images":
+                picture = await openrouter_images.checked_image(body, data)
+            else:
+                picture = await openai_images.checked_image(
+                    body,
+                    responses=via_tool,
+                    options=data["tools"][0] if via_tool else data,
+                    preserve=self.delivery.preserve if self.delivery else None,
+                )
+        except content_files.FileProblem as exc:
+            if meter:
+                meter.observation.status = 502
+                meter.observation.success = False
+            return failure(502, str(exc))
+        return await self._media_result("images", picture, usage, size)

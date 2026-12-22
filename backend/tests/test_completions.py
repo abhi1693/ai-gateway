@@ -1815,3 +1815,32 @@ async def test_video_failure_records_gateway_status_and_preserves_provider_statu
     error = json.loads(response.body)["error"]
     assert error["code"] == code
     assert error["provider_status"] == 403
+
+
+@pytest.mark.parametrize("provider", ["openai_hosted", "openrouter"])
+async def test_video_completion_preserves_clip_and_optional_usage(
+    monkeypatch, provider
+):
+    clip = {"video_url": {"url": "data:video/mp4;base64,AAAA"}}
+    usage = {"total_tokens": 17}
+    if provider == "openai_hosted":
+        monkeypatch.setattr(
+            "openai_video.generate", AsyncMock(return_value=(clip, usage))
+        )
+    else:
+        monkeypatch.setattr("openrouter_video.generate", AsyncMock(return_value=clip))
+
+    async with AsyncExitStack() as stack:
+        call = ProviderCall(DATA["model"], None, None, stack)
+        response = await call._video(None, {}, DATA, provider)
+
+    body = json.loads(response.body)
+    assert body["choices"][0]["message"] == {
+        "role": "assistant",
+        "content": None,
+        "videos": [clip],
+    }
+    if provider == "openai_hosted":
+        assert body["usage"] == usage
+    else:
+        assert "usage" not in body
