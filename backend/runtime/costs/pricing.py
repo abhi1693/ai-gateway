@@ -212,6 +212,19 @@ def rates_for(rows, day, inputs, options):
 _MEDIA_COUNTS = {"image": "images", "audio": "audio", "video": "video"}
 
 
+def _token_sides(operation, prices):
+    # A decision can be input-only. An ambiguous output rate still needs checking.
+    if operation == "decision" and ("text", "output") not in prices:
+        return ("input",)
+    return ("input", "output")
+
+
+_EXTRA_TOKEN_RATES = {
+    "input": (("text", "cache_read"), ("text", "cache_write")),
+    "output": (("reasoning", "output"),),
+}
+
+
 def conditions(data, protocol):
     """Only allowlisted options and counts. Never copy the request into a receipt."""
     image = data.get("image") if isinstance(data.get("image"), dict) else {}
@@ -509,13 +522,8 @@ class Pricing:
                 ):
                     return self.unavailable("missing_cache_price")
         total = ZERO
-        for direction, quantity in (("input", inputs), ("output", outputs)):
-            if (
-                direction == "output"
-                and self.operation == "decision"
-                and ("text", direction) not in prices
-            ):
-                continue
+        for direction in _token_sides(self.operation, prices):
+            quantity = inputs if direction == "input" else outputs
             rate = self._max_token_rate(prices, direction)
             if rate is None:
                 return None
@@ -529,24 +537,15 @@ class Pricing:
 
     def _max_token_rate(self, prices, direction):
         key = ("text", direction)
-        rate = prices.get(key)
         if key not in prices:
             if not any(("text", k) in prices for k in ("input", "output")):
                 return self.unavailable("missing_prices")
             return self.unavailable(f"missing_{direction}_price")
-        if not rate or rate["unit"] != "token":
+        rates = [prices[key]]
+        rates.extend(prices[k] for k in _EXTRA_TOKEN_RATES[direction] if k in prices)
+        if any(not rate or rate["unit"] != "token" for rate in rates):
             return self.unavailable("variable_rate")
-        values = [decimal(rate["usd"])]
-        for extra in (
-            (("text", "cache_read"), ("text", "cache_write"))
-            if direction == "input"
-            else (("reasoning", "output"),)
-        ):
-            if extra in prices:
-                if not prices[extra] or prices[extra]["unit"] != "token":
-                    return self.unavailable("variable_rate")
-                values.append(decimal(prices[extra]["usd"]))
-        return max(values)
+        return max(decimal(rate["usd"]) for rate in rates)
 
     def receipt(self, usage, *, interrupted=False):
         return self.calculate(self.units(usage), interrupted=interrupted)
@@ -675,18 +674,12 @@ class _UsageCharges:
             for k, r in self.prices.items()
         )
         if not native or text_priced or token_media:
-            for side in ("input", "output"):
+            for side in _token_sides(self.operation, self.prices):
                 self._token_side(
                     side, require_media_breakdown=not native or token_media
                 )
 
     def _token_side(self, side, *, require_media_breakdown):
-        if (
-            side == "output"
-            and self.operation == "decision"
-            and ("text", "output") not in self.prices
-        ):
-            return
         tokens = self.units.get(side)
         if side == "input" and tokens is None and self.operation == "decision":
             tokens = self.units.get("decision_input")

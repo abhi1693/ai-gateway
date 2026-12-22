@@ -463,3 +463,14 @@ def test_mixed_media_conditions_share_input_modes_without_copying_content():
         "video": 1,
         "tier": "batch",
     }
+
+
+def test_decision_output_price_is_checked_in_quotes_and_receipts():
+    pricing = calc(*TEXT, op="decision")
+    counts = {"input": 100, "output": 50}
+    assert pricing.quote(100, 50) == pricing.calculate(counts).amount == D("0.0007")
+
+    pricing.rates.append(TEXT[1])
+    assert pricing.quote(100, 50) is None
+    assert pricing.issue == "variable_rate"
+    assert pricing.calculate(counts).state == "partial"
