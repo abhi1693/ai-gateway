@@ -1247,6 +1247,68 @@ def install(
                 break
         return last_failure or failure(502, "output_validation_failed")
 
+    async def call_pricing(job, meter, model, *, routed_answer):
+        if routed_answer:
+            return job.answer_info
+        name = meter.connection
+        if name in cfg.accounts and cfg.accounts[name].auth == "chatgpt":
+            return {"subscription": True}
+        details = await snapshots.get(meter, [name], {}, prices_only=True)
+        return details[name].get("insights", {}).get(model, {})
+
+    async def admit_call(
+        call,
+        scope,
+        project,
+        source_name,
+        original,
+        decision,
+        data,
+        *,
+        protocol,
+        headers=None,
+    ):
+        """Return the admitted payload and headers, or a rejection before dispatch."""
+        meter = call.meter
+        if not meter:
+            return data, headers
+        parent = scope.get("parent_execution")
+        job = parent or call.run
+        routed = bool(call.run and call.run.alias)
+        if source_name != "codex":
+            meter.connection = source_name
+            meter.capacity = cfg.providers[source_name].concurrency
+        if job:
+            role = scope.get("auxiliary_role", "answer") if parent else "answer"
+            _begin_call(cfg, registered, job, meter, role, original, decision)
+            routed_answer = role == "answer" and routed
+            info = await call_pricing(
+                job, meter, call.model, routed_answer=routed_answer
+            )
+            priced = original
+            if source_name != "codex" and not decision:
+                data, headers, priced = await prompt_cache.prepare(
+                    cfg.providers[meter.connection],
+                    protocol,
+                    meter,
+                    info,
+                    original,
+                    data,
+                    headers,
+                )
+            if job.batch and source_name != "codex":
+                protocol = "openai_batch"
+            await ledger.prepare(meter, call.model, info, priced, protocol, project)
+            # Ranking already quoted routed answers unless prompt caching changed the input.
+            needs_quote = not routed_answer or priced is not original
+            if needs_quote and (denied := _check_call_cost(job, meter)):
+                return denied
+        if rejected := await _admit_meter(
+            meter, job, scope, original, routed or parent is not None, call.stack
+        ):
+            return rejected
+        return data, headers
+
     async def execute(
         request,
         project,
@@ -1307,75 +1369,6 @@ def install(
         ):
             return failure(400, "search_query_required")
 
-        async def admit_and_prepare():
-            nonlocal data, outgoing_headers
-            if meter:
-                parent = request.scope.get("parent_execution")
-                job = parent or run
-                role = (
-                    request.scope.get("auxiliary_role", "answer")
-                    if parent
-                    else "answer"
-                )
-                if source_name != "codex":
-                    meter.connection = source_name
-                    meter.capacity = cfg.providers[source_name].concurrency
-                if job:
-                    _begin_call(cfg, registered, job, meter, role, original, decision)
-                    name = meter.connection
-                    if role == "answer" and routed:
-                        info = job.answer_info
-                    elif name in cfg.accounts and cfg.accounts[name].auth == "chatgpt":
-                        info = {"subscription": True}
-                    else:
-                        details = await snapshots.get(
-                            meter, [name], {}, prices_only=True
-                        )
-                        info = details[name].get("insights", {}).get(model, {})
-                    priced = original
-                    if source_name != "codex" and not decision:
-                        data, outgoing_headers, priced = await prompt_cache.prepare(
-                            cfg.providers[name],
-                            support.protocol,
-                            meter,
-                            info,
-                            original,
-                            data,
-                            outgoing_headers,
-                        )
-                    await ledger.prepare(
-                        meter,
-                        model,
-                        info,
-                        priced,
-                        "codex"
-                        if source_name == "codex"
-                        else "openai_batch"
-                        if job.batch
-                        else support.protocol,
-                        project,
-                    )
-                    needs_quote = (
-                        role != "answer" or not routed or priced is not original
-                    )
-                    if needs_quote and (denied := _check_call_cost(job, meter)):
-                        return denied
-                if rejected := await _admit_meter(
-                    meter,
-                    job,
-                    request.scope,
-                    original,
-                    routed or parent is not None,
-                    stack,
-                ):
-                    return rejected
-            if external_search:
-                suffix = await _retrieve_search(request.scope, run, meter)
-                if not isinstance(suffix, str):
-                    return suffix
-                data = searxng.augment(data, suffix)
-            return None
-
         if run and not routed:
             run.report["attempts"][-1]["subscription"] = (
                 source_name == "codex" and cfg.accounts[member].auth == "chatgpt"
@@ -1384,46 +1377,67 @@ def install(
             prepared = await call.prepare_codex(data, pool, member)
             if isinstance(prepared, JSONResponse):
                 return prepared
-            if rejected := await admit_and_prepare():
-                return rejected
+            protocol = "codex"
+            outgoing_headers = None
+        else:
+            url, headers, tls, token_field = bindings[source_name]
+            budget = _token_limit(original, project.max_tokens)
+            if isinstance(budget, JSONResponse):
+                return budget
+            support = support_for(source_name, model).for_request(original)
+            url, data = await _prepare_provider_payload(
+                original,
+                support,
+                url,
+                token_field,
+                budget,
+                decision=decision,
+                delivery=call.delivery,
+            )
+            responses = support.protocol == "responses"
+            include_usage = data.get("stream_options") == {"include_usage": True}
+            if responses:
+                url = cfg.providers[source_name].base_url.rstrip("/") + "/responses"
+                try:
+                    translated = grok_responses.translate(data, token_field)
+                except (TypeError, KeyError, AttributeError, ValueError):
+                    return failure(
+                        400,
+                        "unsupported_openai_search_request"
+                        if support.responses_search
+                        else "unsupported_grok_request",
+                    )
+            # Credential refresh can wait on both the identity provider and database.
+            # Revalidate all grants after it, immediately before the actual request.
+            try:
+                outgoing_headers = await resolve_headers(headers)
+            except (ValueError, httpx.HTTPError):
+                return failure(503, "provider_credentials_unavailable")
+            protocol = support.protocol
+
+        admitted = await admit_call(
+            call,
+            request.scope,
+            project,
+            source_name,
+            original,
+            decision,
+            data,
+            protocol=protocol,
+            headers=outgoing_headers,
+        )
+        if isinstance(admitted, Response):
+            return admitted
+        data, outgoing_headers = admitted
+        if external_search:
+            suffix = await _retrieve_search(request.scope, run, meter)
+            if not isinstance(suffix, str):
+                return suffix
+            data = searxng.augment(data, suffix)
+        if source_name == "codex":
             return await call.codex(
                 data, pool, member, None if external_search else prepared, image_blocks
             )
-        url, headers, tls, token_field = bindings[source_name]
-        budget = _token_limit(original, project.max_tokens)
-        if isinstance(budget, JSONResponse):
-            return budget
-        support = support_for(source_name, model).for_request(original)
-        url, data = await _prepare_provider_payload(
-            original,
-            support,
-            url,
-            token_field,
-            budget,
-            decision=decision,
-            delivery=call.delivery,
-        )
-        responses = support.protocol == "responses"
-        include_usage = data.get("stream_options") == {"include_usage": True}
-        if responses:
-            url = cfg.providers[source_name].base_url.rstrip("/") + "/responses"
-            try:
-                translated = grok_responses.translate(data, token_field)
-            except (TypeError, KeyError, AttributeError, ValueError):
-                return failure(
-                    400,
-                    "unsupported_openai_search_request"
-                    if support.responses_search
-                    else "unsupported_grok_request",
-                )
-        # Credential refresh can wait on both the identity provider and database.
-        # Revalidate all grants after it, immediately before the actual request.
-        try:
-            outgoing_headers = await resolve_headers(headers)
-        except (ValueError, httpx.HTTPError):
-            return failure(503, "provider_credentials_unavailable")
-        if rejected := await admit_and_prepare():
-            return rejected
         if responses:
             data = (
                 grok_responses.translate(data, token_field)
