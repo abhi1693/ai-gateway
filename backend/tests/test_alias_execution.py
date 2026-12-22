@@ -618,10 +618,15 @@ async def test_deadline_cancels_and_accounts_before_output(storage):
         base_url="https://local",
         headers=AUTH,
     ) as c:
-        r = await c.post(CHAT, json=DATA)
+        r = await c.post(CHAT, headers=TRACE, json=DATA)
         assert r.status_code == 504 and stopped.is_set()
+        assert r.json()["error"]["code"] == "alias_deadline_exceeded"
+        routing = r.json()["routing"]
+        assert routing["status"] == 504 and routing["outcome"] == "deadline"
         assert (await c.post(CHAT, json=DIRECT)).status_code == 429
-        assert (await c.get("/v1/traces")).json()["data"][0]["outcome"] == "deadline"
+        saved = (await c.get("/v1/traces")).json()["data"][0]
+        assert saved["outcome"] == "deadline"
+        assert saved["trace_id"] == routing["trace_id"] == r.headers["x-ai-trace-id"]
 
 
 async def test_revisions_do_not_replace_grants(storage):

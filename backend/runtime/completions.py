@@ -290,6 +290,39 @@ async def _retrieve_search(scope, run, meter):
     return suffix
 
 
+async def database_unavailable(request, exc):
+    console.log.warning("Database unavailable (%s)", type(exc).__name__)
+    response = failure(503, "configuration_unavailable")
+    job = request.scope.get("execution")
+    if job and job.registered:
+        response.headers["X-AI-Trace-ID"] = job.report["trace_id"]
+    return response
+
+
+async def _decorate_failure(request, response):
+    # Set the outcome before the exit stack saves a partially completed execution.
+    if job := request.scope.get("execution"):
+        return await job.decorate(response)
+    return response
+
+
+async def _watch_inference(request, stack, operation):
+    try:
+        response = await execution.watched(request.scope, request.receive, operation)
+    except TimeoutError:
+        response = failure(504, "alias_deadline_exceeded")
+    except HTTPException as exc:
+        response = rejection(exc)
+    except SQLAlchemyError as exc:
+        response = await database_unavailable(request, exc)
+    else:
+        if isinstance(response, Stream):
+            # Transfer cleanup only after watched has accepted the result.
+            response.stack = stack.pop_all()
+        return response
+    return await _decorate_failure(request, response)
+
+
 def install(
     api: FastAPI,
     cfg: Settings,
@@ -321,14 +354,7 @@ def install(
         response.headers["Allow"] = ", ".join(sorted(methods))
         return response
 
-    @api.exception_handler(SQLAlchemyError)
-    async def database_unavailable(request, exc):
-        console.log.warning("Database unavailable (%s)", type(exc).__name__)
-        response = failure(503, "configuration_unavailable")
-        job = request.scope.get("execution")
-        if job and job.registered:
-            response.headers["X-AI-Trace-ID"] = job.report["trace_id"]
-        return response
+    api.add_exception_handler(SQLAlchemyError, database_unavailable)
 
     bindings = {}
     decisions = set()
@@ -756,38 +782,19 @@ def install(
                 )
             except HTTPException as exc:
                 return failure(exc.status_code, exc.detail)
-            try:
-                response = await execution.watched(
-                    request.scope,
-                    request.receive,
-                    process(
-                        request,
-                        decision,
-                        preview,
-                        project,
-                        policy,
-                        admission,
-                        stack,
-                        data,
-                        cfg_alias,
-                        routed=routed,
-                    ),
-                )
-                if isinstance(response, Stream):
-                    # Transfer cleanup only after watched has accepted the result.
-                    response.stack = stack.pop_all()
-                return response
-            except TimeoutError:
-                response = failure(504, "alias_deadline_exceeded")
-            except HTTPException as exc:
-                response = rejection(exc)
-            except SQLAlchemyError as exc:
-                # Set the failure outcome before the exit stack writes a
-                # partially completed alias, e.g. after a paid classifier.
-                response = await database_unavailable(request, exc)
-            if job := request.scope.get("execution"):
-                return await job.decorate(response)
-            return response
+            operation = process(
+                request,
+                decision,
+                preview,
+                project,
+                policy,
+                admission,
+                stack,
+                data,
+                cfg_alias,
+                routed=routed,
+            )
+            return await _watch_inference(request, stack, operation)
 
     def cache_destination(choice, data):
         name = choice.connection
@@ -1007,10 +1014,7 @@ def install(
                 return discovery.alias_validation(
                     data, options.schema, effective, run, error=exc
                 )
-            response = rejection(exc)
-            if job := request.scope.get("execution"):
-                return await job.decorate(response)
-            return response
+            return await _decorate_failure(request, rejection(exc))
         return await run.decorate(response)
 
     async def process(
