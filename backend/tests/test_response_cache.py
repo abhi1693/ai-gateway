@@ -1139,6 +1139,24 @@ async def test_response_cache_purge_before_nested_selection(storage, monkeypatch
         assert len(calls) == 2
 
 
+async def test_fill_leader_rechecks_cache_before_dispatch(storage, monkeypatch):
+    await setup(storage, {"test": BRIEF})
+    calls = []
+    with TestClient(make(storage, provider(calls))) as c:
+        post(c, "MISS")
+        strategy = c.app.routes[-1].app.cache.strategy
+        lookup = strategy.lookup
+
+        async def miss_once(store, key):
+            # Simulate a concurrent publication between the first read and acquisition.
+            monkeypatch.setattr(strategy, "lookup", lookup)
+
+        monkeypatch.setattr(strategy, "lookup", miss_once)
+        hit = post(c, "HIT")
+        assert hit.json()["routing"]["attempts"][0]["dispatched"] is False
+        assert len(calls) == 1
+
+
 async def test_response_cache_failed_store_recheck(storage, monkeypatch):
     await setup(storage, {"test": BRIEF})
     calls = []

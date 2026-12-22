@@ -172,30 +172,28 @@ class Exchange:
                     pending.append(cfg.aliases[target.alias])
         return self.tags(nodes)
 
-    async def lookup(self, run, data, stack, validate, cfg):
-        self.run = run
-        self.set_status("BYPASS", "ineligible")
+    def bypass_reason(self, run, data):
         if not self.eligible or run.report.get("benchmark") or not keys.text_only(data):
             self.eligible = False
-            return None
+            return "ineligible"
         if run.alias and (run.alias.decision or run.alias.evaluator):
-            self.set_status(
-                "BYPASS", "evaluation" if run.alias.evaluator else "classification"
-            )
-            return None
+            return "evaluation" if run.alias.evaluator else "classification"
         if not self.policy.response:
-            self.set_status("BYPASS", "disabled")
-            return None
+            return "disabled"
         if self.options.bypass:
-            self.set_status("BYPASS", "request")
-            return None
-        exact = self.policy.mode == "exact"
-        if self.options.refresh and not exact:
-            self.set_status("BYPASS", "refresh_without_storage")
-            return None
+            return "request"
+        if self.options.refresh and self.policy.mode != "exact":
+            return "refresh_without_storage"
         if not self.store or not self.conn:
-            self.set_status("BYPASS", "unavailable")
+            return "unavailable"
+        return None
+
+    async def lookup(self, run, data, stack, validate, cfg):
+        self.run = run
+        if reason := self.bypass_reason(run, data):
+            self.set_status("BYPASS", reason)
             return None
+        self.set_status("BYPASS", "ineligible")
         self.key = self.cache.strategy.key(
             run,
             self.options,
@@ -205,11 +203,15 @@ class Exchange:
             self.catalog_revision,
             self.body,
         )
-        can_read = exact and not self.options.refresh
+        can_read = self.policy.mode == "exact" and not self.options.refresh
         if can_read:
             result = await self.stored(validate, stack)
             if result is not None or self.reason == "store_error":
                 return result
+        return await self.coordinate(cfg, validate, stack, can_read)
+
+    async def coordinate(self, cfg, validate, stack, can_read):
+        run = self.run
         group_key = self.key + (":refresh" if self.options.refresh else ":fill")
         tags = self.pending_tags(cfg)
         while True:
@@ -220,15 +222,7 @@ class Exchange:
             self.claim = claim
             if claim.leader:
                 claim.group.traces.add(run.report["trace_id"])
-                if can_read:
-                    result = await self.stored(validate, stack)
-                    if result is not None or self.reason == "store_error":
-                        return result
-                if exact:
-                    self.set_status("REFRESH" if self.options.refresh else "MISS")
-                else:
-                    self.set_status("BYPASS", "deduplicate_only")
-                return None
+                return await self.lead_fill(validate, stack, can_read)
 
             outcome = await self.coordinator.wait(claim, None, hold=True)
             try:
@@ -238,19 +232,32 @@ class Exchange:
                     return failure(409, "cache_fill_invalidated")
                 if outcome.kind == "retry":
                     continue
-                if outcome.kind == "failed":
-                    return failure(
-                        outcome.status, outcome.code or "cache_fill_interrupted"
-                    )
-                if outcome.kind == "ready":
-                    response = await self.reuse(outcome.record, validate, stack)
-                    if response is not None:
-                        return response
-                self.set_status("BYPASS", "unshareable")
-                return None
+                return await self.follower_response(outcome, validate, stack)
             finally:
                 self.coordinator.release(claim)
                 self.claim = None
+
+    async def lead_fill(self, validate, stack, can_read):
+        # Another leader may have published between our first read and acquisition.
+        if can_read:
+            result = await self.stored(validate, stack)
+            if result is not None or self.reason == "store_error":
+                return result
+        if self.policy.mode == "exact":
+            self.set_status("REFRESH" if self.options.refresh else "MISS")
+        else:
+            self.set_status("BYPASS", "deduplicate_only")
+        return None
+
+    async def follower_response(self, outcome, validate, stack):
+        if outcome.kind == "failed":
+            return failure(outcome.status, outcome.code or "cache_fill_interrupted")
+        if outcome.kind == "ready":
+            response = await self.reuse(outcome.record, validate, stack)
+            if response is not None:
+                return response
+        self.set_status("BYPASS", "unshareable")
+        return None
 
     async def stored(self, validate, stack):
         try:
