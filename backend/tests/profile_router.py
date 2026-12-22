@@ -157,7 +157,9 @@ async def test_profile(storage, monkeypatch):
             duration_ms = (time.perf_counter() - context.started_at) * 1000
             database_times.append(duration_ms)
             # Includes time spent executing and fetching the locking query.
-            if "FOR UPDATE" in statement and "workspace" in statement:
+            if (
+                "FOR UPDATE" in statement and "workspace" in statement
+            ) or "lock_settlement(" in statement:
                 lock_queries.append(duration_ms)
 
     tracing = True

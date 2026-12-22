@@ -13,7 +13,18 @@ from costs.models import CostCall
 from costs.pricing import decimal
 from costs.settlement import SETTLE_FIELDS
 from fastapi import HTTPException
-from sqlalchemy import bindparam, case, delete, func, insert, or_, select, update
+from sqlalchemy import (
+    bindparam,
+    case,
+    column,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    text,
+    update,
+)
 
 
 # Keep SQL construction outside the workspace lock. These statements store
@@ -38,42 +49,23 @@ def _authorization(*, read):
 
 
 AUTHORIZATION = {read: _authorization(read=read) for read in (False, True)}
-LOCK_OWNER = (
-    select(db.Workspace.revision)
-    .where(db.Workspace.id == bindparam("owner_id"))
-    .with_for_update()
-)
 CONTROLLED = (
     budgets.applicable(bindparam("subject"), bindparam("owner_id"))
     .order_by(None)
     .exists()
 )
-ACTIVITY = (
-    select(
-        db.ApiToken.activity,
-        db.ConnectionUsage.activity,
-        CONTROLLED,
-        db.ProviderCircuit,
-    )
-    .outerjoin_from(
-        db.ApiToken,
-        db.ProviderCircuit,
-        (db.ProviderCircuit.owner == db.ApiToken.owner)
-        & (db.ProviderCircuit.connection == bindparam("provider"))
-        & (db.ProviderCircuit.model == bindparam("circuit_model")),
-    )
-    .outerjoin_from(
-        db.ApiToken,
-        db.ConnectionUsage,
-        (db.ConnectionUsage.owner == db.ApiToken.owner)
-        & (db.ConnectionUsage.name == bindparam("provider")),
-    )
-    .where(
-        db.ApiToken.id == bindparam("token_id"),
-        db.ApiToken.owner == bindparam("owner_id"),
-        db.ApiToken.issued_to == bindparam("subject"),
-    )
-    .with_for_update(of=db.ApiToken)
+# Map the returned circuit to a managed ORM instance for observe_circuit().
+ACTIVITY = select(
+    column("workspace_revision"),
+    column("token_activity"),
+    column("connection_activity"),
+    column("controlled"),
+    db.ProviderCircuit,
+).from_statement(
+    text("""
+    SELECT workspace_revision, token_activity, connection_activity, controlled, (circuit).*
+    FROM lock_settlement(:owner_id, :token_id, :subject, :provider, :circuit_model)
+""")
 )
 
 
@@ -87,10 +79,7 @@ class SettlementActivity(NamedTuple):
 async def locked_activity(s, meter):
     """Lock the owner before reading the latest counters and circuit state."""
     locked = time.monotonic()
-    revision = await s.scalar(LOCK_OWNER, {"owner_id": meter.owner})
-    if meter.run:
-        meter.run.timeline.mark("settlement_query", locked)
-    activity = (
+    revision, token, connection, controlled, circuit = (
         await s.exec(
             ACTIVITY,
             params={
@@ -101,8 +90,12 @@ async def locked_activity(s, meter):
                 "subject": meter.identity,
             },
         )
-    ).first()
-    return revision, SettlementActivity(*activity) if activity else None
+    ).one()
+    if meter.run:
+        meter.run.timeline.mark("settlement_query", locked)
+    if token is None:
+        return revision, None
+    return revision, SettlementActivity(token, connection, controlled, circuit)
 
 
 async def observe_circuit(s, meter, revision, activity):

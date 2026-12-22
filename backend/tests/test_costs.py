@@ -8,6 +8,7 @@ from typing import get_args
 from unittest.mock import patch
 
 import database as db
+import journal
 from costs import budgets, ledger, totals
 from costs.models import CostBudget, CostCall, CostPeriod
 from costs.totals import CostFilters, report
@@ -201,6 +202,64 @@ def budget(amount="0.10", **fields):
             **fields,
         )
     )
+
+
+async def test_settlement_reads_state_committed_during_workspace_lock_wait(storage):
+    await seed(storage, Policy())
+    meter = SimpleNamespace(
+        owner="local",
+        identifier="test",
+        identity="owner",
+        connection="a",
+        breaker=True,
+        circuit_key=("local", "a", "m"),
+        run=None,
+    )
+    async with (
+        db.AsyncSession(storage) as reader,
+        reader.begin(),
+        asyncio.TaskGroup() as tasks,
+    ):
+        pid = await reader.scalar(text("SELECT pg_backend_pid()"))
+        async with db.AsyncSession(storage) as writer, writer.begin():
+            ws = await writer.get(db.Workspace, "local", with_for_update=True)
+            pending = tasks.create_task(journal.locked_activity(reader, meter))
+            # Synchronize on an actual PostgreSQL wait rather than a scheduling delay.
+            async with asyncio.timeout(3):
+                while not await writer.scalar(
+                    text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"),
+                    {"pid": pid},
+                ):
+                    await asyncio.sleep(0.01)
+            ws.revision += 1
+            revision = ws.revision
+            token = await writer.get(db.ApiToken, db.digest("air_test"))
+            token.activity = {"requests": 7}
+            writer.add(
+                db.ConnectionUsage(owner="local", name="a", activity={"requests": 4})
+            )
+            writer.add(budget())
+            writer.add(
+                db.ProviderCircuit(
+                    owner="local",
+                    connection="a",
+                    model="m",
+                    revision=revision,
+                    failures=2,
+                    updated=time.time(),
+                    reason="timeout",
+                )
+            )
+        current, activity = await pending
+        assert current == revision
+        assert activity.token == {"requests": 7}
+        assert activity.connection == {"requests": 4}
+        assert activity.controlled
+        assert activity.circuit.failures == 2
+        assert activity.circuit in reader
+
+        meter.identifier = "revoked"
+        assert await journal.locked_activity(reader, meter) == (revision, None)
 
 
 async def test_atomic_budget(storage):
