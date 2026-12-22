@@ -187,8 +187,20 @@ async def test_playground_browser(storage, monkeypatch):
                 },
             )
         if req.url.path == "/v1/audio/transcriptions":
-            upload = b"audio.wav" in req.content
-            assert (wav() if upload else b"\x1a\x45\xdf\xa3") in req.content
+            assert b"audio.wav" in req.content and b"audio/wav" in req.content
+            upload = wav() in req.content
+            if not upload:
+                import io
+                import wave
+
+                assert b"other-listener" in req.content
+                with wave.open(
+                    io.BytesIO(req.content[req.content.index(b"RIFF") :])
+                ) as audio:
+                    assert audio.getframerate() == 16000
+                    assert audio.getnchannels() == 1
+                    assert audio.getsampwidth() == 2
+                    assert audio.getnframes() > 8000
             assert b"listener" in req.content and b"private.wav" not in req.content
             assert "cookie" not in req.headers and "x-csrf-token" not in req.headers
             return httpx.Response(

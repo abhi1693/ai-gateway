@@ -7,6 +7,8 @@ import {
 } from "@/lib/api/generated";
 import type { Context } from "@/components/workspace/context";
 import { newKey, problem, useTargetCatalog } from "../inference";
+import { transcriptionAudio } from "./dictation-audio";
+import { ApiError } from "@/lib/api/request";
 import type { Targets } from "./targets";
 
 const formats = [
@@ -153,6 +155,7 @@ export function useDictation(
     pending.current = controller;
     const { signal } = controller;
     const options = { ...ctx.options, signal };
+    let attempt = "";
     const params = { token_id: token, revision: ctx.data.revision };
     try {
       setStatus("Checking transcription models…");
@@ -185,7 +188,7 @@ export function useDictation(
         return;
       }
       if (!upload) setStatus("Waiting for microphone access…");
-      const file =
+      const clipFile =
         upload ??
         (await record(signal, (device) => {
           setRecorder(device);
@@ -195,6 +198,9 @@ export function useDictation(
       if (signal.aborted) return;
       setRecorder(undefined);
       setStatus("Transcribing…");
+      const file = await transcriptionAudio(clipFile, limit);
+      if (signal.aborted) return;
+      attempt = model + " (" + (file.type || "audio") + ")";
       const result = await sendPlaygroundTranscription(
         { file, model },
         { ...params, turn_id: newKey() },
@@ -206,11 +212,16 @@ export function useDictation(
     } catch (e) {
       if (!signal.aborted)
         setError(
-          e instanceof DOMException
-            ? "Dictation failed (" + e.name + "). Try again."
-            : e instanceof Error
-              ? e.message
-              : problem(e),
+          attempt && e instanceof ApiError && e.status === 400
+            ? attempt +
+                " — " +
+                e.message +
+                " Try a short WAV clip or another dictation model."
+            : e instanceof DOMException
+              ? "Dictation failed (" + e.name + "). Try again."
+              : e instanceof Error
+                ? e.message
+                : problem(e),
         );
     } finally {
       if (!signal.aborted) {

@@ -139,7 +139,7 @@ Choose a **Speech to text** entry in the existing Target picker to set the micro
 
 By default, dictation uses the current target if it supports transcription, then prefers a permitted alias, a model on the same provider account, or the first available transcription model. Ties use catalog order. The recording indicator shows the chosen target.
 
-Direct microphone access requires HTTPS or localhost and a supported browser. On remote HTTP pages or browsers without direct recording, the same button opens the device recorder or audio file picker when available. Review the selected clip before pressing **Transcribe**. HTTP transfers are unencrypted. Use HTTPS for sensitive audio. Clips are limited to 5 MiB. The selected provider must support the browser's recording format. API clients can upload files directly to [`POST /v1/audio/transcriptions`](docs/api-v1.md#speech-to-text).
+Direct microphone access requires HTTPS or localhost and a supported browser. On remote HTTP pages or browsers without direct recording, the same button opens the device recorder or audio file picker when available. Review the selected clip before pressing **Transcribe**. HTTP transfers are unencrypted. Use HTTPS for sensitive audio. Clips are limited to 5 MiB. The Playground converts decodable WebM and MP4/M4A clips to mono 16 kHz WAV when the result fits the limit. Otherwise the provider must support the original format. API clients can upload files directly to [`POST /v1/audio/transcriptions`](docs/api-v1.md#speech-to-text).
 
 ### Text to speech
 
