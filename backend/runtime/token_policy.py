@@ -434,7 +434,7 @@ class Meter:
         # Revocation removes the token and its journal entry while
         # the independent connection counters and lease still exist.
         previous = (
-            activity[1]
+            activity.connection
             if activity
             else await s.scalar(
                 db.select(db.ConnectionUsage.activity).where(
@@ -456,6 +456,43 @@ class Meter:
         }
         return connection, counters, sample
 
+    async def _persist(self, s, revision, activity, total, *, final):
+        import journal
+        from costs import ledger
+
+        token = (
+            journal.token_values(self, self._activity(activity.token, total))
+            if activity
+            else None
+        )
+        connection, counters, sample = await self._connection_update(
+            s, revision, activity, total
+        )
+        if not self.run:
+            if token:
+                await s.exec(journal.TOKEN_UPDATE, params=token)
+            if connection:
+                await s.exec(journal.CONNECTION_WRITES[connection], params=counters)
+            return
+
+        await journal.observe_circuit(s, self, revision, activity)
+        receipt = await ledger.settle(
+            s,
+            self,
+            final=final,
+            controlled=self.persisted_intent or not activity or activity.controlled,
+        )
+        await journal.write(
+            s,
+            self.run,
+            final=final,
+            connection=connection,
+            counters=counters,
+            receipt=receipt,
+            sample=sample,
+            token=token,
+        )
+
     async def finish(self):
         import database as db
         import journal
@@ -471,65 +508,9 @@ class Meter:
         total = self.stats.get("total_tokens") or 0
         final = bool(self.run and self.role == "answer" and self.run.status)
         async with db.AsyncSession(self.engine) as s, s.begin():
-            # Take a fresh snapshot of activity *after* acquiring the owner lock.
-            # Never charge a renamed or replaced connection at the old name.
             await self._checkout(s)
-            locked = time.monotonic()
-            revision = await s.scalar(journal.LOCK_OWNER, {"owner_id": self.owner})
-            if self.run:
-                self.run.timeline.mark("settlement_query", locked)
-            activity = (
-                await s.exec(
-                    journal.ACTIVITY,
-                    params={
-                        "token_id": self.identifier,
-                        "provider": self.connection,
-                        "circuit_model": self.circuit_key[2] if self.breaker else None,
-                        "owner_id": self.owner,
-                        "subject": self.identity,
-                    },
-                )
-            ).first()
-            token = (
-                journal.token_values(self, self._activity(activity[0], total))
-                if activity
-                else None
-            )
-            connection, counters, sample = await self._connection_update(
-                s, revision, activity, total
-            )
-            if self.run:
-                import circuits
-                from costs import ledger
-
-                if revision == self.revision and self.breaker:
-                    circuit = (
-                        activity[3]
-                        if activity
-                        else await s.get(db.ProviderCircuit, self.circuit_key)
-                    )
-                    await circuits.observe(s, self, circuit)
-                receipt = await ledger.settle(
-                    s,
-                    self,
-                    final=final,
-                    controlled=self.persisted_intent or not activity or activity[2],
-                )
-                await journal.write(
-                    s,
-                    self.run,
-                    final=final,
-                    connection=connection,
-                    counters=counters,
-                    receipt=receipt,
-                    sample=sample,
-                    token=token,
-                )
-            else:
-                if token:
-                    await s.exec(journal.TOKEN_UPDATE, params=token)
-                if connection:
-                    await s.exec(journal.CONNECTION_WRITES[connection], params=counters)
+            revision, activity = await journal.locked_activity(s, self)
+            await self._persist(s, revision, activity, total, final=final)
         if final:
             self.run.settled = True
         if (

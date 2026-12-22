@@ -4,6 +4,7 @@ import hashlib
 import json
 import time
 from functools import lru_cache
+from typing import NamedTuple
 
 import database as db
 import measurements
@@ -73,6 +74,48 @@ ACTIVITY = (
     )
     .with_for_update(of=db.ApiToken)
 )
+
+
+class SettlementActivity(NamedTuple):
+    token: dict
+    connection: dict | None
+    controlled: bool
+    circuit: db.ProviderCircuit | None
+
+
+async def locked_activity(s, meter):
+    """Lock the owner before reading the latest counters and circuit state."""
+    locked = time.monotonic()
+    revision = await s.scalar(LOCK_OWNER, {"owner_id": meter.owner})
+    if meter.run:
+        meter.run.timeline.mark("settlement_query", locked)
+    activity = (
+        await s.exec(
+            ACTIVITY,
+            params={
+                "token_id": meter.identifier,
+                "provider": meter.connection,
+                "circuit_model": meter.circuit_key[2] if meter.breaker else None,
+                "owner_id": meter.owner,
+                "subject": meter.identity,
+            },
+        )
+    ).first()
+    return revision, SettlementActivity(*activity) if activity else None
+
+
+async def observe_circuit(s, meter, revision, activity):
+    import circuits
+
+    if revision != meter.revision or not meter.breaker:
+        return
+    # A revoked token no longer joins to the provider's independent circuit.
+    circuit = (
+        activity.circuit
+        if activity
+        else await s.get(db.ProviderCircuit, meter.circuit_key)
+    )
+    await circuits.observe(s, meter, circuit)
 
 
 def _admission():

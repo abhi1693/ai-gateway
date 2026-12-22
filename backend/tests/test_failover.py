@@ -442,6 +442,40 @@ async def test_job_continuation_keeps_fallback_and_context(storage):
         assert [m["content"] for m in bodies[2]] == ["hi", "answer", "continue"]
 
 
+@pytest.mark.parametrize("changed", [False, True])
+async def test_settlement_respects_workspace_revision(storage, changed):
+    await setup(storage, {"test": ROUTE})
+    await configure(storage, {"failure_threshold": 1})
+
+    async def send(req):
+        if req.method != "POST":
+            return provider([])(req)
+        if changed:
+            async with db.AsyncSession(storage) as s, s.begin():
+                workspace = await s.get(db.Workspace, "local")
+                workspace.revision += 1
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make(storage, send)),
+        base_url="http://test",
+        headers=TRACE,
+    ) as client:
+        result = await client.post(CHAT, json=DIRECT)
+        assert result.status_code == 502, result.text
+
+    async with db.AsyncSession(storage) as s:
+        circuit = await s.get(db.ProviderCircuit, ("local", "a", "m"))
+        usage = await s.get(db.ConnectionUsage, ("local", "a"))
+        if changed:
+            assert circuit is None and usage is None
+        else:
+            assert circuit.openings == 1
+            assert usage.activity["day"]["requests"] == 1
+        lease = await s.get(db.AdmissionLease, result.headers["x-ai-trace-id"])
+        assert lease.expires == 0
+
+
 @pytest.mark.parametrize("probes", [1, 2])
 async def test_shared_circuit_and_recovery(storage, probes):
     await setup(storage, {"test": ROUTE})
