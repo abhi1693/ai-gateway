@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from pool import Account, Limits, ModelMissing, Pool
-from settings import Provider, Settings
+from settings import OPENROUTER_BASE, Provider, Settings
 
 import catalog
 
@@ -191,3 +191,41 @@ async def test_gemini_catalog_denial_is_actionable_and_redacted(monkeypatch):
     assert (
         "sensitive" not in result["error"] and "private-project" not in result["error"]
     )
+
+
+@pytest.mark.parametrize("video_status", [200, 503])
+async def test_openrouter_media_catalogs_preserve_chat_models(video_status):
+    provider = Provider(
+        base_url=OPENROUTER_BASE, provider_id="openrouter", video_generation=True
+    )
+    video = {"input_modalities": ["text"], "output_modalities": ["video"]}
+    calls = []
+
+    def handler(request):
+        url = str(request.url)
+        calls.append(url)
+        if url == OPENROUTER_BASE + "/models/user":
+            return httpx.Response(200, json={"data": [{"id": "vendor/chat"}]})
+        if url == OPENROUTER_BASE + "/images/models":
+            return httpx.Response(200, json={"data": None})
+        assert url == OPENROUTER_BASE + "/videos/models"
+        rows = [dict(video, id=name) for name in ("vendor/chat", "vendor/clip")]
+        return httpx.Response(video_status, json={"data": rows})
+
+    caps, facts = {}, {}
+    models = await catalog.http_models(
+        provider,
+        httpx.MockTransport(handler),
+        catalog.connection(provider, "synthetic"),
+        caps,
+        facts,
+    )
+    assert len(calls) == 3
+    assert models["vendor/chat"] == "listed"
+    assert not caps["vendor/chat"].video_only
+    if video_status == 200:
+        assert models["vendor/clip"] == "listed"
+        assert caps["vendor/clip"].video_only
+        assert facts["vendor/clip"]["output_video"]
+    else:
+        assert "vendor/clip" not in models

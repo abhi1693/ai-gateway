@@ -229,6 +229,85 @@ async def google_limits(client, provider, models, facts):
             params["pageToken"] = token
 
 
+async def _media_models(client, provider, endpoint, parse):
+    # A dedicated catalog failure must not break regular chat or expand grants.
+    try:
+        async with (
+            asyncio.timeout(4),
+            client.stream("GET", endpoint + "/models") as response,
+        ):
+            await check_access(response, provider)
+            payload = await decode(b"".join([part async for part in bounded(response)]))
+        return await compute(parse, payload["data"])
+    except ERRORS:
+        return []
+
+
+async def _openrouter_images(client, provider, models, discovered, facts):
+    def parse(rows):
+        return [
+            (model_id(row["id"]), caps)
+            for row in rows
+            if isinstance(row, dict) and (caps := openrouter_images.capability(row))
+        ]
+
+    names = await _media_models(client, provider, openrouter_images.IMAGES, parse)
+    for name, caps in names:
+        if name in models:
+            chat = discovered.get(name, Capabilities())
+            # Preserve the model's existing text path under the same ID.
+            outputs = tuple(x for x in (chat.outputs or ()) if x != "image")
+            caps = replace(chat, outputs=outputs or ("text",), image=caps)
+        else:
+            models[name] = "listed"
+        discovered[name] = caps
+        if facts is not None:
+            info = facts.setdefault(name, {})
+            if caps.image_only:
+                info.update(
+                    streaming=False,
+                    structured_outputs=False,
+                    web_search=False,
+                    reasoning=False,
+                )
+            image_facts(info, caps)
+
+
+async def _openrouter_videos(client, provider, models, discovered, facts):
+    def parse(rows):
+        return [
+            (model_id(row["id"]), openrouter_video.controls(row))
+            for row in openrouter_video.eligible(rows)
+        ]
+
+    names = await _media_models(client, provider, openrouter_video.VIDEOS, parse)
+    for name, controls in names:
+        if name in models:
+            continue
+        models[name] = "listed"
+        discovered[name] = Capabilities(
+            protocol="video",
+            **controls,
+            inputs=("text",),
+            outputs=("video",),
+            streaming=False,
+            web_search=False,
+            structured=False,
+            efforts=(),
+            usage=False,
+        )
+        if facts is not None:
+            facts[name] = {
+                "input_text": True,
+                "output_text": False,
+                "output_video": True,
+                "streaming": False,
+                "structured_outputs": False,
+                "web_search": False,
+                "reasoning": False,
+            }
+
+
 async def http_models(
     provider, transport=None, credentials=None, capabilities=None, facts=None
 ):
@@ -347,96 +426,13 @@ async def http_models(
         if provider.openrouter_api:
             # The chat API omits image-only models. Never infer a new endpoint
             # from a model ID, a third-party base URL or provider metadata.
-            try:
-                async with (
-                    asyncio.timeout(4),
-                    client.stream(
-                        "GET", openrouter_images.IMAGES + "/models"
-                    ) as response,
-                ):
-                    await check_access(response, provider)
-                    rows = await decode(
-                        b"".join([part async for part in bounded(response)])
-                    )
-                names = await compute(
-                    lambda: [
-                        (model_id(row["id"]), caps)
-                        for row in rows["data"]
-                        if isinstance(row, dict)
-                        and (caps := openrouter_images.capability(row))
-                    ]
-                )
-            except ERRORS:
-                names = []
-            for name, caps in names:
-                if name in models:
-                    chat = discovered.get(name, Capabilities())
-                    # Preserve the model's existing text path under the same ID.
-                    outputs = tuple(x for x in (chat.outputs or ()) if x != "image")
-                    caps = replace(chat, outputs=outputs or ("text",), image=caps)
-                else:
-                    models[name] = "listed"
-                discovered[name] = caps
-                if facts is not None:
-                    info = facts.setdefault(name, {})
-                    if caps.image_only:
-                        info.update(
-                            streaming=False,
-                            structured_outputs=False,
-                            web_search=False,
-                            reasoning=False,
-                        )
-                    image_facts(info, caps)
+            await _openrouter_images(client, provider, models, discovered, facts)
         if (
             provider.video_generation
             and item.id == "openrouter"
             and provider.video_available
         ):
-            # A dedicated catalog failure must not break regular chat or expand grants.
-            try:
-                async with (
-                    asyncio.timeout(4),
-                    client.stream(
-                        "GET", openrouter_video.VIDEOS + "/models"
-                    ) as response,
-                ):
-                    await check_access(response, provider)
-                    rows = await decode(
-                        b"".join([part async for part in bounded(response)])
-                    )
-                names = await compute(
-                    lambda: [
-                        (model_id(row["id"]), openrouter_video.controls(row))
-                        for row in openrouter_video.eligible(rows["data"])
-                    ]
-                )
-            except ERRORS:
-                names = []
-            for name, controls in names:
-                if name in models:
-                    continue
-                models[name] = "listed"
-                discovered[name] = Capabilities(
-                    protocol="video",
-                    **controls,
-                    inputs=("text",),
-                    outputs=("video",),
-                    streaming=False,
-                    web_search=False,
-                    structured=False,
-                    efforts=(),
-                    usage=False,
-                )
-                if facts is not None:
-                    facts[name] = {
-                        "input_text": True,
-                        "output_text": False,
-                        "output_video": True,
-                        "streaming": False,
-                        "structured_outputs": False,
-                        "web_search": False,
-                        "reasoning": False,
-                    }
+            await _openrouter_videos(client, provider, models, discovered, facts)
         if (
             facts is not None
             and item.id == "gemini"
