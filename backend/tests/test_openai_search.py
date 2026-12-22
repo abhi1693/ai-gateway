@@ -142,3 +142,75 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
             result = c.post(CHAT, json={**payload, "model": "test"})
             assert result.status_code == 200, result.text
             assert result.json()["web_search_provider"] == "openai"
+
+
+def test_openai_pro_uses_responses_without_search():
+    from model_registry.resolve import adapter
+    from providers.registry import builtin
+    from settings import OPENAI_BASE, Provider, Settings
+    from test_completions import AUTH as headers
+    from test_completions import gateway
+
+    model = "gpt-5.5-pro"
+    assert adapter("openai", "api", model, "chat", ["responses"])
+    custom = Provider(provider_id="openai", base_url="https://proxy.example/v1")
+    assert (
+        builtin("openai").model(model, provider=custom).capabilities({}).protocol
+        == "chat"
+    )
+    calls = []
+
+    def send(req):
+        assert req.headers["authorization"] == "Bearer fixture-key"
+        if req.method == "GET":
+            assert str(req.url) == OPENAI_BASE + "/models"
+            return httpx.Response(200, json={"data": [{"id": model}]})
+        assert str(req.url) == OPENAI_BASE + "/responses"
+        calls.append(json.loads(req.content))
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "model": model,
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": "hello"}],
+                    }
+                ],
+                "usage": {"input_tokens": 3, "output_tokens": 1, "total_tokens": 4},
+            },
+        )
+
+    cfg = Settings(
+        providers={"work": {"base_url": OPENAI_BASE}},
+        projects={"app": {"providers": ["work"]}},
+    )
+    app = gateway(
+        cfg,
+        {headers["Authorization"]: "app"},
+        transport=httpx.MockTransport(send),
+        keys={"work": "fixture-key"},
+    )
+    messages = [{"role": "user", "content": "hi"}]
+    payload = {
+        "model": "work/" + model,
+        "messages": messages,
+        "max_tokens": 128,
+        "reasoning_effort": "medium",
+    }
+    with TestClient(app, headers=headers) as client:
+        for options in ({"stream": True}, {"reasoning_effort": "low"}, {"stop": "end"}):
+            assert client.post(CHAT, json={**payload, **options}).status_code == 400
+        response = client.post(CHAT, json=payload)
+        assert response.status_code == 200, response.text
+        assert response.json()["choices"][0]["message"]["content"] == "hello"
+    assert calls == [
+        {
+            "model": model,
+            "input": messages,
+            "max_output_tokens": 128,
+            "reasoning": {"effort": "medium"},
+            "store": False,
+        }
+    ]

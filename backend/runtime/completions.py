@@ -294,7 +294,8 @@ def install(
             return False
         contract = registered[name].resolve(model) if name in registered else None
         return (
-            not (contract and contract.batch is False)
+            support_for(name, model).protocol != "responses"
+            and not (contract and contract.batch is False)
             and "web_search_options" not in data
             and not set(data.get("modalities", ())) - {"text"}
             and all(isinstance(m["content"], str) for m in data["messages"])
@@ -746,7 +747,7 @@ def install(
             issue = (
                 "unsupported_anthropic_request"
                 if caps.protocol == "messages"
-                else responses_error(caps)
+                else responses_error(caps, data)
             )
         # A request that cannot be translated is ineligible regardless of budget.
         if issue:

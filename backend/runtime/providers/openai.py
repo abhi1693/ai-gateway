@@ -6,6 +6,7 @@ from models.astra import Astra
 from models.codex import CodexModel
 from models.gpt import GPT
 from models.gpt_image import GPTImage
+from models.gpt_pro import GPT55Pro
 from models.search import SearchGPT
 from settings import OPENAI_BASE
 
@@ -22,7 +23,7 @@ class OpenAI(Definition):
     token_field: str = "max_completion_tokens"
 
     model_type = GPT
-    model_families = (GPTImage, Astra, SearchGPT)
+    model_families = (GPTImage, Astra, SearchGPT, GPT55Pro)
     subscription_model = CodexModel
 
     def model(self, name, *, provider=None):

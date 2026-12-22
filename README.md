@@ -602,6 +602,8 @@ The picker lists every built-in provider. Adding an account requires credentials
 | `vllm` | vLLM | Keyless or API key | Editable, e.g. `http://vllm:8000/v1` |
 | `lmstudio` | LM Studio | Keyless or API key | Editable, e.g. `http://host.docker.internal:1234/v1` |
 
+For OpenAI API keys, the gateway lists models through `GET /v1/models`. It sends ordinary [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) with `max_completion_tokens`. [GPT-5.5 Pro](https://developers.openai.com/api/docs/models/gpt-5.5-pro) uses `POST /v1/responses` with `max_output_tokens` and `store: false`. Use non-streaming requests and choose medium, high or xhigh reasoning effort. The gateway’s batch adapter currently handles Chat Completions only.
+
 In **Provider accounts → Anthropic (Claude) → Add API key**, enter a [workspace-scoped Developer API key](https://platform.claude.com/docs/en/manage-claude/api-keys). Organization-scoped keys require a workspace header that this adapter does not send. [Claude Pro and Max subscriptions](https://code.claude.com/docs/en/legal-and-compliance) do not authorize gateway inference. Anthropic bills API usage separately.
 
 Choose an ID from the gateway’s `GET /v1/models` and send it to `POST /v1/chat/completions`. The gateway translates the request to [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) at `POST https://api.anthropic.com/v1/messages` and translates replies and streams back to Chat Completions.

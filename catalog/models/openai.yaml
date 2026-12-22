@@ -115,7 +115,8 @@ models:
     family: GPT-5
     description: Higher-compute GPT-5.5 variant served via Responses.
     protocols: [responses]
-    structured: null
+    efforts: [medium, high, xhigh]
+    structured: true
     source: https://developers.openai.com/api/docs/models/gpt-5.5-pro
     prices:
       - {direction: input, usd: 30, variable: true}

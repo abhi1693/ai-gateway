@@ -38,7 +38,9 @@ def token_limit(data, maximum) -> int | JSONResponse:
     return limit
 
 
-def responses_error(support):
+def responses_error(support, data):
+    if support.responses_search and "web_search_options" not in data:
+        return "unsupported_openai_responses_request"
     return (
         "unsupported_openai_search_request"
         if support.responses_search
@@ -168,7 +170,7 @@ class ProviderDispatch:
             try:
                 translated = grok_responses.translate(data, token_field)
             except (TypeError, KeyError, AttributeError, ValueError):
-                return failure(400, responses_error(support))
+                return failure(400, responses_error(support, data))
         # Credential refresh can wait on both the identity provider and database.
         # Revalidate all grants after it, immediately before the actual request.
         try:
