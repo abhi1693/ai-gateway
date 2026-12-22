@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from chat_output import public_result
+from chat_output import Stream, public_result
 from completions import Admission
 from fastapi.testclient import TestClient
 from gateway import gateway as make_gateway
@@ -237,6 +237,31 @@ def test_public_result_accepts_usage_only_for_streams():
         public_result(body, "m", usage=usage)
     chunk = public_result(body, "m", stream={"model": "m"}, usage=usage)
     assert chunk["choices"] == [] and chunk["usage"] == usage
+
+
+async def test_primed_stream_closes_source_on_header_disconnect():
+    from types import SimpleNamespace
+
+    cleanup = []
+
+    async def frames():
+        try:
+            yield 'data: {"choices":[{"delta":{"content":"first"}}]}\n\n'
+        finally:
+            cleanup.append("source")
+
+    async def disconnect(message):
+        assert message["type"] == "http.response.start"
+        raise OSError("disconnected")
+
+    source = frames()
+    stack = AsyncExitStack()
+    stack.callback(cleanup.append, "capacity")
+    stream = Stream(source, stack)
+    assert await stream.prime(SimpleNamespace())
+    scope = {"execution_deadline": asyncio.get_running_loop().time() + 5}
+    await stream(scope, asyncio.Event().wait, disconnect)
+    assert cleanup == ["source", "capacity"]
 
 
 def test_stream_keeps_usage_and_releases_capacity(tmp_path):

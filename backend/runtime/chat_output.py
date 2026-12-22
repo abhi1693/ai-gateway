@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from functools import partial
 
 import console
 import execution
@@ -313,6 +314,15 @@ async def events(response, model, meter=None, hide_usage=False, *, alias=None):
     yield stream_error(meter)
 
 
+def _starts_answer(choice):
+    delta = choice["delta"]
+    return bool(
+        (delta.get("content") or "").strip()
+        or delta.get("refusal")
+        or choice.get("finish_reason") in _EMPTY_FINISH_REASONS
+    )
+
+
 class Stream(StreamingResponse):
     """Own transport and capacity until delivery, cancellation or disconnect."""
 
@@ -338,13 +348,9 @@ class Stream(StreamingResponse):
                 if "error" in obj:
                     break
                 prefix.append(frame)
-                choices = obj["choices"]
-                if any(
-                    (item["delta"].get("content") or "").strip()
-                    or item["delta"].get("refusal")
-                    or item.get("finish_reason") in ("length", "content_filter")
-                    for item in choices
-                ):
+                if any(_starts_answer(item) for item in obj["choices"]):
+                    # Delivery can fail before replay() is ever entered.
+                    self.stack.push_async_callback(source.aclose)
                     self.body_iterator = replay(prefix, source)
                     return True
                 size += len(frame)
@@ -362,24 +368,25 @@ class Stream(StreamingResponse):
             obs.status = 502
         return False
 
-    async def __call__(self, scope, receive, send):
-        async def deliver(message):
-            # A client treats [DONE] as success. Withhold it until the ledger
-            # commits. HTTP status cannot change once a stream has started.
-            if message.get("body") == b"data: [DONE]\n\n":
-                try:
-                    await self.stack.aclose()
-                except SQLAlchemyError:
-                    message = {
-                        **message,
-                        "body": stream_error(
-                            code="configuration_unavailable",
-                            status=503,
-                            message="Could not confirm request accounting",
-                        ).encode(),
-                    }
-            await send(message)
+    async def _deliver(self, send, message):
+        # A client treats [DONE] as success. Withhold it until the ledger
+        # commits. HTTP status cannot change once a stream has started.
+        if message.get("body") == b"data: [DONE]\n\n":
+            try:
+                await self.stack.aclose()
+            except SQLAlchemyError:
+                message = {
+                    **message,
+                    "body": stream_error(
+                        code="configuration_unavailable",
+                        status=503,
+                        message="Could not confirm request accounting",
+                    ).encode(),
+                }
+        await send(message)
 
+    async def __call__(self, scope, receive, send):
+        deliver = partial(self._deliver, send)
         try:
             await execution.watched(scope, receive, self.stream_response(deliver))
         except TimeoutError:
@@ -397,23 +404,21 @@ class Stream(StreamingResponse):
         except (HTTPException, OSError):
             pass
         finally:
+            await self._close()
+
+    async def _close(self):
+        try:
+            await self.body_iterator.aclose()
+        finally:
             try:
-                await self.body_iterator.aclose()
-            finally:
-                try:
-                    await self.stack.aclose()
-                except SQLAlchemyError as exc:
-                    # The stream was already interrupted.
-                    console.log.warning(
-                        "Stream settlement failed (%s)", type(exc).__name__
-                    )
+                await self.stack.aclose()
+            except SQLAlchemyError as exc:
+                # The stream was already interrupted.
+                console.log.warning("Stream settlement failed (%s)", type(exc).__name__)
 
 
 async def replay(prefix, source):
-    try:
-        for frame in prefix:
-            yield frame
-        async for frame in source:
-            yield frame
-    finally:
-        await source.aclose()
+    for frame in prefix:
+        yield frame
+    async for frame in source:
+        yield frame
