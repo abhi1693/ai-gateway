@@ -4,23 +4,13 @@ import time
 from datetime import UTC, datetime
 
 import database as db
-from sqlalchemy import func, or_, text, tuple_
+from sqlalchemy import or_, text, tuple_
 from sqlmodel import select
 
+from .balances import INCOMPLETE, SCOPES, CallBalance, RetainedBalance
 from .messages import Blocked
-from .models import CostBudget, CostCall, CostPeriod
+from .models import CostBudget, CostPeriod
 from .pricing import NON_METERED, ZERO
-
-SCOPES = {
-    "account": None,
-    "workspace": "owner",
-    "provider": "provider",
-    "connection": "connection_id",
-    "model": "model",
-    "alias": "alias",
-    "token": "token_id",
-}
-INCOMPLETE = ("partial", "unknown")
 
 
 def interval(period, at, count=1):
@@ -80,60 +70,20 @@ def matches(b, call):
 
 
 async def balance(s, b, at):
-    """Called with policy row lock. Also seeds new caps from the current calendar period."""
+    """Seed missing balances under the policy row lock."""
     start, end = window(b, at)
-    p = await s.get(CostPeriod, (b.id, start))
-    if not p:
-        q = select(
-            func.coalesce(func.sum(CostCall.usd), 0),
-            func.coalesce(func.sum(CostCall.reserved), 0),
-            func.count().filter(CostCall.state.in_(INCOMPLETE)),
-        ).where(
-            CostCall.owner.in_(db.owned_workspaces(b.identity)),
-            CostCall.created >= start,
-            CostCall.created < end,
-            CostCall.channel.not_in(NON_METERED),
-        )
-        if b.owner:
-            q = q.where(CostCall.owner == b.owner)
-        if b.scope == "alias":
-            q = q.where(CostCall.alias_path.contains([b.subject]))
-        elif field := SCOPES[b.scope]:
-            q = q.where(getattr(CostCall, field) == b.subject)
-        if b.provider:
-            q = q.where(CostCall.provider == b.provider)
-        from . import totals
+    period = await s.get(CostPeriod, (b.id, start))
+    if period is not None:
+        return period
 
-        if end - start > totals.RAW_DAYS * totals.DAY:
-            # Older complete days are retained in private summaries. Include
-            # them when creating or retiming multi-month budgets.
-            owners = (
-                [b.owner]
-                if b.owner
-                else list(await s.exec(db.owned_workspaces(b.identity)))
-            )
-            filters = {"channel": "api"}
-            if b.scope not in ("workspace", "account"):
-                filters[b.scope] = b.subject
-            if b.provider:
-                filters["provider"] = b.provider
-            rows = await totals.read(
-                s, owners, totals.CostFilters(**filters), start, end
-            )
-            spent = sum((r["known"] for r in rows), ZERO)
-            reserved = sum((r["reserved"] for r in rows), ZERO)
-            unresolved = sum(int(r["unresolved"]) for r in rows)
-        else:
-            spent, reserved, unresolved = (await s.exec(q)).one()
-        p = CostPeriod(
-            budget_id=b.id,
-            start=start,
-            spent=spent,
-            reserved=reserved,
-            unresolved=unresolved,
-        )
-        s.add(p)
-    return p
+    from . import totals
+
+    source = (
+        RetainedBalance if end - start > totals.RAW_DAYS * totals.DAY else CallBalance
+    )
+    period = await source().load(s, b, start, end)
+    s.add(period)
+    return period
 
 
 async def locked(s, who, call):
@@ -243,29 +193,26 @@ async def current(s, who, owner, now, *, visible=False):
     rows = (await s.exec(q)).all()
     if not rows:
         return []
+    active = {(b.id, window(b, now)[0]): b for b in rows}
     periods = await s.exec(
         select(CostPeriod).where(
-            tuple_(CostPeriod.budget_id, CostPeriod.start).in_(
-                [(b.id, window(b, now)[0]) for b in rows]
-            ),
+            tuple_(CostPeriod.budget_id, CostPeriod.start).in_(list(active))
         )
     )
     index = {(p.budget_id, p.start): p for p in periods}
     return [
         (
-            b,
-            index.get(
-                (b.id, window(b, now)[0]),
-                CostPeriod(
-                    budget_id=b.id,
-                    start=window(b, now)[0],
-                    spent=ZERO,
-                    reserved=ZERO,
-                    unresolved=0,
-                ),
+            budget,
+            index.get(key)
+            or CostPeriod(
+                budget_id=budget.id,
+                start=key[1],
+                spent=ZERO,
+                reserved=ZERO,
+                unresolved=0,
             ),
         )
-        for b in rows
+        for key, budget in active.items()
     ]
 
 

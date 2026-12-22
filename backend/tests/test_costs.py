@@ -1218,3 +1218,40 @@ async def test_private_rate_correction_requires_current_batch_preview(storage):
     body.entries[0].revision = 2
     with pytest.raises(HTTPException, match="cannot replace a reported charge"):
         await submit()
+
+
+async def test_budget_sources_agree_on_nested_alias_balances(storage):
+    from costs.balances import CallBalance, RetainedBalance
+
+    await seed(storage, Policy())
+    end = int(time.time()) // totals.DAY * totals.DAY
+    start = end - totals.DAY
+    cap = budget(scope="alias", owner="local", subject="nested")
+    async with db.AsyncSession(storage) as s, s.begin():
+        for values in (
+            {"state": "reported", "usd": D("0.02")},
+            {"state": "partial", "usd": D("0.01"), "reserved": D("0.04")},
+            {"state": "local", "channel": "local", "usd": D("1")},
+            {"state": "subscription", "channel": "subscription", "usd": D("2")},
+        ):
+            s.add(call(start, alias="root", alias_path=["root", "nested"], **values))
+        s.add(
+            call(start, alias="root", alias_path=["root"], state="reported", usd=D("3"))
+        )
+        s.add(
+            call(
+                end, alias="nested", alias_path=["nested"], state="reported", usd=D("4")
+            )
+        )
+
+    async def amounts(source):
+        async with db.AsyncSession(storage) as s:
+            period = await source.load(s, cap, start, end)
+            return period.spent, period.reserved, period.unresolved
+
+    expected = (D("0.03"), D("0.04"), 1)
+    assert await amounts(CallBalance()) == expected
+    await totals.refresh(storage, end + 40 * totals.DAY)
+    async with db.AsyncSession(storage) as s:
+        assert not (await s.exec(select(CostCall).where(CostCall.created < end))).all()
+    assert await amounts(RetainedBalance()) == expected
