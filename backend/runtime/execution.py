@@ -352,7 +352,7 @@ class Execution:
             # A hit observed at admission can expire while discovering catalogs.
             if error := self.budget_error(calls_needed=self.answer_calls + 1):
                 raise HTTPException(429, error)
-            return await fn(cfg, self.alias.decision, self.task or prompt)
+            return await fn(cfg, self.alias.decision, self.task or prompt, self)
 
         try:
             self.assessment, status = await cache.get(

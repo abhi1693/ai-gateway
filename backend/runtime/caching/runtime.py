@@ -509,6 +509,8 @@ class Exchange:
             if claim and self.coordinator.current(claim):
                 outcome = await self.fill_outcome(claim.group, success, delivered)
         finally:
+            # Deferred playground publication is the last consumer of request state.
+            self.scope = self.run = None
             # A second-read hit can still own a fill during hit accounting.
             if claim and self.coordinator.current(claim):
                 self.coordinator.finish(claim, outcome)

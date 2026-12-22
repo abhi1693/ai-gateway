@@ -281,10 +281,10 @@ class Router:
         try:
             headers = Headers(scope=scope)
 
-            async def assess(cfg, decision, prompt):
+            async def assess(cfg, decision, prompt, parent):
                 path, payload = intent.prepare(cfg, decision, prompt)
                 result = await self.auxiliary(
-                    token, row, path, payload, scope["execution"], "classifier"
+                    token, row, path, payload, parent, "classifier"
                 )
                 return intent.parse(path, result)
 
@@ -356,6 +356,8 @@ class Router:
 
             await deliver(app, scope, receive, send)
         finally:
+            if run := scope.get("execution"):
+                run.meter.run = None
             self.active[owner] -= 1
             if not self.active[owner]:
                 del self.active[owner]

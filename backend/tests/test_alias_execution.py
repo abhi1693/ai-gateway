@@ -1,8 +1,10 @@
 """Contract and lifecycle regressions using private PostgreSQL fixtures and no live inference."""
 
 import asyncio
+import gc
 import json
 import logging
+import weakref
 
 import analytics
 import console
@@ -1635,3 +1637,30 @@ async def test_alias_preflight_keeps_request_limits_local_on_early_failure(stora
         assert accepted["limits"]["max_calls"] == 3
         assert not accepted["inference_performed"]
     assert not calls
+
+
+async def test_router_releases_request_without_cyclic_gc(storage):
+    await seed(storage, Policy())
+    app = make(storage, provider([]))
+    refs = {}
+
+    async def observe(scope, receive, send):
+        await app(scope, receive, send)
+        for key in ("execution", "token_meter", "reuse"):
+            refs[key] = weakref.ref(scope[key])
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=observe),
+            base_url="http://test",
+            headers=AUTH,
+        ) as client:
+            response = await client.post(CHAT, json=DIRECT)
+            assert response.status_code == 200
+        await asyncio.sleep(0)
+        assert not [key for key, ref in refs.items() if ref() is not None]
+    finally:
+        if enabled:
+            gc.enable()
