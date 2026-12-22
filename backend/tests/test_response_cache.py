@@ -571,7 +571,10 @@ async def test_response_cache_limit_and_policy_changes(storage):
 async def test_response_cache_replay_respects_spent_or_pending_token_budget(storage):
     import time
 
-    await setup(storage, {"test": BRIEF}, Policy(budget=20, period="day"))
+    from token_policy import snapshot, window
+
+    policy = Policy(budget=20, period="day")
+    await setup(storage, {"test": BRIEF}, policy)
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         post(c, "MISS")
@@ -588,17 +591,29 @@ async def test_response_cache_replay_respects_spent_or_pending_token_budget(stor
         pending = time.time()
         await patch(pending=pending)
         post(c, "HIT")
-        assert (await activity())["pending"] == pending
-        assert (
-            c.post(CHAT, headers=AUTH, json={**DATA, "temperature": 0}).status_code
-            == 429
+        current = await activity()
+        assert current["pending"] == pending
+        assert snapshot(policy, current, pending)["status"] == "pending"
+        result = c.post(CHAT, headers=AUTH, json={**DATA, "temperature": 0})
+        assert result.status_code == 429
+        assert result.json()["error"]["code"] == "token_budget_pending"
+
+        for blocked in ({"tokens": 20}, {"unreported": 1}):
+            await patch(pending=None, day={**current["day"], **blocked})
+            assert (
+                snapshot(policy, await activity(), pending)["status"]
+                == "budget_blocked"
+            )
+            result = c.post(CHAT, headers=AUTH, json=DATA)
+            assert result.status_code == 429
+            assert result.json()["error"]["code"] == "token_budget_exhausted"
+
+        yesterday = pending - 86400
+        await patch(
+            pending=yesterday, day={"window": window("day", yesterday), "tokens": 20}
         )
-        await patch(pending=None, day={**(await activity())["day"], "tokens": 20})
-        result = c.post(CHAT, headers=AUTH, json=DATA)
-        assert (
-            result.status_code == 429
-            and result.json()["error"]["code"] == "token_budget_exhausted"
-        )
+        assert snapshot(policy, await activity(), pending)["status"] == "active"
+        post(c, "HIT")
         assert len(calls) == 1
 
 

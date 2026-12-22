@@ -3,7 +3,7 @@
 import asyncio
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import console
 from async_work import complete, compute
@@ -141,15 +141,29 @@ TokenState = Literal[
 ]
 
 
-def snapshot(policy: Policy, activity: dict, now: float):
-    """One display status for the workspace and account token lists."""
+class BudgetState(NamedTuple):
+    used: int
+    unreported: int
+    exhausted: bool
+    pending: bool
+
+
+def budget_state(policy: Policy, activity: dict, now: float) -> BudgetState:
     current = usage(activity, policy.period, now)
+    used = current.get("tokens", 0)
+    unreported = current.get("unreported", 0)
+    exhausted = bool(policy.budget and (used >= policy.budget or unreported))
     pending = bool(
         policy.budget
         and activity.get("pending")
         and window(policy.period, activity["pending"]) == window(policy.period, now)
     )
-    used, unreported = current.get("tokens", 0), current.get("unreported", 0)
+    return BudgetState(used, unreported, exhausted, pending)
+
+
+def snapshot(policy: Policy, activity: dict, now: float):
+    """One display status for the workspace and account token lists."""
+    budget = budget_state(policy, activity, now)
     status: TokenState = "active"
     if policy.expires and policy.expires <= now:
         status = "expired"
@@ -157,15 +171,15 @@ def snapshot(policy: Policy, activity: dict, now: float):
         status = "paused"
     elif policy.connections == []:
         status = "no_accounts"
-    elif policy.budget and (used >= policy.budget or unreported):
+    elif budget.exhausted:
         status = "budget_blocked"
-    elif pending:
+    elif budget.pending:
         status = "pending"
     return {
         "status": status,
-        "used": used,
-        "unreported": unreported,
-        "pending": pending,
+        "used": budget.used,
+        "unreported": budget.unreported,
+        "pending": budget.pending,
     }
 
 
@@ -280,6 +294,35 @@ class Meter:
         self.replay = guard
         return await self.admit()
 
+    def reserve_activity(self, activity, policy, now, *, continuation):
+        """Stage token counters on a copy until admission succeeds."""
+        recent = (
+            [t for t in activity.get("recent", []) if t > now - 60]
+            if policy.rpm
+            else []
+        )
+        if policy.rpm and not continuation:
+            if len(recent) >= policy.rpm:
+                self.retry_after = max(1, int(recent[0] + 61 - now))
+                return "token_rate_limit"
+            recent.append(now)
+        if policy.budget:
+            budget = budget_state(policy, activity, now)
+            if budget.exhausted:
+                self.retry_after = until_reset(policy.period, now)
+                return "token_budget_exhausted"
+            # A replay consumes a request slot but needs no provider hold.
+            if not self.replay:
+                if budget.pending:
+                    return "token_budget_pending"
+                activity["pending"] = now
+        activity.update(
+            requests=activity.get("requests", 0) + int(not continuation),
+            last_used=int(now),
+            recent=recent,
+        )
+        return None
+
     async def begin(self, continuation=False):
         """The classifier already consumed the request slot on a continuation.
         Revalidate grants and reserve the remaining budget for the answer.
@@ -304,32 +347,13 @@ class Meter:
 
                 if await duplicate(s, self.run, now):
                     return "duplicate_request"
-            a = dict(t.activity)
-            recent = [x for x in a.get("recent", []) if x > now - 60] if p.rpm else []
-            if not continuation and p.rpm and len(recent) >= p.rpm:
-                self.retry_after = max(1, int(recent[0] + 61 - now))
-                return "token_rate_limit"
-            period = usage(a, p.period, now)
-            if p.budget:
-                if period.get("tokens", 0) >= p.budget or period.get("unreported"):
-                    self.retry_after = until_reset(p.period, now)
-                    return "token_budget_exhausted"
-                if (
-                    not self.replay
-                    and a.get("pending")
-                    and window(p.period, a["pending"]) == window(p.period, now)
-                ):
-                    return "token_budget_pending"
-                if not self.replay:
-                    a["pending"] = now
+            activity = dict(t.activity)
+            if error := self.reserve_activity(
+                activity, p, now, continuation=continuation
+            ):
+                return error
             if self.replay and not await self.replay.valid_for_admission(s):
                 return "cache_fill_invalidated"
-            activity = {
-                **a,
-                "requests": a.get("requests", 0) + int(not continuation),
-                "last_used": int(now),
-                "recent": [*recent, now] if p.rpm and not continuation else recent,
-            }
             if self.run:
                 from journal import reserve
 
