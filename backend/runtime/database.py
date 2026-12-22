@@ -663,6 +663,37 @@ async def _save_alias(s, row, aliases, name, alias):
         await s.delete(old)
 
 
+def _set_provider_projects(raw, name, projects):
+    selected = set(projects)
+    if selected - raw["projects"].keys():
+        raise ValueError("Unknown project")
+    for project, options in raw["projects"].items():
+        allowed = options["providers"]
+        if project in selected and name not in allowed:
+            allowed.append(name)
+        elif project not in selected and name in allowed:
+            allowed.remove(name)
+
+
+async def _remove_provider(s, row, raw, name):
+    check_unused(raw, name)
+    await adjust_grants(s, row.id, "provider/" + name)
+    del raw["providers"][name]
+    raw.get("features", {}).pop(name, None)
+    row.credentials = {k: v for k, v in row.credentials.items() if k != name}
+    row.rules = {k: v for k, v in row.rules.items() if k != name}
+    _set_provider_projects(raw, name, ())
+
+
+def _connection_options(raw, name, defaults, video_generation, circuit_breaker):
+    if video_generation is not None:
+        set_video(raw, name, video_generation)
+    if defaults is not None:
+        set_features(raw, name, defaults)
+    if circuit_breaker is not None:
+        set_breaker(raw, name, circuit_breaker)
+
+
 async def mutate(
     db,
     owner,
@@ -748,44 +779,23 @@ async def mutate(
                 rules[model] = action == "enable"
             row.rules = {**row.rules, name: rules}
         elif action in ("add", "update", "remove"):
-            if name == "codex" or ((name in providers) != (action != "add")):
+            creating = action == "add"
+            if name == "codex" or (name in providers) == creating:
                 raise ValueError("Provider conflict")
-            if action == "add" and name in raw["accounts"]:
+            if creating and name in raw["accounts"]:
                 raise ValueError("Connection name already in use")
             if action == "remove":
-                creds = dict(row.credentials)
-                check_unused(raw, name)
-                await adjust_grants(s, owner, "provider/" + name)
-                del providers[name]
-                raw.get("features", {}).pop(name, None)
-                creds.pop(name, None)
-                row.credentials = creds
-                row.rules = {k: v for k, v in row.rules.items() if k != name}
-                projects = []
+                await _remove_provider(s, row, raw, name)
             else:
+                options = (defaults, video_generation, circuit_breaker)
                 if (
-                    revision is not None
-                    or defaults is not None
-                    or circuit_breaker is not None
-                    or video_generation is not None
+                    revision is not None or any(value is not None for value in options)
                 ) and revision != row.revision:
                     raise ConnectionConflict("Workspace changed. Reload before saving.")
                 await store_provider(s, row, raw, name, provider, method, key)
-                if video_generation is not None:
-                    set_video(raw, name, video_generation)
-                if defaults is not None:
-                    set_features(raw, name, defaults)
-                if circuit_breaker is not None:
-                    set_breaker(raw, name, circuit_breaker)
-            if projects is not None:
-                if set(projects) - raw["projects"].keys():
-                    raise ValueError("Unknown project")
-                for project, options in raw["projects"].items():
-                    allowed = options["providers"]
-                    if project in projects and name not in allowed:
-                        allowed.append(name)
-                    if project not in projects and name in allowed:
-                        allowed.remove(name)
+                _connection_options(raw, name, *options)
+                if projects is not None:
+                    _set_provider_projects(raw, name, projects)
         else:
             raise ValueError("Unknown action")
         row.config = raw
@@ -897,12 +907,9 @@ async def update_connection(
             await move_connection(session, row, raw, name, replacement, subscription)
         if provider is not None:
             await store_provider(session, row, raw, replacement, provider, method, key)
-        if defaults is not None:
-            set_features(raw, replacement, defaults)
-        if video_generation is not None:
-            set_video(raw, replacement, video_generation)
-        if circuit_breaker is not None:
-            set_breaker(raw, replacement, circuit_breaker)
+        _connection_options(
+            raw, replacement, defaults, video_generation, circuit_breaker
+        )
         row.config = raw
         configuration(row)
         row.revision += 1

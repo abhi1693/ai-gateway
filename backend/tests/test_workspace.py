@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from providers import definition
 from service import Router
-from settings import Settings
+from settings import Provider, Settings
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from workspace import workspace_app
@@ -605,8 +605,6 @@ async def test_registered_workspace_tokens_and_restart(storage):
 
 
 async def test_provider_update_never_moves_credentials(storage):
-    from settings import Provider
-
     await db.mutate(
         storage,
         "local",
@@ -634,6 +632,46 @@ async def test_provider_update_never_moves_credentials(storage):
         assert db.configuration(await session.get(db.Workspace, "local")).projects[
             "app"
         ].providers == ["codex"]
+
+
+async def test_provider_project_assignment_distinguishes_omitted_and_empty(storage):
+    provider = Provider(base_url=URL)
+    await db.mutate(
+        storage, "local", "add", name="private", provider=provider, projects=["app"]
+    )
+    await db.mutate(storage, "local", "update", name="private", provider=provider)
+    async with AsyncSession(storage) as session:
+        row = await session.get(db.Workspace, "local")
+        assert row.config["projects"]["app"]["providers"] == ["codex", "private"]
+
+    await db.mutate(
+        storage, "local", "update", name="private", provider=provider, projects=[]
+    )
+    async with AsyncSession(storage) as session:
+        row = await session.get(db.Workspace, "local")
+        assert row.config["projects"]["app"]["providers"] == ["codex"]
+        assert "private" in row.config["providers"]
+
+
+async def test_unknown_project_rolls_back_provider_and_credentials(storage):
+    async with AsyncSession(storage) as session:
+        revision = (await session.get(db.Workspace, "local")).revision
+    with pytest.raises(ValueError, match="Unknown project"):
+        await db.mutate(
+            storage,
+            "local",
+            "add",
+            name="private",
+            provider=Provider(base_url=URL),
+            key="synthetic",
+            projects=["app", "missing"],
+        )
+    async with AsyncSession(storage) as session:
+        row = await session.get(db.Workspace, "local")
+        assert row.revision == revision
+        assert "private" not in row.credentials
+        assert "private" not in row.config["providers"]
+        assert row.config["projects"]["app"]["providers"] == ["codex"]
 
 
 def test_only_configured_hosts_can_select_callback(storage):
