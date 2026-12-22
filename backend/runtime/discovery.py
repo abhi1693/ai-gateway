@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import alias_graph
 import content_files
 import embeddings
+import image_edits
 import image_generation
 import image_inputs
 import intent
@@ -155,7 +156,7 @@ def summarize(profiles):
     }
 
 
-def model_endpoints(variants, purpose, provider, generates_images):
+def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
     if purpose == "embedding":
@@ -173,15 +174,16 @@ def model_endpoints(variants, purpose, provider, generates_images):
         and (protocol := native_protocol(provider))
     ):
         paths.extend([f"/v1/{protocol}", f"/v1/{COUNT_PATHS[protocol]}"])
-    if generates_images:
+    if any(v.get("image_min_inputs") == 0 for v in variants):
         paths.append(image_generation.PATH)
+    if any(v.get("image_editing") for v in variants):
+        paths.append(image_edits.PATH)
     return paths
 
 
 def model_metadata(profiles, limit, purpose, provider):
     """Only publish request-facing fields. Collapse indistinguishable paths."""
     variants = {}
-    generates_images = False
     for shape, facts, policy, book in profiles:
         if policy and routing.limit_issue(policy, facts, 0, 0):
             continue
@@ -212,9 +214,15 @@ def model_metadata(profiles, limit, purpose, provider):
         }
         if "image" in (shape.output_modalities or ()):
             image = dict(shape.image_fields)
-            variant["image_output_formats"] = image["image_output_formats"]
-            variant["image_min_inputs"] = image["image_min_inputs"]
-            generates_images |= not image["image_min_inputs"]
+            for key in (
+                "image_output_formats",
+                "image_min_inputs",
+                "image_editing",
+                "image_references",
+                "image_mask",
+                "image_max_inputs",
+            ):
+                variant[key] = image[key]
         if purpose == "embedding":
             variant["dimensions"] = facts.get("dimensions")
         variant["pricing"] = catalog_pricing(
@@ -242,9 +250,7 @@ def model_metadata(profiles, limit, purpose, provider):
         },
         "top_provider": {"max_completion_tokens": common("max_output_tokens")},
         "reasoning_efforts": common("reasoning_efforts"),
-        "supported_endpoints": model_endpoints(
-            choices, purpose, provider, generates_images
-        ),
+        "supported_endpoints": model_endpoints(choices, purpose, provider),
         "capabilities": choices,
     }
 

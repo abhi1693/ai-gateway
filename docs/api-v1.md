@@ -11,6 +11,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/models` | Token-scoped OpenAI model list. Each entry includes `id`, `object`, `created`, `owned_by` and `is_alias`. `X-AI-Provider: name` narrows discovery to a permitted account. |
 | `GET /v1/models/{model_id}` | Retrieve one visible catalog entry by exact ID. The same purpose and provider filters apply. Hidden and unknown IDs return 404. |
 | `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
+| `POST /v1/images/edits` | Edit a source image with optional references and a mask where supported. |
 | `POST /v1/images/generations` | Generate one inline image from a prompt using a permitted model or alias. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
@@ -234,7 +235,33 @@ Choose `output_format` from one variant’s `image_output_formats` with `image_m
 - [OpenRouter Images](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) uses the model’s advertised formats. Codex and generic chat paths return their native format without a format selector.
 - The gateway accepts static SVG geometry and text with explicit dimensions or a viewBox. It rejects active content, stylesheets, embedded images and external links. GIFs are limited to 128 frames and 64 Mi pixels across frames.
 
-Use chat or jobs for references, edits, masks, aspect ratios or queued delivery.
+### Image edits
+
+Use `POST /v1/images/edits` with a direct model or alias that advertises this endpoint in `GET /v1/models/{id}?purpose=image`. Check `image_editing`, `image_references`, `image_mask` and input counts on the same capability variant. The first image is the source. Later images are ordered references. A mask applies to the source only.
+
+```python
+with open("poster.png", "rb") as source:
+    result = client.images.edit(
+        model="studio/gpt-image-2.5-flare",
+        prompt="Change the background to light blue.",
+        image=source,
+    )
+```
+
+The [OpenAI edit request](https://developers.openai.com/api/reference/resources/images/methods/edit/) can use multipart form fields `model`, `prompt`, one or more `image` or `image[]` uploads and an optional `mask` upload. For JSON, use inline data URLs in `images` and optionally `mask`. The gateway does not fetch remote URLs or resolve provider file IDs.
+
+```json
+{
+  "model": "studio/gpt-image-2.5-flare",
+  "prompt": "Change the background to light blue.",
+  "images": [{"image_url": "data:image/png;base64,<poster>"}],
+  "mask": {"image_url": "data:image/png;base64,<mask>"}
+}
+```
+
+The same single-image options and base64 response as generation apply. Use chat or jobs for reference-only generation, exact pixel preservation, aspect ratios or queued delivery.
+
+#### Check image support
 
 Use `GET /v1/models?purpose=image` with the calling token. To list a particular account, set `X-AI-Provider` to its name. Inspect `OPTIONS /v1/chat/completions?model=...`. Match every requested feature on **one variant** with `image` in `output_modalities`.
 

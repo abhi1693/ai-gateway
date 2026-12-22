@@ -497,6 +497,18 @@ def test_chat_and_codex_receive_ordered_media_and_reject_unavailable_options():
             json={"model": "studio/text-only", "prompt": "A flower"},
         )
         assert generated.json()["data"] == [{"b64_json": output}]
+        path = "/v1/images/edits"
+        detail = c.get("/v1/models/studio/text-only?purpose=image").json()
+        assert path not in detail["supported_endpoints"]
+        edited = c.post(
+            path,
+            json={
+                "model": "studio/with-input",
+                "prompt": INSTRUCTION,
+                "images": [{"image_url": url} for url in (SOURCE, LOGO, STYLE)],
+            },
+        )
+        assert edited.json()["data"] == [{"b64_json": output}]
     body = edit("test", settings={}, mask=None, parts=[picture(SOURCE), picture(LOGO)])
     thread, turn = codex_chat.translate(body, "test")
     assert "Image 1 is the source" in thread["developerInstructions"]
@@ -517,7 +529,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
     # Retain the PNG signature, IHDR and IEND, but remove the image data.
     raw = base64.b64decode(returned)
     corrupt = base64.b64encode(raw[:33] + raw[-12:]).decode()
-    results = iter((returned, corrupt, returned, returned))
+    results = iter((returned, corrupt, returned, returned, returned))
     turns = []
     tid = str(uuid4())
     saved = tmp_path / "generated_images" / tid / "picture.png"
@@ -618,6 +630,16 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
                 json={"model": body["model"], "prompt": "A flower"},
             )
             assert generated.json()["data"] == [{"b64_json": returned}]
+            edited = await client.post(
+                "/v1/images/edits",
+                json={
+                    "model": body["model"],
+                    "prompt": INSTRUCTION,
+                    "images": [{"image_url": SOURCE}],
+                },
+            )
+            assert edited.json()["data"] == [{"b64_json": returned}]
+            assert "Image 1 is the source" in turns[-1][0]
             assert not saved.exists()
             assert account.active == 0
 
@@ -720,7 +742,22 @@ async def test_reference_jobs_match_alias_permissions(storage):
             assert (
                 denied.status_code == 403 and denied.json()["error"]["code"] == expected
             )
+            rejected = await c.post(
+                "/v1/images/edits",
+                json={
+                    "model": target,
+                    "prompt": INSTRUCTION,
+                    "images": [{"image_url": url} for url in (SOURCE, LOGO, STYLE)],
+                    "mask": {"image_url": MASK},
+                },
+            )
+            assert (
+                rejected.status_code == 403
+                and rejected.json()["error"]["code"] == expected
+            )
         assert not calls
+        detail = (await c.get("/v1/models/new?purpose=image")).json()
+        assert "/v1/images/edits" not in detail["supported_endpoints"]
         gallery = (await c.options(CHAT, params={"model": "team"})).json()
         assert all(not v["image_references"] for v in gallery["variants"])
         assert {v["image_mask"] for v in gallery["variants"]} == {True, False}

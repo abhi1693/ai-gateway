@@ -25,6 +25,7 @@ dependencies = [
     "pillow>=13.0.0",
     "xlsxwriter>=3.3.7",
     "ruamel-yaml>=0.18.10,<0.20",
+    "python-multipart>=0.0.37",
 ]
 
 [dependency-groups]

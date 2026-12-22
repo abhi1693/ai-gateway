@@ -420,6 +420,7 @@ class Observer:
             "/v1/models": "models",
             "/v1/embeddings": "embedding",
             "/v1/images/generations": "image",
+            "/v1/images/edits": "image",
             "/v1/systemone": "decision",
             "/v1/feedback": "feedback",
             "/v1/traces": "traces",

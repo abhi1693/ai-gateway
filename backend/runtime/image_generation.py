@@ -1,11 +1,9 @@
 """OpenAI Images wire format over the shared image delivery pipeline."""
 
-import json
-
 import content_files
+import image_edits
 import openai_images
 from async_work import compute, json_response, unpack
-from contracts import unique_object
 
 PATH = "/v1/images/generations"
 FIELDS = {
@@ -21,9 +19,9 @@ FIELDS = {
 }
 
 
-def parse(body):
-    data = json.loads(body, object_pairs_hook=unique_object)
-    if not isinstance(data, dict) or not {"model", "prompt"} <= data.keys() <= FIELDS:
+def parse(data, *, edit):
+    allowed = FIELDS | {"images", "mask"} if edit else FIELDS
+    if not isinstance(data, dict) or not {"model", "prompt"} <= data.keys() <= allowed:
         raise ValueError
     prompt = data["prompt"]
     if not isinstance(prompt, str) or not prompt.strip():
@@ -42,9 +40,10 @@ def parse(body):
     }
     if "output_format" in data:
         options["output_format"] = data["output_format"]
+    content = image_edits.content(data, options) if edit else prompt
     return {
         "model": data["model"],
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [{"role": "user", "content": content}],
         "modalities": ["image"],
         "include_input": False,
         **({"image": options} if options else {}),

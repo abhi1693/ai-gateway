@@ -268,7 +268,8 @@ async def test_alias_only_image_job_and_safe_failure(storage):
         if req.method == "GET":
             return httpx.Response(200, json={"data": [{"id": ASTRA}]})
         calls.append(req.url.path)
-        if json.loads(req.content)["input"] == "A flower":
+        body = json.loads(req.content)
+        if body["input"] == "A flower" or body["tools"][0]["action"] == "edit":
             return httpx.Response(
                 200,
                 json={
@@ -333,3 +334,21 @@ async def test_alias_only_image_job_and_safe_failure(storage):
         assert generated.json()["data"] == [{"b64_json": png()}]
         assert generated.json()["usage"]["total_tokens"] == 11
         assert calls == ["/v1/responses"] * 2
+        path = "/v1/images/edits"
+        assert path in detail.json()["supported_endpoints"]
+        edit = {
+            "model": "art",
+            "prompt": "Change the color",
+            "images": [{"image_url": "data:image/png;base64," + png()}],
+        }
+        denied = await c.post(path, json={**edit, "model": TARGET + ASTRA})
+        assert denied.status_code == 403
+        edited = await c.post(
+            path,
+            data={"model": "art", "prompt": edit["prompt"]},
+            files={"image": ("a.png", base64.b64decode(png()), "image/png")},
+        )
+        assert edited.status_code == 200, edited.text[:200]
+        assert edited.headers["X-AI-Trace-ID"]
+        assert edited.json()["data"] == [{"b64_json": png()}]
+        assert calls == ["/v1/responses"] * 3

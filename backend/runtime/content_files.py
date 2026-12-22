@@ -569,7 +569,7 @@ class Delivery:
     # Validated PNG data is kept only for the duration of an opted-in edit.
     preserve: tuple[str, str] | None = None
     opaque: bool = False
-    generation: bool = False
+    single_image: bool = False
 
 
 async def prepare(data, scope):
@@ -634,7 +634,7 @@ async def prepare(data, scope):
         visible if echo else None,
         preserve,
         opaque,
-        generation=scope.get("image_generation", False),
+        single_image=bool(scope.get("image_endpoint")),
     )
 
 
@@ -734,7 +734,7 @@ async def finish(body, delivery, *, checked_media):
             "audio" if mode == "audio" else mode + "s"
         ):
             raise FileProblem(mode + "_output_missing")
-    if delivery.generation and len(message["images"]) != 1:
+    if delivery.single_image and len(message["images"]) != 1:
         raise FileProblem("invalid_provider_file")
     size = 0
     if doc := delivery.document:

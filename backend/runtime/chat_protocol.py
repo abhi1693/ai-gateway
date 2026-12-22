@@ -9,6 +9,7 @@ import claude_messages
 import codex_chat
 import console
 import content_files
+import image_edits
 import image_generation
 import image_inputs
 import native_api
@@ -16,12 +17,13 @@ import policies
 import routing
 import searxng
 from async_work import LARGE, compute
-from catalog import model_id
 from contracts import unique_object
 from costs import messages as cost_messages
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from provider_errors import explanation
+
+from catalog import model_id
 
 MAX_MESSAGES = 1024
 TASK_LIMIT = 2048
@@ -254,10 +256,18 @@ def decision_result(result, questions):
     return {"model": model_id(result.get("model")), "answers": answers, "usage": counts}
 
 
+def media_type(request):
+    return request.headers.get("content-type", "").partition(";")[0].strip().lower()
+
+
 def is_json_request(request):
+    return media_type(request) == "application/json"
+
+
+def is_edit_upload(request):
     return (
-        request.headers.get("content-type", "").partition(";")[0].strip().lower()
-        == "application/json"
+        request.scope.get("image_endpoint") == image_edits.PATH
+        and media_type(request) == "multipart/form-data"
     )
 
 
@@ -272,20 +282,42 @@ async def payload(request, decision=False, *, allow_tools=False) -> dict | JSONR
         return failure(400, "invalid_request")
 
 
-async def _read_payload(request, decision, allow_tools):
-    body = bytearray()
-    async with asyncio.timeout(15):
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > (
-                INPUT_LIMIT if decision else content_files.WIRE_LIMIT
-            ):
-                raise OverflowError
-            body.extend(chunk)
-    if request.scope.get("image_generation"):
-        if len(body) > INPUT_LIMIT:
+async def bounded_body(request, limit):
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
             raise OverflowError
-        view = await compute(image_generation.parse, body)
-        return validate_payload(view, len(body), decision=False, allow_tools=False)
+        yield chunk
+
+
+def image_payload(body, edit):
+    if isinstance(body, dict):
+        size = len(json.dumps(body, ensure_ascii=False).encode())
+    else:
+        size = len(body)
+        body = json.loads(body, object_pairs_hook=unique_object)
+    view = image_generation.parse(body, edit=edit)
+    return validate_payload(view, size, decision=False, allow_tools=False)
+
+
+async def _read_payload(request, decision, allow_tools):
+    endpoint = request.scope.get("image_endpoint")
+    limit = (
+        INPUT_LIMIT
+        if decision or endpoint == image_generation.PATH
+        else content_files.WIRE_LIMIT
+    )
+    stream = bounded_body(request, limit)
+    async with asyncio.timeout(15):
+        if is_edit_upload(request):
+            body = await image_edits.multipart(request.headers, stream)
+        else:
+            body = bytearray()
+            async for chunk in stream:
+                body.extend(chunk)
+    if endpoint:
+        return await compute(image_payload, body, endpoint == image_edits.PATH)
     if request.scope.get("embedding_request"):
         from embeddings import parse as parse_embedding
 

@@ -15,6 +15,7 @@ import discovery
 import eligibility
 import embeddings
 import execution
+import image_edits
 import image_generation
 import intent
 import jobs
@@ -26,7 +27,6 @@ import timeline
 from async_work import compute, json_response
 from caching import keys as cache_keys
 from caching import runtime as cache_runtime
-from catalog import OperationCatalog, connection
 from chat_output import Stream
 from chat_protocol import (
     AliasOptions,
@@ -34,6 +34,7 @@ from chat_protocol import (
     denied_feature,
     failure,
     is_alias,
+    is_edit_upload,
     is_json_request,
     normalize_chat_options,
     payload,
@@ -57,6 +58,8 @@ from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
+
+from catalog import OperationCatalog, connection
 
 
 class Admission:
@@ -548,9 +551,10 @@ def install(
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
 
+    @api.post(image_edits.PATH, max_body_size=content_files.WIRE_LIMIT)
     @api.post(image_generation.PATH, max_body_size=content_files.WIRE_LIMIT)
-    async def generate_image(request: Request):
-        request.scope["image_generation"] = True
+    async def images(request: Request):
+        request.scope["image_endpoint"] = request.scope["route"].path
         return await image_generation.response(await inference(request, decision=False))
 
     @api.post(embeddings.PATH, max_body_size=content_files.WIRE_LIMIT)
@@ -627,7 +631,7 @@ def install(
             or preview
             or native
             or scope.get("embedding_request")
-            or scope.get("image_generation")
+            or scope.get("image_endpoint")
         ):
             await cache_runtime.prepare(request, data, alias)
         alias = policies.tighten(alias, data)
@@ -646,7 +650,9 @@ def install(
         if name is None:
             return failure(401, "invalid_api_key")
         project, policy = policies.request_project(cfg, name, request.scope)
-        if not is_json_request(request):
+        if not is_json_request(request) and not is_edit_upload(request):
+            if request.scope.get("image_endpoint") == image_edits.PATH:
+                return failure(415, "expected_json_or_multipart")
             return failure(415, "expected_json")
         now = time.monotonic()
         admission = request.scope.get("admission", local_admission)
