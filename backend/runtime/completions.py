@@ -2,14 +2,11 @@
 
 import asyncio
 import copy
-import ssl
 import time
 from collections import Counter, defaultdict, deque
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
 from functools import partial
 
-import affinity
 import circuits
 import codex_chat
 import console
@@ -18,47 +15,46 @@ import discovery
 import eligibility
 import execution
 import grok_responses
-import httpx
-import image_inputs
 import intent
 import jobs
 import journal
-import openai_images
-import openrouter_images
 import policies
 import routing
 import searxng
 import timeline
-from async_work import compute, json_response, unpack
+from async_work import compute, json_response
 from caching import keys as cache_keys
-from caching import prompt as prompt_cache
 from caching import runtime as cache_runtime
 from chat_output import Stream
 from chat_protocol import (
     chat_target,
     denied_feature,
     failure,
-    image_output_blocks,
     is_alias,
     is_json_request,
     normalize_chat_options,
     payload,
-    qualified_model,
     rejection,
+)
+from completion_pipeline.admission import CallAdmission
+from completion_pipeline.attempts import CompletionPipeline
+from completion_pipeline.dispatch import (
+    ProviderDispatch,
+    responses_error,
+    token_limit,
 )
 from costs import auxiliary, budgets, ledger
 from costs import messages as cost_messages
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from models.codex import CodexModel
 from pool import matches
 from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
-from upstream import ProviderCall
 
-from catalog import Cache, connection, http_models, resolve_headers
+from catalog import Cache, connection, http_models
 
 
 class Admission:
@@ -123,171 +119,6 @@ async def _rank_candidates(run, rank, refresh, *, classify):
         # Classification or a concurrent cache miss can consume the last quota.
         details, rules = await refresh()
     return await rank(details, rules, assessment), details
-
-
-def _token_limit(data, maximum) -> int | JSONResponse:
-    if "max_tokens" in data and "max_completion_tokens" in data:
-        return failure(400, "conflicting_token_limits")
-    limit = data.get("max_tokens", data.get("max_completion_tokens", maximum))
-    if type(limit) is not int or not 0 < limit <= maximum:
-        return failure(400, "invalid_token_limit")
-    return limit
-
-
-def _responses_error(support):
-    return (
-        "unsupported_openai_search_request"
-        if support.responses_search
-        else "unsupported_grok_request"
-    )
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class PreparedHTTP:
-    url: str
-    headers: dict
-    tls: ssl.SSLContext
-    support: Capabilities
-    data: dict
-    include_usage: bool
-    token_field: str
-    translated: dict | None
-
-    def payload(self, data, *, external_search):
-        if self.translated is None:
-            return data
-        # Search adds evidence after admission, invalidating the preflight translation.
-        if external_search:
-            return grok_responses.translate(data, self.token_field)
-        return self.translated
-
-
-async def _prepare_provider_payload(
-    original, support, url, token_field, budget, *, decision, delivery
-):
-    data = dict(original)
-    data.pop("max_tokens", None)
-    data.pop("max_completion_tokens", None)
-    if not decision:
-        data[token_field] = budget
-    if support.pcm_audio and "audio" in data:
-        # OpenRouter accepts only streamed PCM16. The caller still receives a complete WAV.
-        data.update(
-            stream=True,
-            stream_options={"include_usage": True},
-            audio={**data["audio"], "format": "pcm16"},
-        )
-    if support.protocol == "openrouter_images":
-        url, data = await compute(openrouter_images.translate, original, support)
-    elif support.image_only:
-        url, data = await compute(
-            openai_images.translate,
-            original,
-            budget,
-            responses=support.protocol == "openai_responses_image",
-            opaque=bool(delivery and delivery.opaque),
-        )
-    elif "image" in data.get("modalities", ()):
-        data = image_inputs.chat_request(data)
-    return url, data
-
-
-def _begin_call(cfg, registered, job, meter, role, original, decision):
-    model = original["model"]
-    meter.registry = registered
-    meter.operation = next(
-        (
-            m
-            for m in ("image", "video", "audio")
-            if m in (original.get("modalities") or ())
-        ),
-        None,
-    )
-    if decision:
-        meter.operation = "decision"
-    job.begin_call(meter, role, model)
-    name = meter.connection
-    if name and not job.batch:
-        meter.breaker = circuits.policy(cfg, name)
-        meter.circuit_key = (
-            meter.owner,
-            name,
-            circuits.key(meter.breaker, model),
-        )
-
-
-def _check_call_cost(job, meter):
-    quote = meter.pricing.quote(
-        meter.input_bound,
-        meter.output_bound,
-        unbounded=meter.unbounded,
-    )
-    meter.call["estimated_usd"] = float(quote) if quote is not None else None
-    if job.alias and job.alias.max_cost_usd is not None:
-        estimate = meter.call.get("estimated_usd")
-        if estimate is None or estimate + job.cost() > job.alias.max_cost_usd:
-            return failure(400, "auxiliary_cost_unavailable_or_exceeded")
-    return None
-
-
-async def _admit_meter(meter, job, scope, original, routed, stack):
-    error = await meter.admit(continuation=bool(job and job.registered))
-    if error:
-        if error in {"cost_unbounded", "cost_budget_exhausted"}:
-            return rejection(meter.cost_denial)
-        code = {
-            "invalid_api_key": 401,
-            "workspace_changed": 409,
-            "duplicate_request": 409,
-            "execution_expired": 409,
-            "provider_cooling_down": 503,
-        }.get(error, 429)
-        return failure(
-            code,
-            error,
-            meter.retry_after if code in (429, 503) else None,
-        )
-    meter.include_search_query = scope.get("include_query", True)
-    meter.routed = routed
-    meter.observation.model = original["model"]
-    fmt = original.get("response_format")
-    kind = fmt.get("type") if isinstance(fmt, dict) else None
-    meter.observation.structured = kind in ("json_object", "json_schema")
-    if kind == "json_schema":
-        spec = fmt.get("json_schema")
-        meter.observation.schema = (
-            spec.get("schema", False) if isinstance(spec, dict) else False
-        )
-    stack.push_async_callback(meter.close)
-    return None
-
-
-async def _retrieve_search(scope, run, meter):
-    # Only reuse evidence from this execution after normal admission.
-    if run and run.retrieval is not None:
-        suffix, meter.searxng = run.retrieval
-        return suffix
-    try:
-        started = time.monotonic()
-        rows = await searxng.search(scope["search_query"])
-    except searxng.SearchError as exc:
-        return failure(502, str(exc))
-    if meter:
-        meter.searxng = {
-            "duration_ms": round((time.monotonic() - started) * 1000),
-            "sources": [{"title": item["title"], "url": item["url"]} for item in rows],
-            **({"query": scope["search_query"]} if scope["include_query"] else {}),
-        }
-        meter.operations["searxng"] = "search"
-        if run:
-            run.operations += 1
-            run.search_attempts += 1
-        if error := await meter.recheck():
-            return failure(401 if error == "invalid_api_key" else 409, error)
-    suffix = searxng.prompt(rows)
-    if run and meter:
-        run.retrieval = (suffix, meter.searxng)
-    return suffix
 
 
 async def database_unavailable(request, exc):
@@ -881,7 +712,7 @@ def install(
         return await run.reuse.lookup(run, data, stack, validate, cfg)
 
     async def preview_direct(request, project, policy, target, data, decision):
-        limit = _token_limit(data, project.max_tokens)
+        limit = token_limit(data, project.max_tokens)
         if isinstance(limit, JSONResponse):
             return limit
         denial = await direct_budget_denial(
@@ -908,7 +739,7 @@ def install(
                 issue = (
                     "unsupported_codex_request"
                     if target in cfg.accounts
-                    else _responses_error(caps)
+                    else responses_error(caps)
                 )
         # A request that cannot be translated is ineligible regardless of budget.
         if issue:
@@ -989,11 +820,9 @@ def install(
                 return discovery.alias_validation(
                     data, options.schema, effective, run, rows=rows
                 )
-            request.scope["execution"] = run
-            stack.push_async_callback(run.save)
-            response = await reuse_response(run, data, policy, stack)
+            response = await pipeline.start(request, run, data, policy, stack)
             if response is None:
-                response = await run_alias(
+                response = await pipeline.run_alias(
                     request, project, policy, admission, data, run, stack
                 )
         except HTTPException as exc:
@@ -1048,7 +877,7 @@ def install(
             return await preview_direct(
                 request, project, policy, target, data, decision
             )
-        return await run_direct(
+        return await pipeline.run_direct(
             request, project, policy, admission, data, target, stack, decision=decision
         )
 
@@ -1078,421 +907,18 @@ def install(
             return failure(404, "model_not_found")
         return target
 
-    async def run_direct(
-        request, project, policy, admission, data, target, stack, *, decision
-    ):
-        model = data["model"]
-        run = None
-        if request.scope.get("token_meter") and not request.scope.get(
-            "parent_execution"
-        ):
-            try:
-                run = execution.Execution(
-                    request,
-                    None,
-                    {**data, "model": qualified_model(target, model)},
-                    None,
-                    None,
-                    project=project,
-                )
-            except HTTPException as exc:
-                return failure(exc.status_code, exc.detail)
-            choice = routing.Candidate(
-                model=model,
-                connection=target,
-                target=target,
-                reasoning_effort=data.get("reasoning_effort"),
-            )
-            request.scope["execution"] = run
-            stack.push_async_callback(run.save)
-            response = await reuse_response(run, data, policy, stack, choice)
-            if response is not None:
-                return await run.decorate(response)
-            run.attempt(choice, run.meter)
-            if run.reuse:
-                await run.reuse.selected(
-                    cfg, choice, data, cache_destination(choice, data)
-                )
-        response = await execute(
-            request,
-            project,
-            policy,
-            admission,
-            data,
-            target,
-            stack,
-            decision=decision,
-            run=run,
-        )
-        if run:
-            run.report["attempts"][-1]["status"] = response.status_code
-            return await run.decorate(response)
-        return response
-
-    async def prepare_attempt(request, run, root, choice, meter, outgoing):
-        await compute(run.apply_branch, cfg, root, choice, outgoing)
-        alias = run.alias
-        execution.select_deadline(request.scope, alias)
-        if error := run.branch_budget_error(choice, outgoing):
-            return error
-        affinity.record(run, choice, root, cfg, alias)
-        run.attempt(choice, meter)
-        if run.reuse:
-            await run.reuse.selected(
-                cfg, choice, outgoing, cache_destination(choice, outgoing)
-            )
-        return None
-
-    async def prime_response(response, connection, meter):
-        if not isinstance(response, Stream) or connection in cfg.accounts:
-            return response
-        if await response.prime(meter):
-            return response
-        status = meter.observation.status
-        return failure(
-            status if status in (400, 422, 429, 504) else 502,
-            "provider_timeout" if status == 504 else "upstream_error",
-        )
-
-    async def finish_buffered(request, run, data, result, response, stack):
-        """Return the final response, or None when the evaluator vetoes the answer."""
-        if run.alias.evaluator:
-            if violation := run.budget_error(calls_needed=1):
-                return failure(429, violation)
-            start = time.monotonic()
-            try:
-                approved = await request.scope["review"](
-                    run.alias.evaluator, run.messages, result, run
-                )
-            finally:
-                run.phase("evaluation", start)
-            if violation := run.budget_error():
-                return failure(429, violation)
-            if not approved:
-                return None
-        if data.get("stream"):
-            include = data.get("stream_options") == {"include_usage": True}
-            return Stream(execution.buffered(result, include), stack)
-        return response
-
-    async def select_attempt(request, run, root, policy, admission, data, last_failure):
-        """Return a prepared attempt, a terminal response, or None if retries ran out."""
-        retry = bool(run.report["attempts"])
-        run.alias = root
-        execution.select_deadline(request.scope, root)
-        if error := run.budget_error(calls_needed=run.answer_calls):
-            return last_failure or failure(429, error)
-        if error := run.search_budget_error(data):
-            return failure(429, error)
-        meter = request.scope["new_meter"]() if retry else run.meter
-        choice = await choose(
-            policy,
-            meter,
-            admission,
-            data,
-            request.scope["assess"],
-            run,
-            dimensions=request.scope.get("image_dimensions", ()),
-        )
-        if choice is None:
-            return None if retry else failure(503, "no_eligible_model")
-        outgoing = {**data, "model": choice.model}
-        if error := await prepare_attempt(request, run, root, choice, meter, outgoing):
-            return failure(429, error)
-        return choice, outgoing
-
-    async def run_alias(request, project, policy, admission, data, run, stack):
-        root = run.alias
-        run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
-
-        last_failure = None
-        # Allow a bounded number of admission races independently of the
-        # dispatch ceiling. Every retry still passes the normal grant and budget checks.
-        for _ in range(14):
-            if sum(bool(a.get("dispatched")) for a in run.report["attempts"]) >= 7:
-                break
-            selected = await select_attempt(
-                request, run, root, policy, admission, data, last_failure
-            )
-            if selected is None:
-                break
-            if isinstance(selected, Response):
-                return selected
-            choice, outgoing = selected
-            meter = run.meter
-            alias = run.alias
-            attempt = run.report["attempts"][-1]
-            args = (
-                request,
-                project,
-                policy,
-                admission,
-                outgoing,
-                choice.connection,
-            )
-            async with AsyncExitStack() as attempt_stack:
-                response = await execute(*args, attempt_stack, run=run)
-                response = await prime_response(response, choice.connection, meter)
-                attempt["status"] = response.status_code
-                if response.status_code != 200:
-                    code = (await unpack(response))["error"]["code"]
-                    if run.retry_provider(choice, code):
-                        last_failure = response
-                        continue
-                    return response
-                if last_failure is not None:
-                    console.recovered()
-                last_failure = None
-                if not run.buffered:
-                    # Settle after public delivery, including streamed chunks.
-                    stack.push_async_callback(attempt_stack.pop_all().aclose)
-                    return response
-                result = await unpack(response)
-                run.record_usage(meter)
-                if violation := run.budget_error():
-                    meter.observation.success = False
-                    return failure(429, violation)
-                error = await run.validate_answer(result)
-                if error:
-                    meter.observation.success = False
-                elif not alias.evaluator and not data.get("stream"):
-                    # The last check has passed. Settle the accepted answer, usage
-                    # and project lease together, as for an unbuffered response.
-                    run.status = response.status_code
-            # Release the answer slot and settle token usage before the independent
-            # evaluator starts. Evaluators can only veto, never choose a provider.
-            if not error:
-                final = await finish_buffered(
-                    request, run, data, result, response, stack
-                )
-                if final is not None:
-                    return final
-                error = "evaluation_failed"
-                attempt.update(success=False, validation=error)
-            if not run.escalate(choice, error):
-                break
-        return last_failure or failure(502, "output_validation_failed")
-
-    async def call_pricing(job, meter, model, *, routed_answer):
-        if routed_answer:
-            return job.answer_info
-        name = meter.connection
-        if name in cfg.accounts and cfg.accounts[name].auth == "chatgpt":
-            return {"subscription": True}
-        details = await snapshots.get(meter, [name], {}, prices_only=True)
-        return details[name].get("insights", {}).get(model, {})
-
-    async def admit_call(
-        call,
-        scope,
-        project,
-        source_name,
-        original,
-        decision,
-        data,
-        *,
-        protocol,
-        headers=None,
-    ):
-        """Return the admitted payload and headers, or a rejection before dispatch."""
-        meter = call.meter
-        if not meter:
-            return data, headers
-        parent = scope.get("parent_execution")
-        job = parent or call.run
-        routed = bool(call.run and call.run.alias)
-        if source_name != "codex":
-            meter.connection = source_name
-            meter.capacity = cfg.providers[source_name].concurrency
-        if job:
-            role = scope.get("auxiliary_role", "answer") if parent else "answer"
-            _begin_call(cfg, registered, job, meter, role, original, decision)
-            routed_answer = role == "answer" and routed
-            info = await call_pricing(
-                job, meter, call.model, routed_answer=routed_answer
-            )
-            priced = original
-            if source_name != "codex" and not decision:
-                data, headers, priced = await prompt_cache.prepare(
-                    cfg.providers[meter.connection],
-                    protocol,
-                    meter,
-                    info,
-                    original,
-                    data,
-                    headers,
-                )
-            if job.batch and source_name != "codex":
-                protocol = "openai_batch"
-            await ledger.prepare(meter, call.model, info, priced, protocol, project)
-            # Ranking already quoted routed answers unless prompt caching changed the input.
-            needs_quote = not routed_answer or priced is not original
-            if needs_quote and (denied := _check_call_cost(job, meter)):
-                return denied
-        if rejected := await _admit_meter(
-            meter, job, scope, original, routed or parent is not None, call.stack
-        ):
-            return rejected
-        return data, headers
-
-    async def prepare_http(source_name, original, maximum, *, decision, delivery):
-        url, headers, tls, token_field = bindings[source_name]
-        budget = _token_limit(original, maximum)
-        if isinstance(budget, JSONResponse):
-            return budget
-        support = support_for(source_name, original["model"]).for_request(original)
-        url, data = await _prepare_provider_payload(
-            original,
-            support,
-            url,
-            token_field,
-            budget,
-            decision=decision,
-            delivery=delivery,
-        )
-        translated = None
-        include_usage = data.get("stream_options") == {"include_usage": True}
-        if support.protocol == "responses":
-            url = cfg.providers[source_name].base_url.rstrip("/") + "/responses"
-            try:
-                translated = grok_responses.translate(data, token_field)
-            except (TypeError, KeyError, AttributeError, ValueError):
-                return failure(400, _responses_error(support))
-        # Credential refresh can wait on both the identity provider and database.
-        # Revalidate all grants after it, immediately before the actual request.
-        try:
-            outgoing_headers = await resolve_headers(headers)
-        except (ValueError, httpx.HTTPError):
-            return failure(503, "provider_credentials_unavailable")
-        return PreparedHTTP(
-            url=url,
-            headers=outgoing_headers,
-            tls=tls,
-            support=support,
-            data=data,
-            include_usage=include_usage,
-            token_field=token_field,
-            translated=translated,
-        )
-
-    async def execute(
-        request,
-        project,
-        policy,
-        admission,
-        data,
-        member,
-        stack,
-        *,
-        decision=False,
-        run=None,
-    ):
-        model = data["model"]
-        routed = bool(run and run.alias)
-        if request.scope.get("batch_job") and (
-            not run
-            or not run.batch
-            or decision
-            or not batch_supported(member, model, data)
-        ):
-            return failure(400, "batch_unsupported")
-        flags = cfg.features.get(member, default_policy).effective(model)
-        if denied := denied_feature(data, flags):
-            return failure(403, denied)
-        if unsupported := support_for(member, model).unsupported(
-            data,
-            policy and policy.budget,
-            max_tokens=project.max_tokens,
-            dimensions=request.scope.get("image_dimensions", ()),
-        ):
-            return failure(400, unsupported)
-        image_blocks = image_output_blocks(
-            member, data, flags, decision=decision, alias=run.alias if routed else None
-        )
-        meter = run.meter if run else request.scope.get("token_meter")
-        if member in cfg.accounts:
-            source_name = "codex"
-        else:
-            if admission.providers[member] >= cfg.providers[member].concurrency:
-                return failure(429, "provider_busy")
-            admission.reserve(stack, admission.providers, member)
-            source_name = member
-        call = ProviderCall(
-            model,
-            meter,
-            run,
-            stack,
-            request.scope.get("delivery"),
-            blocked_image=image_blocks.get(source_name),
-        )
-        # Only translate a copy. Policies, pricing and output measurement must
-        # see the original chat fields, even for Responses-based providers.
-        original = data
-        external_search = searxng.requested(data)
-        if external_search and (
-            not request.scope.get("search_query")
-            or data["messages"][-1]["role"] != "user"
-        ):
-            return failure(400, "search_query_required")
-
-        if run and not routed:
-            run.report["attempts"][-1]["subscription"] = (
-                source_name == "codex" and cfg.accounts[member].auth == "chatgpt"
-            )
-        if source_name == "codex":
-            prepared = await call.prepare_codex(data, pool, member)
-            if isinstance(prepared, JSONResponse):
-                return prepared
-            protocol = "codex"
-            outgoing_headers = None
-        else:
-            http = await prepare_http(
-                source_name,
-                original,
-                project.max_tokens,
-                decision=decision,
-                delivery=call.delivery,
-            )
-            if isinstance(http, JSONResponse):
-                return http
-            data = http.data
-            protocol = http.support.protocol
-            outgoing_headers = http.headers
-
-        admitted = await admit_call(
-            call,
-            request.scope,
-            project,
-            source_name,
-            original,
-            decision,
-            data,
-            protocol=protocol,
-            headers=outgoing_headers,
-        )
-        if isinstance(admitted, Response):
-            return admitted
-        data, outgoing_headers = admitted
-        if external_search:
-            suffix = await _retrieve_search(request.scope, run, meter)
-            if not isinstance(suffix, str):
-                return suffix
-            data = searxng.augment(data, suffix)
-        if source_name == "codex":
-            return await call.codex(
-                data, pool, member, None if external_search else prepared, image_blocks
-            )
-        return await call.http(
-            http.payload(data, external_search=external_search),
-            url=http.url,
-            headers=outgoing_headers,
-            tls=http.tls,
-            source_name=source_name,
-            provider=cfg.providers[source_name],
-            support=http.support,
-            sockets=request.scope.get("connections"),
+    pipeline = CompletionPipeline(
+        dispatch=ProviderDispatch(
+            cfg=cfg,
+            pool=pool,
+            bindings=bindings,
+            support_for=support_for,
+            batch_supported=batch_supported,
+            default_policy=default_policy,
+            calls=CallAdmission(cfg, registered, snapshots),
             transport=transport,
-            decision=decision,
-            include_usage=http.include_usage,
-            policy=policy,
-        )
+        ),
+        choose=choose,
+        reuse_response=reuse_response,
+        cache_destination=cache_destination,
+    )

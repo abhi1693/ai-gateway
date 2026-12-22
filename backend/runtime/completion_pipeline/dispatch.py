@@ -1,0 +1,309 @@
+"""Validate a provider request, prepare its transport and dispatch after admission."""
+
+import ssl
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import grok_responses
+import httpx
+import image_inputs
+import openai_images
+import openrouter_images
+import searxng
+from async_work import compute
+from chat_protocol import (
+    denied_feature,
+    failure,
+    image_output_blocks,
+)
+from fastapi.responses import JSONResponse, Response
+from providers import Capabilities
+from settings import FeaturePolicy, Settings
+from upstream import ProviderCall
+
+from catalog import resolve_headers
+
+from .admission import CallAdmission
+
+
+def token_limit(data, maximum) -> int | JSONResponse:
+    if "max_tokens" in data and "max_completion_tokens" in data:
+        return failure(400, "conflicting_token_limits")
+    limit = data.get("max_tokens", data.get("max_completion_tokens", maximum))
+    if type(limit) is not int or not 0 < limit <= maximum:
+        return failure(400, "invalid_token_limit")
+    return limit
+
+
+def responses_error(support):
+    return (
+        "unsupported_openai_search_request"
+        if support.responses_search
+        else "unsupported_grok_request"
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PreparedHTTP:
+    url: str
+    headers: dict
+    tls: ssl.SSLContext
+    support: Capabilities
+    data: dict
+    include_usage: bool
+    token_field: str
+    translated: dict | None
+
+    def payload(self, data, *, external_search):
+        if self.translated is None:
+            return data
+        # Search adds evidence after admission, invalidating the preflight translation.
+        if external_search:
+            return grok_responses.translate(data, self.token_field)
+        return self.translated
+
+
+async def _prepare_provider_payload(
+    original, support, url, token_field, budget, *, decision, delivery
+):
+    data = dict(original)
+    data.pop("max_tokens", None)
+    data.pop("max_completion_tokens", None)
+    if not decision:
+        data[token_field] = budget
+    if support.pcm_audio and "audio" in data:
+        # OpenRouter accepts only streamed PCM16. The caller still receives a complete WAV.
+        data.update(
+            stream=True,
+            stream_options={"include_usage": True},
+            audio={**data["audio"], "format": "pcm16"},
+        )
+    if support.protocol == "openrouter_images":
+        url, data = await compute(openrouter_images.translate, original, support)
+    elif support.image_only:
+        url, data = await compute(
+            openai_images.translate,
+            original,
+            budget,
+            responses=support.protocol == "openai_responses_image",
+            opaque=bool(delivery and delivery.opaque),
+        )
+    elif "image" in data.get("modalities", ()):
+        data = image_inputs.chat_request(data)
+    return url, data
+
+
+async def _retrieve_search(scope, run, meter):
+    # Only reuse evidence from this execution after normal admission.
+    if run and run.retrieval is not None:
+        suffix, meter.searxng = run.retrieval
+        return suffix
+    try:
+        started = time.monotonic()
+        rows = await searxng.search(scope["search_query"])
+    except searxng.SearchError as exc:
+        return failure(502, str(exc))
+    if meter:
+        meter.searxng = {
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "sources": [{"title": item["title"], "url": item["url"]} for item in rows],
+            **({"query": scope["search_query"]} if scope["include_query"] else {}),
+        }
+        meter.operations["searxng"] = "search"
+        if run:
+            run.operations += 1
+            run.search_attempts += 1
+        if error := await meter.recheck():
+            return failure(401 if error == "invalid_api_key" else 409, error)
+    suffix = searxng.prompt(rows)
+    if run and meter:
+        run.retrieval = (suffix, meter.searxng)
+    return suffix
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProviderDispatch:
+    cfg: Settings
+    pool: object
+    bindings: dict
+    support_for: Callable
+    batch_supported: Callable
+    default_policy: FeaturePolicy
+    calls: CallAdmission
+    transport: object
+
+    async def prepare_http(self, source_name, original, maximum, *, decision, delivery):
+        url, headers, tls, token_field = self.bindings[source_name]
+        budget = token_limit(original, maximum)
+        if isinstance(budget, JSONResponse):
+            return budget
+        support = self.support_for(source_name, original["model"]).for_request(original)
+        url, data = await _prepare_provider_payload(
+            original,
+            support,
+            url,
+            token_field,
+            budget,
+            decision=decision,
+            delivery=delivery,
+        )
+        translated = None
+        include_usage = data.get("stream_options") == {"include_usage": True}
+        if support.protocol == "responses":
+            url = self.cfg.providers[source_name].base_url.rstrip("/") + "/responses"
+            try:
+                translated = grok_responses.translate(data, token_field)
+            except (TypeError, KeyError, AttributeError, ValueError):
+                return failure(400, responses_error(support))
+        # Credential refresh can wait on both the identity provider and database.
+        # Revalidate all grants after it, immediately before the actual request.
+        try:
+            outgoing_headers = await resolve_headers(headers)
+        except (ValueError, httpx.HTTPError):
+            return failure(503, "provider_credentials_unavailable")
+        return PreparedHTTP(
+            url=url,
+            headers=outgoing_headers,
+            tls=tls,
+            support=support,
+            data=data,
+            include_usage=include_usage,
+            token_field=token_field,
+            translated=translated,
+        )
+
+    def validate(self, request, project, policy, data, member, decision, run):
+        model = data["model"]
+        if request.scope.get("batch_job") and (
+            not run
+            or not run.batch
+            or decision
+            or not self.batch_supported(member, model, data)
+        ):
+            return failure(400, "batch_unsupported")
+        flags = self.cfg.features.get(member, self.default_policy).effective(model)
+        if denied := denied_feature(data, flags):
+            return failure(403, denied)
+        if unsupported := self.support_for(member, model).unsupported(
+            data,
+            policy and policy.budget,
+            max_tokens=project.max_tokens,
+            dimensions=request.scope.get("image_dimensions", ()),
+        ):
+            return failure(400, unsupported)
+        return flags
+
+    async def prepare(self, call, source_name, member, original, project, decision):
+        if source_name == "codex":
+            return await call.prepare_codex(original, self.pool, member)
+        return await self.prepare_http(
+            source_name,
+            original,
+            project.max_tokens,
+            decision=decision,
+            delivery=call.delivery,
+        )
+
+    def reserve_source(self, member, admission, stack):
+        if member in self.cfg.accounts:
+            return "codex"
+        if admission.providers[member] >= self.cfg.providers[member].concurrency:
+            return None
+        admission.reserve(stack, admission.providers, member)
+        return member
+
+    async def execute(
+        self,
+        request,
+        project,
+        policy,
+        admission,
+        data,
+        member,
+        stack,
+        *,
+        decision=False,
+        run=None,
+    ):
+        model = data["model"]
+        routed = bool(run and run.alias)
+        flags = self.validate(request, project, policy, data, member, decision, run)
+        if isinstance(flags, Response):
+            return flags
+        image_blocks = image_output_blocks(
+            member, data, flags, decision=decision, alias=run.alias if routed else None
+        )
+        meter = run.meter if run else request.scope.get("token_meter")
+        source_name = self.reserve_source(member, admission, stack)
+        if source_name is None:
+            return failure(429, "provider_busy")
+        call = ProviderCall(
+            model,
+            meter,
+            run,
+            stack,
+            request.scope.get("delivery"),
+            blocked_image=image_blocks.get(source_name),
+        )
+        # Only translate a copy. Policies, pricing and output measurement must
+        # see the original chat fields, even for Responses-based providers.
+        original = data
+        external_search = searxng.requested(data)
+        if external_search and (
+            not request.scope.get("search_query")
+            or data["messages"][-1]["role"] != "user"
+        ):
+            return failure(400, "search_query_required")
+
+        if run and not routed:
+            run.report["attempts"][-1]["subscription"] = (
+                source_name == "codex" and self.cfg.accounts[member].auth == "chatgpt"
+            )
+        prepared = await self.prepare(
+            call, source_name, member, original, project, decision
+        )
+        if isinstance(prepared, JSONResponse):
+            return prepared
+        http = prepared if isinstance(prepared, PreparedHTTP) else None
+        admitted = await self.calls.admit_call(
+            call,
+            request.scope,
+            project,
+            source_name,
+            original,
+            decision,
+            http.data if http else original,
+            protocol=http.support.protocol if http else "codex",
+            headers=http.headers if http else None,
+        )
+        if isinstance(admitted, Response):
+            return admitted
+        data, outgoing_headers = admitted
+        if external_search:
+            suffix = await _retrieve_search(request.scope, run, meter)
+            if not isinstance(suffix, str):
+                return suffix
+            data = searxng.augment(data, suffix)
+        if http is None:
+            return await call.codex(
+                data,
+                self.pool,
+                member,
+                None if external_search else prepared,
+                image_blocks,
+            )
+        return await call.http(
+            http.payload(data, external_search=external_search),
+            url=http.url,
+            headers=outgoing_headers,
+            tls=http.tls,
+            source_name=source_name,
+            provider=self.cfg.providers[source_name],
+            support=http.support,
+            sockets=request.scope.get("connections"),
+            transport=self.transport,
+            decision=decision,
+            include_usage=http.include_usage,
+            policy=policy,
+        )
