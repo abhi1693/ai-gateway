@@ -143,6 +143,17 @@ async def test_batch_job(storage, monkeypatch, payload, wrong):
             assert view["error"]["code"] == "invalid_batch_response"
             return
         assert "answer" in (await c.get(path + "/result")).text
+        duplicate_mode = await c.post(
+            path + "/restart",
+            headers=[("X-AI-Processing", "batch"), ("X-AI-Processing", "standard")],
+        )
+        assert duplicate_mode.status_code == 400
+        assert duplicate_mode.json()["error"]["code"] == "invalid_job_processing"
+        invalid = await c.post(
+            path + "/continue", json={"content": "next", "model": "other"}
+        )
+        assert invalid.status_code == 400
+        assert invalid.json()["error"]["code"] == "invalid_request"
         child = await c.post(path + "/continue", json={"content": "next"})
         assert child.json()["processing"] == "batch"
         assert (await c.post(path + "/restart")).json()["processing"] == "batch"
