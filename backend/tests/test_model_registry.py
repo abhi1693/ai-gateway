@@ -741,6 +741,14 @@ async def test_workspace_media_is_per_connection_and_per_rule(storage):
     assert not accounts["three"].image.image_references
     assert "video" not in accounts["three"].operations
 
+    async with AsyncSession(storage) as s, s.begin():
+        inventory = await s.get(db.InventorySnapshot, {"owner": "local", "name": "two"})
+        inventory.data = inventory.data | {"models": {MODEL: "hidden"}}
+    updated = api.WorkspaceCatalog.model_validate_json(
+        await api.overlay(storage, "local")
+    )
+    assert {a.name for a in updated.accounts[STANDARD]} == {"one", "three"}
+
 
 @pytest.mark.parametrize(
     ("provider_id", "url", "oauth", "expected"),

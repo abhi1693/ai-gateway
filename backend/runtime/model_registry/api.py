@@ -1,6 +1,5 @@
 """Read the installation catalog and a separately authorized workspace overlay."""
 
-import json
 import time
 
 import database as db
@@ -9,7 +8,7 @@ from fastapi import Response
 from models import MediaWorkflow
 from providers import Method
 from pydantic import TypeAdapter
-from settings import FeaturePolicy, Strict
+from settings import Strict
 from sqlalchemy import Text, cast, text
 from sqlalchemy.orm import load_only
 
@@ -18,7 +17,7 @@ from .measurements import Activity, workspace_activity
 from .resolve import adapter, bindings
 from .schema import Channel, Facts, Profile
 from .store import provider_profiles
-from .workflows import AccountModel, media_paths, private_access
+from .workflows import AccountModel, inventory_models, media_paths, private_access
 
 LOCAL_MODELS = TypeAdapter(list[LocalModel])
 
@@ -132,6 +131,20 @@ async def snapshot(session):
     ).one()
 
 
+def _account_models(row, bound, accounts):
+    items = {}
+    features = row.config.get("features", {})
+    for name, checked, raw in accounts:
+        binding = bound[name]
+        for model, info, policy in inventory_models(raw, features.get(name, {})):
+            link = binding.resolve(model)
+            if link and link.implemented:
+                items.setdefault(link.offering_id, []).append(
+                    private_access(row, link, name, model, checked, info, policy)
+                )
+    return items
+
+
 async def overlay(engine, owner):
     async with db.AsyncSession(engine) as session:
         revision, _ = await snapshot(session)
@@ -168,24 +181,10 @@ async def overlay(engine, owner):
         metrics = await workspace_activity(session, owner, int(time.time()))
 
     def match():
-        items = {}
-        for name, checked, raw in accounts:
-            snapshot = json.loads(raw)
-            policy = FeaturePolicy.model_validate(
-                row.config.get("features", {}).get(name, {})
-            )
-            for model, status in snapshot["models"].items():
-                link = bound[name].resolve(model)
-                if status == "hidden" or not link or not link.implemented:
-                    continue
-                info = snapshot.get("facts", {}).get(model, {})
-                items.setdefault(link.offering_id, []).append(
-                    private_access(row, link, name, model, checked, info, policy)
-                )
         return (
             WorkspaceCatalog(
                 revision=revision,
-                accounts=items,
+                accounts=_account_models(row, bound, accounts),
                 activity=metrics,
                 local_models=local_listings(local),
             )

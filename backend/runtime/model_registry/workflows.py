@@ -1,8 +1,12 @@
 """Show executable media paths separately from each service's native specification."""
 
+import json
+
 from providers import ImageProfile
 from providers.registry import builtin
 from settings import FeaturePolicy, Strict
+
+from catalog import visible_names
 
 from .schema import Operation
 
@@ -25,6 +29,15 @@ class AccountModel(Strict):
     image: ImageProfile | None = None
     structured: bool | None = None
     reasoning: bool | None = None
+
+
+def inventory_models(raw, features):
+    """Read visible models with their facts and connection-specific policy."""
+    inventory = json.loads(raw)
+    policy = FeaturePolicy.model_validate(features)
+    facts = inventory.get("facts", {})
+    for model in visible_names(inventory["models"]):
+        yield model, facts.get(model, {}), policy
 
 
 def inventory_modes(info, direction):

@@ -1,12 +1,10 @@
 """Private, connection-specific listings from the last successful inventory."""
 
-import json
-
 from providers import BUILTINS, LocalId
-from settings import FeaturePolicy, Strict
+from settings import Strict
 from sqlalchemy import text
 
-from .workflows import inventory_modes
+from .workflows import inventory_models, inventory_modes
 
 
 class LocalModel(Strict):
@@ -27,13 +25,8 @@ class LocalModel(Strict):
 def local_listings(rows):
     result = []
     for row in rows:
-        inventory = json.loads(row.inventory)
-        policy = FeaturePolicy.model_validate(row.features or {})
         rules = row.rules or {}
-        for model, status in inventory["models"].items():
-            if status == "hidden":
-                continue
-            info = inventory.get("facts", {}).get(model, {})
+        for model, info, policy in inventory_models(row.inventory, row.features or {}):
             flags = policy.effective(model)
             result.append(
                 LocalModel(
