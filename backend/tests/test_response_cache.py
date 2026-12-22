@@ -1139,21 +1139,56 @@ async def test_response_cache_purge_before_nested_selection(storage, monkeypatch
         assert len(calls) == 2
 
 
+def miss_first_lookup(strategy, monkeypatch):
+    """Simulate a concurrent publication between the first read and acquisition."""
+    lookup = strategy.lookup
+
+    async def miss_once(store, key):
+        monkeypatch.setattr(strategy, "lookup", lookup)
+
+    monkeypatch.setattr(strategy, "lookup", miss_once)
+
+
 async def test_fill_leader_rechecks_cache_before_dispatch(storage, monkeypatch):
     await setup(storage, {"test": BRIEF})
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         post(c, "MISS")
-        strategy = c.app.routes[-1].app.cache.strategy
-        lookup = strategy.lookup
-
-        async def miss_once(store, key):
-            # Simulate a concurrent publication between the first read and acquisition.
-            monkeypatch.setattr(strategy, "lookup", lookup)
-
-        monkeypatch.setattr(strategy, "lookup", miss_once)
+        miss_first_lookup(c.app.routes[-1].app.cache.strategy, monkeypatch)
         hit = post(c, "HIT")
         assert hit.json()["routing"]["attempts"][0]["dispatched"] is False
+        assert len(calls) == 1
+
+
+async def test_cancelled_hit_accounting_releases_fill(storage, monkeypatch):
+    await setup(storage, {"test": BRIEF})
+    calls = []
+    app = make(storage, provider(calls))
+    cache = app.routes[-1].app.cache
+    started = asyncio.Event()
+
+    async def pause_hit(key, generation):
+        started.set()
+        await asyncio.Event().wait()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://gateway"
+    ) as client:
+        first = await client.post(CHAT, headers=AUTH, json=DATA)
+        assert first.headers[STATUS] == "MISS"
+        miss_first_lookup(cache.strategy, monkeypatch)
+        monkeypatch.setattr(cache.stores["memory"], "note_hit", pause_hit)
+        request = asyncio.create_task(client.post(CHAT, headers=AUTH, json=DATA))
+        await asyncio.wait_for(started.wait(), 5)
+        (group,) = cache.coordinator.pending.values()
+        follower = cache.coordinator.acquire(group.key, group.tags)
+        assert follower and not follower.leader
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        assert not cache.coordinator.pending
+        outcome = await cache.coordinator.wait(follower, timeout=1)
+        assert outcome.kind == "ready" and outcome.record is not None
         assert len(calls) == 1
 
 

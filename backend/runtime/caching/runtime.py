@@ -473,6 +473,15 @@ class Exchange:
                 self.run.report.get("decision_cache") == "hit"
             )
 
+    async def note_hit(self):
+        if self.status != "HIT" or not isinstance(self.store, InspectableStore):
+            return
+        try:
+            async with asyncio.timeout(0.5):
+                await self.store.note_hit(self.key, self.record.generation)
+        except STORE_ERRORS:
+            self.activity.errors += 1
+
     async def finish(self, delivered):
         run = self.run
         success = (
@@ -482,31 +491,33 @@ class Exchange:
             and run.status == 200
             and run.report["outcome"] == "completed"
         )
-        if success:
-            self.account()
-            if self.status == "HIT" and isinstance(self.store, InspectableStore):
-                try:
-                    async with asyncio.timeout(0.5):
-                        await self.store.note_hit(self.key, self.record.generation)
-                except STORE_ERRORS:
-                    self.activity.errors += 1
-        if not self.claim or not self.coordinator.current(self.claim):
-            return
-        group = self.claim.group
+        claim = self.claim
         outcome = Outcome("failed")
         try:
-            if run.replayed and success:
-                outcome = Outcome("ready", self.record)
-            elif not group.dispatched:
-                outcome = Outcome("retry")
-            elif success:
-                outcome = await self.publish(group)
-            elif self.error and delivered:
-                outcome = Outcome("failed", code=self.error, status=run.status)
-        except (*INVALID_RECORD, *STORE_ERRORS, SQLAlchemyError):
-            self.activity.errors += 1
+            if success:
+                self.account()
+                if run.replayed:
+                    outcome = Outcome("ready", self.record)
+                    await self.note_hit()
+                    return
+            if claim and self.coordinator.current(claim):
+                outcome = await self.fill_outcome(claim.group, success, delivered)
         finally:
-            self.coordinator.finish(self.claim, outcome)
+            # A second-read hit can still own a fill during hit accounting.
+            if claim and self.coordinator.current(claim):
+                self.coordinator.finish(claim, outcome)
+
+    async def fill_outcome(self, group, success, delivered):
+        if not group.dispatched:
+            return Outcome("retry")
+        if success:
+            try:
+                return await self.publish(group)
+            except (*INVALID_RECORD, *STORE_ERRORS, SQLAlchemyError):
+                self.activity.errors += 1
+        elif self.error and delivered:
+            return Outcome("failed", code=self.error, status=self.run.status)
+        return Outcome("failed")
 
     async def publish(self, group):
         run = self.run
@@ -519,6 +530,22 @@ class Exchange:
             or not await compute(self.capture.valid, run, self.schema)
         ):
             return Outcome("independent")
+        record = await self.pack_record(group.generation)
+        async with db.AsyncSession(run.meter.engine) as session:
+            _, error = await run.meter.authorized(session, read=True)
+            if error:
+                return Outcome("invalidated")
+            limits = await self.fresh_limits(session)
+        if not limits or not self.coordinator.current(self.claim):
+            return Outcome("invalidated")
+        if len(record.payload) > limits.entry:
+            return Outcome("independent")
+        if self.effective.mode == "exact":
+            return await self.store_record(group, record, limits)
+        return Outcome("ready", record)
+
+    async def pack_record(self, generation):
+        run = self.run
         bill = run.report["attempts"][-1].get("cost", {})
         answer = {
             "version": 1,
@@ -537,35 +564,27 @@ class Exchange:
             chat_id=run.chat_id,
             turn=self.scope.get("playground_number"),
         )
-        record = await compute(
-            delivery.pack, answer, self.key, group.generation, run.meter.digest, origin
+        return await compute(
+            delivery.pack, answer, self.key, generation, run.meter.digest, origin
         )
-        async with db.AsyncSession(run.meter.engine) as session:
-            _, error = await run.meter.authorized(session, read=True)
-            if error:
-                return Outcome("invalidated")
-            limits = await self.fresh_limits(session)
-        if not limits or not self.coordinator.current(self.claim):
+
+    async def store_record(self, group, record, limits):
+        async with asyncio.timeout(0.5):
+            published = await self.cache.strategy.write(
+                self.store,
+                self.key,
+                record,
+                self.effective.ttl_seconds,
+                group.tags,
+                limits,
+            )
+        if not published:
             return Outcome("invalidated")
-        if len(record.payload) > limits.entry:
-            return Outcome("independent")
-        if self.effective.mode == "exact":
-            async with asyncio.timeout(0.5):
-                published = await self.cache.strategy.write(
-                    self.store,
-                    self.key,
-                    record,
-                    self.effective.ttl_seconds,
-                    group.tags,
-                    limits,
-                )
-            if not published:
+        sibling = ":fill" if self.options.refresh else ":refresh"
+        self.coordinator.supersede(self.key + sibling, group.generation)
+        for trace in group.traces:
+            if not await self.track(trace, group.generation):
                 return Outcome("invalidated")
-            sibling = ":fill" if self.options.refresh else ":refresh"
-            self.coordinator.supersede(self.key + sibling, group.generation)
-            for trace in group.traces:
-                if not await self.track(trace, group.generation):
-                    return Outcome("invalidated")
         return Outcome("ready", record)
 
 
