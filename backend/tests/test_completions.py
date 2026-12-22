@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from chat_output import public_result
 from completions import Admission
 from fastapi.testclient import TestClient
 from gateway import gateway as make_gateway
@@ -205,6 +206,37 @@ def test_errors_and_redirects_are_private(tmp_path, status, expected):
         assert result.status_code == expected
         assert "credential" not in result.text and "location" not in result.headers
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_public_result_rejects_duplicate_choice_indices(streaming):
+    stream = {"model": "m"} if streaming else None
+    field = "delta" if streaming else "message"
+    choice = {field: {"content": "answer"}}
+    body = {"choices": [{"index": 1, **choice}, choice]}
+    with pytest.raises(ValueError):
+        public_result(body, "m", stream=stream)
+
+
+def test_public_result_distinguishes_partial_and_complete_messages():
+    stream = {"model": "m"}
+    part = {"role": "assistant", "private": "hidden"}
+    chunk = public_result({"choices": [{"delta": part}]}, "m", stream=stream)
+    assert chunk["choices"][0]["delta"] == {"role": "assistant"}
+    body = {"choices": [{"message": part}]}
+    with pytest.raises(ValueError):
+        public_result(body, "m")
+    body["choices"][0]["finish_reason"] = "length"
+    assert public_result(body, "m")["choices"][0]["message"] == {"role": "assistant"}
+
+
+def test_public_result_accepts_usage_only_for_streams():
+    usage = {"total_tokens": 10}
+    body = {"choices": []}
+    with pytest.raises(ValueError):
+        public_result(body, "m", usage=usage)
+    chunk = public_result(body, "m", stream={"model": "m"}, usage=usage)
+    assert chunk["choices"] == [] and chunk["usage"] == usage
 
 
 def test_stream_keeps_usage_and_releases_capacity(tmp_path):

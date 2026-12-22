@@ -73,16 +73,13 @@ async def error_details(response, meter, *, openai):
     return None
 
 
-def public_result(data, model, *, stream=None, usage=None):
-    if (
-        not isinstance(data, dict)
-        or "error" in data
-        or not isinstance(data.get("choices"), list)
-    ):
-        raise ValueError
+_MEDIA_FIELDS = ("images", "videos", "audio")
+_EMPTY_FINISH_REASONS = ("length", "content_filter")
+_FINISH_REASONS = (None, "stop", *_EMPTY_FINISH_REASONS)
+
+
+def _result_metadata(data, model, stream):
     streaming = stream is not None
-    if not data["choices"] and not (streaming and usage):
-        raise ValueError
     result = dict(stream) if streaming else metadata(model)
     result["object"] = "chat.completion.chunk" if streaming else "chat.completion"
     result["model"] = model_id(data.get("model", result["model"]))
@@ -100,49 +97,70 @@ def public_result(data, model, *, stream=None, usage=None):
             ):
                 raise ValueError
             result[key] = value
-    choices = []
+    return result
+
+
+def _public_message(part, finish, *, streaming):
+    if (
+        not isinstance(part, dict)
+        or part.get("role", "assistant") != "assistant"
+        or part.get("tool_calls")
+        or part.get("function_call")
+    ):
+        raise ValueError
+    for key in ("content", "refusal"):
+        if part.get(key) is not None and not isinstance(part[key], str):
+            raise ValueError
+    message = {
+        k: part[k] for k in ("role", "content", "refusal", "annotations") if k in part
+    }
+    if streaming:
+        return message
+    for key in _MEDIA_FIELDS:
+        if part.get(key) is not None and part[key] != []:
+            message[key] = part[key]
+    if (
+        part.get("content") is None
+        and not any(message.get(key) for key in _MEDIA_FIELDS)
+        and not part.get("refusal")
+        and finish not in _EMPTY_FINISH_REASONS
+    ):
+        raise ValueError
+    message.setdefault("role", "assistant")
+    return message
+
+
+def _public_choices(choices, *, streaming):
+    result = []
     indices = set()
     field = "delta" if streaming else "message"
-    for i, choice in enumerate(data["choices"]):
+    for i, choice in enumerate(choices):
         if not isinstance(choice, dict):
             raise TypeError
-        part = choice.get(field)
         finish = choice.get("finish_reason")
         index = choice.get("index", i)
-        if (
-            type(index) is not int
-            or index < 0
-            or index in indices
-            or not isinstance(part, dict)
-            or part.get("role", "assistant") != "assistant"
-            or part.get("tool_calls")
-            or part.get("function_call")
-            or finish not in (None, "stop", "length", "content_filter")
-        ):
+        if type(index) is not int or index < 0 or index in indices:
+            raise ValueError
+        if finish not in _FINISH_REASONS:
             raise ValueError
         indices.add(index)
-        for key in ("content", "refusal"):
-            if part.get(key) is not None and not isinstance(part[key], str):
-                raise ValueError
-        message = {
-            k: part[k]
-            for k in ("role", "content", "refusal", "annotations")
-            if k in part
-        }
-        if not streaming:
-            for key in ("images", "videos", "audio"):
-                if part.get(key) is not None and part[key] != []:
-                    message[key] = part[key]
-            if (
-                part.get("content") is None
-                and not any(message.get(key) for key in ("images", "videos", "audio"))
-                and not part.get("refusal")
-                and finish not in ("length", "content_filter")
-            ):
-                raise ValueError
-            message.setdefault("role", "assistant")
-        choices.append({"index": index, field: message, "finish_reason": finish})
-    result["choices"] = choices
+        message = _public_message(choice.get(field), finish, streaming=streaming)
+        result.append({"index": index, field: message, "finish_reason": finish})
+    return result
+
+
+def public_result(data, model, *, stream=None, usage=None):
+    if (
+        not isinstance(data, dict)
+        or "error" in data
+        or not isinstance(data.get("choices"), list)
+    ):
+        raise ValueError
+    streaming = stream is not None
+    if not data["choices"] and not (streaming and usage):
+        raise ValueError
+    result = _result_metadata(data, model, stream)
+    result["choices"] = _public_choices(data["choices"], streaming=streaming)
     if usage:
         result["usage"] = usage
     return result
