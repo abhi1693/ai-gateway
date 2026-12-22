@@ -1,0 +1,285 @@
+"""Resolve the request shapes exposed by model listings and OPTIONS."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, replace
+
+import codex_chat
+import grok_responses
+import image_inputs
+import policies
+import searxng
+from chat_protocol import FIELDS
+from policies import LIMIT_FIELDS
+
+from .capabilities import Capabilities, ImageProfile
+
+
+@dataclass(frozen=True)
+class RequestFields(ABC):
+    caps: Capabilities
+    image: ImageProfile
+
+    @abstractmethod
+    def select(self, params):
+        """Restrict request fields to this delivery path."""
+
+    def parameters(self, codex, alias):
+        caps = self.caps
+        params = set(codex_chat.FIELDS if codex else FIELDS) - {
+            "provider",
+            "routing_task",
+            "task_id",
+        }
+        params.update(("output_file", "include_input"))
+        if caps.outputs is not None:
+            if "audio" not in caps.outputs:
+                params.discard("audio")
+            if not set(caps.outputs) & {"image", "audio", "video"}:
+                params.discard("modalities")
+        self.select(params)
+        if caps.protocol == "responses":
+            params -= grok_responses.UNSUPPORTED
+        if not alias:
+            params.difference_update(LIMIT_FIELDS)
+            params.discard("validation_schema")
+        else:
+            params.update(LIMIT_FIELDS)
+            if not (caps.video_only or caps.image_only):
+                params.add("validation_schema")
+            params.add("task_id")
+        if alias and alias.decision:
+            params.add("routing_task")
+        return params
+
+
+class ChatFields(RequestFields):
+    def select(self, params):
+        params.discard("video")
+        if not (self.image.image_editing or self.image.image_references):
+            params.discard("image")
+
+
+class MediaFields(RequestFields):
+    def select(self, params):
+        allowed = {"model", "messages", "modalities", "include_input"}
+        if self.caps.image_only:
+            allowed.add("image")
+        params.intersection_update(allowed)
+        if self.caps.media_min_tokens is not None:
+            params.update(("max_tokens", "max_completion_tokens"))
+        if self.caps.video_only and (
+            self.caps.video_ratios or self.caps.video_durations
+        ):
+            params.add("video")
+
+
+def _filter_features(params, flags, caps, facts, codex):
+    # A permitted field may still lack a provider declaration.
+    unknown = []
+    for flag, param, fact, advertised in (
+        ("streaming", "stream", "streaming", caps.streaming),
+        ("structured_output", "response_format", "structured_outputs", caps.structured),
+        ("web_search", "web_search_options", "web_search", caps.web_search),
+        (
+            "reasoning_effort",
+            "reasoning_effort",
+            "reasoning",
+            bool(caps.efforts) if caps.efforts is not None else None,
+        ),
+    ):
+        if not flags[flag] or advertised is False or facts.get(fact) is False:
+            params.discard(param)
+        elif (
+            param in params
+            and advertised is None
+            and facts.get(fact) is not True
+            and not codex
+        ):
+            unknown.append(param)
+    return unknown
+
+
+def _search_engines(params, flags, caps, alias, codex, search_provider):
+    engines = []
+    forced = alias.search_provider if alias else None
+    if search_provider is not None:
+        if search_provider not in ("provider", "searxng") or (
+            forced and forced != search_provider
+        ):
+            return [], search_provider
+        forced = search_provider
+    if (
+        "web_search_options" in params
+        and forced != "searxng"
+        and (not alias or not alias.require_search or codex or caps.responses_search)
+    ):
+        engines.append("provider")
+    if (
+        flags["web_search"]
+        and not (caps.video_only or caps.image_only or caps.search_only)
+        and forced != "provider"
+        and searxng.endpoint()
+    ):
+        engines.append("searxng")
+    return engines, forced
+
+
+def _allows_media(alias, caps):
+    return not (
+        alias.evaluator
+        or alias.validate_output
+        and alias.output_schema
+        or alias.checks
+        or alias.reasoning_effort
+        or (
+            alias.max_output_tokens is not None
+            and (
+                caps.media_min_tokens is None
+                or alias.max_output_tokens < caps.media_min_tokens
+            )
+        )
+        or alias.max_cost_usd is not None
+    )
+
+
+def _allows_alias(alias, caps, params, codex):
+    if (caps.video_only or caps.image_only) and not _allows_media(alias, caps):
+        return False
+    if alias.max_output_tokens and codex:
+        return False
+    if (
+        alias.require_search or alias.web_search == "enable"
+    ) and "web_search_options" not in params:
+        return False
+    requires_format = alias.send_schema or (
+        alias.structured_output == "require" and alias.output_schema is None
+    )
+    return not requires_format or "response_format" in params
+
+
+def _profile(flags, caps, facts, *, codex, alias, search_provider):
+    image = caps.image_profile(flags)
+    fields = MediaFields if caps.image_only or caps.video_only else ChatFields
+    params = fields(caps, image).parameters(codex, alias)
+    unknown = _filter_features(params, flags, caps, facts, codex)
+    engines, forced = _search_engines(
+        params, flags, caps, alias, codex, search_provider
+    )
+    if "provider" not in engines and "web_search_options" in unknown:
+        unknown.remove("web_search_options")
+    if caps.search_only and not engines:
+        return None
+    if engines:
+        params.add("web_search_options")
+    else:
+        params.discard("web_search_options")
+    if "stream" not in params:
+        params.discard("stream_options")
+    efforts = caps.efforts if "reasoning_effort" in params else ()
+    if alias:
+        if not _allows_alias(alias, caps, params, codex):
+            return None
+        # A provider may advertise more choices than a saved policy permits.
+        permitted = {alias.reasoning_effort}
+        if None not in permitted and efforts is not None:
+            efforts = tuple(e for e in efforts if e in permitted)
+            if not efforts:
+                return None
+    # Retain the whole image profile as one hashable unit. A union could
+    # incorrectly offer a mask on the model that only accepts references.
+    image_fields = tuple(
+        (key, tuple(value) if isinstance(value, list) else value)
+        for key, value in image
+    )
+    if image.image_min_inputs > image.image_max_inputs:
+        return None
+    return (
+        tuple(sorted(params)),
+        tuple(engines),
+        bool(alias and alias.require_search_query),
+        bool(alias and alias.web_search == "enable" and forced == "searxng"),
+        efforts,
+        tuple(sorted(unknown)),
+        caps.inputs,
+        caps.outputs,
+        image_fields,
+        caps.video_ratios,
+        caps.video_durations,
+        caps.protocol if caps.video_only else None,
+        ("wav",) if caps.pcm_audio else ("wav", "mp3"),
+    )
+
+
+def _effective_flags(features, model, alias):
+    flags = features.effective(model)
+    if alias:
+        for feature in image_inputs.FEATURES:
+            flags[feature] = flags[feature] and getattr(alias, feature)
+        for feature, denied in (
+            (
+                "web_search",
+                alias.web_search == "deny"
+                or alias.max_web_operations == 0
+                or alias.max_searches == 0,
+            ),
+            (
+                "structured_output",
+                alias.structured_output == "deny",
+            ),
+            ("streaming", not alias.streaming),
+            ("reasoning_effort", not alias.allow_reasoning),
+        ):
+            if denied:
+                flags[feature] = False
+    return flags
+
+
+def _without_image(caps, media):
+    if media == "image" or caps.image_only:
+        return None
+    if "image" not in (caps.outputs or ()):
+        return caps
+    outputs = tuple(mode for mode in caps.outputs if mode != "image")
+    return replace(caps, outputs=outputs) if outputs else None
+
+
+def discover_profile(
+    caps,
+    features,
+    model,
+    facts,
+    *,
+    codex,
+    policy,
+    alias,
+    media=None,
+    limit=None,
+    search_provider=None,
+):
+    """Apply connection and alias restrictions before advertising a variant."""
+    if policies.requires_text(alias):
+        caps = _without_image(caps, media)
+        if caps is None:
+            return None
+    if media:
+        caps = caps.for_request({"modalities": [media]})
+        if media not in (caps.outputs or ()):
+            return None
+        if caps.media_min_tokens is not None and limit < caps.media_min_tokens:
+            return None
+    if caps.usage is False and (
+        (policy and policy.budget)
+        or (alias and (alias.max_tokens_per_call or alias.max_total_tokens))
+    ):
+        return None
+    # A dedicated video variant can be available even on an image model.
+    flags = _effective_flags(features, model, alias)
+    if not flags["image_generation"] and "image" in (caps.outputs or ()):
+        caps = _without_image(caps, media)
+        if caps is None:
+            return None
+    if caps.image_only and not (flags["image_editing"] or flags["image_references"]):
+        caps = replace(caps, inputs=("text",))
+    return _profile(
+        flags, caps, facts, codex=codex, alias=alias, search_provider=search_provider
+    )
