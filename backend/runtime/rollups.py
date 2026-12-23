@@ -1,13 +1,14 @@
 """Fast workspace summaries with raw journal fallbacks at window boundaries."""
 
 from collections import defaultdict
+from typing import Any
 
 import database as db
 from aggregates import Aggregate, Breakdown, last_connection
 from model_registry.measurements import Calls, consolidate
-from sqlalchemy import and_, delete, literal, or_, select, text
+from sqlalchemy import Select, and_, delete, literal, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlmodel import col
-from sqlmodel.ext.asyncio.session import AsyncSession
 
 HOUR = 3600
 RETENTION = 30 * 86400
@@ -21,25 +22,31 @@ def group_name(requested: str) -> str:
 
 
 class Groups:
-    def __init__(self):
+    def __init__(self) -> None:
         self.total = Aggregate()
-        self.targets = defaultdict(Aggregate)
-        self.connections = defaultdict(Aggregate)
+        self.targets: defaultdict[str, Aggregate] = defaultdict(Aggregate)
+        self.connections: defaultdict[str, Aggregate] = defaultdict(Aggregate)
 
-    def add(self, target, data, monitor, delivery):
+    def add(
+        self,
+        target: str,
+        data: dict[str, Any],
+        monitor: dict[str, Any] | None,
+        delivery: dict[str, Any] | None,
+    ) -> None:
         self.total.add(data, monitor, delivery)
         self.targets[group_name(target)].add(data, monitor, delivery)
         if name := last_connection(monitor):
             self.connections[name].add(data, monitor, delivery)
 
-    def dump(self):
+    def dump(self) -> dict[str, Any]:
         return {
             "total": self.total.dump(),
             "targets": {name: v.dump() for name, v in self.targets.items()},
             "connections": {name: v.dump() for name, v in self.connections.items()},
         }
 
-    def merge(self, row):
+    def merge(self, row: dict[str, Any]) -> None:
         self.total.merge(row["total"])
         for name, value in row["targets"].items():
             self.targets[name].merge(value)
@@ -47,7 +54,11 @@ class Groups:
             self.connections[name].merge(value)
 
 
-def activity(owner, start, end):
+def activity(
+    owner: str, start: float, end: float
+) -> Select[
+    float, str, dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, str
+]:
     table = db.RequestLog
     return (
         select(
@@ -58,17 +69,23 @@ def activity(owner, start, end):
             col(table.delivery),
             col(table.token_id),
         )
-        .where(table.owner == owner, table.created >= start, table.created < end)
+        .where(
+            col(table.owner) == owner,
+            col(table.created) >= start,
+            col(table.created) < end,
+        )
         .execution_options(yield_per=250)
     )
 
 
-async def refresh(engine, now, interrupted=0, *, limit=120):
+async def refresh(
+    engine: AsyncEngine, now: int, interrupted: int = 0, *, limit: int = 120
+) -> None:
     """Lock markers, not the live request rows. Process each hour atomically."""
     table = db.MonitorHour
     cutoff = now - RETENTION
-    async with db.AsyncSession(engine) as session, session.begin():
-        await session.exec(
+    async with AsyncSession(engine) as session, session.begin():
+        await session.execute(
             text("""
             INSERT INTO workerstatus(name, heartbeat, cleanup, interrupted)
             VALUES ('metadata',:now,:now,:n)
@@ -77,28 +94,26 @@ async def refresh(engine, now, interrupted=0, *, limit=120):
         """),
             params={"now": now, "n": interrupted},
         )
-        await session.exec(delete(table).where(table.bucket < cutoff))
+        await session.execute(delete(table).where(col(table.bucket) < cutoff))
         keys = (
-            await session.exec(
-                select(table.owner, table.bucket)
-                .where(col(table.data).is_(None), table.bucket + HOUR <= now)
-                .order_by(table.bucket.desc(), table.owner)
+            await session.execute(
+                select(col(table.owner), col(table.bucket))
+                .where(col(table.data).is_(None), col(table.bucket) + HOUR <= now)
+                .order_by(col(table.bucket).desc(), col(table.owner))
                 .limit(limit)
             )
         ).all()
     for owner, bucket in keys:
-        async with db.AsyncSession(engine) as session, session.begin():
-            marker = (
-                await session.exec(
-                    db.select(table)
-                    .where(
-                        table.owner == owner,
-                        table.bucket == bucket,
-                        col(table.data).is_(None),
-                    )
-                    .with_for_update(skip_locked=True)
+        async with AsyncSession(engine) as session, session.begin():
+            marker = await session.scalar(
+                select(table)
+                .where(
+                    col(table.owner) == owner,
+                    col(table.bucket) == bucket,
+                    col(table.data).is_(None),
                 )
-            ).first()
+                .with_for_update(skip_locked=True)
+            )
             if marker is None:
                 continue
             registered = Calls()
@@ -135,7 +150,7 @@ async def window(
     # exactly one source, even if feedback invalidates a bucket mid-read.
     table = db.MonitorHour
     totals = Groups()
-    series = defaultdict(Aggregate)
+    series: defaultdict[int, Aggregate] = defaultdict(Aggregate)
     full_hours = []
     latest = None
     async for bucket, data, refreshed in await session.stream(

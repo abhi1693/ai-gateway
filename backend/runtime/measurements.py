@@ -1,11 +1,13 @@
 """Private, minute-bucketed inference counters. No payloads or IDs from replies."""
 
 import time
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 import contracts
 import database as db
-from sqlalchemy import func, select, text
+from sqlalchemy import func, inspect, select, text
+from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
 
 if TYPE_CHECKING:
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -78,9 +80,9 @@ def increment_sql(source: str = "") -> str:
     # PostgreSQL dialect INSERT ... ON CONFLICT statements don't participate
     # in SQLAlchemy's compilation cache. Compile a fixed shape once. Only
     # column names from our own mapped table appear in this SQL.
-    table = db.ModelMinute.__table__
+    table = inspect(db.ModelMinute).local_table
     columns = [c.name for c in table.columns]
-    keys = [c.name for c in table.primary_key.columns]
+    keys = [c.name for c in table.primary_key]
     totals = [f"{c} = modelminute.{c} + excluded.{c}" for c in columns if c not in keys]
     return (
         f"INSERT INTO modelminute ({', '.join(columns)}) "
@@ -130,12 +132,18 @@ def sample(meter: "Meter") -> dict[str, Any] | None:
 
 async def record(session: "AsyncSession", meter: "Meter") -> None:
     if values := sample(meter):
-        await session.execute(INCREMENT, params=values)
+        await SQLAlchemySession.execute(session, INCREMENT, params=values)
 
 
-async def summary(session, owner, now, *, targets=None):
+async def summary(
+    session: "AsyncSession",
+    owner: str,
+    now: int,
+    *,
+    targets: Collection[str] | None = None,
+) -> dict[tuple[str, str], dict[str, dict[str, int | float]]]:
     periods = WINDOWS if targets is None else {"24h": WINDOWS["24h"]}
-    table = db.ModelMinute.__table__
+    table = inspect(db.ModelMinute).local_table
     cols = table.c
     totals = [
         func.sum(c).filter(cols.minute > now - seconds).label(c.name + "_" + window)
@@ -151,7 +159,7 @@ async def summary(session, owner, now, *, targets=None):
     )
     if targets is not None:
         query = query.where(cols.name.in_(targets))
-    for row in (await session.exec(query)).mappings():
+    for row in (await SQLAlchemySession.execute(session, query)).mappings():
         windows = {}
         for window in periods:
             values = {
@@ -164,7 +172,7 @@ async def summary(session, owner, now, *, targets=None):
                 continue
             duration = values["duration"]
             samples = values["samples"]
-            item = {
+            item: dict[str, int | float] = {
                 "requests": n,
                 "success_pct": 100 * values["success"] / n,
                 "timeouts": values["timeouts"],

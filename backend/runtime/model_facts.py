@@ -49,7 +49,9 @@ def native(row: dict[str, Any], provider: str) -> dict[str, object]:
     return item.model_facts(row) if item else common_facts(row)
 
 
-def public_catalog(body):
+def public_catalog(body: object) -> dict[str, dict[str, object]]:
+    if not isinstance(body, dict):
+        raise TypeError("Expected a public feed object")
     result = {}
     for row in body["data"]:
         key = row["id"]
@@ -65,7 +67,9 @@ def public_catalog(body):
     return result
 
 
-def endpoints(body):
+def endpoints(body: object) -> dict[str, dict[str, object]]:
+    if not isinstance(body, dict):
+        raise TypeError("Expected a public feed object")
     rows = {}
     for item in body["data"]["endpoints"]:
         name = item.get("name")
@@ -106,7 +110,9 @@ def reference_id(provider: str, model: str) -> str:
     return model.removeprefix("models/") if provider == "gemini" else model
 
 
-def public_id(provider, model):
+def public_id(provider: str | None, model: str) -> str | None:
+    if provider is None:
+        return None
     model = reference_id(provider, model)
     if provider == "openrouter":
         return model
