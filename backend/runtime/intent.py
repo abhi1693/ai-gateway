@@ -96,13 +96,12 @@ def parse(path, result):
                 "refusal"
             ):
                 raise ValueError
-            values = document(choice["message"]["content"])
-        if (
-            not isinstance(values, dict)
-            or values.keys() != QUESTIONS.keys()
-            or any(
-                type(v) not in (int, float) or not 0 <= v <= 1 for v in values.values()
-            )
+            parsed = document(choice["message"]["content"])
+            if not isinstance(parsed, dict):
+                raise ValueError
+            values = parsed
+        if values.keys() != QUESTIONS.keys() or any(
+            type(v) not in (int, float) or not 0 <= v <= 1 for v in values.values()
         ):
             raise ValueError
         top = max(QUESTIONS, key=values.get)

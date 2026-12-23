@@ -487,6 +487,18 @@ async def test_intent_fails_closed(storage, case, status):
     assert calls == ([] if case == "grant" else ["api.typesafe.ai"])
 
 
+@pytest.mark.parametrize("content", ["null", "[]", "true", "0.9", '"routine"'])
+def test_intent_rejects_non_object_json(content):
+    import intent
+    from fastapi import HTTPException
+
+    choice = {"message": {"content": content}, "finish_reason": "stop"}
+    with pytest.raises(HTTPException) as exc:
+        intent.parse("/v1/chat/completions", {"model": "decision", "choices": [choice]})
+    assert exc.value.status_code == 502
+    assert exc.value.detail == "invalid_decision_response"
+
+
 def test_intent_changes_winner():
     import intent
 

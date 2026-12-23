@@ -131,6 +131,7 @@ def test_validation_subset():
         {"$schema": "https://example.test"},
         {"pattern": r"(x+)\1"},
         {"pattern": "(?=a)"},
+        {"pattern": []},
         {"pattern": "(?i)foo"},
         {"pattern": "a" * 257},
         {"type": "not-a-type"},

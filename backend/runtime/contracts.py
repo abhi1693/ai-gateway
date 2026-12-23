@@ -7,8 +7,11 @@ downloads, dynamic scopes, backtracking patterns or recursive evaluation.
 import json
 import math
 import re
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import Any
 
 from jsonschema import Draft202012Validator, SchemaError, ValidationError, validators
+from jsonschema.protocols import Validator
 from pydantic_core import SchemaError as PatternError
 from pydantic_core import SchemaValidator, core_schema
 from router_json import unique_object
@@ -66,22 +69,39 @@ KEYWORDS = {
 REF = re.compile(r"^#/(definitions|\$defs)/((?:[^~/\x00-\x1f]|~[01])+)$")
 
 
-def pointer(parts):
+type JsonValue = (
+    str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
+)
+type Schema = dict[str, Any]
+type Path = tuple[str | int, ...]
+type References = tuple[Path, ...]
+type PatternCheck = Callable[
+    [Validator, str, object, Schema], Iterator[ValidationError]
+]
+
+# types-jsonschema leaves extend() untyped. Only override the pattern keyword.
+_extend: Callable[[type[Validator], dict[str, PatternCheck]], type[Validator]] = (
+    validators.extend
+)
+
+
+def pointer(parts: Iterable[object]) -> str:
     return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
 
 
 class Issue(ValueError):
-    def __init__(self, keyword, path, code="unsupported_keyword"):
+    def __init__(
+        self, keyword: object, path: Iterable[object], code: str = "unsupported_keyword"
+    ) -> None:
         super().__init__(code)
         self.detail = {"code": code, "keyword": str(keyword), "pointer": pointer(path)}
 
 
-def _pattern(expr, path):
+def _pattern(expr: str, path: Path) -> SchemaValidator:
     # Restrict to a portable subset of the Rust regex engine. Reject inline
     # options, backreferences, lookaround and engine-specific character classes.
     if (
-        not isinstance(expr, str)
-        or not 1 <= len(expr) <= 256
+        not 1 <= len(expr) <= 256
         or not expr.isascii()
         or re.search(r"\(\?(?!:)|\\[A-Za-z0-9]|&&|~~|--", expr)
     ):
@@ -94,7 +114,7 @@ def _pattern(expr, path):
         raise Issue("pattern", path, "unsupported_pattern") from None
 
 
-def _literal_size(value):
+def _literal_size(value: object) -> int:
     return len(
         json.dumps(
             value, allow_nan=False, separators=(",", ":"), ensure_ascii=False
@@ -106,7 +126,7 @@ class ValidationLimit(ValueError):
     """The instance exceeds safe local measurement limits."""
 
 
-def _work(schema, instance, remaining):
+def _work(schema: Mapping[str, Any], instance: JsonValue, remaining: int) -> int:
     # A small schema can apply hundreds of checks to every item of a large
     # array. Bound the cross product before jsonschema constructs error trees.
     props = schema.get("properties", {})
@@ -131,15 +151,17 @@ def _work(schema, instance, remaining):
 
 
 class LocalValidator:
-    def __init__(self, validator):
+    def __init__(self, validator: Validator) -> None:
         self.validator = validator
 
-    def is_valid(self, value: object) -> bool:
-        _work(self.validator.schema, value, MAX_WORK)
+    def is_valid(self, value: JsonValue) -> bool:
+        schema = self.validator.schema
+        assert not isinstance(schema, bool)
+        _work(schema, value, MAX_WORK)
         return bool(self.validator.is_valid(value))
 
 
-def _check_schema(node, path):
+def _check_schema(node: Schema, path: Path) -> None:
     try:
         Draft202012Validator.check_schema(node)
     except SchemaError as exc:
@@ -150,21 +172,23 @@ def _check_schema(node, path):
 class _SchemaExpander:
     """Share limits and compiled patterns across all branches of one schema."""
 
-    def __init__(self, schema, dialect):
+    def __init__(self, schema: Schema, dialect: str) -> None:
         self.schema = schema
         self.dialect = dialect
         self.nodes = 0
         self.size = 0
-        self.patterns = {}
+        self.patterns: dict[str, SchemaValidator] = {}
 
-    def expand(self):
+    def expand(self) -> Schema:
         expanded = self.walk(self.schema)
         if self.size > MAX_EXPANDED_LITERALS:
             raise Issue("schema", (), "schema_too_complex")
         _check_schema(expanded, ())
         return expanded
 
-    def walk(self, node, path=(), parents=(), depth=0):
+    def walk(
+        self, node: object, path: Path = (), parents: References = (), depth: int = 0
+    ) -> Schema:
         self.nodes += 1
         if (
             depth > MAX_DEPTH
@@ -174,7 +198,8 @@ class _SchemaExpander:
             raise Issue("schema", path, "schema_too_complex")
         if not isinstance(node, dict):
             raise Issue("schema", path, "invalid_schema")
-        result = {}
+        result: Schema = {}
+        ref = None
         for key, value in node.items():
             here = (*path, key)
             if not path and key == "$schema":
@@ -184,13 +209,15 @@ class _SchemaExpander:
                 continue
             if key not in KEYWORDS:
                 raise Issue(key, here)
-            result[key] = self._keyword(node, here, parents, depth)
-        if "$ref" in result:
-            ref = result.pop("$ref")
+            if key == "$ref":
+                ref = self._reference(node, here, parents, depth)
+            else:
+                result[key] = self._keyword(key, value, here, parents, depth)
+        if ref is not None:
             return {"allOf": [ref, result]} if result else ref
         return result
 
-    def _definitions(self, key, value, here):
+    def _definitions(self, key: str, value: object, here: Path) -> None:
         if not isinstance(value, dict):
             raise Issue(key, here, "invalid_schema")
         # Validate unused definitions too, including cycles.
@@ -198,7 +225,9 @@ class _SchemaExpander:
             path = (*here, name)
             _check_schema(self.walk(item, path, (path,), 1), path)
 
-    def _reference(self, node, here, parents, depth):
+    def _reference(
+        self, node: Schema, here: Path, parents: References, depth: int
+    ) -> Schema:
         key = "$ref"
         value = node[key]
         m = REF.fullmatch(value) if isinstance(value, str) else None
@@ -221,11 +250,9 @@ class _SchemaExpander:
             defs[name], (group, name), (*parents, (group, name)), depth + 1
         )
 
-    def _keyword(self, node, here, parents, depth):
-        key = here[-1]
-        value = node[key]
-        if key == "$ref":
-            return self._reference(node, here, parents, depth)
+    def _keyword(
+        self, key: str, value: object, here: Path, parents: References, depth: int
+    ) -> object:
         if key == "properties":
             if not isinstance(value, dict):
                 raise Issue(key, here, "invalid_schema")
@@ -249,6 +276,8 @@ class _SchemaExpander:
         ):
             if len(self.patterns) >= 16:
                 raise Issue(key, here, "schema_too_complex")
+            if not isinstance(value, str):
+                raise Issue(key, here, "unsupported_pattern")
             self.patterns[value] = _pattern(value, here)
         self.size += _literal_size(value)
         return value
@@ -272,33 +301,35 @@ def compile_schema(schema: object) -> LocalValidator:
     expanded = expander.expand()
     patterns = expander.patterns
 
-    def pattern(validator, expr, instance, _schema):
+    def pattern(
+        validator: Validator, expr: str, instance: object, _schema: Schema
+    ) -> Iterator[ValidationError]:
         if isinstance(instance, str) and not patterns[expr].isinstance_python(instance):
             yield ValidationError("Pattern mismatch")
 
     # 'format' is annotation-only. All reference nodes are gone before
     # jsonschema ever sees the schema, including in nested alternatives.
     cls = (
-        validators.extend(Draft202012Validator, {"pattern": pattern})
+        _extend(Draft202012Validator, {"pattern": pattern})
         if patterns
         else Draft202012Validator
     )
     return LocalValidator(cls(expanded))
 
 
-def _number(value):
+def _number(value: str) -> float:
     v = float(value)
     if not math.isfinite(v):
         raise ValueError
     return v
 
 
-def document(content):
+def document(content: object) -> JsonValue:
     if not isinstance(content, str):
         raise TypeError
     if len(content) > MAX_OUTPUT or len(content.encode()) > MAX_OUTPUT:
         raise ValidationLimit
-    value = json.loads(
+    value: JsonValue = json.loads(
         content,
         parse_constant=_number,
         parse_float=_number,
@@ -309,7 +340,7 @@ def document(content):
     return value
 
 
-def validate(content, schema):
+def validate(content: object, schema: object) -> bool | None:
     try:
         validator = compile_schema(schema) if schema is not None else None
     except (ValueError, TypeError, RecursionError, ArithmeticError):
