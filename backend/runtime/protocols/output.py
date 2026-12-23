@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING
 
@@ -305,7 +305,7 @@ async def _events(
     inputs: str | list[Payload] | None,
     adapter: ResponseAdapter,
     routed: bool,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     public_id = stored_id or (response_store.identifier() if routed else None)
 
     conversation = native.conversation

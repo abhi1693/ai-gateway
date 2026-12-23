@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -154,7 +154,7 @@ async def replay(
     meta = metadata(run.report["requested"] if run.alias else answer["route"]["model"])
     if run.timeline.streaming:
 
-        async def events() -> AsyncIterator[str]:
+        async def events() -> AsyncGenerator[str, None]:
             head = {**meta, "object": "chat.completion.chunk"}
             for frame in answer["frames"]:
                 data = await encode(

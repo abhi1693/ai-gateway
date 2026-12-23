@@ -243,6 +243,28 @@ def test_public_result_accepts_usage_only_for_streams():
     assert chunk["choices"] == [] and chunk["usage"] == usage
 
 
+@pytest.mark.parametrize("terminal", ["data: [DONE]\n\n", b"data: [DONE]\n\n"])
+async def test_priming_empty_stream_closes_source(terminal):
+    from measurements import Observation
+
+    closed = asyncio.Event()
+
+    async def frames():
+        try:
+            yield terminal
+        finally:
+            closed.set()
+
+    meter = SimpleNamespace(observation=Observation())
+    async with AsyncExitStack() as stack:
+        stream = Stream(frames(), stack)
+        assert not await stream.prime(meter)
+        assert closed.is_set()
+        assert not meter.priming
+        assert meter.observation.failure == "empty_response"
+        assert meter.observation.status == 502
+
+
 async def test_primed_stream_closes_source_on_header_disconnect():
     from types import SimpleNamespace
 

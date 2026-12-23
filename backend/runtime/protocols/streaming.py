@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import AsyncExitStack, aclosing
 from typing import TYPE_CHECKING
 
@@ -30,7 +30,9 @@ class ResponsesStream(Stream):
     """Keep setup events private until an attempt produces an answer."""
 
     @staticmethod
-    async def ready(raw: bytes) -> bool | None:
+    async def ready(raw: str | bytes) -> bool | None:
+        if isinstance(raw, str):
+            raw = raw.encode()
         header, _, data = raw.partition(b"\ndata: ")
         if header == b"event: error":
             return None
@@ -224,7 +226,7 @@ async def _complete(state: Builder, native: Native, meter: Meter | None) -> byte
 
 async def _translate(
     source: AsyncGenerator[str, None], native: Native, meter: Meter | None, model: str
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     body = envelope(native.body, model)
     body["store"] = native.body.get("store", False)
     if native.previous_id:
@@ -281,7 +283,7 @@ def translated_stream(
 
 async def verified_events(
     body: Payload, native: Native, meter: Meter | None
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Replay a fully checked answer without exposing rejected attempts."""
     state = Builder(
         {

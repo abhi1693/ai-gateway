@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -25,8 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from usage import Usage
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
-
+    from starlette.types import Message, Receive, Scope, Send
     from stored_chats import Recording
     from token_policy import Meter
 
@@ -52,7 +51,7 @@ def capture_usage(body: object, meter: "Meter | None") -> dict[str, Any]:
     return stats.chat()
 
 
-def _unbilled_rejection(status, body):
+def _unbilled_rejection(status: int, body: object) -> bool:
     """Only initial HTTP declines with a readable error and no billing evidence."""
     if status not in (400, 422, 429) or not isinstance(body, dict):
         return False
@@ -130,7 +129,9 @@ def _result_metadata(
     return result
 
 
-def _public_message(part, finish, *, streaming, allow_calls=False):
+def _public_message(
+    part: object, finish: object, *, streaming: bool, allow_calls: bool = False
+) -> dict[str, Any]:
     if (
         not isinstance(part, dict)
         or part.get("role", "assistant") != "assistant"
@@ -166,7 +167,9 @@ def _public_message(part, finish, *, streaming, allow_calls=False):
     return message
 
 
-def _public_choices(choices, *, streaming, translated=False):
+def _public_choices(
+    choices: list[object], *, streaming: bool, translated: bool = False
+) -> list[dict[str, Any]]:
     result = []
     indices = set()
     field = "delta" if streaming else "message"
@@ -290,16 +293,18 @@ def stream_error(
 class _ChatStream:
     """Track provider metadata and completion independently for each choice."""
 
-    def __init__(self, model, meter, alias, translated):
+    def __init__(
+        self, model: str, meter: "Meter | None", alias: str | None, translated: bool
+    ) -> None:
         self.translated = translated
         self.model = model
         self.meter = meter
         self.alias = alias
         self.meta = metadata(model)
-        self.seen = set()
-        self.finished = set()
+        self.seen: set[int] = set()
+        self.finished: set[int] = set()
 
-    def complete(self):
+    def complete(self) -> None:
         if not self.finished or self.seen != self.finished:
             if self.meter and not self.meter.observation.first:
                 self.meter.observation.failure = "empty_response"
@@ -307,7 +312,7 @@ class _ChatStream:
         if self.meter:
             self.meter.observation.completed()
 
-    def chunk(self, data):
+    def chunk(self, data: object) -> dict[str, Any] | None:
         meter = self.meter
         usage = capture_usage(data, meter)
         if isinstance(data, dict) and "error" in data:
@@ -334,7 +339,7 @@ class _ChatStream:
         self._observe_choices(obj)
         return obj
 
-    def _observe_choices(self, obj):
+    def _observe_choices(self, obj: dict[str, Any]) -> None:
         for choice in obj["choices"]:
             index = choice["index"]
             if index in self.finished:
@@ -386,7 +391,7 @@ async def events(
     yield stream_error(meter)
 
 
-def _starts_answer(choice):
+def _starts_answer(choice: dict[str, Any]) -> bool:
     delta = choice["delta"]
     return bool(
         (delta.get("content") or "").strip()
@@ -399,8 +404,10 @@ def _starts_answer(choice):
 class Stream(StreamingResponse):
     """Own transport and capacity until delivery, cancellation or disconnect."""
 
+    body_iterator: AsyncGenerator[str | bytes, None]
+
     def __init__(
-        self, content: AsyncIterable[str | bytes], stack: AsyncExitStack
+        self, content: AsyncGenerator[str | bytes, None], stack: AsyncExitStack
     ) -> None:
         super().__init__(
             content,
@@ -411,8 +418,8 @@ class Stream(StreamingResponse):
         self.recording: Recording | None = None
 
     @staticmethod
-    async def ready(frame):
-        if frame.strip() == "data: [DONE]":
+    async def ready(frame: str | bytes) -> bool | None:
+        if frame.strip() in ("data: [DONE]", b"data: [DONE]"):
             return None
         obj = await decode(frame[6:])
         if "error" in obj:
@@ -420,14 +427,14 @@ class Stream(StreamingResponse):
         return any(_starts_answer(item) for item in obj["choices"])
 
     @staticmethod
-    def terminal(frame):
+    def terminal(frame: bytes) -> bool:
         return frame == b"data: [DONE]\n\n"
 
     @staticmethod
-    def failure(code, status, message):
+    def failure(code: str, status: int, message: str) -> bytes:
         return stream_error(code=code, status=status, message=message).encode()
 
-    async def prime(self, meter):
+    async def prime(self, meter: "Meter") -> bool:
         """Hold role/usage frames until real output or a terminal rejection."""
         source = self.body_iterator
         prefix = []
@@ -459,7 +466,7 @@ class Stream(StreamingResponse):
             obs.status = 502
         return False
 
-    async def _deliver(self, send, message):
+    async def _deliver(self, send: "Send", message: "Message") -> None:
         # A client treats [DONE] as success. Withhold it until the ledger
         # commits. HTTP status cannot change once a stream has started.
         if self.terminal(message.get("body", b"")):
@@ -478,7 +485,7 @@ class Stream(StreamingResponse):
             message = {**message, "body": await self.recording.frame(message["body"])}
         await send(message)
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: "Scope", receive: "Receive", send: "Send") -> None:
         deliver = partial(self._deliver, send)
         try:
             await execution.watched(scope, receive, self.stream_response(deliver))
@@ -499,7 +506,7 @@ class Stream(StreamingResponse):
         finally:
             await self._close()
 
-    async def _close(self):
+    async def _close(self) -> None:
         try:
             await self.body_iterator.aclose()
         finally:
@@ -510,7 +517,9 @@ class Stream(StreamingResponse):
                 console.log.warning("Stream settlement failed (%s)", type(exc).__name__)
 
 
-async def replay(prefix, source):
+async def replay(
+    prefix: list[str | bytes], source: AsyncIterator[str | bytes]
+) -> AsyncGenerator[str | bytes, None]:
     for frame in prefix:
         yield frame
     async for frame in source:
