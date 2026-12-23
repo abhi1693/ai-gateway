@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import secrets
+import select as socket_select
 import time
 from datetime import datetime
 from functools import cache
@@ -31,12 +32,13 @@ from sqlalchemy import (
     Column,
     DateTime,
     delete,
+    event,
     func,
     text,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InvalidatePoolError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import Field, SQLModel, select
@@ -216,9 +218,44 @@ POOL_OVERFLOW = 10
 BACKGROUND_CONNECTIONS = 4
 
 
+# Bound the time between full health checks even on a continuously busy pool.
+PING_INTERVAL = 0.1
+
+
+def check_connections(engine):
+    """Probe idle or suspect psycopg connections before handing them to callers."""
+    dialect = engine.dialect
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def checkout(connection, record, proxy):
+        driver = record.driver_connection
+        if driver.closed or driver.broken:
+            raise InvalidatePoolError()
+        now = time.monotonic()
+        # SQLAlchemy clears info when replacing the physical connection.
+        last = record.info.setdefault("last_ping", now)
+        if now - last < PING_INTERVAL:
+            # Pending input can be a server shutdown or EOF. Never consume it
+            # here, let the driver distinguish those from harmless notices.
+            try:
+                if not socket_select.select([driver.fileno()], [], [], 0)[0]:
+                    return
+            except (ValueError, OSError):
+                # select() cannot inspect high-numbered file descriptors.
+                pass
+        try:
+            if not dialect.do_ping(connection):
+                raise InvalidatePoolError()
+        except dialect.dbapi.Error as error:
+            if not dialect.is_disconnect(error, connection, None):
+                raise
+            raise InvalidatePoolError() from error
+        record.info["last_ping"] = time.monotonic()
+
+
 def engine(*, pool_size=POOL_SIZE, max_overflow=POOL_OVERFLOW):
     env = DatabaseSettings()
-    return create_async_engine(
+    pool = create_async_engine(
         URL.create(
             "postgresql+psycopg",
             password=env.db_password.get_secret_value(),
@@ -227,13 +264,14 @@ def engine(*, pool_size=POOL_SIZE, max_overflow=POOL_OVERFLOW):
             username=env.pguser,
             database=env.pgdatabase,
         ),
-        pool_pre_ping=True,
         pool_size=pool_size,
         max_overflow=max_overflow,
         pool_timeout=4,
         hide_parameters=True,
         connect_args={"connect_timeout": 4, "options": "-c statement_timeout=5000"},
     )
+    check_connections(pool)
+    return pool
 
 
 def migration_config():

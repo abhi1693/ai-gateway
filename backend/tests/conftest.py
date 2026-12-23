@@ -19,15 +19,16 @@ async def empty_database(monkeypatch, request):
         await conn.execute(text(f"CREATE SCHEMA {schema}"))
     # TestClient starts separate event loops. Never share pooled connections
     # between loops. The ASGI load profile runs on a single loop.
-    if request.module.__name__.endswith("profile_responses"):
-        options = {"pool_pre_ping": request.module.POOL_PRE_PING}
-    elif request.module.__name__.endswith("profile_router"):
+    responses = request.module.__name__.endswith("profile_responses")
+    if responses or request.module.__name__.endswith("profile_router"):
         options = {}
     else:
         options = {"poolclass": NullPool}
     test = create_async_engine(
         engine.url, connect_args={"options": f"-c search_path={schema}"}, **options
     )
+    if responses and request.module.POOL_PRE_PING:
+        db.check_connections(test)
     try:
         yield test
     finally:

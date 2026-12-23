@@ -120,7 +120,7 @@ Four concurrent callers issued 44.25% fewer availability statements across both 
 
 ### Admission and database checkout
 
-The Responses profile now enables SQLAlchemy's connection health check on checkout, matching the gateway. Earlier profiles omitted it. Set `PROFILE_PRE_PING=0` for a diagnostic run with the check disabled in the test pool only.
+The Responses profile uses the gateway's connection health checks by default. At `59ee0c7` every reused connection was pinged. Earlier profiles omitted this check. Set `PROFILE_PRE_PING=0` for a diagnostic run with the check disabled in the test pool only.
 
 The profiler reports `phase_p50_ms` using monotonic timings. Admission includes setup, checkout and the work after checkout through commit and cleanup. Authorization is part of that work and includes registration, lock waits and client scheduling. Settlement checks out a connection later. The columns overlap and their medians should not be added.
 
@@ -180,6 +180,31 @@ This paired comparison against `4335381` used four concurrent callers and 200 un
 | 4 | Alias | Stream | 4.59 → 3.56 | 8.95 → 6.61 | 38.67 → 37.46 | 50.20 → 48.32 | 29.07 → 29.72 | 90.52 → 95.76 |
 
 Median settlement and response times fell in all eight cases. Shared-token alias streaming had a higher response p95 and nearly unchanged throughput. These results exclude external inference.
+
+### PostgreSQL connection health checks
+
+The pool tracks a separate 100 ms deadline for each physical connection. Reusing a connection does not extend the deadline. In that window, a zero-time socket check lets a quiet connection skip the SQL ping. Pending input, an unreadable file descriptor or an expired deadline requires a full driver ping. Closed or broken connections trigger pool invalidation and replacement before checkout.
+
+A quiet socket cannot prove the server is reachable. A silent network failure during the window can reach the first application statement. The gateway does not replay writes. The pool tests terminate a PostgreSQL backend during the window and after expiry, then verify that the first application query succeeds on a replacement connection.
+
+The paired comparison against `9d513ab` used 200 timed uncached `hi` requests per case per version after five warm-ups. Versions alternated every four requests with order reversed each round. Both used CPUs 2–5, separate PostgreSQL 17 schemas and the same mock provider. Health queries count driver pings across the pool during each case. Checkout columns are medians and all times are milliseconds.
+
+| Callers | Tokens | Target | Mode | Health queries | Admission checkout | Settlement checkout | Response p50 | Response p95 | First text p50 | Requests/s |
+| ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | Direct | JSON | 602 → 33 | 0.76 → 0.23 | 0.78 → 0.20 | 12.95 → 11.78 | 20.50 → 17.29 | — | 71.00 → 79.85 |
+| 1 | 1 | Direct | Stream | 602 → 34 | 0.76 → 0.22 | 0.75 → 0.22 | 13.05 → 12.35 | 17.06 → 15.77 | 8.66 → 8.20 | 74.55 → 79.19 |
+| 1 | 1 | Alias | JSON | 802 → 31 | 0.54 → 0.17 | 0.56 → 0.17 | 13.87 → 12.45 | 19.16 → 16.75 | — | 68.64 → 77.01 |
+| 1 | 1 | Alias | Stream | 802 → 39 | 0.54 → 0.17 | 0.56 → 0.17 | 13.87 → 13.10 | 18.22 → 16.78 | 10.00 → 9.43 | 69.17 → 73.81 |
+| 4 | 1 | Direct | JSON | 597 → 88 | 1.53 → 0.30 | 1.01 → 0.17 | 22.82 → 20.79 | 28.40 → 26.25 | — | 150.80 → 160.51 |
+| 4 | 1 | Direct | Stream | 602 → 96 | 1.50 → 0.20 | 1.10 → 0.19 | 22.51 → 21.26 | 29.64 → 30.41 | 17.57 → 15.97 | 140.54 → 146.55 |
+| 4 | 1 | Alias | JSON | 673 → 100 | 1.65 → 0.28 | 1.07 → 0.17 | 29.82 → 27.88 | 36.00 → 33.95 | — | 119.18 → 127.44 |
+| 4 | 1 | Alias | Stream | 681 → 100 | 1.38 → 0.20 | 1.18 → 0.17 | 28.82 → 27.89 | 32.75 → 33.67 | 23.52 → 22.48 | 123.62 → 128.10 |
+| 4 | 4 | Direct | JSON | 597 → 93 | 1.66 → 0.29 | 1.13 → 0.18 | 23.55 → 21.88 | 29.70 → 31.76 | — | 144.91 → 154.26 |
+| 4 | 4 | Direct | Stream | 602 → 92 | 1.55 → 0.19 | 1.20 → 0.17 | 22.57 → 20.41 | 31.26 → 35.69 | 17.52 → 16.02 | 142.00 → 152.78 |
+| 4 | 4 | Alias | JSON | 674 → 100 | 1.67 → 0.28 | 1.21 → 0.17 | 30.26 → 29.29 | 36.92 → 37.45 | — | 119.20 → 122.44 |
+| 4 | 4 | Alias | Stream | 685 → 100 | 1.81 → 0.24 | 1.36 → 0.18 | 32.48 → 29.23 | 43.19 → 40.52 | 26.22 → 23.98 | 110.59 → 120.21 |
+
+Health queries fell from 7,919 to 906 across the 12 paired cases. Median response time improved in all 12. Five concurrent cases had higher p95 latency, with the largest increase in direct streaming with four tokens. The profile excludes external inference.
 
 ### Async request path
 

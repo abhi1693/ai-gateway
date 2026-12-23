@@ -90,6 +90,15 @@ async def test_profile_responses(storage, monkeypatch):
                 concurrency=8,
             )
         row.config = cfg
+    pings = 0
+    ping = storage.dialect.do_ping
+
+    def count_ping(connection):
+        nonlocal pings
+        pings += 1
+        return ping(connection)
+
+    monkeypatch.setattr(storage.dialect, "do_ping", count_ping)
     calls = 0
     reads = 0
 
@@ -153,7 +162,7 @@ async def test_profile_responses(storage, monkeypatch):
                     samples = []
                     for values in phases.values():
                         values.clear()
-                    calls = reads = 0
+                    calls = reads = pings = 0
                     start = perf_counter()
                     for offset in range(0, count, concurrency):
                         samples.extend(
@@ -185,6 +194,7 @@ async def test_profile_responses(storage, monkeypatch):
                                 "tokens": min(concurrency, len(headers)),
                                 "availability_queries": reads,
                                 "pool_pre_ping": POOL_PRE_PING,
+                                "health_queries": pings,
                                 "phase_p50_ms": {
                                     name: percentile(sorted(values), 0.5)
                                     for name, values in phases.items()
