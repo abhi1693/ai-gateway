@@ -26,6 +26,17 @@ class Responses(RequestAdapter):
     instruction_key = "instructions"
 
     @staticmethod
+    def apply_options(body, data):
+        """Overlay policy-selected chat controls without losing native options."""
+        if effort := data.get("reasoning_effort"):
+            body["reasoning"] = {**body.get("reasoning", {}), "effort": effort}
+        if "response_format" in data and "format" not in body.get("text", {}):
+            fmt = data["response_format"]
+            if fmt["type"] == "json_schema":
+                fmt = {**fmt["json_schema"], "type": "json_schema"}
+            body["text"] = {**body.get("text", {}), "format": fmt}
+
+    @staticmethod
     def translation_error(body, protocol, data):
         """Reject semantics the destination adapter would otherwise drop."""
         if protocol not in ("chat", "messages", "responses", "codex"):

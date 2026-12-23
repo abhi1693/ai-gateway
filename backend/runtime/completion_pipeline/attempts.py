@@ -15,6 +15,7 @@ from chat_output import Stream
 from chat_protocol import failure, qualified_model
 from fastapi import HTTPException
 from fastapi.responses import Response
+from protocols.output import validation_view
 
 from .dispatch import ProviderDispatch
 
@@ -244,6 +245,8 @@ class CompletionPipeline:
             ):
                 return response
             result = await unpack(response)
+            if run.native and run.verify:
+                result = await compute(validation_view, result, choice.model)
             error = await run.validate_answer(result)
             if error:
                 meter.observation.success = False

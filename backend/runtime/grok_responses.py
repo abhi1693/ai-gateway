@@ -9,6 +9,7 @@ import searxng
 from async_work import decode, encode
 from chat_output import capture_usage, event_data, metadata, stream_error
 from contracts import unique_object
+from protocols.responses import Responses
 
 from catalog import model_id
 
@@ -43,13 +44,7 @@ def translate(data, token_field):
         k: data[k] for k in ("model", "stream", "temperature", "top_p") if k in data
     }
     body.update(input=items, store=False, max_output_tokens=data[token_field])
-    if "reasoning_effort" in data:
-        body["reasoning"] = {"effort": data["reasoning_effort"]}
-    if "response_format" in data:
-        fmt = data["response_format"]
-        if fmt["type"] == "json_schema":
-            fmt = {**fmt["json_schema"], "type": "json_schema"}
-        body["text"] = {"format": fmt}
+    Responses.apply_options(body, data)
     if "web_search_options" in data:
         body["tools"] = [{"type": "web_search"}]
     return body

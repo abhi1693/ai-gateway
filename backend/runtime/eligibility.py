@@ -8,6 +8,8 @@ import content_files
 import grok_responses
 import policies
 from pool import Limits
+from protocols.registry import Native
+from protocols.responses import Responses
 from providers import Capabilities
 from providers.registry import catalog_adapter
 from settings import Settings
@@ -40,6 +42,7 @@ class CandidateChecks:
     failed_targets: set[tuple[str, str]]
     has_schema: bool
     support_for: Callable[[str, str], Capabilities]
+    native: Native | None = None
     batch_supported: Callable[[str, str, dict], bool] | None = None
 
     def blocked(self, name, model, options, effective):
@@ -75,6 +78,16 @@ class CandidateChecks:
             return issue
         if issue := self._availability(name, model):
             return issue
+        if self.native:
+            # Hosted search cannot be silently discarded on a Responses route.
+            if "web_search_options" in options:
+                return "Unsupported request"
+            provider = self.cfg.providers.get(name)
+            if provider and self.native.matches(provider):
+                return "Unsupported request" if unsupported else None
+            protocol = "codex" if name in self.cfg.accounts else caps.protocol
+            if Responses.translation_error(self.native.body, protocol, options):
+                return "Unsupported request"
         if name in self.cfg.accounts:
             return None
         if unsupported:

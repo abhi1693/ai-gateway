@@ -196,7 +196,7 @@ async def test_native_rejects_cross_provider_state_and_ambiguous_keys(storage):
             (CLAUDE, MSG, {**KEY, **AUTH}, 401),
             (CLAUDE, {**MSG, "model": "a/m"}, AUTH, 400),
             (OPENAI, {**RESP, "model": "b/m", "stream": True}, AUTH, 400),
-            (OPENAI, {**RESP, "model": "test"}, AUTH, 400),
+            (OPENAI, {**RESP, "model": "test", "stream": True}, AUTH, 400),
             (OPENAI, {**RESP, "previous_response_id": "resp_1"}, AUTH, 400),
             (OPENAI, {**RESP, "store": "true"}, AUTH, 400),
             (OPENAI, {**RESP, "tools": [{"type": "web_search"}]}, AUTH, 400),
@@ -561,7 +561,7 @@ async def test_model_detail_native_endpoints(storage):
             "/v1/responses/compact",
         ]
         alias = client.get("/v1/models/test").json()
-        assert alias["supported_endpoints"] == chat
+        assert alias["supported_endpoints"] == chat + [OPENAI]
         for model, endpoints in [
             ("a/m", [OPENAI, OPENAI_COUNT]),
             ("b/m", [CLAUDE, ANTHROPIC_COUNT, OPENAI]),

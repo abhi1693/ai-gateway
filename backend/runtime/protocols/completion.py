@@ -9,7 +9,7 @@ from usage import Usage
 INCOMPLETE = {"length": "max_output_tokens", "content_filter": "content_filter"}
 
 
-def _usage(raw):
+def response_usage(raw):
     if not isinstance(raw, dict):
         return None
     counts = Usage()
@@ -124,7 +124,7 @@ def from_chat(body, request, model):
         "error": None,
         "incomplete_details": {"reason": reason} if reason else None,
         "output": output,
-        "usage": _usage(body.get("usage")),
+        "usage": response_usage(body.get("usage")),
         "store": False,
         "parallel_tool_calls": request.get("parallel_tool_calls", True),
         "tools": request.get("tools", []),

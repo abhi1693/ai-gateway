@@ -4,9 +4,11 @@ import json
 import re
 from abc import ABC, abstractmethod
 
+import failover
+import grok_responses
 import httpx
 import response_store
-from async_work import compute, decode, json_response
+from async_work import compute, decode, json_response, unpack
 from chat_output import Stream, capture_usage, event_data
 from claude_output import capture_native_usage
 from contracts import unique_object
@@ -14,7 +16,7 @@ from providers.transport import bounded
 from router_json import render
 from usage import valid_count
 
-from .completion import from_chat
+from .completion import from_chat, response_usage
 
 
 class ResponseAdapter(ABC):
@@ -151,7 +153,7 @@ class ResponsesOutput(ResponseAdapter):
 OUTPUTS = {"messages": MessagesOutput, "responses": ResponsesOutput}
 
 
-async def receive(response, mime, data, native, meter, stack):
+async def receive(response, mime, data, native, meter, stack, *, routed=False):
     adapter = OUTPUTS[native.protocol]()
     stored_id = response_store.identifier() if native.body.get("store") else None
     if data.get("stream"):
@@ -170,6 +172,13 @@ async def receive(response, mime, data, native, meter, stack):
         return await json_response(
             adapter.count(body), headers={"Cache-Control": "no-store"}
         )
+    if routed and isinstance(body, dict):
+        if body.get("error"):
+            failover.in_band(meter, body)
+        elif body.get("status") == "completed" and body.get("output") == []:
+            capture_usage(body, meter)
+            meter.observation.failure = "empty_response"
+            raise ValueError
     try:
         adapter.observe(body, meter)
     except (AttributeError, KeyError) as exc:
@@ -184,6 +193,41 @@ def translate(completion, native, model):
         return from_chat(completion, native.body, model)
     except (KeyError, AttributeError, IndexError, TypeError) as exc:
         raise ValueError from exc
+
+
+def validation_view(body, model):
+    """Alias checks and evaluators inspect chat choices before publishing output."""
+    if (
+        isinstance(body.get("incomplete_details"), dict)
+        and body["incomplete_details"].get("reason") == "content_filter"
+    ):
+        return {"choices": [{"message": {}, "finish_reason": "content_filter"}]}
+    try:
+        return grok_responses.result(body, model)
+    except ValueError:
+        return {}
+
+
+async def finish_alias(response, run):
+    """Publish the requested alias and persist only after validation and review."""
+    native = run.native
+    body = await unpack(response)
+    key = response_store.identifier()
+    body.update(model=run.report["requested"], id=key, store=False)
+    for name, default in (
+        ("tools", []),
+        ("tool_choice", "auto"),
+        ("parallel_tool_calls", True),
+    ):
+        body.setdefault(name, native.body.get(name, default))
+    body["usage"] = response_usage(body.get("usage"))
+    return await deliver(
+        body,
+        len(response.body),
+        native,
+        run.meter,
+        stored_id=key if native.body.get("store") else None,
+    )
 
 
 async def deliver(body, size, native, meter, *, stored_id):

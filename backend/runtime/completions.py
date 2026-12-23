@@ -62,6 +62,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from models.codex import CodexModel
 from pool import matches
+from protocols.output import finish_alias
 from protocols.responses import Responses
 from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
@@ -440,6 +441,7 @@ def install(
                 dimensions=dimensions,
                 budgeted=bool(policy and policy.budget),
                 failed_targets=run.failed_targets,
+                native=run.native,
                 has_schema=bool(run.entry_schemas),
                 support_for=support_for,
                 batch_supported=batch_supported if run.batch else None,
@@ -671,7 +673,14 @@ def install(
             raise HTTPException(403, "alias_required")
         native = request.scope.get("native_request")
         if native and routed:
-            raise HTTPException(400, "native_connection_required")
+            if (
+                native.protocol != "responses"
+                or native.count_only
+                or request.scope.get("background_response")
+            ):
+                raise HTTPException(400, "native_connection_required")
+            if native.body.get("stream"):
+                raise HTTPException(400, "responses_streaming_requires_native")
         if not native and "tools" in data:
             try:
                 target = None if routed else chat_target(data.copy(), request.headers)
@@ -1009,6 +1018,8 @@ def install(
                 response = await pipeline.run_alias(
                     request, project, policy, admission, data, run, stack
                 )
+                if run.native and response.status_code == 200:
+                    response = await finish_alias(response, run)
         except HTTPException as exc:
             if preview and exc.status_code in (400, 403, 429, 503):
                 return discovery.alias_validation(

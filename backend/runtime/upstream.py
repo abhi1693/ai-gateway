@@ -518,7 +518,13 @@ class ProviderCall:
             return await embeddings.receive(upstream, mime, data, self)
         if self.passthrough:
             return await native_output.receive(
-                upstream, mime, data, self.native, meter, stack
+                upstream,
+                mime,
+                data,
+                self.native,
+                meter,
+                stack,
+                routed=bool(self.run and self.run.alias),
             )
         if data.get("audio", {}).get("format") == "pcm16":
             if mime != "text/event-stream":

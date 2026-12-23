@@ -1,4 +1,4 @@
-"""Token-scoped portable history for direct Responses API calls."""
+"""Token-scoped portable history for Responses API calls."""
 
 import asyncio
 import json

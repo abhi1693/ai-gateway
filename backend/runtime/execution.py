@@ -175,6 +175,7 @@ class Execution:
     def __init__(
         self, request, alias, data, task, schema, *, project=None, task_id=None
     ):
+        self.native = request.scope.get("native_request")
         self.reuse = request.scope.get("reuse")
         self.replayed = False
         self.search_provider = request.scope.get("api_search_provider")

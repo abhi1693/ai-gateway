@@ -44,6 +44,17 @@ class Native:
     def matches(self, provider):
         return resolve(provider).supports(self.protocol, count_only=self.count_only)
 
+    def for_attempt(self, provider, data):
+        """Bind branch policy to one attempt. Only the winner can persist state."""
+        body = {**self.body, "store": False}
+        Responses.apply_options(body, data)
+        return Native(
+            self.protocol,
+            body,
+            None,
+            translated=provider is None or not self.matches(provider),
+        )
+
     def outbound(self, model, limit):
         controls = {} if self.count_only else ADAPTERS[self.protocol].generation(limit)
         return {**self.body, "model": model, **controls}

@@ -1681,6 +1681,7 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
                     CHAT,
                     PREVIEW,
                     "/v1/responses/compact",
+                    "/v1/responses",
                 ]
                 assert body["pricing"] is None
                 assert [v["pricing"] for v in body["capabilities"]] == [

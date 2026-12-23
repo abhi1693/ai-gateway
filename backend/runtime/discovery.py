@@ -177,7 +177,7 @@ def summarize(profiles):
     }
 
 
-def model_endpoints(variants, purpose, provider, *, direct):
+def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
     if purpose == "rerank":
@@ -202,7 +202,7 @@ def model_endpoints(variants, purpose, provider, *, direct):
         paths.append("/v1/responses/compact")
         if provider:
             paths.extend(f"/v1/{path}" for path in native_paths(provider))
-        if direct and "/v1/responses" not in paths:
+        if "/v1/responses" not in paths:
             paths.append("/v1/responses")
     if any(v.get("video_backend") for v in variants):
         paths.append(video_delivery.PATH)
@@ -218,7 +218,7 @@ def model_endpoints(variants, purpose, provider, *, direct):
     return paths
 
 
-def model_metadata(profiles, limit, purpose, provider, *, direct):
+def model_metadata(profiles, limit, purpose, provider):
     """Only publish request-facing fields. Collapse indistinguishable paths."""
     variants = {}
     for shape, facts, policy, book in profiles:
@@ -301,9 +301,7 @@ def model_metadata(profiles, limit, purpose, provider, *, direct):
         },
         "top_provider": {"max_completion_tokens": common("max_output_tokens")},
         "reasoning_efforts": common("reasoning_efforts"),
-        "supported_endpoints": model_endpoints(
-            choices, purpose, provider, direct=direct
-        ),
+        "supported_endpoints": model_endpoints(choices, purpose, provider),
         "capabilities": choices,
     }
 
@@ -881,7 +879,6 @@ def install(
                     project.max_tokens,
                     purpose,
                     provider,
-                    direct=not entry["is_alias"],
                 )
             )
             if "x-api-key" in request.headers or "anthropic-version" in request.headers:

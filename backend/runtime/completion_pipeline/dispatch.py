@@ -370,6 +370,8 @@ class ProviderDispatch:
         if source_name is None:
             return failure(429, "provider_busy")
         native = request.scope.get("native_request")
+        if native and routed:
+            native = native.for_attempt(self.cfg.providers.get(member), data)
         call = ProviderCall(
             model,
             None if native and native.count_only else meter,
