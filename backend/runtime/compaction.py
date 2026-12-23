@@ -114,11 +114,15 @@ def prepare(body):
 
 async def read(request, raw):
     from conversations import history, load
+    from response_store import expand_previous
 
     try:
         meter = request.scope["token_meter"]
         body = await compute(decode_input, raw, meter)
-        if "conversation" in body:
+        previous = body.pop("previous_response_id", None)
+        if previous is not None:
+            await expand_previous(meter, previous, body, require_input=False)
+        elif "conversation" in body:
             if "input" in body:
                 raise ValueError
             key = body.pop("conversation")

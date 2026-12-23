@@ -184,16 +184,18 @@ async def load(meter, key, kind):
     return row, data
 
 
-def expand_input(body, saved):
+def expand_input(body, saved, *, require_input):
     from conversations import generated_items, history
 
     if isinstance(saved, dict):
         raise HTTPException(404, "response_inputs_not_stored")
     previous, inputs = saved
-    values = body["input"]
+    values = body.get("input")
+    if values is None and not require_input:
+        values = []
     if isinstance(values, str):
         values = [{"role": "user", "content": values}]
-    if not isinstance(values, list) or not values:
+    if not isinstance(values, list) or (require_input and not values):
         raise ValueError
     try:
         outputs = generated_items(previous["output"])
@@ -208,7 +210,7 @@ def expand_input(body, saved):
     return size
 
 
-async def expand_previous(meter, key, body):
+async def expand_previous(meter, key, body, *, require_input=True):
     if not isinstance(key, str) or "conversation" in body:
         raise ValueError
     if re.fullmatch("resp_bg_[a-f0-9]{32}", key):
@@ -220,7 +222,7 @@ async def expand_previous(meter, key, body):
         saved = await compute(json.loads, raw)
     else:
         raise ValueError
-    return await compute(expand_input, body, saved)
+    return await compute(expand_input, body, saved, require_input=require_input)
 
 
 def read_response(data, params):

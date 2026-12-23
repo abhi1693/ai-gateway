@@ -97,12 +97,20 @@ async def test_sdk(storage):
     ],
 )
 async def test_providers(storage, service):
+    import database as db
     from test_embedding_providers import configure
 
     await configure(storage, service)
+    async with db.AsyncSession(storage) as session, session.begin():
+        token = await session.get(db.ApiToken, db.digest("air_test"))
+        token.policy = Policy(connections=["provider/a", "provider/b"]).model_dump()
     calls = []
 
     def send(req):
+        if req.url.path.endswith("/responses"):
+            return httpx.Response(200, json=output(False))
+        if req.method == "POST":
+            assert "previous_response_id" not in json.loads(req.content)
         if req.url.path.endswith("/messages"):
             calls.append("anthropic")
             return httpx.Response(200, json=output(True))
@@ -115,6 +123,16 @@ async def test_providers(storage, service):
         assert len(calls) == 1
         assert result.json()["output"][-1]["type"] == "compaction"
         assert len(c.get(f"/v1/conversations/{key}/items").json()["data"]) == 2
+        saved = c.post(
+            "/v1/responses", json={"model": "b/m", "input": "hi", "store": True}
+        )
+        assert saved.status_code == 200, saved.text
+        compacted = c.post(
+            PATH, json={"model": "a/m", "previous_response_id": saved.json()["id"]}
+        )
+        assert compacted.status_code == 200, compacted.text
+        assert compacted.json()["output"][0]["content"][0]["text"] == "hi"
+        assert len(calls) == 2
 
 
 async def test_scope(storage):
@@ -204,3 +222,97 @@ async def test_compacted_preflight(storage):
         check = c.post(CHAT + "/validate", json={"model": "a/m", "messages": items})
         assert check.status_code == 200, check.text
         assert len(calls) == 1
+
+
+async def test_compact_saved_alias(storage):
+    import openai
+    from service import Router
+
+    await seed(storage, Policy())
+    calls = []
+
+    def send(req):
+        if req.url.path.endswith("/responses"):
+            return httpx.Response(200, json=output(False))
+        return provider(calls, SUMMARY)(req)
+
+    app = Router(storage, transport=httpx.MockTransport(send))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        api = openai.AsyncOpenAI(
+            api_key="air_test", base_url="http://test/v1", http_client=c, max_retries=0
+        ).responses
+        saved = await api.create(
+            model="a/m", input="hello", instructions="old instructions", store=True
+        )
+        result = await api.compact(
+            model="test",
+            previous_response_id=saved.id,
+            input="next",
+            instructions="keep names",
+        )
+        assert result.output[-1].type == "compaction"
+        assert [x.content[0].text for x in result.output[:-1]] == ["hello", "next"]
+        system, transcript = calls[-1]["messages"]
+        assert "keep names" in system["content"] and "old instructions" not in str(
+            calls
+        )
+        assert [x["content"][0]["text"] for x in json.loads(transcript["content"])] == [
+            "hello",
+            "Hi",
+            "next",
+        ]
+        assert (await api.retrieve(saved.id)).output_text == "Hi"
+        await api.delete(saved.id)
+        assert (
+            await c.post(
+                PATH,
+                json={"model": "test", "previous_response_id": saved.id},
+                headers=AUTH,
+            )
+        ).status_code == 404
+        assert len(calls) == 1
+
+
+async def test_compact_background_scope(storage):
+    import database as db
+    import job_store
+    from service import Router
+    from test_native_api import OPENAI, RESP
+
+    await seed(storage, Policy())
+    async with db.AsyncSession(storage) as session, session.begin():
+        session.add(
+            db.ApiToken(
+                owner="local",
+                project="app",
+                issued_to="owner",
+                digest=db.digest("air_other"),
+                label="other",
+            )
+        )
+    calls = []
+
+    def send(req):
+        if req.url.path.endswith("/responses"):
+            return httpx.Response(200, json=output(False))
+        return provider(calls, SUMMARY)(req)
+
+    router = Router(storage, transport=httpx.MockTransport(send))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as c:
+        queued = await c.post(OPENAI, json={**RESP, "background": True})
+        body = {"model": "b/m", "previous_response_id": queued.json()["id"]}
+        assert (await c.post(PATH, json=body)).status_code == 409
+        assert await router.jobs.execute(await job_store.claim(storage)) == "succeeded"
+        other = {"Authorization": "Bearer air_other"}
+        assert (await c.post(PATH, json=body, headers=other)).status_code == 404
+        assert (
+            await c.post(PATH, json={**body, "conversation": "conv_bad"})
+        ).status_code == 400
+        assert not calls
+        reply = await c.post(PATH, json=body)
+        assert reply.status_code == 200, reply.text
+        assert len(calls) == 1 and "Hi" in calls[0]["messages"][-1]["content"]

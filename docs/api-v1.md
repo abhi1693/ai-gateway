@@ -333,7 +333,15 @@ Both lists default to oldest first. Use `order=desc` for newest first, `limit` (
 
 ### Compact conversation history
 
-Use `POST /v1/responses/compact` with a text model or alias advertised by the catalog. Send a `model` and either inline `input` or a gateway `conversation` ID. Optional `instructions` guide the summary. A conversation ID reads the current history without changing it.
+Use `POST /v1/responses/compact` with a text model or alias advertised by the catalog. Supply a `model` and choose the history to summarize.
+
+| Source | Request fields |
+| --- | --- |
+| Inline transcript | Send `input` as text or an array of items. |
+| Gateway conversation | Send `conversation` alone to read the current history. |
+| Saved gateway response | Send `previous_response_id` with optional `input` to append before summarizing. |
+
+Optional `instructions` guide the summary for this request only. Compaction leaves the original history unchanged.
 
 ```json
 {
@@ -360,7 +368,22 @@ with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
 
 Here `history` is a list of text messages like the example above. String function calls and results can also be summarized. Resolve outstanding tool calls first. Summaries can omit details. Keep the original history until you have checked the result. Short histories or long user messages may see little or no token savings.
 
-This endpoint supports one compaction item per input, up to 1,024 items and a 1 MiB text request including the rendered summary prompt. It does not stream or accept media, provider-issued compaction tokens, private reasoning items or `previous_response_id`.
+This endpoint supports one compaction item per input, up to 1,024 items and a 1 MiB text request including the rendered summary prompt. It does not stream or accept media, provider-issued compaction tokens or private reasoning items.
+
+To compact a saved turn, pass the ID from a `store: true` response or a completed background response.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    saved = client.responses.create(
+        model=os.environ["OPENAI_TARGET"], input="Plan a two-day Lisbon trip.", store=True
+    )
+    compacted = client.responses.compact(
+        model="research", previous_response_id=saved.id,
+        instructions="Keep the itinerary and outstanding questions."
+    )
+```
+
+Replace `research` with an authorized text model or alias. The gateway sends the expanded inputs and assistant text or function calls to the selected summarizer. That route may use a different provider from the original response. The saved ID, prior request instructions and private reasoning stay out of the summarization prompt. Use the original token and unchanged workspace permissions. Inaccessible, expired and deleted responses return 404. Unfinished, failed or cancelled background jobs return 409. Combining `conversation` and `previous_response_id` returns 400.
 
 ### Conversations
 
