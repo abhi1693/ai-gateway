@@ -1,8 +1,11 @@
 import json
 
+import batch_store
 import httpx
 import job_store
 import pytest
+from database import InferenceJob
+from fastapi import HTTPException
 from service import Router
 from test_routing import AUTH, DATA, seed, update_alias
 from token_policy import Policy
@@ -17,6 +20,15 @@ def item(name, model):
         "url": "/v1/chat/completions",
         "body": {**DATA, "model": model},
     }
+
+
+@pytest.mark.parametrize("group_id", [None, "batch_" + "a" * 32])
+def test_missing_batch_metadata(group_id):
+    job = InferenceJob.model_construct(group_id=group_id, group_item=None)
+    with pytest.raises(HTTPException) as error:
+        batch_store.describe([job])
+    assert error.value.status_code == 503
+    assert error.value.detail == "batch_unavailable"
 
 
 @pytest.mark.parametrize("upload", [False, True])

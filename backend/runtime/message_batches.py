@@ -2,13 +2,17 @@
 
 import json
 import re
+from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime
+from typing import Any, Protocol
 
 import batch_store as store
 import job_store
 from async_work import compute
+from batch_uploads import Handler
 from chat_protocol import failure
-from fastapi import HTTPException, Request
+from database import InferenceJob
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from job_submission import PRIVATE
 from protocols import registry
@@ -29,7 +33,14 @@ FIELDS = {
 }
 
 
-def translate(params):
+type Payload = dict[str, Any]
+
+
+class Result(Protocol):
+    async def __call__(self, request: Request, *, job_id: str) -> Response: ...
+
+
+def translate(params: object) -> Payload:
     if (
         not isinstance(params, dict)
         or params.keys() - FIELDS
@@ -63,7 +74,7 @@ def translate(params):
     return body
 
 
-def envelope(data, limit):
+def envelope(data: object, limit: int) -> Payload:
     if (
         not isinstance(data, dict)
         or data.keys() != {"requests"}
@@ -84,7 +95,7 @@ def envelope(data, limit):
     return {"requests": rows}
 
 
-def timestamp(value):
+def timestamp(value: float | None) -> str | None:
     return (
         datetime.fromtimestamp(value, UTC).isoformat().replace("+00:00", "Z")
         if value is not None
@@ -92,7 +103,7 @@ def timestamp(value):
     )
 
 
-def state(status):
+def state(status: str) -> str:
     if status in job_store.PENDING:
         return "processing"
     return {
@@ -102,7 +113,7 @@ def state(status):
     }.get(status, "errored")
 
 
-def describe(rows):
+def describe(rows: Sequence[InferenceJob]) -> Payload:
     view = store.describe(rows)
     counts = dict.fromkeys(
         ("processing", "succeeded", "errored", "canceled", "expired"), 0
@@ -132,8 +143,8 @@ def describe(rows):
     }
 
 
-def message(raw, key):
-    body = json.loads(raw)
+def message(raw: bytes | memoryview, key: str) -> Payload:
+    body = json.loads(bytes(raw))
     choice = body["choices"][0]
     text = choice["message"]["content"]
     if not isinstance(text, str):
@@ -156,10 +167,11 @@ def message(raw, key):
     }
 
 
-def result_line(entry, response):
+def result_line(entry: Payload, response: Response | None) -> bytes:
     kind = state(entry["status"])
-    result = {"type": kind}
+    result: Payload = {"type": kind}
     if kind == "succeeded":
+        assert response is not None
         if response.status_code != 200:
             result = {"type": "expired" if response.status_code == 410 else "errored"}
         else:
@@ -181,10 +193,12 @@ def result_line(entry, response):
     return render({"custom_id": entry["custom_id"], "result": result}) + b"\n"
 
 
-def install(api, endpoint, result):
+def install(
+    api: FastAPI, endpoint: Callable[[Handler], Handler], result: Result
+) -> None:
     @api.get(PATH)
     @endpoint
-    async def listing(request: Request):
+    async def listing(request: Request) -> JSONResponse:
         params = request.query_params
         limit = params.get("limit", "20")
         if not re.fullmatch("[1-9][0-9]?|100", limit) or (
@@ -216,7 +230,7 @@ def install(api, endpoint, result):
     @api.delete(RESOURCE)
     @api.post(RESOURCE + "/cancel")
     @endpoint
-    async def resource(request: Request, batch_id: str):
+    async def resource(request: Request, batch_id: str) -> JSONResponse:
         cancel = request.method == "POST"
         remove = request.method == "DELETE"
         rows = await store.groups(
@@ -243,13 +257,13 @@ def install(api, endpoint, result):
 
     @api.get(RESOURCE + "/results")
     @endpoint
-    async def results(request: Request, batch_id: str):
+    async def results(request: Request, batch_id: str) -> Response:
         rows = await store.groups(request.scope["token_meter"], batch_id, prefix=PREFIX)
         view = await compute(store.describe, rows)
         if any(i["status"] in job_store.PENDING for i in view["items"]):
             return failure(409, "batch_in_progress")
 
-        async def stream():
+        async def stream() -> AsyncIterator[bytes]:
             for entry in view["items"]:
                 response = None
                 if entry["status"] == "succeeded":

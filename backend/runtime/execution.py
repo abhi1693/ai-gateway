@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from protocols.registry import Native
     from routing import Candidate
     from settings import DecisionModel, Project, Settings
+    from starlette.datastructures import Headers
     from starlette.types import Receive
     from token_policy import Meter
 
@@ -174,7 +175,7 @@ def invalid(
     return None
 
 
-def dedupe_key(meter, headers):
+def dedupe_key(meter: "Meter", headers: "Headers") -> str | None:
     keys = headers.getlist("idempotency-key")
     if not keys:
         return None

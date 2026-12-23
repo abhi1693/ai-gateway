@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator, Callable, Sequence
+from typing import Any
 
 import batch_store as store
 import batch_uploads
@@ -18,25 +20,29 @@ from chat_protocol import (
     read_bounded_body,
 )
 from contracts import unique_object
+from database import InferenceJob
 from execution import dedupe_key
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from job_submission import PRIVATE
+from job_submission import PRIVATE, JobSubmission
 from router_json import render
-from starlette.datastructures import UploadFile
+from starlette.datastructures import FormData, UploadFile
 
 CHAT = "/v1/chat/completions"
 MAX_ITEMS = 100
 
 
-def lines(raw):
+type Payload = dict[str, Any]
+
+
+def lines(raw: bytes) -> list[object]:
     rows = raw.splitlines()
     if not 1 <= len(rows) <= MAX_ITEMS:
         raise ValueError
     return [json.loads(row, object_pairs_hook=unique_object) for row in rows]
 
 
-def upload(form):
+def upload(form: FormData) -> bytes:
     file = form.get("file")
     if (
         len(form.multi_items()) != 2
@@ -49,7 +55,7 @@ def upload(form):
     return raw
 
 
-def envelope(raw, *, messages=False):
+def envelope(raw: bytes, *, messages: bool = False) -> Payload:
     data = json.loads(raw, object_pairs_hook=unique_object)
     if messages:
         return message_batches.envelope(data, MAX_ITEMS)
@@ -69,7 +75,9 @@ def envelope(raw, *, messages=False):
     return data
 
 
-def validate(rows, request, submission):
+def validate(
+    rows: object, request: Request, submission: JobSubmission
+) -> list[store.BatchItem]:
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ITEMS:
         raise ValueError
     seen = set()
@@ -101,20 +109,20 @@ def validate(rows, request, submission):
     return items
 
 
-def listing(rows):
-    groups = {}
+def listing(rows: Sequence[InferenceJob]) -> list[Payload]:
+    groups: dict[str | None, list[InferenceJob]] = {}
     for job in rows:
         groups.setdefault(job.group_id, []).append(job)
     return [store.describe(group) for group in groups.values()]
 
 
-def output_line(item, raw):
+def output_line(item: Payload, raw: bytes | memoryview) -> bytes:
     return (
         render(
             {
                 "id": item["job_id"],
                 "custom_id": item["custom_id"],
-                "response": {"status_code": 200, "body": json.loads(raw)},
+                "response": {"status_code": 200, "body": json.loads(bytes(raw))},
                 "error": None,
             }
         )
@@ -122,12 +130,17 @@ def output_line(item, raw):
     )
 
 
-def install(api, submission, endpoint, result):
+def install(
+    api: FastAPI,
+    submission: JobSubmission,
+    endpoint: Callable[[batch_uploads.Handler], batch_uploads.Handler],
+    result: message_batches.Result,
+) -> None:
     batch_uploads.install(api, endpoint, lines)
 
     @api.post("/v1/files", max_body_size=content_files.WIRE_LIMIT)
     @endpoint
-    async def create_file(request: Request):
+    async def create_file(request: Request) -> JSONResponse:
         if (
             request.headers.get("content-type", "").partition(";")[0].strip().lower()
             != "multipart/form-data"
@@ -150,7 +163,7 @@ def install(api, submission, endpoint, result):
 
     @api.get("/v1/files")
     @endpoint
-    async def list_files(request: Request):
+    async def list_files(request: Request) -> JSONResponse:
         return JSONResponse(
             await store.file_metadata(
                 request.scope["token_meter"], request.query_params
@@ -160,7 +173,7 @@ def install(api, submission, endpoint, result):
 
     @api.get("/v1/files/{file_id}")
     @endpoint
-    async def retrieve_file(request: Request, file_id: str):
+    async def retrieve_file(request: Request, file_id: str) -> JSONResponse:
         return JSONResponse(
             await store.file_metadata(
                 request.scope["token_meter"], request.query_params, file_id
@@ -170,7 +183,7 @@ def install(api, submission, endpoint, result):
 
     @api.delete("/v1/files/{file_id}")
     @endpoint
-    async def delete_file(request: Request, file_id: str):
+    async def delete_file(request: Request, file_id: str) -> JSONResponse:
         await store.input_file(request.scope["token_meter"], file_id, remove=True)
         return JSONResponse(
             {"id": file_id, "object": "file", "deleted": True}, headers=PRIVATE
@@ -181,7 +194,7 @@ def install(api, submission, endpoint, result):
     @api.post(message_batches.PATH, max_body_size=content_files.WIRE_LIMIT)
     @api.post("/v1/batches", max_body_size=content_files.WIRE_LIMIT)
     @endpoint
-    async def submit(request: Request):
+    async def submit(request: Request) -> JSONResponse:
         queue = request.scope["job_queue"]
         meter = request.scope["token_meter"]
         if queue.stopping:
@@ -244,7 +257,7 @@ def install(api, submission, endpoint, result):
 
     @api.get("/v1/batches")
     @endpoint
-    async def recent(request: Request):
+    async def recent(request: Request) -> JSONResponse:
         rows = await store.groups(request.scope["token_meter"])
         return JSONResponse(
             {"object": "list", "data": await compute(listing, rows)}, headers=PRIVATE
@@ -252,13 +265,13 @@ def install(api, submission, endpoint, result):
 
     @api.get("/v1/batches/{batch_id}")
     @endpoint
-    async def retrieve(request: Request, batch_id: str):
+    async def retrieve(request: Request, batch_id: str) -> JSONResponse:
         jobs = await store.groups(request.scope["token_meter"], batch_id)
         return JSONResponse(await compute(store.describe, jobs), headers=PRIVATE)
 
     @api.post("/v1/batches/{batch_id}/cancel")
     @endpoint
-    async def cancel(request: Request, batch_id: str):
+    async def cancel(request: Request, batch_id: str) -> JSONResponse:
         jobs = await store.groups(request.scope["token_meter"], batch_id, cancel=True)
         for job in jobs:
             if job.status == "cancelling":
@@ -267,7 +280,7 @@ def install(api, submission, endpoint, result):
 
     @api.get("/v1/files/{file_id}/content")
     @endpoint
-    async def content(request: Request, file_id: str):
+    async def content(request: Request, file_id: str) -> Response:
         meter = request.scope["token_meter"]
         if not file_id.startswith(("file-out-batch_", "file-err-batch_")):
             raw = await store.input_file(meter, file_id)
@@ -294,7 +307,7 @@ def install(api, submission, endpoint, result):
             )
             return Response(failures, media_type="application/jsonl", headers=PRIVATE)
 
-        async def stream():
+        async def stream() -> AsyncIterator[bytes]:
             for item in view["items"]:
                 if item["status"] != "succeeded":
                     continue

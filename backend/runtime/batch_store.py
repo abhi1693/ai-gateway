@@ -5,7 +5,8 @@ import json
 import re
 import secrets
 import time
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import database as db
 import job_store as store
@@ -26,11 +27,15 @@ if TYPE_CHECKING:
     from token_policy import Meter
 
 
+type Payload = dict[str, Any]
+type BatchItem = tuple[str, Payload, str, dict[str, str]]
+
+
 def file_binding(row: BatchInput) -> bytes:
     return json.dumps([row.id, row.scope, row.owner, row.token_id]).encode() + b"\n"
 
 
-async def save_file(meter, raw):
+async def save_file(meter: "Meter", raw: bytes) -> BatchInput:
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
@@ -41,6 +46,7 @@ async def save_file(meter, raw):
 
 async def add_file(session: AsyncSession, meter: "Meter", raw: bytes) -> BatchInput:
     row = BatchInput(
+        payload=b"",  # Bound to the new row below before it enters the session.
         size_bytes=len(raw),
         id="file-" + secrets.token_hex(16),
         owner=meter.owner,
@@ -65,24 +71,26 @@ async def add_file(session: AsyncSession, meter: "Meter", raw: bytes) -> BatchIn
     return row
 
 
-def file_id(identifier):
+def file_id(identifier: str) -> str:
     if not re.fullmatch("file-[0-9a-f]{32}", identifier):
         raise HTTPException(404, "file_not_found")
     return identifier
 
 
-def visible_files(meter):
+def visible_files(meter: "Meter") -> SelectOfScalar[BatchInput]:
     return select(BatchInput).where(
-        BatchInput.owner == meter.owner,
-        BatchInput.token_id == meter.identifier,
-        BatchInput.scope == journal.scope(meter),
-        BatchInput.created > time.time() - store.RETENTION_SECONDS,
+        col(BatchInput.owner) == meter.owner,
+        col(BatchInput.token_id) == meter.identifier,
+        col(BatchInput.scope) == journal.scope(meter),
+        col(BatchInput.created) > time.time() - store.RETENTION_SECONDS,
     )
 
 
-async def find_file(session, query, identifier):
+async def find_file(
+    session: AsyncSession, query: SelectOfScalar[BatchInput], identifier: str
+) -> BatchInput:
     row = (
-        await session.exec(query.where(BatchInput.id == file_id(identifier)))
+        await session.exec(query.where(col(BatchInput.id) == file_id(identifier)))
     ).first()
     if row is None:
         raise HTTPException(404, "file_not_found")
@@ -102,15 +110,17 @@ def describe_file(row: BatchInput, size: int) -> dict[str, Any]:
     }
 
 
-async def file_metadata(meter, params, identifier=None):
+async def file_metadata(
+    meter: "Meter", params: Mapping[str, str], identifier: str | None = None
+) -> Payload:
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
         await store.authorize(session, meter)
-        query = visible_files(meter).options(defer(BatchInput.payload))
+        query = visible_files(meter).options(defer(db.attribute(BatchInput.payload)))
         if identifier is not None:
-            rows = [await find_file(session, query, identifier)]
+            rows: Sequence[BatchInput] = [await find_file(session, query, identifier)]
             more = False
         else:
             if params.get("purpose", "batch") != "batch":
@@ -134,7 +144,17 @@ async def file_metadata(meter, params, identifier=None):
     return data[0] if identifier is not None else queue_pages.listing(data, more)
 
 
-async def input_file(meter, identifier, *, remove=False):
+@overload
+async def input_file(
+    meter: "Meter", identifier: str, *, remove: Literal[False] = False
+) -> bytes: ...
+@overload
+async def input_file(
+    meter: "Meter", identifier: str, *, remove: Literal[True]
+) -> None: ...
+async def input_file(
+    meter: "Meter", identifier: str, *, remove: bool = False
+) -> bytes | None:
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
@@ -154,7 +174,15 @@ async def input_file(meter, identifier, *, remove=False):
     return plain[len(prefix) :]
 
 
-def prepare(meter, items, key, ttl, file_id, *, prefix="batch"):
+def prepare(
+    meter: "Meter",
+    items: Sequence[BatchItem],
+    key: str | None,
+    ttl: float,
+    file_id: str | None,
+    *,
+    prefix: str = "batch",
+) -> list[Job]:
     group = prefix + "_" + secrets.token_hex(16)
     jobs = []
     for i, (custom, body, target, headers) in enumerate(items):
@@ -174,7 +202,14 @@ def prepare(meter, items, key, ttl, file_id, *, prefix="batch"):
     return jobs
 
 
-async def groups(meter, identifier=None, *, cancel=False, prefix="batch", remove=False):
+async def groups(
+    meter: "Meter",
+    identifier: str | None = None,
+    *,
+    cancel: bool = False,
+    prefix: str = "batch",
+    remove: bool = False,
+) -> list[Job]:
     if identifier is not None and not re.fullmatch(
         prefix + "_[0-9a-f]{32}", identifier
     ):
@@ -185,21 +220,21 @@ async def groups(meter, identifier=None, *, cancel=False, prefix="batch", remove
     ):
         await store.authorize(session, meter, read=not (cancel or remove))
         query = store.scoped(meter).where(
-            Job.group_id.startswith(prefix + "_", autoescape=True)
+            col(Job.group_id).startswith(prefix + "_", autoescape=True)
         )
         if identifier is None:
             latest = (
                 query.with_only_columns(col(Job.group_id))
                 .group_by(col(Job.group_id))
-                .order_by(func.max(Job.created).desc())
+                .order_by(func.max(col(Job.created)).desc())
                 .limit(20)
             )
-            query = query.where(Job.group_id.in_(latest))
+            query = query.where(col(Job.group_id).in_(latest))
         else:
-            query = query.where(Job.group_id == identifier)
+            query = query.where(col(Job.group_id) == identifier)
         if cancel or remove:
             query = query.with_for_update()
-        rows = list(await session.exec(query.order_by(Job.created.desc())))
+        rows = list(await session.exec(query.order_by(col(Job.created).desc())))
         if identifier and not rows:
             raise HTTPException(404, "batch_not_found")
         if remove:
@@ -215,11 +250,15 @@ async def groups(meter, identifier=None, *, cancel=False, prefix="batch", remove
         return rows
 
 
-def describe(rows):
-    items = []
+def describe(rows: Sequence[Job]) -> Payload:
+    indexed: list[tuple[int, Payload]] = []
     now = time.time()
+    if not rows or rows[0].group_id is None:
+        raise HTTPException(503, "batch_unavailable")
     group = rows[0].group_id
     for job in rows:
+        if job.group_item is None:
+            raise HTTPException(503, "batch_unavailable")
         try:
             index, total, custom, file_id = json.loads(
                 store.decrypt(job, "group:" + group, job.group_item)
@@ -227,7 +266,11 @@ def describe(rows):
         except InvalidToken:
             raise HTTPException(503, "batch_unavailable") from None
         view = store.describe(job, now=now)
-        item = {"custom_id": custom, "job_id": job.id, "status": view["status"]}
+        item: Payload = {
+            "custom_id": custom,
+            "job_id": job.id,
+            "status": view["status"],
+        }
         if "error" in view:
             item["error"] = view["error"]
         elif view["status"] in ("cancelled", "expired"):
@@ -235,8 +278,8 @@ def describe(rows):
                 "code": "job_" + view["status"],
                 "status": 409 if view["status"] == "cancelled" else 410,
             }
-        items.append((index, item))
-    items = [item for _, item in sorted(items)]
+        indexed.append((index, item))
+    items = [item for _, item in sorted(indexed)]
     states = [item["status"] for item in items]
     completed = states.count("succeeded")
     pending = sum(s in store.PENDING for s in states)
@@ -267,32 +310,38 @@ def describe(rows):
     }
 
 
-async def page(meter, prefix, limit, cursor, before):
+async def page(
+    meter: "Meter", prefix: str, limit: int, cursor: str | None, before: bool
+) -> tuple[list[list[Job]], bool]:
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
         await store.authorize(session, meter)
         query = store.scoped(meter).where(
-            Job.group_id.startswith(prefix + "_", autoescape=True)
+            col(Job.group_id).startswith(prefix + "_", autoescape=True)
         )
-        stamp = func.max(Job.created)
+        stamp = func.max(col(Job.created))
         keys = query.with_only_columns(col(Job.group_id)).group_by(col(Job.group_id))
         if cursor:
             point = await session.scalar(
-                query.with_only_columns(stamp).where(Job.group_id == cursor)
+                query.with_only_columns(stamp).where(col(Job.group_id) == cursor)
             )
             if point is None:
                 raise HTTPException(404, "batch_not_found")
-            pair = tuple_(stamp, Job.group_id)
+            pair = tuple_(stamp, col(Job.group_id))
             keys = keys.having(
                 pair > (point, cursor) if before else pair < (point, cursor)
             )
-        order = (stamp, Job.group_id) if before else (stamp.desc(), Job.group_id.desc())
+        order = (
+            (stamp, col(Job.group_id))
+            if before
+            else (stamp.desc(), col(Job.group_id).desc())
+        )
         assert isinstance(keys, SelectOfScalar)
         ids = (await session.exec(keys.order_by(*order).limit(limit + 1))).all()
-        rows = await session.exec(query.where(Job.group_id.in_(ids[:limit])))
-        groups = {key: [] for key in ids[:limit]}
+        rows = await session.exec(query.where(col(Job.group_id).in_(ids[:limit])))
+        groups: dict[str | None, list[Job]] = {key: [] for key in ids[:limit]}
         for row in rows:
             groups[row.group_id].append(row)
         values = [v for v in groups.values() if v]

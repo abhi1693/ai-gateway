@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 PRIVATE = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
 
 
-def forwarded(headers):
+def forwarded(headers: Headers) -> dict[str, str]:
     result = {}
     if session := affinity.session(headers):
         result[affinity.HEADER] = session
@@ -81,7 +81,7 @@ async def read_follow_up(request):
     return request_data
 
 
-def batch_requested(headers, inherited):
+def batch_requested(headers: Headers, inherited: Headers) -> bool:
     """An explicit mode overrides that of a restarted or continued job."""
     modes = headers.getlist("x-ai-processing")
     if len(modes) > 1 or (modes and modes[0] not in ("batch", "standard")):
@@ -137,7 +137,9 @@ class JobSubmission:
             raise HTTPException(404, "model_not_found")
         return qualified_model(name, data["model"])
 
-    def supports_batch(self, body, alias, requested):
+    def supports_batch(
+        self, body: "dict[str, Any]", alias: "Alias | None", requested: str
+    ) -> bool:
         if "web_search_options" in body or set(body.get("modalities", ())) - {"text"}:
             return False
         if alias is None:
@@ -242,7 +244,9 @@ class JobSubmission:
             return failure(503, "job_input_unavailable")
         return await self.enqueue(request, body, Headers(headers), restart_of=source.id)
 
-    def validate(self, request, body, headers):
+    def validate(
+        self, request: Request, body: "dict[str, Any]", headers: Headers
+    ) -> tuple[str, dict[str, str]]:
         if body.get("stream"):
             raise HTTPException(400, "job_stream_unsupported")
         requested, alias = self.target(request, headers, body)
@@ -271,8 +275,10 @@ class JobSubmission:
             return failure(503, "job_queue_stopping")
         target, _ = self.target(request, request.headers, data)
         native = request.scope["native_request"]
-        headers = forwarded(request.headers)
-        headers["__responses"] = True
+        headers: dict[str, str | bool] = {
+            **forwarded(request.headers),
+            "__responses": True,
+        }
         if native.previous_id:
             headers["__previous_id"] = native.previous_id
         body = {**native.body, "store": False}
