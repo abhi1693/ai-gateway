@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import Literal
 
 import chat_protocol
@@ -18,6 +19,7 @@ from settings import Strict
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
+from starlette.types import Message
 from workspace_inference import authorized_call, workspace_credential
 
 CHAT = "/v1/chat/completions"
@@ -90,7 +92,7 @@ class Completion:
         self.done = False
         self.error = None
 
-    async def event(self, raw):
+    async def event(self, raw: bytes) -> bool:
         if raw == b"data: [DONE]\n\n":
             self.done = True
             return False
@@ -145,7 +147,7 @@ class ResponseEvents:
     error = None
     response = None
 
-    async def event(self, raw):
+    async def event(self, raw: bytes) -> bool:
         if len(raw) > LIMIT:
             raise OverflowError
         event = await decode(raw.split(b"data: ", 1)[-1])
@@ -220,6 +222,16 @@ def wire_request(data):
     return raw
 
 
+@dataclass(slots=True)
+class DeliveryState:
+    """Response metadata populated by the ASGI send callback during dispatch."""
+
+    header: Message | None = None
+    streamed: bool = False
+    first_token_ms: int | None = None
+    trace_id: str | None = None
+
+
 class GatewayResponse(Response):
     """Forward SSE immediately, preserving disconnects and committing before DONE."""
 
@@ -289,22 +301,20 @@ class GatewayResponse(Response):
         )
         start = time.monotonic()
         recorder = ResponseEvents() if responses else Completion()
-        streamed = False
-        first_token_ms = None
+        delivery = DeliveryState()
         response = None
         status = "interrupted"
-        header = None
-        trace_id = None
         raw = bytearray()
         saved = False
 
-        async def forward(message):
-            nonlocal header, streamed, first_token_ms, trace_id
+        async def forward(message: Message) -> None:
             if message["type"] == "http.response.start":
                 values = Headers(raw=message["headers"])
-                trace_id = values.get("x-ai-trace-id")
-                streamed = "text/event-stream" in values.get("content-type", "")
-                header = {
+                delivery.trace_id = values.get("x-ai-trace-id")
+                delivery.streamed = "text/event-stream" in values.get(
+                    "content-type", ""
+                )
+                delivery.header = {
                     **message,
                     "headers": [
                         (k, v)
@@ -320,15 +330,15 @@ class GatewayResponse(Response):
                 }
                 if child.get("execution"):
                     scope["execution"] = child["execution"]
-                if streamed:
-                    await send(header)
+                if delivery.streamed:
+                    await send(delivery.header)
                 return
             part = message.get("body", b"")
             if not part:
                 return
-            if streamed:
-                if await recorder.event(part) and first_token_ms is None:
-                    first_token_ms = round((time.monotonic() - start) * 1000)
+            if delivery.streamed:
+                if await recorder.event(part) and delivery.first_token_ms is None:
+                    delivery.first_token_ms = round((time.monotonic() - start) * 1000)
                 if not recorder.done and not recorder.error:
                     await send({**message, "more_body": True})
             else:
@@ -338,7 +348,7 @@ class GatewayResponse(Response):
 
         try:
             await self.router.dispatch(child, read, forward, token, workspace)
-            if streamed:
+            if delivery.streamed:
                 status = (
                     "failed"
                     if recorder.error
@@ -346,12 +356,14 @@ class GatewayResponse(Response):
                     if recorder.done
                     else "cancelled"
                 )
-            elif header:
+            elif delivery.header:
                 response = await decode(raw)
-                if header["status"] == 200:
+                if delivery.header["status"] == 200:
                     status = turn_status(response) if responses else "completed"
                 else:
-                    status = "cancelled" if header["status"] == 499 else "failed"
+                    status = (
+                        "cancelled" if delivery.header["status"] == 499 else "failed"
+                    )
         except (OSError, asyncio.CancelledError):
             status = "cancelled"
             raise
@@ -362,10 +374,10 @@ class GatewayResponse(Response):
                 "message": "Invalid or oversized response.",
             }
             response = {"error": recorder.error}
-            if not streamed:
-                header = None
+            if not delivery.streamed:
+                delivery.header = None
         finally:
-            if streamed:
+            if delivery.streamed:
                 response = await compute(recorder.result)
             try:
                 saved = await complete(
@@ -377,22 +389,24 @@ class GatewayResponse(Response):
                         request_id,
                         response,
                         status=status,
-                        http_status=header["status"] if header else None,
+                        http_status=delivery.header["status"]
+                        if delivery.header
+                        else None,
                         duration_ms=None
                         if status == "running"
                         else round((time.monotonic() - start) * 1000),
-                        first_token_ms=first_token_ms,
-                        trace_id=trace_id,
+                        first_token_ms=delivery.first_token_ms,
+                        trace_id=delivery.trace_id,
                     )
                 )
             except SQLAlchemyError:
-                if not streamed:
+                if not delivery.streamed:
                     raise
                 recorder.error = {
                     "code": "history_unavailable",
                     "message": "Could not save this answer. Check usage before retrying.",
                 }
-        if streamed:
+        if delivery.streamed:
             if recorder.error:
                 end = b"data: " + render({"error": recorder.error}) + b"\n\n"
             elif recorder.done:
@@ -400,17 +414,21 @@ class GatewayResponse(Response):
             else:
                 end = b""
             await send({"type": "http.response.body", "body": end})
-        elif header:
+        elif delivery.header:
             # The browser reads the committed turn (including metadata) after
             # delivery. Avoid transferring a large generated file a second time.
             if (
-                header["status"] == 200
+                delivery.header["status"] == 200
                 and Headers(scope=scope).get("prefer") == "return=minimal"
             ):
-                header["headers"].append((b"preference-applied", b"return=minimal"))
-                raw = render({"chat_id": chat, "turn_id": body.turn_id})
-            await send(header)
-            await send({"type": "http.response.body", "body": bytes(raw)})
+                delivery.header["headers"].append(
+                    (b"preference-applied", b"return=minimal")
+                )
+                payload = render({"chat_id": chat, "turn_id": body.turn_id})
+            else:
+                payload = bytes(raw)
+            await send(delivery.header)
+            await send({"type": "http.response.body", "body": payload})
         else:
             await chat_protocol.failure(502, "invalid_response")(scope, receive, send)
         return saved and status == "completed" and not recorder.error

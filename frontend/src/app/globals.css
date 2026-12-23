@@ -39,19 +39,6 @@ p {
   color: white;
   gap: 0.8rem;
 }
-.brand span {
-  display: grid;
-  place-items: center;
-  background: var(--lime);
-  color: var(--forest);
-  height: 38px;
-  width: 38px;
-  border-radius: 12px;
-}
-.brand svg.lucide {
-  height: 25px;
-  width: 25px;
-}
 .eyebrow {
   font-size: 0.71rem;
   letter-spacing: 0.14em;
@@ -64,7 +51,7 @@ p {
   min-height: 100dvh;
 }
 .poster {
-  background: var(--forest);
+  background: var(--ink);
   color: white;
 }
 .poster {
@@ -83,7 +70,7 @@ p {
   letter-spacing: -0.05em;
 }
 .poster p {
-  color: #bdd2cb;
+  color: #c1d2e3;
   max-width: 41ch;
   font-size: 1.1rem;
   margin: 1rem 0 0;

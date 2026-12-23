@@ -2,10 +2,27 @@
 
 from bisect import bisect_left
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from math import ceil
+from typing import Any, TypedDict
 
 from settings import Strict
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+
+class CounterRow(TypedDict):
+    provider: str
+    model_id: str
+    offering: str
+    operation: str
+    role: str
+    calls: int
+    successes: int
+    duration_ms: int
+    histogram: list[int]
+
 
 # Fixed per-bin upper bounds in milliseconds. The last bin is unbounded.
 BOUNDS = (
@@ -39,10 +56,10 @@ class Activity(Strict):
 
 
 class Calls:
-    def __init__(self):
-        self.rows = {}
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str, str, str, str], CounterRow] = {}
 
-    def add(self, data, monitor):
+    def add(self, data: Mapping[str, Any], monitor: Mapping[str, Any] | None) -> None:
         links = {(r["role"], r["index"]): r for r in (monitor or {}).get("calls", ())}
         for group in ("attempts", "auxiliary"):
             for i, call in enumerate(data.get(group, ())):
@@ -84,19 +101,19 @@ class Calls:
                 row["duration_ms"] += elapsed
                 row["histogram"][bisect_left(BOUNDS, elapsed)] += 1
 
-    def dump(self):
+    def dump(self) -> list[CounterRow]:
         return list(self.rows.values())
 
 
 # Both the private UI and the installation worker sum the same allowlisted
 # counters. No joins to logs, jobs, account identifiers, costs or credentials.
-def summed_counters():
+def summed_counters() -> str:
     bins = ",".join(f"SUM(v.histogram[{i}])::bigint" for i in range(1, len(BOUNDS) + 2))
     return f"""sum(v.calls)::bigint AS calls,sum(v.successes)::bigint AS successes,
                sum(v.duration_ms)::bigint AS duration_ms,ARRAY[{bins}] AS histogram"""
 
 
-def grouped(where):
+def grouped(where: str) -> str:
     return f"""
         SELECT v.provider,v.model_id,v.offering,v.operation,v.role,{summed_counters()},max(h.bucket)+3600 AS through
         FROM monitorhour h CROSS JOIN LATERAL jsonb_to_recordset(h.data->'live'->'offerings')
@@ -107,7 +124,7 @@ def grouped(where):
     """
 
 
-async def consolidate(engine, now, cutoff, limit):
+async def consolidate(engine: AsyncEngine, now: int, cutoff: int, limit: int) -> None:
     async with engine.begin() as conn:
         await conn.execute(
             text("DELETE FROM cataloghour WHERE bucket<:cutoff"), {"cutoff": cutoff}
@@ -150,7 +167,7 @@ async def consolidate(engine, now, cutoff, limit):
             )
 
 
-def upper_bound(histogram):
+def upper_bound(histogram: Sequence[int]) -> int | None:
     left = ceil(sum(histogram) * 0.95)
     for upper, n in zip(BOUNDS, histogram):
         left -= n
@@ -159,7 +176,9 @@ def upper_bound(histogram):
     return None
 
 
-async def workspace_activity(session, owner, now):
+async def workspace_activity(
+    session: AsyncSession, owner: str, now: int
+) -> dict[str, list[Activity]]:
     end = now // 3600 * 3600
     # A provider may repoint an alias. Do not attribute older calls under that
     # alias to the new release. The original tuple is retained in cataloghour.
@@ -171,11 +190,12 @@ async def workspace_activity(session, owner, now):
                 AND o.id=v.offering AND o.model_id=v.model_id AND o.provider=v.provider
         )
     """
-    rows = await session.exec(
+    conn = await session.connection()
+    rows = await conn.execute(
         text(grouped(current)),
-        params={"owner": owner, "start": end - 7 * 86400, "end": end},
+        parameters={"owner": owner, "start": end - 7 * 86400, "end": end},
     )
-    metrics = defaultdict(list)
+    metrics: defaultdict[str, list[Activity]] = defaultdict(list)
     for row in rows:
         metrics[row.offering].append(
             Activity(

@@ -95,6 +95,8 @@ def destination(kind):
     if kind not in TOKEN and kind != "openrouter":
         raise ValueError
     item = builtin(kind)
+    if item is None:
+        raise ValueError("Unknown OAuth provider")
     return item, item.oauth_url or item.url
 
 

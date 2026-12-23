@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import sys
+from typing import TypedDict
 
 import database as db
 from async_work import file_io
@@ -107,6 +108,12 @@ async def main():
         await engine.dispose()
 
 
+class ProviderOptions(TypedDict, total=False):
+    provider: Provider
+    projects: list[str] | None
+    key: str | None
+
+
 async def execute(engine, args, parser):
     async with AsyncSession(engine) as session:
         target = await session.get(db.Workspace, args.workspace)
@@ -171,7 +178,7 @@ async def execute(engine, args, parser):
         except ValueError as exc:
             parser.error(str(exc))
         return
-    kw = {}
+    kw: ProviderOptions = {}
     if args.action in ("add", "update"):
         kw["provider"] = Provider(
             base_url=args.url,

@@ -27,7 +27,7 @@ export function WorkspaceDialog({
   const [minutes, setMinutes] = useState(
     String(item?.model_catalog_minutes ?? 60),
   );
-  const [error, setError] = useState("");
+
   const options = { request: ctx.options };
   const create = useCreateWorkspace(options);
   const update = useUpdateWorkspace(options);
@@ -47,7 +47,7 @@ export function WorkspaceDialog({
       interval <= 1440;
   async function submit() {
     if (ctx.busy || !valid) return;
-    setError("");
+
     const data = { name, description, model_catalog_minutes: interval };
     const result = await ctx.run(
       async () => {
@@ -69,8 +69,7 @@ export function WorkspaceDialog({
           ? "Workspace updated."
           : "Workspace created.",
     );
-    if (result) setError(result);
-    else close();
+    if (!result) close();
   }
   return (
     <Dialog
@@ -169,7 +168,7 @@ export function WorkspaceDialog({
             )}
           </>
         )}
-        {error && <div role="alert">{error}</div>}
+
         <div className="actions">
           <Button type="button" disabled={ctx.busy} onClick={close}>
             Cancel

@@ -4,7 +4,7 @@ import re
 from typing import ClassVar
 
 from .base import Model
-from .capabilities import Capabilities
+from .capabilities import Capabilities, Metadata
 from .facts import common_facts
 
 # https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use
@@ -14,17 +14,21 @@ _NO_FORCED_TOOLS = re.compile(
 
 
 class Claude(Model):
-    protocols: ClassVar = {"chat": "messages"}
+    protocols: ClassVar[dict[str, str]] = {"chat": "messages"}
 
-    def request_capabilities(self, caps):
+    def request_capabilities(self, caps: Capabilities) -> Capabilities:
         return caps if caps.protocol == "messages" else self.capabilities({})
 
-    def capabilities(self, row, *, video_enabled=False):
-        flags = row.get("capabilities") or {}
+    def capabilities(
+        self, row: Metadata, *, video_enabled: bool = False
+    ) -> Capabilities:
+        flags = row.get("capabilities")
+        if not isinstance(flags, dict):
+            flags = {}
         image = flags.get("image_input") or {}
         thinking = (flags.get("thinking") or {}).get("types") or {}
         effort = flags.get("effort") or {}
-        levels = ()
+        levels: tuple[str, ...] = ()
         if (thinking.get("adaptive") or {}).get("supported") and effort.get(
             "supported"
         ):
@@ -47,14 +51,14 @@ class Claude(Model):
             web_search=False,
         )
 
-    def model_facts(self, row):
+    def model_facts(self, row: Metadata) -> dict[str, object]:
         caps = self.capabilities(row)
         info = common_facts(
             {
                 "context_length": row.get("max_input_tokens"),
                 "max_output_tokens": row.get("max_tokens"),
-                "input_modalities": list(caps.inputs),
-                "output_modalities": list(caps.outputs),
+                "input_modalities": list(caps.inputs or ()),
+                "output_modalities": list(caps.outputs or ()),
                 "capabilities": {
                     "streaming": True,
                     "web_search": False,

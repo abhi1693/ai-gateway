@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import {
   modelLimit,
@@ -98,10 +99,12 @@ export function ProviderModels({
       {query.isLoading ? (
         <p role="status">Loading models…</p>
       ) : query.isError ? (
-        <p role="alert">
-          {models.length ? "Showing the last model list. " : ""}Couldn’t refresh
-          models. Test the connection and try again.
-        </p>
+        <ErrorToast
+          message={
+            (models.length ? "Showing the last model list. " : "") +
+            "Couldn’t refresh models. Test the connection and try again."
+          }
+        />
       ) : (
         accounts.map((a) => {
           const result = catalogs.find(

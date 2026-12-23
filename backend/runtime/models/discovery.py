@@ -1,8 +1,10 @@
 """Resolve the request shapes exposed by model listings and OPTIONS."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import claude_messages
 import codex_chat
@@ -13,7 +15,11 @@ import searxng
 from chat_protocol import FIELDS
 from policies import LIMIT_FIELDS
 
-from .capabilities import Capabilities, ImageProfile
+from .capabilities import Capabilities, ImageProfile, Metadata
+
+if TYPE_CHECKING:
+    from settings import Alias, FeaturePolicy
+    from token_policy import Policy
 
 
 @dataclass(frozen=True)
@@ -22,10 +28,10 @@ class RequestFields(ABC):
     image: ImageProfile
 
     @abstractmethod
-    def select(self, params):
+    def select(self, params: set[str]) -> None:
         """Restrict request fields to this delivery path."""
 
-    def parameters(self, codex, alias):
+    def parameters(self, codex: bool, alias: Alias | None) -> set[str]:
         caps = self.caps
         params = set(codex_chat.FIELDS if codex else FIELDS) - {
             "provider",
@@ -61,14 +67,14 @@ class RequestFields(ABC):
 
 
 class ChatFields(RequestFields):
-    def select(self, params):
+    def select(self, params: set[str]) -> None:
         params.discard("video")
         if not (self.image.image_editing or self.image.image_references):
             params.discard("image")
 
 
 class MediaFields(RequestFields):
-    def select(self, params):
+    def select(self, params: set[str]) -> None:
         allowed = {"model", "messages", "modalities", "include_input"}
         if self.caps.image_only:
             allowed.add("image")
@@ -81,7 +87,13 @@ class MediaFields(RequestFields):
             params.add("video")
 
 
-def _filter_features(params, flags, caps, facts, codex):
+def _filter_features(
+    params: set[str],
+    flags: dict[str, bool],
+    caps: Capabilities,
+    facts: Metadata,
+    codex: bool,
+) -> list[str]:
     # A permitted field may still lack a provider declaration.
     unknown = []
     for flag, param, fact, advertised in (
@@ -107,9 +119,16 @@ def _filter_features(params, flags, caps, facts, codex):
     return unknown
 
 
-def _search_engines(params, flags, caps, alias, codex, search_provider):
+def _search_engines(
+    params: set[str],
+    flags: dict[str, bool],
+    caps: Capabilities,
+    alias: Alias | None,
+    codex: bool,
+    search_provider: str | None,
+) -> tuple[list[str], str | None]:
     engines = []
-    forced = alias.search_provider if alias else None
+    forced: str | None = alias.search_provider if alias else None
     if search_provider is not None:
         if search_provider not in ("provider", "searxng") or (
             forced and forced != search_provider
@@ -132,7 +151,7 @@ def _search_engines(params, flags, caps, alias, codex, search_provider):
     return engines, forced
 
 
-def _allows_media(alias, caps):
+def _allows_media(alias: Alias, caps: Capabilities) -> bool:
     return not (
         alias.evaluator
         or alias.validate_output
@@ -150,7 +169,9 @@ def _allows_media(alias, caps):
     )
 
 
-def _allows_alias(alias, caps, params, codex):
+def _allows_alias(
+    alias: Alias, caps: Capabilities, params: set[str], codex: bool
+) -> bool:
     if (caps.video_only or caps.image_only) and not _allows_media(alias, caps):
         return False
     if alias.max_output_tokens and codex:
@@ -174,16 +195,24 @@ class RequestProfile(NamedTuple):
     unconfirmed_features: tuple[str, ...]
     input_modalities: tuple[str, ...] | None
     output_modalities: tuple[str, ...] | None
-    image_fields: tuple
-    video_ratios: tuple
-    video_durations: tuple
+    image_fields: tuple[tuple[str, str | bool | int | tuple[str, ...] | None], ...]
+    video_ratios: tuple[str, ...]
+    video_durations: tuple[int, ...]
     video_backend: str | None
     audio_formats: tuple[str, ...]
     speech_speed: tuple[float, float] | None = None
     speech_voices: tuple[str, ...] = ()
 
 
-def _profile(flags, caps, facts, *, codex, alias, search_provider):
+def _profile(
+    flags: dict[str, bool],
+    caps: Capabilities,
+    facts: Metadata,
+    *,
+    codex: bool,
+    alias: Alias | None,
+    search_provider: str | None,
+) -> RequestProfile | None:
     image = caps.image_profile(flags)
     fields = MediaFields if caps.image_only or caps.video_only else ChatFields
     params = fields(caps, image).parameters(codex, alias)
@@ -236,7 +265,9 @@ def _profile(flags, caps, facts, *, codex, alias, search_provider):
     )
 
 
-def _effective_flags(features, model, alias):
+def _effective_flags(
+    features: FeaturePolicy, model: str, alias: Alias | None
+) -> dict[str, bool]:
     flags = features.effective(model)
     if alias:
         for feature in image_inputs.FEATURES:
@@ -260,38 +291,43 @@ def _effective_flags(features, model, alias):
     return flags
 
 
-def _without_image(caps, media):
+def _without_image(caps: Capabilities, media: str | None) -> Capabilities | None:
     if media == "image" or caps.image_only:
         return None
-    if "image" not in (caps.outputs or ()):
+    if not caps.outputs or "image" not in caps.outputs:
         return caps
     outputs = tuple(mode for mode in caps.outputs if mode != "image")
     return replace(caps, outputs=outputs) if outputs else None
 
 
 def discover_profile(
-    caps,
-    features,
-    model,
-    facts,
+    caps: Capabilities,
+    features: FeaturePolicy,
+    model: str,
+    facts: Metadata,
     *,
-    codex,
-    policy,
-    alias,
-    media=None,
-    limit=None,
-    search_provider=None,
-):
+    codex: bool,
+    policy: Policy | None,
+    alias: Alias | None,
+    media: str | None = None,
+    limit: int | None = None,
+    search_provider: str | None = None,
+) -> RequestProfile | None:
     """Apply connection and alias restrictions before advertising a variant."""
     if policies.requires_text(alias):
-        caps = _without_image(caps, media)
-        if caps is None:
+        filtered = _without_image(caps, media)
+        if filtered is None:
             return None
+        caps = filtered
     if media:
         caps = caps.for_request({"modalities": [media]})
         if media not in (caps.outputs or ()):
             return None
-        if caps.media_min_tokens is not None and limit < caps.media_min_tokens:
+        if (
+            caps.media_min_tokens is not None
+            and limit is not None
+            and limit < caps.media_min_tokens
+        ):
             return None
     if caps.usage is False and (
         (policy and policy.budget)
@@ -301,9 +337,10 @@ def discover_profile(
     # A dedicated video variant can be available even on an image model.
     flags = _effective_flags(features, model, alias)
     if not flags["image_generation"] and "image" in (caps.outputs or ()):
-        caps = _without_image(caps, media)
-        if caps is None:
+        filtered = _without_image(caps, media)
+        if filtered is None:
             return None
+        caps = filtered
     if caps.image_only and not (flags["image_editing"] or flags["image_references"]):
         caps = replace(caps, inputs=("text",))
     return _profile(

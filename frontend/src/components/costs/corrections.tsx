@@ -183,9 +183,6 @@ export function Corrections({
             </small>
           </div>
         )}
-        {adjust.data?.applied && (
-          <small role="status">Adjustment recorded.</small>
-        )}
         <div className="actions">
           {preview && (
             <Button type="button" onClick={clear}>

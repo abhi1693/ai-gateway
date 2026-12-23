@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import { useLayoutEffect, useState } from "react";
 import {
@@ -131,13 +132,7 @@ export function AliasEditor({
         visit(href(aliasName));
       },
       current ? "Alias updated." : "Alias created.",
-    ).then((error) => {
-      if (error)
-        form
-          .closest(".content")
-          ?.querySelector('[role="alert"]')
-          ?.scrollIntoView({ block: "center" });
-    });
+    );
   }
 
   if (!connections.length)
@@ -180,10 +175,7 @@ export function AliasEditor({
           onChange={open}
         />
         {catalog.isError && (
-          <p role="alert">
-            The model catalog could not load. Check your provider accounts and
-            try again.
-          </p>
+          <ErrorToast message="The model catalog could not load. Check your provider accounts and try again." />
         )}
         {/* Keep the panels mounted so unfinished input, including JSON and decimal values, survives navigation. */}
         <div data-section="routing" hidden={section !== "routing"}>

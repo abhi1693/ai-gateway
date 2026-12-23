@@ -1,8 +1,12 @@
 """Private, connection-specific listings from the last successful inventory."""
 
+from collections.abc import Sequence
+from typing import Any
+
 from providers import BUILTINS, LocalId
 from settings import Strict
-from sqlalchemy import text
+from sqlalchemy import Row, text
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .workflows import inventory_models, inventory_modes
 
@@ -22,7 +26,12 @@ class LocalModel(Strict):
     reasoning: bool | None
 
 
-def local_listings(rows):
+type InventoryRow = Row[
+    str, str, str, int, LocalId, dict[str, Any] | None, dict[str, bool] | None, str
+]
+
+
+def local_listings(rows: Sequence[InventoryRow]) -> list[LocalModel]:
     result = []
     for row in rows:
         rules = row.rules or {}
@@ -48,11 +57,14 @@ def local_listings(rows):
     return sorted(result, key=lambda m: (m.model.casefold(), m.workspace, m.account))
 
 
-async def local_inventories(session, identity, owner=None):
+async def local_inventories(
+    session: AsyncSession, identity: str | None, owner: str | None = None
+) -> Sequence[InventoryRow]:
     # Match the configured service, never an endpoint hostname or a model ID.
     # Local IDs can coincide across owners, accounts and public offerings.
+    conn = await session.connection()
     return (
-        await session.exec(
+        await conn.execute(
             text("""
             SELECT i.owner, w.name AS workspace, i.name AS account, i.checked,
                    w.config->'providers'->i.name->>'provider_id' AS provider,
@@ -63,7 +75,7 @@ async def local_inventories(session, identity, owner=None):
                AND w.id = COALESCE(:owner, w.id)
                AND w.config->'providers'->i.name->>'provider_id' = ANY(:local_ids)
             """),
-            params={
+            parameters={
                 "identity": identity,
                 "owner": owner,
                 "local_ids": [p.id for p in BUILTINS if p.local],

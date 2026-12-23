@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import { Box } from "lucide-react";
 import { useGetModelRegistry, type WorkspaceInfo } from "@/lib/api/generated";
@@ -25,7 +26,7 @@ export function PublishedModels({
     <DetailSection title="Supported models" icon={Box}>
       {!registry ? (
         query.isError ? (
-          <p role="alert">Couldn’t load the provider catalog.</p>
+          <ErrorToast message="Couldn’t load the provider catalog." />
         ) : (
           <p role="status">Loading catalog…</p>
         )

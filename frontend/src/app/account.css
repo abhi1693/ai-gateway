@@ -1,5 +1,5 @@
 :root {
-  --series-0: #128675;
+  --series-0: #087db7;
   --series-1: #536fc5;
   --series-2: #db9131;
   --series-3: #b45385;
@@ -7,7 +7,7 @@
   --series-5: #7a55b0;
   --series-6: #419cc0;
   --series-7: #bf5a49;
-  --series-8: #788d8a;
+  --series-8: #718297;
 }
 .profile-layout,
 .usage-report {
@@ -148,7 +148,7 @@
 .segments button:is(:hover, [aria-pressed="true"]) {
   color: var(--action);
   background: white;
-  box-shadow: 0 1px 4px #153c361a;
+  box-shadow: 0 1px 4px #1018211a;
 }
 .activity-metrics {
   display: grid;
@@ -306,7 +306,7 @@
   min-width: 0;
 }
 .chart-interval[data-active="true"] {
-  background: #eef6f2;
+  background: var(--hover);
 }
 .chart-interval > span {
   width: 65%;
@@ -557,7 +557,7 @@
   overscroll-behavior: contain;
 }
 .log-drawer::backdrop {
-  background: rgba(11, 38, 36, 0.22);
+  background: rgba(16, 24, 33, 0.22);
 }
 body:has(.log-drawer[open]) {
   overflow: hidden;
@@ -677,7 +677,7 @@ body:has(.log-drawer[open]) {
   flex: 0 0 32px;
   height: 32px;
   border-radius: 50%;
-  color: var(--forest);
+  color: var(--ink);
   background: var(--selected);
   display: inline-grid;
   place-content: center;

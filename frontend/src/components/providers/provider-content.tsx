@@ -1,6 +1,6 @@
 "use client";
 
-import { confirmed } from "@/components/notifications";
+import { confirmed, notifyError } from "@/components/notifications";
 import { references } from "@/components/aliases/graph";
 import { AliasLinks } from "@/components/aliases/alias-links";
 import { Summary as CostSummary } from "@/components/costs/summary";
@@ -23,7 +23,7 @@ import { CopyField } from "@/ui/molecules/fields";
 import { CircuitStatus } from "./circuit-status";
 import { ConnectionUsage } from "./connection-usage";
 import { Features } from "@/components/features/features";
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import { Plug } from "lucide-react";
 import { Confirm } from "@/ui/organisms/confirm";
 import { Edit } from "@/components/resources/edit";
@@ -44,7 +44,7 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
 
   const remove = useDeleteProvider({ request: options });
   const disconnect = useDisconnectSubscription({ request: options });
-  const [failed, setFailed] = useState("");
+
   useEffect(() => {
     const url = new URL(location.href);
     const error = url.searchParams.get("oauth");
@@ -69,7 +69,7 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
     }
     if (view !== "list") return;
     if (error === "failed" || error === "openrouter_failed") {
-      setFailed(
+      notifyError(
         error === "failed"
           ? "Google authorization failed or was cancelled. Check your Cloud project and try again."
           : "OpenRouter authorization failed or was cancelled. Start again to connect your account.",
@@ -126,7 +126,6 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
   if (view === "list")
     return (
       <>
-        {failed && <p role="alert">{failed}</p>}
         {group ? (
           <ProviderAccounts
             group={group}

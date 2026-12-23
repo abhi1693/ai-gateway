@@ -1,10 +1,13 @@
 from dataclasses import replace
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from .base import Model
-from .capabilities import Capabilities, modalities, reasoning_levels
+from .capabilities import Capabilities, Metadata, modalities, reasoning_levels
 from .facts import clean, number
 from .media import MediaWorkflow
+
+if TYPE_CHECKING:
+    from model_registry.schema import Facts
 
 
 class OpenRouterModel(Model):
@@ -14,7 +17,7 @@ class OpenRouterModel(Model):
         "video": "videos",
     }
 
-    def model_facts(self, row):
+    def model_facts(self, row: Metadata) -> dict[str, object]:
         info = super().model_facts(row)
         params = row.get("supported_parameters")
         if isinstance(params, list):
@@ -42,7 +45,9 @@ class OpenRouterModel(Model):
                 info[k] = number(prices.get(field), 1000000)
         return clean(info)
 
-    def capabilities(self, row, *, video_enabled=False):
+    def capabilities(
+        self, row: Metadata, *, video_enabled: bool = False
+    ) -> Capabilities:
         params = row.get("supported_parameters")
         if isinstance(params, list):
             return Capabilities(
@@ -55,7 +60,7 @@ class OpenRouterModel(Model):
             )
         return replace(super().capabilities(row), pcm_audio=True)
 
-    def media_paths(self, facts):
+    def media_paths(self, facts: "Facts") -> list[MediaWorkflow]:
         if facts.operation == "video":
             return [
                 MediaWorkflow(

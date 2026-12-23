@@ -1,3 +1,4 @@
+import { ErrorToast } from "@/components/notifications";
 import { KeyRound, Mic, Layers, Plug, Route, X } from "lucide-react";
 import { Button, Combobox, Icon, Link, Select } from "@/ui/atoms";
 import type { Targets } from "./targets";
@@ -144,6 +145,7 @@ export function TargetBar({
           <Link href="/tokens/add">Create API token</Link>
         </div>
       )}
+      <ErrorToast message={data.requestError} />
       {!!data.error && (
         <div className="pg-scope" role="alert">
           {data.error}

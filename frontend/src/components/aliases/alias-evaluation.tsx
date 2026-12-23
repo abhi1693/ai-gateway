@@ -1,4 +1,5 @@
 "use client";
+import { notifyError, ErrorToast } from "@/components/notifications";
 
 import { EvaluationResults } from "./evaluation-results";
 import { Checkbox } from "@/ui/molecules/fields";
@@ -59,7 +60,7 @@ function parse(value: string, intent: boolean): Example[] {
 export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
   const [value, setValue] = useState(sample);
   const [rows, setRows] = useState<Row[]>([]);
-  const [error, setError] = useState("");
+
   const [planned, setPlanned] = useState(0);
   const [controller, setController] = useState(() => new AbortController());
   const [live, setLive] = useState(false);
@@ -109,7 +110,7 @@ export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
     )
       return;
     active.current = controller;
-    setError("");
+
     setRows([]);
     setPlanned(count);
     try {
@@ -133,14 +134,16 @@ export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
               { ...result, target, example: index + 1, repeat: i + 1 },
             ]);
             if ([401, 403, 409, 429].includes(result.status)) {
-              setError("Stopped after a permission, policy or capacity error.");
+              notifyError(
+                "Stopped after a permission, policy or capacity error.",
+              );
               return;
             }
           }
         }
       }
     } catch {
-      setError(
+      notifyError(
         controller.signal.aborted
           ? "Stopped. In-flight provider calls may still incur charges."
           : "Trial failed. Check the dataset, token and workspace revision.",
@@ -164,7 +167,6 @@ export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
         onChange={() => {
           if (!running) {
             setRows([]);
-            setError("");
           }
         }}
         onSubmit={() => {
@@ -235,9 +237,7 @@ export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
             </small>
           )}
           {catalog.isError && (
-            <small role="alert">
-              Couldn’t load baselines. Check this token’s provider access.
-            </small>
+            <ErrorToast message="Couldn’t load baselines. Check this token’s provider access." />
           )}
         </Label>
         <Label className="wide">
@@ -348,7 +348,7 @@ export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
           )}
         </div>
       </Form>
-      {error && <p role="alert">{error}</p>}
+
       {rows.length > 0 && (
         <EvaluationResults rows={rows} live={live} name={name} />
       )}

@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import { ModelDetail } from "./model-detail";
 import { ModelRuleForm } from "./model-rule-form";
@@ -105,9 +106,7 @@ export function ModelContent({ ctx, view }: { ctx: Context; view: View }) {
   return (
     <>
       {query.isError && (
-        <p role="alert">
-          Catalog refresh failed. Saved rules are still available.
-        </p>
+        <ErrorToast message="Catalog refresh failed. Saved rules are still available." />
       )}
       {errors.map((c) => (
         <p role="alert" key={c.source}>

@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import { poll } from "@/lib/api/polling";
 import { Activity } from "lucide-react";
@@ -25,10 +26,13 @@ export function ConnectionUsage({ name }: { name: string }) {
         }
       >
         {isError && (
-          <p role="alert">
-            Usage is temporarily unavailable.
-            {data && " Showing the last report."}
-          </p>
+          <ErrorToast
+            message={
+              data
+                ? "Usage is temporarily unavailable. Showing the last report."
+                : "Usage is temporarily unavailable."
+            }
+          />
         )}
         {!data && !isError && <small role="status">Loading usage…</small>}
         {data && (

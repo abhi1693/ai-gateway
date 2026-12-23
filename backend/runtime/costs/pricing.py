@@ -63,9 +63,9 @@ def conditions(data, protocol):
     if type(duration := video.get("duration")) is int and duration > 0:
         options["duration"] = duration
     for part in content_files.message_parts(data):
-        medium = content_files.INPUT_MODES.get(part.get("type"))
-        if key := MEDIA_COUNTS.get(medium):
-            options[key] = options.get(key, 0) + 1
+        medium = content_files.INPUT_MODES.get(part.get("type", ""))
+        if medium is not None and (count_key := MEDIA_COUNTS.get(medium)):
+            options[count_key] = options.get(count_key, 0) + 1
     if protocol == "openai_hosted":
         options["hosted"] = True
     if protocol in ("openai_images", "openrouter_images"):

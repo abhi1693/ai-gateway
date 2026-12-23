@@ -88,13 +88,13 @@ async function run({ origin, workspace, cookies }) {
     await another.close();
     await submit("superseded");
     await p
-      .getByRole("alert")
+      .locator("[data-sonner-toast][data-type=error]")
       .filter({ hasText: /expired/i })
       .waitFor();
     await begin();
     await submit("expired");
     await p
-      .getByRole("alert")
+      .locator("[data-sonner-toast][data-type=error]")
       .filter({ hasText: /new code/i })
       .waitFor();
     assert(!(await p.locator("body").innerText()).includes("private-detail"));

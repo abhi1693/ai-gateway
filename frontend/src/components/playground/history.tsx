@@ -1,4 +1,4 @@
-import { confirmed, Notifications } from "@/components/notifications";
+import { confirmed, notifyError, ErrorToast } from "@/components/notifications";
 import { Dialog } from "@/ui/organisms/dialog";
 import { useState } from "react";
 import {
@@ -38,7 +38,7 @@ export function History({
   const [open, setOpen] = useState(false);
   const [offset, page] = useState(0);
   const [editing, edit] = useState<ChatSummary>();
-  const [error, report] = useState("");
+
   const params = { offset, limit };
   const chats = useListPlaygroundChats(params, {
     query: {
@@ -53,7 +53,7 @@ export function History({
   async function save() {
     const title = editing?.title.trim();
     if (!editing || waiting || !title) return;
-    report("");
+
     try {
       await rename.mutateAsync({ chatId: editing.id, data: { title } });
       if (editing.id === current) onRename(title);
@@ -61,7 +61,7 @@ export function History({
       confirmed("Chat renamed.", "history");
       await chats.refetch();
     } catch (e) {
-      report((e as Error).message);
+      notifyError((e as Error).message);
     }
   }
   return (
@@ -75,7 +75,7 @@ export function History({
         onClick={() => {
           page(0);
           edit(undefined);
-          report("");
+
           setOpen(true);
         }}
       >
@@ -85,18 +85,18 @@ export function History({
       {open && (
         <Dialog
           className="pg-history"
+          toasterId="history"
           title="Chat history"
           closeLabel="Close history"
           onDismiss={() => setOpen(false)}
         >
-          <Notifications id="history" />
           <small>
             Conversations are saved in this workspace until deleted.
           </small>
-          {error && <p role="alert">{error}</p>}
+
           {chats.isLoading && <p role="status">Loading conversations…</p>}
           {chats.isError && (
-            <p role="alert">{(chats.error as unknown as Error).message}</p>
+            <ErrorToast message={(chats.error as unknown as Error).message} />
           )}
           {chats.data && !chats.data.items.length && (
             <p>No saved conversations yet.</p>
@@ -132,7 +132,6 @@ export function History({
                     disabled={waiting}
                     onClick={() => {
                       edit(undefined);
-                      report("");
                     }}
                   />
                 </Form>
@@ -161,7 +160,6 @@ export function History({
                     variant="quiet"
                     disabled={waiting}
                     onClick={() => {
-                      report("");
                       edit(chat);
                     }}
                   />

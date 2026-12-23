@@ -23,13 +23,7 @@ export function CopyField({
   const input = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const code = useRef<HTMLElement>(null);
-  const { copy, copied } = useCopy(inline ? 3000 : undefined);
-  const feedback =
-    copied === undefined
-      ? ""
-      : copied
-        ? "Copied."
-        : "Copy was blocked. Use Ctrl+C, ⌘C or your device’s Copy action.";
+  const { copy, copied } = useCopy(3000);
   const copyValue = () =>
     copy(value, code.current ?? textarea.current ?? input.current);
   if (inline)
@@ -42,9 +36,6 @@ export function CopyField({
           label={"Copy " + label}
           onClick={copyValue}
         />
-        <small className={copied ? "sr-only" : undefined} aria-live="polite">
-          {feedback}
-        </small>
       </div>
     );
   return (
@@ -71,12 +62,11 @@ export function CopyField({
           )}
         </Label>
         <Button type="button" onClick={copyValue}>
-          <Icon icon={Copy} />
+          <Icon icon={copied ? Check : Copy} />
           Copy
         </Button>
         {children}
       </div>
-      <small aria-live="polite">{feedback}</small>
     </div>
   );
 }

@@ -10,6 +10,7 @@ import playground_store as store
 import pytest
 from fastapi.testclient import TestClient
 from service import Router
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_account import SCOPE, create, remove
@@ -114,6 +115,23 @@ def submission(scope, prompt="A private prompt", stream=False, **kw):
         },
         **kw,
     }
+
+
+async def test_stream_reports_history_failure_instead_of_done(storage, monkeypatch):
+    async def fail_finish(*args, **kwargs):
+        raise SQLAlchemyError("private database detail")
+
+    monkeypatch.setattr(store, "finish", fail_finish)
+    with signed_in(storage) as (client, token):
+        reply = client.post(SEND, json=submission(token, stream=True))
+        assert reply.status_code == 200
+        assert "[DONE]" not in reply.text
+        assert "private database detail" not in reply.text
+        last = reply.text.strip().splitlines()[-1]
+        assert (
+            json.loads(last.removeprefix("data: "))["error"]["code"]
+            == "history_unavailable"
+        )
 
 
 @pytest.mark.parametrize("stream", [True, False])

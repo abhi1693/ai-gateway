@@ -105,7 +105,8 @@ def install(api, require, engine, cache: Cache, path: str):
         if not secret:
             raise HTTPException(404, MISSING)
         try:
-            result = await compute(answer_text, *found, secret, trace)
+            key, record = found
+            result = await compute(answer_text, key, record, secret, trace)
         except INVALID_RECORD:
             raise HTTPException(404, MISSING) from None
         # An entry can be cleared, replaced or expire while the answer is decoded.

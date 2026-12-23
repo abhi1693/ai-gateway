@@ -3,31 +3,36 @@
 import math
 from decimal import Decimal, InvalidOperation
 
+from .capabilities import Metadata
 from .capabilities import modalities as advertised_modes
 
 
-def number(value, multiplier=1):
+def number(value: object, multiplier: int = 1) -> float | None:
     if type(value) not in (str, int, float) or len(str(value)) > 48:
         return None
     try:
         n = Decimal(str(value))
-        if n.is_finite() and 0 <= n <= 10**12 and n.as_tuple().exponent >= -30:
+        exponent = n.as_tuple().exponent
+        if isinstance(exponent, int) and 0 <= n <= 10**12 and exponent >= -30:
             return float(n * multiplier)
     except InvalidOperation:
         pass
     return None
 
 
-def clean(data):
+def clean(data: Metadata) -> dict[str, object]:
     return {
         k: v
         for k, v in data.items()
         if v is not None
-        and (type(v) is bool or (type(v) in (float, int) and math.isfinite(v)))
+        and (
+            type(v) is bool
+            or ((type(v) is float or type(v) is int) and math.isfinite(v))
+        )
     }
 
 
-def modalities(source):
+def modalities(source: object) -> dict[str, object]:
     if not isinstance(source, dict):
         return {}
     return {
@@ -38,7 +43,7 @@ def modalities(source):
     }
 
 
-def common_facts(row):
+def common_facts(row: Metadata) -> dict[str, object]:
     info = modalities(row)
     for key, fields in {
         "context": (
@@ -51,8 +56,9 @@ def common_facts(row):
         "output": ("max_completion_tokens", "max_output_tokens", "maxOutputTokens"),
     }.items():
         for field in fields:
-            if type(row.get(field)) is int and 0 < row[field] <= 10**10:
-                info[key] = row[field]
+            value = row.get(field)
+            if type(value) is int and 0 < value <= 10**10:
+                info[key] = value
                 break
     caps = row.get("capabilities")
     if isinstance(caps, dict):

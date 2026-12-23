@@ -1,3 +1,4 @@
+import { ErrorToast } from "@/components/notifications";
 import { CircleCheck, Plug } from "lucide-react";
 import { useTestCache, type Connection } from "@/lib/api/generated";
 import { Button } from "@/ui/atoms";
@@ -22,9 +23,7 @@ export function TestCache({
         {test.isPending ? "Testing…" : "Test cache"}
       </Button>
       {test.isError || test.data?.ok === false ? (
-        <small role="alert">
-          The cache test failed. Check the storage limits and try again.
-        </small>
+        <ErrorToast message="The cache test failed. Check the storage limits and try again." />
       ) : test.data?.ok ? (
         <small role="status">
           <CircleCheck />

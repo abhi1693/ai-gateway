@@ -169,7 +169,11 @@ async function run({ origin, workspace, cookies, job }) {
       await button("Dictate prompt").click();
       await p.getByText(message, { exact: false }).waitFor();
       assert.equal(await prompt.inputValue(), "Please summarize");
-      await button("Dismiss dictation error").click();
+      await p
+        .locator("[data-sonner-toast][data-type=error]")
+        .filter({ hasText: message })
+        .getByRole("button", { name: "Dismiss notification" })
+        .click();
     }
     await get("combobox", "Target").click();
     await get("searchbox", "Search options").fill("other-listener");

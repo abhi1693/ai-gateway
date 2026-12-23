@@ -54,7 +54,7 @@ button:disabled {
   border-color: transparent;
 }
 .primary:hover {
-  background: #074c41;
+  background: #06496f;
 }
 .danger,
 [role="alert"] {
@@ -77,7 +77,7 @@ button:disabled {
   color: #962d1c;
 }
 :focus-visible {
-  outline: 3px solid #399bda;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 svg.lucide {
@@ -203,15 +203,15 @@ input:user-invalid {
   padding: 0.25rem 0.75rem;
 }
 .off {
-  background: #eef0ef;
-  color: #536261;
+  background: #edf1f5;
+  color: #47596b;
 }
 .segment-count {
   min-width: 1.25rem;
   padding-inline: var(--space-1);
   border-radius: 1rem;
   background: var(--rail);
-  color: var(--forest);
+  color: var(--ink);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25rem;
@@ -232,7 +232,7 @@ input:user-invalid {
 }
 .secret {
   margin-top: 1rem;
-  background: #edf8eb;
+  background: var(--hover);
   padding: 1rem;
   border-radius: 10px;
 }
@@ -343,13 +343,13 @@ dialog {
   padding: 1.6rem;
   border-radius: 16px;
   width: min(92vw, 450px);
-  box-shadow: 0 24px 64px #001d1b33;
+  box-shadow: 0 24px 64px #10182133;
   text-align: left;
   white-space: normal;
   font-size: 1rem;
 }
 dialog::backdrop {
-  background: #07221e80;
+  background: #10182180;
 }
 .dialog-heading h2 {
   flex: 1;
@@ -552,18 +552,6 @@ textarea {
 .copy-action {
   display: inline-flex;
   position: relative;
-}
-.copy-action small {
-  position: absolute;
-  bottom: 100%;
-  inset-inline-end: 0;
-  white-space: nowrap;
-  padding: 4px 8px;
-  font-size: 0.78rem;
-  border-radius: 6px;
-  color: white;
-  background: var(--forest);
-  z-index: 2;
 }
 
 .ui-progress {

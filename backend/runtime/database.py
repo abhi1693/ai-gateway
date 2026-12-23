@@ -40,9 +40,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import InvalidatePoolError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import Field, SQLModel, select
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlmodel import Field, SQLModel, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
 
 
 class Workspace(SQLModel, table=True):
@@ -253,7 +254,9 @@ def check_connections(engine):
         record.info["last_ping"] = time.monotonic()
 
 
-def engine(*, pool_size=POOL_SIZE, max_overflow=POOL_OVERFLOW):
+def engine(
+    *, pool_size: int = POOL_SIZE, max_overflow: int = POOL_OVERFLOW
+) -> AsyncEngine:
     env = DatabaseSettings()
     pool = create_async_engine(
         URL.create(
@@ -382,9 +385,9 @@ def new_workspace(who, **metadata):
     )
 
 
-def owned_workspaces(who):
+def owned_workspaces(who: str) -> SelectOfScalar[str]:
     return select(Workspace.id).where(
-        Workspace.identity == who, Workspace.registered_at.is_not(None)
+        Workspace.identity == who, col(Workspace.registered_at).is_not(None)
     )
 
 

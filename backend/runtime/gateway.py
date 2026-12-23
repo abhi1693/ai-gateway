@@ -53,11 +53,11 @@ def app():
 
 def health(accounts, engine, stopping=None, observer=None):
     api = app()
-    pending = None
+    pending: asyncio.Task[bool] | None = None
     if observer:
         observer.mount(api)
 
-    async def check():
+    async def check() -> bool:
         try:
             await database.require_current(engine)
         except (SQLAlchemyError, RuntimeError):
@@ -92,7 +92,7 @@ def health(accounts, engine, stopping=None, observer=None):
             return PlainTextResponse(
                 "stopping\n", 503, headers={"Cache-Control": "no-store"}
             )
-        if not pending or pending.done():
+        if pending is None or pending.done():
             pending = asyncio.create_task(check())
         try:
             # Bound the HTTP probe without spawning a second database query

@@ -9,7 +9,7 @@ import image_inputs
 import searxng
 from contracts import Issue, compile_schema, document
 from fastapi import HTTPException
-from settings import RequestLimits
+from settings import Alias, RequestLimits
 
 LIMIT_FIELDS = set(RequestLimits.model_fields)
 
@@ -67,7 +67,7 @@ def check_specialist(alias, purpose):
         raise HTTPException(400, f"incompatible_{purpose}_alias")
 
 
-def requires_text(alias):
+def requires_text(alias: Alias | None) -> bool:
     return bool(
         alias
         and (

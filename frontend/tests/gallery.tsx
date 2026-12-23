@@ -1,3 +1,5 @@
+import { Notifications } from "@/components/notifications";
+import "@/app/notifications.css";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Box, Database, Plus, Plug, Layers, KeyRound } from "lucide-react";
@@ -147,4 +149,9 @@ function Gallery() {
     </WorkspaceLayout>
   );
 }
-createRoot(document.getElementById("root")!).render(<Gallery />);
+createRoot(document.getElementById("root")!).render(
+  <>
+    <Notifications />
+    <Gallery />
+  </>,
+);

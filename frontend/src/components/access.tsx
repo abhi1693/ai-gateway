@@ -1,4 +1,5 @@
 "use client";
+import { notifyError } from "@/components/notifications";
 import { Link, Button } from "@/ui/atoms";
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
@@ -20,7 +21,7 @@ export function Access() {
     if (account.data?.active_account) location.replace("/account/workspaces");
     const e = account.error;
     if (e && !(e instanceof ApiError && e.status === 401))
-      setMessage("Sign-in is temporarily unavailable.");
+      notifyError("Sign-in is temporarily unavailable.");
   }, [account.data, account.error]);
   async function begin() {
     setBusy(true);
@@ -29,7 +30,7 @@ export function Access() {
       location.assign(redirect);
     } catch {
       setBusy(false);
-      setMessage("Registration could not start. Please try again.");
+      notifyError("Registration could not start. Please try again.");
     }
   }
   return (
@@ -45,7 +46,7 @@ export function Access() {
                 height="15"
                 patternUnits="userSpaceOnUse"
               >
-                <circle cx="1" cy="1" r="1" fill="#68817c" />
+                <circle cx="1" cy="1" r="1" fill="#546577" />
               </pattern>
             </defs>
             <rect width="480" height="260" fill="url(#dots)" />
@@ -53,18 +54,18 @@ export function Access() {
               <g key={y}>
                 <path
                   d={`M45 ${y} C160 ${y} 130 130 240 130 S320 ${y} 435 ${y}`}
-                  stroke="#bbef91"
+                  stroke="var(--sky)"
                   strokeWidth="2"
                 />
                 <circle
                   cx="45"
                   cy={y}
                   r="9"
-                  fill="#163936"
-                  stroke="#bbef91"
+                  fill="var(--ink)"
+                  stroke="var(--sky)"
                   strokeWidth="3"
                 />
-                <circle cx="435" cy={y} r="9" fill="#bbef91" />
+                <circle cx="435" cy={y} r="9" fill="var(--sky)" />
               </g>
             ))}
             <rect
@@ -73,12 +74,12 @@ export function Access() {
               width="70"
               height="70"
               rx="19"
-              fill="#bdf492"
+              fill="var(--sky)"
               transform="rotate(45 240 130)"
             />
             <path
               d="M220 130h40m-14-14 14 14-14 14"
-              stroke="#153936"
+              stroke="var(--ink)"
               strokeWidth="5"
               strokeLinejoin="round"
             />

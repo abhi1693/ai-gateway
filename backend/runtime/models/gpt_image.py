@@ -5,7 +5,7 @@ from typing import ClassVar
 import openai_images
 
 from .base import Model
-from .capabilities import Capabilities
+from .capabilities import Capabilities, Metadata
 
 HOSTED_MIN_TOKENS = 16
 
@@ -37,7 +37,9 @@ class GPTImage(Model):
     )
     protocols: ClassVar[dict[str, str]] = {**Model.protocols, "image": "images"}
 
-    def capabilities(self, row, *, video_enabled=False):
+    def capabilities(
+        self, row: Metadata, *, video_enabled: bool = False
+    ) -> Capabilities:
         if self.id.startswith(("gpt-image-2.5-", "gpt-image-2.6-")):
             return replace(
                 OPENAI_IMAGE,

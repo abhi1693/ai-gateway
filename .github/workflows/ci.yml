@@ -33,6 +33,25 @@ jobs:
       test-results-path: reports/
       test-results-name: backend-${{ github.run_attempt }}
 
+  typing:
+    uses: abhi1693/actions/.github/workflows/python-ci.yml@v1
+    with:
+      enable-cache: true
+      python-version: '3.14'
+      uv-version: '0.13.5'
+      working-directory: backend
+      timeout-minutes: 10
+      project-env: >-
+        {"BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}"}
+      sync-command: uv sync --locked --no-build
+      test-command: |
+        uv run --locked --no-build mypy
+        uv run --locked --no-build mypy --python-version 3.12
+      validation-command: |
+        # The shared checkout is shallow. Manual runs compare against the first parent.
+        git fetch --no-tags --depth=2 origin "${BASE_SHA:-$GITHUB_SHA}"
+        uv run --locked --no-build python ../.github/scripts/check_typing.py "${BASE_SHA:-HEAD^}"
+
   frontend:
     uses: abhi1693/actions/.github/workflows/node-ci.yml@v1
     with:
@@ -133,7 +152,7 @@ jobs:
       security-events: write
 
   validation:
-    needs: [backend, frontend, codex, infrastructure, browser, security]
+    needs: [backend, typing, frontend, codex, infrastructure, browser, security]
     if: always()
     runs-on: ubuntu-24.04
     steps:

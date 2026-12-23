@@ -714,9 +714,12 @@ async function capture(browser, width, height) {
   assert.equal(connectionTests.length, 0);
   await secret.fill("rejected");
   await testConnection.click();
-  await p.getByText(/Provider returned HTTP 401/).waitFor();
+  const rejected = p
+    .locator("[data-sonner-toast][data-type=error]")
+    .filter({ hasText: /Provider returned HTTP 401/ });
+  await rejected.waitFor();
   await secret.fill("synthetic-only");
-  assert.equal(await p.getByText(/Provider returned HTTP 401/).count(), 0);
+  await rejected.waitFor({ state: "detached" });
   await testConnection.click();
   const passed = text("Connected · 1 model · 36 ms");
   await passed.waitFor();

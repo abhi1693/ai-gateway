@@ -10,12 +10,18 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from logging.handlers import QueueHandler, QueueListener
+from typing import TYPE_CHECKING
 
 from settings import RuntimeSettings
 from timeline import Timeline
 
+if TYPE_CHECKING:
+    from telemetry import Observer
+
 log = logging.getLogger("router")
-_context = ContextVar("request_log", default=None)
+_context: "ContextVar[tuple[Timeline, dict[str, str | int], Observer | None] | None]" = ContextVar(
+    "request_log", default=None
+)
 _API_PATHS = {
     "/v1/models",
     "/v1/rerank",
@@ -117,7 +123,7 @@ def configure():
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def event(level, **fields):
+def event(level: int, **fields: object) -> None:
     log.log(
         level, " ".join(f"{k}={v}" for k, v in fields.items()), extra={"fields": fields}
     )
@@ -177,7 +183,7 @@ def phase(name):
             context[0].mark(name, start)
 
 
-def signal(kind, value):
+def signal(kind: str, value: str) -> None:
     context = _context.get()
     if context and kind == "reset" and len(context[0].reset_decisions) < 16:
         context[0].reset_decisions.append(value)
@@ -189,7 +195,7 @@ def signal(kind, value):
             signals.socket.labels(value).inc()
 
 
-def label(value):
+def label(value: object) -> str:
     if isinstance(value, str) and re.fullmatch(r"[\w.:/@+-]{1,120}", value, re.ASCII):
         return value
     return "-"

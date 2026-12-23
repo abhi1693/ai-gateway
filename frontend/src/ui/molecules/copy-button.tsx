@@ -20,9 +20,6 @@ export function CopyButton({
         variant="quiet"
         onClick={() => copy(typeof value === "function" ? value() : value)}
       />
-      {copied !== undefined && (
-        <small role="status">{copied ? "Copied" : "Copy failed"}</small>
-      )}
     </span>
   );
 }

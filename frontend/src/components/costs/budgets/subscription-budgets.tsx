@@ -13,7 +13,7 @@ import { poll } from "@/lib/api/polling";
 import { Button, Form, Input, Select } from "@/ui/atoms";
 import { Field } from "@/ui/molecules/fields";
 import type { Scope } from "@/components/costs/shared";
-import { Warning } from "@/components/costs/warning";
+
 import { modes, resetDate } from "./policy";
 
 export type Subscription = {
@@ -215,8 +215,7 @@ export function SubscriptionForm({
             ? "Budget " + [...changes][0] + "."
             : "Budget changes saved.",
         );
-        if (message) setError(message);
-        else close();
+        if (!message) close();
       }}
     >
       {scope}
@@ -307,7 +306,7 @@ export function SubscriptionForm({
             : "No usage windows available for this account."}
         </p>
       )}
-      {error && <Warning error={new Error(error)} />}
+      {error && <p role="alert">{error}</p>}
       <div className="actions">
         <Button onClick={close} disabled={ctx.busy}>
           Cancel

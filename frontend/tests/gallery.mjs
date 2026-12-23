@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 const result = await build({
   entryPoints: ["tests/gallery.tsx"],
   bundle: true,
+  loader: { ".svg": "dataurl" },
   write: false,
   outdir: "gallery",
   minify: true,

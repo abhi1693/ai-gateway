@@ -1,4 +1,5 @@
 "use client";
+import { Notifications } from "@/components/notifications";
 
 import {
   useId,
@@ -16,6 +17,7 @@ type DialogProps = {
   onDismiss: () => void;
   busy?: boolean;
   describedBy?: string;
+  toasterId?: string;
   dialogRef?: RefObject<HTMLDialogElement | null>;
 } & (
   | { title: string; closeLabel?: string; label?: never }
@@ -32,6 +34,7 @@ export function Dialog({
   closeLabel = "Close",
   busy = false,
   describedBy,
+  toasterId,
   dialogRef,
 }: DialogProps) {
   const id = useId();
@@ -47,6 +50,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
+      data-toaster={toasterId ?? id}
       className={className}
       aria-label={label}
       aria-labelledby={title ? id : undefined}
@@ -68,6 +72,7 @@ export function Dialog({
           />
         </header>
       )}
+      <Notifications id={toasterId ?? id} />
       {children}
     </dialog>
   );

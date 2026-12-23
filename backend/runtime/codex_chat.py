@@ -182,7 +182,7 @@ def translate(data, model):
         )
         if data.get("image", {}).keys() - {"action"}:
             raise ValueError("Unsupported Codex image settings")
-        if guidance := image_inputs.layout(data).instructions():
+        if guidance := image_inputs.require_layout(data).instructions():
             instructions.append(guidance)
     for msg in data["messages"]:
         if msg.keys() - {"role", "content"}:

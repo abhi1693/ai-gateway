@@ -196,21 +196,9 @@
   font-size: clamp(1.4rem, 2.2vw, 2.05rem);
   margin: 14px auto 20px;
 }
-.pg-brand,
-.pg-avatar {
-  display: inline-grid;
-  place-items: center;
-  background: var(--lime);
-  color: var(--forest);
-}
 .pg-brand {
   width: 48px;
   height: 48px;
-  border-radius: 15px;
-}
-.pg-brand svg.lucide {
-  width: 28px;
-  height: 28px;
 }
 .pg-starters {
   justify-content: center;
@@ -287,11 +275,11 @@
   border: 1px solid var(--border);
   border-radius: 19px;
   padding: 12px;
-  box-shadow: 0 3px 14px #1036330a;
+  box-shadow: 0 3px 14px #1018210a;
 }
 .pg-compose-box:focus-within {
   border-color: var(--focus);
-  box-shadow: 0 0 0 2px #08655516;
+  box-shadow: 0 0 0 2px #075e9116;
 }
 .shell .pg-compose-box textarea.pg-input {
   display: block;
@@ -416,13 +404,12 @@
 .pg-speaker {
   font-size: 0.88rem;
   font-weight: 650;
-  color: var(--forest);
+  color: var(--ink);
   margin-bottom: 8px;
 }
 .pg-avatar {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
   flex-shrink: 0;
 }
 .pg-plain {
@@ -437,7 +424,7 @@
   align-items: flex-end;
 }
 .pg-user .pg-plain {
-  background: #e5f2eb;
+  background: #dceffd;
   border-radius: 16px 16px 4px 16px;
   max-width: 88%;
   text-align: left;
@@ -474,10 +461,6 @@
 .copy-action .square svg.lucide {
   height: 15px;
   width: 15px;
-}
-.pg-assistant .pg-message-actions .copy-action small {
-  left: 0;
-  right: auto;
 }
 .pg-markdown {
   min-width: 0;
@@ -882,7 +865,6 @@
   .pg-brand {
     width: 38px;
     height: 38px;
-    border-radius: 11px;
   }
   .pg-welcome h2 {
     font-size: 1.3rem;

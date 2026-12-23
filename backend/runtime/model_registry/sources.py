@@ -4,8 +4,10 @@ from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
 from providers import BUILTINS
+from providers.profile import Profile
 from pydantic import Field, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -25,11 +27,11 @@ class Manifest(Strict):
     provider: Code
     reviewed: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     source: str
-    defaults: dict = Field(default_factory=dict)
-    models: list[dict] = Field(min_length=1, max_length=2000)
+    defaults: dict[str, object] = Field(default_factory=dict)
+    models: list[dict[str, object]] = Field(min_length=1, max_length=2000)
 
 
-def read_yaml(path):
+def read_yaml(path: Path) -> dict[str, object]:
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 512 * 1024:
         raise ValueError(f"Invalid catalog file {path.name}")
     return parse_yaml(path.name, path.read_text(encoding="utf-8"))
@@ -37,7 +39,7 @@ def read_yaml(path):
 
 # Files are read for each refresh. Cache only parsing of identical text.
 @lru_cache(maxsize=32)
-def parse_yaml(filename, raw):
+def parse_yaml(filename: str, raw: str) -> dict[str, object]:
     parser = YAML(typ="safe", pure=True)
     try:
         if any(isinstance(event, AliasEvent) for event in parser.parse(raw)):
@@ -56,7 +58,7 @@ def parse_yaml(filename, raw):
     return data
 
 
-def validate(record, payload, location):
+def validate[T: Strict](record: type[T], payload: object, location: str) -> T:
     # Show the location and field errors in the CLI, never echo the YAML values.
     try:
         return record.model_validate(payload)
@@ -79,7 +81,7 @@ INHERITED_FACTS = {
 }
 
 
-def _read_manifest(path, profiles):
+def _read_manifest(path: Path, profiles: dict[str, Profile]) -> Manifest:
     doc = validate(Manifest, read_yaml(path), path.name)
     if doc.provider not in profiles or profiles[doc.provider].kind == "local":
         raise ValueError(f"Unknown or private provider in {path.name}")
@@ -99,12 +101,12 @@ class _Entry:
     location: str
     name: str
     defines_model: bool
-    fields: dict
-    facts: dict
+    fields: dict[str, object]
+    facts: dict[str, object]
     omit: list[str]
 
     @classmethod
-    def parse(cls, doc, row, location):
+    def parse(cls, doc: Manifest, row: dict[str, object], location: str) -> Self:
         if ("model" in row) == ("extends" in row):
             raise ValueError(f"{location} requires exactly one of model and extends")
         spec = row.copy()
@@ -126,7 +128,7 @@ class _Entry:
             raise ValueError(f"Unknown omitted field in {location}")
         return cls(location, name, defines_model, fields, doc.defaults | spec, remove)
 
-    def resolve(self, definitions):
+    def resolve(self, definitions: dict[str, Facts]) -> Offering:
         if self.name not in definitions:
             raise ValueError(f"Unknown model reference in {self.location}")
         facts = definitions[self.name]
@@ -147,7 +149,9 @@ class _Entry:
         )
 
 
-def _read_entries(files, profiles):
+def _read_entries(
+    files: list[Path], profiles: dict[str, Profile]
+) -> tuple[list[_Entry], dict[str, Facts]]:
     definitions = {}
     entries = []
     for path in files:
@@ -166,7 +170,7 @@ def _read_entries(files, profiles):
     return entries, definitions
 
 
-def read_catalog(root):
+def read_catalog(root: Path) -> tuple[dict[str, Profile], list[Offering]]:
     profiles = validate(
         Profiles, read_yaml(root / "providers.yaml"), "providers.yaml"
     ).providers

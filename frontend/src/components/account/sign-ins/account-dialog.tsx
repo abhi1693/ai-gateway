@@ -1,6 +1,6 @@
 "use client";
 
-import { confirmed, Notifications } from "@/components/notifications";
+import { confirmed } from "@/components/notifications";
 import { Dialog } from "@/ui/organisms/dialog";
 import { useRef, useState, useEffect } from "react";
 import { Check, LogOut, Pencil } from "lucide-react";
@@ -79,12 +79,12 @@ export function AccountDialog({
   return (
     <Dialog
       className="account-dialog"
+      toasterId="accounts"
       title="Switch account"
       closeLabel="Close accounts"
       busy={busy}
       onDismiss={close}
     >
-      <Notifications id="accounts" />
       <p>Switching accounts affects all AI Gateway tabs in this browser.</p>
       {registrationRequired && <Registration actions={actions} />}
       {profiles.length > 1 && (

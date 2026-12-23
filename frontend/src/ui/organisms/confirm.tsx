@@ -1,4 +1,5 @@
 "use client";
+import { notifyError } from "@/components/notifications";
 
 import { Dialog } from "@/ui/organisms/dialog";
 import { Button } from "@/ui/atoms";
@@ -28,7 +29,7 @@ export function Confirm({
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const id = useId();
-  const [error, setError] = useState("");
+
   const [pending, setPending] = useState(false);
   return (
     <>
@@ -40,10 +41,7 @@ export function Confirm({
         disabled={busy}
         aria-label={title}
         title={title}
-        onClick={() => {
-          setError("");
-          setOpen(true);
-        }}
+        onClick={() => setOpen(true)}
       >
         {icon}
         {!compact && label}
@@ -51,7 +49,7 @@ export function Confirm({
       {open && (
         <Dialog title={title} busy={pending} onDismiss={close} describedBy={id}>
           <p id={id}>{children}</p>
-          <div role="alert">{error}</div>
+
           <div className="actions">
             <Button type="button" disabled={pending} onClick={close}>
               {dismiss}
@@ -65,10 +63,10 @@ export function Confirm({
                 setPending(true);
                 try {
                   const message = await action();
-                  if (message) setError(message);
+                  if (message) notifyError(message);
                   else close();
                 } catch {
-                  setError("The request failed. Please try again.");
+                  notifyError("The request failed. Please try again.");
                 } finally {
                   setPending(false);
                 }

@@ -54,7 +54,7 @@
   top: 0;
   height: 100dvh;
   overflow: auto;
-  background: #eef3f0;
+  background: var(--rail);
   border-right: 1px solid var(--line);
 }
 .rail {
@@ -73,7 +73,7 @@
   text-decoration: none;
 }
 .shell .brand {
-  color: var(--forest);
+  color: var(--ink);
 }
 .rail nav {
   display: grid;

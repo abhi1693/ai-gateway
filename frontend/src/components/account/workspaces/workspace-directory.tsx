@@ -1,6 +1,7 @@
 "use client";
+import { notifyError } from "@/components/notifications";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { KeyRound, PanelsTopLeft, Pencil, Star, Trash2 } from "lucide-react";
 import { useSetDefaultWorkspace } from "@/lib/api/generated";
 import { workspaceHref } from "@/lib/navigation";
@@ -41,16 +42,17 @@ export function WorkspaceDirectory({
       remaining: balances.get(w.id),
     }));
   }, [ctx.data.workspaces, activity.data, limits.data]);
-  const failed =
-    new URLSearchParams(location.search).get("oauth") === "openrouter_failed";
+  useEffect(() => {
+    const url = new URL(location.href);
+    if (url.searchParams.get("oauth") !== "openrouter_failed") return;
+    url.searchParams.delete("oauth");
+    history.replaceState(null, "", url);
+    notifyError(
+      "OpenRouter authorization was cancelled or denied. Open the original workspace to try again.",
+    );
+  }, []);
   return (
     <>
-      {failed && (
-        <p role="alert">
-          OpenRouter authorization was cancelled or denied. Open the original
-          workspace to try again.
-        </p>
-      )}
       <Table<DirectoryRow>
         label="workspaces"
         rows={rows}

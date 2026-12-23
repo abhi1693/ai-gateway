@@ -1,3 +1,4 @@
+import { scoutUrl } from "@/components/brand";
 import { Notifications } from "@/components/notifications";
 import "./notifications.css";
 import { Queries } from "@/components/queries";
@@ -17,6 +18,7 @@ import "@/ui/detail.css";
 import "./caching.css";
 export const metadata = {
   title: "AI Gateway",
+  icons: { icon: { url: scoutUrl, type: "image/svg+xml" } },
   description: "Manage your AI providers, model access and API tokens.",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {

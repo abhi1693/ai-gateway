@@ -71,7 +71,7 @@
   margin: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  color: var(--forest);
+  color: var(--ink);
   background: var(--hover);
   font-size: var(--support);
 }
@@ -110,9 +110,6 @@
 }
 .detail-stack > .cache-test {
   margin: 0;
-}
-.cache-test [role="alert"] {
-  color: var(--error);
 }
 .cache-view .cache-stats {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -203,7 +200,7 @@
   font-weight: 650;
   border-radius: 50%;
   background: var(--selected);
-  color: var(--forest);
+  color: var(--ink);
 }
 @media (max-width: 1150px) {
   .cache-view.detail-layout,

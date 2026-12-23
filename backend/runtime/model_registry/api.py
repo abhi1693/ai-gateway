@@ -1,25 +1,40 @@
 """Read the installation catalog and a separately authorized workspace overlay."""
 
 import time
+from collections.abc import Sequence
+from typing import Annotated, Any, TypedDict
 
 import database as db
 from async_work import compute
-from fastapi import Response
+from fastapi import FastAPI, Response
+from fastapi.params import Depends
 from models import MediaWorkflow
-from providers import Method
+from providers import Method, ProviderChoice
+from providers.profile import Profile
 from pydantic import TypeAdapter
 from settings import Strict
-from sqlalchemy import Text, cast, text
-from sqlalchemy.orm import load_only
+from sqlalchemy import Row, Text, cast, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.orm import InstrumentedAttribute, load_only
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .local import LocalModel, local_inventories, local_listings
 from .measurements import Activity, workspace_activity
-from .resolve import adapter, bindings
-from .schema import Channel, Facts, Profile
+from .resolve import Binding, adapter, bindings
+from .schema import Channel, Facts
 from .store import provider_profiles
 from .workflows import AccountModel, inventory_models, media_paths, private_access
 
 LOCAL_MODELS = TypeAdapter(list[LocalModel])
+
+
+class AccountSession(TypedDict):
+    identity: str
+
+
+class WorkspaceSession(AccountSession):
+    owner: str
 
 
 class RegisteredProvider(Profile):
@@ -65,7 +80,30 @@ class WorkspaceCatalog(Strict):
     local_models: list[LocalModel]
 
 
-def document(revision, published, profiles, rows, choices):
+type OfferingRow = Row[
+    str,
+    str,
+    str | None,
+    str,
+    str | None,
+    str,
+    str,
+    str,
+    Channel,
+    str,
+    str,
+    str,
+    dict[str, Any],
+]
+
+
+def document(
+    revision: str,
+    published: int,
+    profiles: Sequence[Row[str, str, dict[str, object]]],
+    rows: Sequence[OfferingRow],
+    choices: Sequence[ProviderChoice],
+) -> bytes:
     methods = {p.id: p.methods for p in choices}
     providers = [
         RegisteredProvider(
@@ -118,12 +156,13 @@ def document(revision, published, profiles, rows, choices):
     )
 
 
-async def snapshot(session):
-    await session.exec(
+async def snapshot(session: AsyncSession) -> Row[str, int]:
+    conn = await session.connection()
+    await conn.execute(
         text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     )
     return (
-        await session.exec(
+        await conn.execute(
             text("""
         SELECT id,published FROM catalogrevision WHERE id=(SELECT revision FROM catalogstate)
     """)
@@ -131,8 +170,12 @@ async def snapshot(session):
     ).one()
 
 
-def _account_models(row, bound, accounts):
-    items = {}
+def _account_models(
+    row: db.Workspace,
+    bound: dict[str, Binding],
+    accounts: Sequence[tuple[str, int, str]],
+) -> dict[str, list[AccountModel]]:
+    items: dict[str, list[AccountModel]] = {}
     features = row.config.get("features", {})
     for name, checked, raw in accounts:
         binding = bound[name]
@@ -145,18 +188,25 @@ def _account_models(row, bound, accounts):
     return items
 
 
-async def overlay(engine, owner):
-    async with db.AsyncSession(engine) as session:
+def _attribute(field: object) -> InstrumentedAttribute[object]:
+    # SQLModel annotates mapped attributes with their instance value types.
+    if not isinstance(field, InstrumentedAttribute):
+        raise TypeError("Expected a mapped workspace attribute")
+    return field
+
+
+async def overlay(engine: AsyncEngine, owner: str) -> bytes:
+    async with AsyncSession(engine) as session:
         revision, _ = await snapshot(session)
         row = await session.get(
             db.Workspace,
             owner,
             options=[
                 load_only(
-                    db.Workspace.identity,
-                    db.Workspace.config,
-                    db.Workspace.connection_ids,
-                    db.Workspace.rules,
+                    _attribute(db.Workspace.identity),
+                    _attribute(db.Workspace.config),
+                    _attribute(db.Workspace.connection_ids),
+                    _attribute(db.Workspace.rules),
                 )
             ],
         )
@@ -166,21 +216,21 @@ async def overlay(engine, owner):
         public_names = [name for name, link in bound.items() if link.provider]
         accounts = (
             await session.exec(
-                db.select(
+                select(
                     db.InventorySnapshot.name,
                     db.InventorySnapshot.checked,
                     # Decode potentially large inventories off the event loop.
                     cast(db.InventorySnapshot.data, Text),
                 ).where(
                     db.InventorySnapshot.owner == owner,
-                    db.InventorySnapshot.name.in_(public_names),
+                    col(db.InventorySnapshot.name).in_(public_names),
                 )
             )
         ).all()
         local = await local_inventories(session, row.identity, owner)
         metrics = await workspace_activity(session, owner, int(time.time()))
 
-    def match():
+    def match() -> bytes:
         return (
             WorkspaceCatalog(
                 revision=revision,
@@ -195,27 +245,34 @@ async def overlay(engine, owner):
     return await compute(match)
 
 
-def install(api, engine, account_session, workspace_session, choices):
+def install(
+    api: FastAPI,
+    engine: AsyncEngine,
+    account_session: Depends,
+    workspace_session: Depends,
+    choices: Sequence[ProviderChoice],
+) -> None:
     headers = {"Cache-Control": "no-store"}
     # Only immutable, validated public bytes are shared, never inventory or activity.
-    cached = None
+    cached: tuple[str, bytes] | None = None
 
     @api.get(
         "/api/account/catalog",
         operation_id="getModelRegistry",
         response_model=ModelRegistry,
     )
-    async def catalog(user=account_session):
+    async def catalog(user: Annotated[AccountSession, account_session]) -> Response:
         nonlocal cached
-        async with db.AsyncSession(engine) as session:
+        async with AsyncSession(engine) as session:
             revision, published = await snapshot(session)
             if cached and cached[0] == revision:
                 return Response(
                     cached[1], media_type="application/json", headers=headers
                 )
             profiles = await provider_profiles(session)
+            conn = await session.connection()
             rows = (
-                await session.exec(
+                await conn.execute(
                     text("""
                 SELECT m.name,m.canonical_id,m.family,m.description,m.released,
                        o.id,o.model_id,o.provider,o.channel,o.upstream_id,o.source,o.reviewed,o.facts
@@ -224,7 +281,7 @@ def install(api, engine, account_session, workspace_session, choices):
                 WHERE m.revision=:rev
                 ORDER BY lower(m.name),m.id,o.provider,o.channel,o.upstream_id
             """),
-                    params={"rev": revision},
+                    parameters={"rev": revision},
                 )
             ).all()
         body = await compute(document, revision, published, profiles, rows, choices)
@@ -236,8 +293,10 @@ def install(api, engine, account_session, workspace_session, choices):
         operation_id="getAccountLocalModels",
         response_model=list[LocalModel],
     )
-    async def account_local(user=account_session):
-        async with db.AsyncSession(engine) as session:
+    async def account_local(
+        user: Annotated[AccountSession, account_session],
+    ) -> Response:
+        async with AsyncSession(engine) as session:
             inventories = await local_inventories(session, user["identity"])
         # Release the DB connection before decoding and serializing inventories.
         body = await compute(
@@ -250,7 +309,9 @@ def install(api, engine, account_session, workspace_session, choices):
         operation_id="getWorkspaceCatalog",
         response_model=WorkspaceCatalog,
     )
-    async def workspace(user=workspace_session):
+    async def workspace(
+        user: Annotated[WorkspaceSession, workspace_session],
+    ) -> Response:
         return Response(
             await overlay(engine, user["owner"]),
             media_type="application/json",

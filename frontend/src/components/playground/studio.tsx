@@ -1,3 +1,4 @@
+import { ErrorToast } from "@/components/notifications";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { Braces, PanelRight, Settings2, SquarePen, X } from "lucide-react";
 import { Button, Icon, IconButton, Link } from "@/ui/atoms";
@@ -471,9 +472,10 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
                   </>
                 )}
                 {mic.notice}
-                {(issue || chat.error) && (
+                <ErrorToast message={chat.error || ""} />
+                {issue && (
                   <div className="pg-notice" role="alert">
-                    {issue || chat.error}
+                    {issue}
                   </div>
                 )}
               </>

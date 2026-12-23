@@ -189,7 +189,7 @@ class FeaturePolicy(Strict):
     defaults: FeatureFlags = Field(default_factory=FeatureFlags)
     models: dict[str, FeatureFlags] = Field(default_factory=dict, max_length=4096)
 
-    def effective(self, model):
+    def effective(self, model: str) -> dict[str, bool]:
         flags = FEATURE_DEFAULTS.model_dump()
         flags.update(self.defaults.model_dump(exclude_none=True))
         if model in self.models:

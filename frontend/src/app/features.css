@@ -93,8 +93,8 @@
   overflow-wrap: anywhere;
 }
 .token-grid .check:has(:checked) {
-  border-color: #8dbfb4;
-  background: #f0f8f5;
+  border-color: #82bada;
+  background: #eff8ff;
 }
 .token-editor small {
   display: block;

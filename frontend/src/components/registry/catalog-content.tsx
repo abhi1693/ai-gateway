@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import { useEffect } from "react";
 import {
@@ -79,21 +80,17 @@ export function CatalogContent({
         <p role="status">Checking self-hosted models…</p>
       )}
       {includeLocal && local.isError && (
-        <p role="alert">
-          Couldn’t refresh self-hosted models from your workspaces.
-        </p>
+        <ErrorToast message="Couldn’t refresh self-hosted models from your workspaces." />
       )}
-      {workspace && (mismatch || inventory.isError || !inventory.data) && (
-        <p role="status">
-          {inventory.isError
-            ? "Workspace availability couldn’t be checked."
-            : "Checking workspace availability…"}
-        </p>
-      )}
+      {workspace &&
+        (mismatch || inventory.isError || !inventory.data) &&
+        (inventory.isError ? (
+          <ErrorToast message="Workspace availability couldn’t be checked." />
+        ) : (
+          <p role="status">Checking workspace availability…</p>
+        ))}
       {registry.isError && (
-        <p role="alert">
-          Showing the last loaded catalog. The latest update failed.
-        </p>
+        <ErrorToast message="Showing the last loaded catalog. The latest update failed." />
       )}
       {view === "providers" && <ProviderList ctx={ctx} />}
       {view === "models" && <ModelTable ctx={ctx} />}

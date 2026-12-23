@@ -97,7 +97,7 @@
   gap: var(--space-1);
 }
 .grid-frame tr:hover td {
-  background: #f8fbf9;
+  background: #f7fbff;
 }
 .grid-frame td a:not(.button) {
   text-decoration: none;

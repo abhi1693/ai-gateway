@@ -23,7 +23,7 @@ from .streaming import ResponsesStream, verified_events
 class ResponseAdapter(ABC):
     """One instance per request, including any stream state."""
 
-    count_object = None
+    count_object: str | None = None
 
     @abstractmethod
     def parts(self, body, meter): ...

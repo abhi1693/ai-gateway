@@ -1,4 +1,5 @@
-import { CodeXml, FileText, MessageSquarePlus, Waypoints } from "lucide-react";
+import { CodeXml, FileText, MessageSquarePlus } from "lucide-react";
+import { BrandMark } from "@/components/brand";
 import { Button, Icon } from "@/ui/atoms";
 import type { Tab } from "./inspector/options";
 
@@ -11,9 +12,7 @@ export function Welcome({
 }) {
   return (
     <div className="pg-welcome">
-      <span className="pg-brand">
-        <Icon icon={Waypoints} />
-      </span>
+      <BrandMark className="pg-brand" />
       <h2>What would you like to try?</h2>
       <div className="pg-starters">
         <Button

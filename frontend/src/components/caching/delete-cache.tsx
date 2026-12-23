@@ -32,7 +32,7 @@ export function DeleteCache({
     row: ConnectionInfo;
   }>();
   const [selection, choose] = useState("");
-  const [error, setError] = useState("");
+
   const subject = draft?.row ?? row;
   const snapshot = draft?.config ?? config;
   const primary = snapshot.connection_id === subject.id;
@@ -44,7 +44,7 @@ export function DeleteCache({
   async function remove() {
     if (ctx.busy || !draft || subject.aliases.length || (primary && !next))
       return;
-    setError("");
+
     const failure = await ctx.run(async () => {
       await disconnectCache(
         subject.id,
@@ -60,8 +60,7 @@ export function DeleteCache({
           queryKey: getGetWorkspaceCachingQueryKey(),
         });
     }, "Cache deleted.");
-    if (failure) setError(failure);
-    else close();
+    if (!failure) close();
   }
   return (
     <>
@@ -74,7 +73,7 @@ export function DeleteCache({
           choose(
             choices.find((c) => c.id === "local")?.id ?? choices[0]?.id ?? "",
           );
-          setError("");
+
           open({ config, row });
         }}
       >
@@ -143,7 +142,7 @@ export function DeleteCache({
               </p>
             </>
           )}
-          {error && <p role="alert">{error}</p>}
+
           <div className="actions">
             <Button disabled={ctx.busy} onClick={close}>
               Cancel

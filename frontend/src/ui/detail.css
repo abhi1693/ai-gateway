@@ -232,7 +232,7 @@
   background: var(--paper);
   border-radius: var(--radius);
   padding: 2px 2px 2px var(--space-3);
-  color: var(--forest);
+  color: var(--ink);
 }
 .copy-line code {
   user-select: all;
@@ -243,19 +243,6 @@
 }
 .copy-line button {
   color: var(--action);
-}
-.copy-line small {
-  grid-column: 1/-1;
-}
-.copy-line small:empty {
-  display: none;
-}
-.copy-line small.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
 }
 @media (max-width: 1080px) {
   .detail-layout {
@@ -433,9 +420,6 @@
 }
 .connection-check [role="status"][data-verified="true"] {
   color: var(--action);
-}
-.connection-check [role="alert"]:not(:empty) {
-  color: var(--error);
 }
 .detail-section .data-table .grid-frame {
   margin: 0;

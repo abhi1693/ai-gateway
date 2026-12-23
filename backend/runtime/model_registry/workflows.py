@@ -1,17 +1,25 @@
 """Show executable media paths separately from each service's native specification."""
 
 import json
+from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING, Any
 
+from database import Workspace
+from models import MediaWorkflow
 from providers import ImageProfile
 from providers.registry import builtin
 from settings import FeaturePolicy, Strict
 
 from catalog import visible_names
 
+from .resolve import Contract
 from .schema import Operation
 
+if TYPE_CHECKING:
+    from .api import PublishedOffering
 
-def media_paths(offer):
+
+def media_paths(offer: "PublishedOffering") -> list[MediaWorkflow]:
     """A public listing describes possible paths, never an account grant."""
     service = builtin(offer.provider)
     model = service.listing(offer.upstream_id, offer.channel) if service else None
@@ -31,7 +39,9 @@ class AccountModel(Strict):
     reasoning: bool | None = None
 
 
-def inventory_models(raw, features):
+def inventory_models(
+    raw: str, features: object
+) -> Iterator[tuple[str, dict[str, Any], FeaturePolicy]]:
     """Read visible models with their facts and connection-specific policy."""
     inventory = json.loads(raw)
     policy = FeaturePolicy.model_validate(features)
@@ -40,7 +50,7 @@ def inventory_models(raw, features):
         yield model, facts.get(model, {}), policy
 
 
-def inventory_modes(info, direction):
+def inventory_modes(info: Mapping[str, object], direction: str) -> list[str] | None:
     modes = ("text", "image", "audio", "video", "file")
     # A single positive flag (e.g. the hosted video tool) is not a complete
     # list of the base chat modalities. Only narrow it with explicit evidence.
@@ -49,7 +59,15 @@ def inventory_modes(info, direction):
     return None
 
 
-def private_access(row, link, name, model, checked, info, policy: FeaturePolicy):
+def private_access(
+    row: Workspace,
+    link: Contract,
+    name: str,
+    model: str,
+    checked: int,
+    info: Mapping[str, Any],
+    policy: FeaturePolicy,
+) -> AccountModel:
     """Current direct account rules over the last successful inventory.
 
     Never union two accounts or apply a public listing as a positive grant.
@@ -64,7 +82,7 @@ def private_access(row, link, name, model, checked, info, policy: FeaturePolicy)
         if listing := service.listing(model, channel):
             inputs, outputs = listing.inventory_modes(info, inputs, outputs)
     image = None
-    operations = []
+    operations: list[Operation] = []
     if row.rules.get(name, {}).get(model, True):
         if link.operation not in ("video", "image"):
             operations.append(link.operation)

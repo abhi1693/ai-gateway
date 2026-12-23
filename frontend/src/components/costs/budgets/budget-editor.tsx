@@ -73,7 +73,7 @@ export function BudgetEditor({
   close: () => void;
 }) {
   const [selected, select] = useState(subscription?.subscription.name);
-  const [error, setError] = useState<string>();
+
   const accounts = subscriptionAccounts(ctx);
   const current = accounts.find((a) => a.name === selected);
   const scoped = "owner" in ctx.data;
@@ -186,8 +186,7 @@ export function BudgetEditor({
                 mode,
                 limit: Number(values.get("amount")),
               });
-              if (message) setError(message);
-              else close();
+              if (!message) close();
               return;
             }
             if (unavailable) return;
@@ -402,7 +401,7 @@ export function BudgetEditor({
               )}
             </Field>
           )}
-          <Warning error={error ? new Error(error) : save.error} />
+          <Warning error={save.error} />
           <div className="actions">
             <Button
               type="button"

@@ -1,7 +1,9 @@
 """Roles for inline images. Keep binary data out of decisions, logs and history."""
 
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 FEATURES = ("image_generation", "image_editing", "image_references", "image_mask")
 RATIO = r"^[1-9][0-9]{0,2}(\.[0-9]{1,3})?:[1-9][0-9]{0,2}(\.[0-9]{1,3})?$"
@@ -19,10 +21,10 @@ class Layout:
     mask: bool
 
     @property
-    def count(self):
+    def count(self) -> int:
         return int(self.edit) + self.references
 
-    def roles(self):
+    def roles(self) -> Iterator[str]:
         if self.edit:
             yield "source"
         for _ in range(self.references):
@@ -30,7 +32,7 @@ class Layout:
         if self.mask:
             yield "mask"
 
-    def instructions(self):
+    def instructions(self) -> str:
         if not self.count:
             return ""
         if not self.edit:
@@ -49,7 +51,7 @@ class Layout:
         return text
 
 
-def layout(data, count=None):
+def layout(data: Mapping[str, Any], count: int | None = None) -> Layout | None:
     """Use the first input as the source unless the caller requests a new image."""
     if "image" not in data.get("modalities", ()):
         return None
@@ -66,6 +68,13 @@ def layout(data, count=None):
     return Layout(edit, count - int(edit), "mask" in options)
 
 
+def require_layout(data: Mapping[str, Any], count: int | None = None) -> Layout:
+    plan = layout(data, count)
+    if plan is None:
+        raise ValueError("Expected image output")
+    return plan
+
+
 def requested(data):
     plan = layout(data)
     if plan is None:
@@ -78,7 +87,7 @@ def requested(data):
     }
 
 
-def prompt_and_urls(request):
+def prompt_and_urls(request: Mapping[str, Any]) -> tuple[str, list[str]]:
     """Read only normalized, validated text and image parts."""
     content = request["messages"][0]["content"]
     if isinstance(content, str):
@@ -93,7 +102,8 @@ def prompt_and_urls(request):
             raise ValueError("Unexpected image input")
     prompt = "\n\n".join(text)
     if urls:
-        prompt = layout(request, len(urls)).instructions() + "\n\n" + prompt
+        plan = require_layout(request, len(urls))
+        prompt = plan.instructions() + "\n\n" + prompt
     return prompt, urls
 
 
@@ -121,7 +131,9 @@ def chat_request(request):
 MAX_PROMPT = 32_000
 
 
-def unsupported_native(request, *, min_tokens, max_tokens):
+def unsupported_native(
+    request: Mapping[str, Any], *, min_tokens: int | None, max_tokens: int | None
+) -> str | None:
     allowed = {"model", "messages", "modalities", "image", "stream"}
     if min_tokens is not None:
         allowed.update(("max_tokens", "max_completion_tokens"))

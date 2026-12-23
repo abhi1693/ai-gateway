@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { confirmed } from "@/components/notifications";
+import { confirmed, notifyError, ErrorToast } from "@/components/notifications";
 import { PageHeader } from "@/ui/templates/page-header";
 import { WorkspaceLayout } from "@/ui/templates/workspace-layout";
 import { Button, Link } from "@/ui/atoms";
@@ -51,14 +51,14 @@ export function Shell(
     typeof page === "function" ? (data ? page(data) : title) : (page ?? title);
   const heading = typeof resolved === "string" ? resolved : resolved.title;
   const [busy, setBusy] = useState(false);
-  const [actionError, setError] = useState("");
+
   function describe(e: unknown) {
     return e instanceof ApiError
       ? e.message
       : "Could not reach AI Gateway. Please try again.";
   }
   const failure = account.error ?? workspace.error;
-  const error = failure ? describe(failure) : actionError;
+  const error = failure ? describe(failure) : "";
   function fail(e: unknown) {
     if (e instanceof ApiError && e.status === 401) {
       client.clear();
@@ -66,7 +66,7 @@ export function Shell(
       return;
     }
     const message = describe(e);
-    setError(message);
+    notifyError(message);
     return message;
   }
   useEffect(() => {
@@ -93,7 +93,7 @@ export function Shell(
   async function run(task: () => Promise<unknown>, message: string) {
     if (busy) return "A request is already in progress.";
     setBusy(true);
-    setError("");
+
     try {
       await task();
       confirmed(message);
@@ -123,10 +123,20 @@ export function Shell(
       <main className="opening">
         {error || (account.data && data) ? (
           <>
-            <p role="alert">
-              {error ||
-                "Your workspace or session changed. Refresh to continue."}
-            </p>
+            {error ? (
+              <>
+                <ErrorToast message={error} />
+                <p>
+                  {scoped
+                    ? "Unable to open workspace."
+                    : "Unable to open account."}
+                </p>
+              </>
+            ) : (
+              <p role="alert">
+                Your workspace or session changed. Refresh to continue.
+              </p>
+            )}
             <Button onClick={() => location.reload()}>Try again</Button>
             <Link href="/account/workspaces">Workspaces</Link>
           </>
@@ -175,7 +185,7 @@ export function Shell(
         />
       )}
       {description && <p>{description}</p>}
-      <div role="alert">{error}</div>
+      <ErrorToast message={error} />
       {props.scope === "account"
         ? props.children({ ...shared, data: account.data })
         : data && props.children({ ...shared, data })}

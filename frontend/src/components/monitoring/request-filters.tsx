@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import { Disclosure } from "@/ui/molecules/disclosure";
 import { useQuery } from "@tanstack/react-query";
@@ -122,9 +123,7 @@ export function RequestFilters({
         )}
         {select("model", "Model", models)}
         {choices.isError && (
-          <small role="alert">
-            Couldn’t load log filters. Reopen the filters to try again.
-          </small>
+          <ErrorToast message="Couldn’t load log filters. Reopen the filters to try again." />
         )}
         {select("outcome", "Outcome", outcomes, label)}
         {select("feedback", "App feedback", feedback, label)}

@@ -4,7 +4,12 @@ from typing import Literal
 
 from settings import FEATURE_DEFAULTS, Strict
 
-from .capabilities import ImageProfile
+from .capabilities import (
+    Capabilities,
+    ImageProfile,
+    is_image_protocol,
+    is_video_protocol,
+)
 
 
 class MediaWorkflow(Strict):
@@ -22,10 +27,10 @@ class MediaWorkflow(Strict):
     durations: list[int] | None = None
 
 
-def media_workflows(caps):
+def media_workflows(caps: Capabilities) -> list[MediaWorkflow]:
     paths = []
     image = caps if caps.image_only else caps.image
-    if image:
+    if image and is_image_protocol(image.protocol):
         paths.append(
             MediaWorkflow(
                 operation="image",
@@ -33,7 +38,7 @@ def media_workflows(caps):
                 image=image.image_profile(FEATURE_DEFAULTS.model_dump()),
             )
         )
-    if video := caps.video:
+    if (video := caps.video) and is_video_protocol(video.protocol):
         paths.append(
             MediaWorkflow(
                 operation="video",

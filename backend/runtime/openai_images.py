@@ -43,11 +43,13 @@ def translate(request, limit, *, responses, opaque=False):
             data["mask"] = {"image_url": mask}
         return OPENAI_BASE + "/images/edits", data
     # This is a fixed provider-hosted operation, never a caller-supplied tool.
-    action = "edit" if image_inputs.layout(request, len(urls)).edit else "generate"
+    action = (
+        "edit" if image_inputs.require_layout(request, len(urls)).edit else "generate"
+    )
     tool = {"type": "image_generation", "action": action, **options}
     if mask:
         tool["input_image_mask"] = {"image_url": mask}
-    inputs = prompt
+    inputs: str | list[dict[str, object]] = prompt
     if urls:
         inputs = [
             {

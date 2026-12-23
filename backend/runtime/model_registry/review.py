@@ -1,12 +1,19 @@
 """Read-only, operator-side comparison of reviewed files with the active catalog."""
 
 import json
+from collections.abc import Iterator, Sequence
+from typing import Any
 
 from async_work import compute
-from sqlalchemy import text
+from sqlalchemy import Row, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from .store import Publication
 
 
-def fields(before, after, prefix=""):
+def fields(
+    before: dict[str, object], after: dict[str, object], prefix: str = ""
+) -> Iterator[str]:
     """List changed fields without printing model descriptions or entire records."""
     for key in sorted(before.keys() | after.keys()):
         left, right = before.get(key), after.get(key)
@@ -19,8 +26,12 @@ def fields(before, after, prefix=""):
             yield name
 
 
-def compare(state, current, package):
-    report = {
+def compare(
+    state: Row[str, bool],
+    current: dict[str, Sequence[dict[str, Any]]],
+    package: Publication,
+) -> dict[str, object]:
+    report: dict[str, object] = {
         "active": state.revision,
         "candidate": package.revision,
         "pinned": state.pinned,
@@ -33,12 +44,13 @@ def compare(state, current, package):
         new = {item["id"]: item for item in json.loads(data)}
         old = {row["id"]: row for row in current[kind]}
 
-        def label(record, kind=kind):
+        def label(record: dict[str, Any], kind: str = kind) -> str:
             if kind == "listings":
                 return "/".join(
                     record[k] for k in ("provider", "channel", "upstream_id")
                 )
-            return record.get("canonical_id", record["id"])
+            identifier: str = record.get("canonical_id", record["id"])
+            return identifier
 
         changes = {}
         remapped = 0
@@ -47,18 +59,19 @@ def compare(state, current, package):
             if changed:
                 changes[label(new[key])] = changed
                 remapped += int("model_id" in changed)
+        removed_ids = sorted(label(old[k]) for k in old.keys() - new.keys())
         report[kind] = {
             "added": sorted(label(new[k]) for k in new.keys() - old.keys()),
-            "removed": sorted(label(old[k]) for k in old.keys() - new.keys()),
+            "removed": removed_ids,
             "changed": dict(sorted(changes.items())),
         }
         if kind == "listings":
-            removed = len(report[kind]["removed"]) + remapped
+            removed = len(removed_ids) + remapped
             report["requires_allow_removals"] = removed * 5 > len(old)
     return report
 
 
-async def preview(engine, package):
+async def preview(engine: AsyncEngine, package: Publication) -> dict[str, object]:
     async with engine.connect() as conn:
         await conn.execute(
             text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")

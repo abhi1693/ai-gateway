@@ -4,26 +4,30 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from async_work import file_io
 from providers import BUILTINS
-from sqlalchemy import text
+from sqlalchemy import Row, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlmodel.ext.asyncio.session import AsyncSession
 
-from .schema import kinds
+from .schema import Offering, kinds
 from .sources import CatalogSettings, read_catalog
 
 LOG = logging.getLogger("metadata")
 
 
-def encode(data):
+def encode(data: object) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def hints(item):
+def hints(item: Offering) -> dict[str, int | float | bool]:
     """No subscription prices, cross-channel assumptions or variable-rate estimates."""
     facts = item.facts
-    result = {}
+    result: dict[str, int | float | bool] = {}
     if facts.operation in ("chat", "embedding"):
         for key, val in (
             (
@@ -63,7 +67,7 @@ class Publication:
     offerings: str
 
 
-def prepare(directory):
+def prepare(directory: Path) -> Publication:
     profiles, entries = read_catalog(directory)
     names = {item.id: item.name for item in BUILTINS}
     providers = [
@@ -105,10 +109,13 @@ def prepare(directory):
     )
 
 
-async def provider_profiles(session):
+async def provider_profiles(
+    session: AsyncSession,
+) -> Sequence[Row[str, str, dict[str, object]]]:
     """Read only the active, reviewed provider profiles, without model listings."""
+    conn = await session.connection()
     return (
-        await session.exec(
+        await conn.execute(
             text("""
         SELECT p.id, p.name, p.profile
         FROM catalogprovider p JOIN catalogstate s ON s.revision = p.revision
@@ -118,7 +125,14 @@ async def provider_profiles(session):
     ).all()
 
 
-async def publish(conn, package, now, *, expected=None, allow_removals=False):
+async def publish(
+    conn: AsyncConnection,
+    package: Publication,
+    now: int,
+    *,
+    expected: str | None = None,
+    allow_removals: bool = False,
+) -> bool:
     state = (
         await conn.execute(
             text("""
@@ -147,7 +161,7 @@ async def publish(conn, package, now, *, expected=None, allow_removals=False):
         """),
             {"rows": package.offerings, "rev": state.revision},
         )
-        if retained * 5 < state.offering_count * 4:
+        if retained is None or retained * 5 < state.offering_count * 4:
             raise ValueError("Large catalog removal requires operator review")
     created = await conn.scalar(
         text("""
@@ -201,13 +215,20 @@ async def publish(conn, package, now, *, expected=None, allow_removals=False):
     return True
 
 
-async def install(conn):
+async def install(conn: AsyncConnection) -> None:
     if not await conn.scalar(text("SELECT revision FROM catalogstate")):
         package = await file_io(prepare, CatalogSettings().catalog_directory)
         await publish(conn, package, int(time.time()))
 
 
-async def synchronize(engine, now, *, settings=None, force=False, allow_removals=False):
+async def synchronize(
+    engine: AsyncEngine,
+    now: int,
+    *,
+    settings: CatalogSettings | None = None,
+    force: bool = False,
+    allow_removals: bool = False,
+) -> str | None:
     settings = settings or CatalogSettings()
     async with engine.connect() as conn:
         state = (await conn.execute(text("SELECT * FROM catalogstate"))).one()
@@ -216,7 +237,7 @@ async def synchronize(engine, now, *, settings=None, force=False, allow_removals
             and now - max(state.checked, state.failed or 0)
             < settings.catalog_refresh_seconds
         ):
-            return
+            return None
     try:
         package = await file_io(prepare, settings.catalog_directory)
         async with engine.begin() as conn:
@@ -248,9 +269,10 @@ async def synchronize(engine, now, *, settings=None, force=False, allow_removals
             state.revision,
             type(exc).__name__,
         )
+    return None
 
 
-async def pin(engine, revision):
+async def pin(engine: AsyncEngine, revision: str | None) -> None:
     async with engine.begin() as conn:
         await conn.execute(text("SELECT * FROM catalogstate FOR UPDATE"))
         if revision is None:

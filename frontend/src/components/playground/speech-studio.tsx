@@ -1,3 +1,4 @@
+import { notifyError } from "@/components/notifications";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, Download } from "lucide-react";
 import { Button, Icon, Input, Select, Textarea } from "@/ui/atoms";
@@ -138,7 +139,7 @@ function SpeechForm({
     voice: string;
     speed: string;
   }>();
-  const [error, setError] = useState("");
+
   const player = useRef<HTMLAudioElement>(null);
   const [manualPlay, setManualPlay] = useState(false);
   const recording = useRef<HTMLDivElement>(null);
@@ -169,7 +170,7 @@ function SpeechForm({
     player.current?.pause();
     setManualPlay(false);
     setBusy(true);
-    setError("");
+
     try {
       const result = await sendPlaygroundSpeech(
         {
@@ -190,7 +191,7 @@ function SpeechForm({
       if (!controller.signal.aborted)
         setAudio({ url: URL.createObjectURL(result), format, voice, speed });
     } catch (e) {
-      if (!controller.signal.aborted) setError(problem(e));
+      if (!controller.signal.aborted) notifyError(problem(e));
     } finally {
       pending.current = null;
       setBusy(false);
@@ -309,7 +310,7 @@ function SpeechForm({
             No route supports this combination of speed and instructions.
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
+
         <Button variant="primary" type="submit" disabled={!enabled}>
           <Icon icon={AudioLines} />
           {busy ? "Generating…" : "Generate and play"}

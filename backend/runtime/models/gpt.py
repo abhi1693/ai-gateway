@@ -2,7 +2,7 @@ import re
 from dataclasses import replace
 
 from .base import Model
-from .capabilities import Capabilities
+from .capabilities import Capabilities, Metadata
 from .gpt_image import HOSTED_MIN_TOKENS
 
 HOSTED_VIDEO = Capabilities(
@@ -29,9 +29,11 @@ SEARCH_MODELS = re.compile(
 
 class GPT(Model):
     hosted_shell = False
-    image_tool = None
+    image_tool: Capabilities | None = None
 
-    def capabilities(self, row, *, video_enabled=False):
+    def capabilities(
+        self, row: Metadata, *, video_enabled: bool = False
+    ) -> Capabilities:
         caps = super().capabilities(row)
         flags = row.get("capabilities")
         if not isinstance(flags, dict):
@@ -54,7 +56,7 @@ class GPT(Model):
             video=HOSTED_VIDEO if shell and video_enabled else None,
         )
 
-    def request_capabilities(self, caps):
+    def request_capabilities(self, caps: Capabilities) -> Capabilities:
         if caps.video_only or caps.image_only:
             return caps
         native = (

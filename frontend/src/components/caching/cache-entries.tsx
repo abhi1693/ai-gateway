@@ -1,3 +1,4 @@
+import { ErrorToast } from "@/components/notifications";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Rows3 } from "lucide-react";
@@ -59,11 +60,11 @@ function AnswerDialog({
         <Link href={traceLink(entry.trace_id)}>View trace</Link>
       </div>
       {result.isError ? (
-        <p role="alert">
-          {result.error instanceof ApiError && result.error.status === 404
-            ? "This cached response is no longer available."
-            : "Could not open the cached answer. Close and try again."}
-        </p>
+        result.error instanceof ApiError && result.error.status === 404 ? (
+          <p role="alert">This cached response is no longer available.</p>
+        ) : (
+          <ErrorToast message="Could not open the cached answer. Close and try again." />
+        )
       ) : result.data ? (
         <div className="cache-answer-body">
           {result.data.answers.map((answer, index, all) => (

@@ -10,6 +10,7 @@ import database as db
 from async_work import file_io
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from . import store
 from .measurements import summed_counters, upper_bound
@@ -17,7 +18,7 @@ from .review import preview
 from .sources import CatalogSettings
 
 
-async def history(engine):
+async def history(engine: AsyncEngine) -> list[dict[str, object]]:
     async with engine.connect() as conn:
         result = await conn.execute(
             text("""
@@ -39,7 +40,9 @@ GROUPS = {
 }
 
 
-async def stats(engine, days, group_by="offering"):
+async def stats(
+    engine: AsyncEngine, days: int, group_by: str = "offering"
+) -> list[dict[str, object]]:
     """Only closed hours. Preserve operation and role even in provider totals."""
     end = int(time.time()) // 3600 * 3600
     fields = GROUPS[group_by]
@@ -68,7 +71,9 @@ async def stats(engine, days, group_by="offering"):
     return result
 
 
-async def manage(args):
+async def manage(
+    args: argparse.Namespace,
+) -> list[dict[str, object]] | dict[str, object]:
     engine = db.engine()
     try:
         if args.command == "diff":
@@ -93,7 +98,7 @@ async def manage(args):
         await engine.dispose()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
     check = commands.add_parser(
@@ -128,7 +133,7 @@ def main():
             package = store.prepare(
                 args.directory or CatalogSettings().catalog_directory
             )
-            result = {
+            result: object = {
                 "revision": package.revision,
                 "providers": len(json.loads(package.providers)),
                 "models": package.model_count,

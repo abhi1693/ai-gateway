@@ -13,6 +13,17 @@ from pydantic_core import SchemaError as PatternError
 from pydantic_core import SchemaValidator, core_schema
 from router_json import unique_object
 
+__all__ = [
+    "Issue",
+    "LocalValidator",
+    "ValidationLimit",
+    "compile_schema",
+    "document",
+    "pointer",
+    "unique_object",
+    "validate",
+]
+
 MAX_SCHEMA = 8192
 MAX_OUTPUT = 65536
 MAX_NODES = 256

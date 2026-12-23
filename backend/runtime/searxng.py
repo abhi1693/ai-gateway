@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 import httpx
@@ -12,7 +13,7 @@ RESERVE = 8192
 OPTION = {"provider": "searxng"}
 
 
-def endpoint():
+def endpoint() -> str | None:
     url = os.environ.get("SEARXNG_URL", "").strip().rstrip("/")
     if not url:
         return None
@@ -31,7 +32,7 @@ def endpoint():
     return None
 
 
-def requested(data):
+def requested(data: Mapping[str, object]) -> bool:
     options = data.get("web_search_options")
     return isinstance(options, dict) and options.get("provider") == "searxng"
 
@@ -64,7 +65,7 @@ class SearchError(Exception):
     pass
 
 
-def context(payload):
+def context(payload: object) -> list[dict[str, str]]:
     rows = []
     seen = set()
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
@@ -76,7 +77,9 @@ def context(payload):
         title = item.get("title")
         snippet = item.get("content") or ""
         if (
-            not all(isinstance(v, str) for v in (title, url, snippet))
+            not isinstance(title, str)
+            or not isinstance(url, str)
+            or not isinstance(snippet, str)
             or len(url) > 512
             or url in seen
         ):

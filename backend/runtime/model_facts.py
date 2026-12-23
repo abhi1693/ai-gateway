@@ -99,7 +99,7 @@ def identity(raw, name):
     return target.provider, target.subscription
 
 
-def reference_id(provider, model):
+def reference_id(provider: str, model: str) -> str:
     # Google returns resource names. Only metadata lookups use the bare ID.
     return model.removeprefix("models/") if provider == "gemini" else model
 

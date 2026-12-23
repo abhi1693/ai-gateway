@@ -1,3 +1,4 @@
+import { notifyError } from "@/components/notifications";
 import { useEffect, useRef, useState } from "react";
 import { Mic, Square, X } from "lucide-react";
 import { Button, IconButton } from "@/ui/atoms";
@@ -113,7 +114,7 @@ export function useDictation(
   const pending = useRef<AbortController | null>(null);
   const [recorder, setRecorder] = useState<MediaRecorder>();
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
+
   const [seconds, setSeconds] = useState(0);
   const token = targets.token;
   const { scope } = targets;
@@ -145,12 +146,11 @@ export function useDictation(
     pending.current = null;
     setStatus("");
     setRecorder(undefined);
-    setError("");
   }
   async function start(upload?: File) {
     if (pending.current || disabled) return;
     setClip(undefined);
-    setError("");
+
     const controller = new AbortController();
     pending.current = controller;
     const { signal } = controller;
@@ -180,7 +180,7 @@ export function useDictation(
             rows[0]
           )?.id;
       if (!model) {
-        setError(
+        notifyError(
           selected
             ? "Selected dictation model unavailable. Choose another or use automatic selection."
             : "No transcription model or alias is available for this token and scope.",
@@ -208,10 +208,10 @@ export function useDictation(
       );
       if (signal.aborted) return;
       if (result.text.trim()) append(result.text.trim());
-      else setError("No speech detected. Try again.");
+      else notifyError("No speech detected. Try again.");
     } catch (e) {
       if (!signal.aborted)
-        setError(
+        notifyError(
           attempt && e instanceof ApiError && e.status === 400
             ? attempt +
                 " — " +
@@ -253,7 +253,7 @@ export function useDictation(
             event.currentTarget.value = "";
             if (!file) return;
             if (!file.size || file.size > limit) {
-              setError("Choose a non-empty audio clip up to 5 MiB.");
+              notifyError("Choose a non-empty audio clip up to 5 MiB.");
               return;
             }
             setClip(file);
@@ -275,14 +275,14 @@ export function useDictation(
               !formats.some(([mime]) => MediaRecorder.isTypeSupported(mime))
             ) {
               // Open synchronously while the browser still has the user's click.
-              setError("");
+
               picker.current?.click();
             } else void start();
           }}
         />
       </>
     ),
-    notice: (active || error) && (
+    notice: active && (
       <div className="pg-notice pg-dictation">
         {clip ? (
           <>
@@ -295,7 +295,7 @@ export function useDictation(
             <Button onClick={() => void start(clip)}>Transcribe</Button>
           </>
         ) : (
-          <span role={error ? "alert" : "status"}>{error || status}</span>
+          <span role="status">{status}</span>
         )}
         {recorder && (
           <time>
@@ -303,7 +303,7 @@ export function useDictation(
           </time>
         )}
         <IconButton
-          label={error ? "Dismiss dictation error" : "Cancel dictation"}
+          label="Cancel dictation"
           icon={X}
           variant="quiet"
           onClick={cancel}

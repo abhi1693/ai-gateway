@@ -1,3 +1,8 @@
+import {
+  activeToaster,
+  confirmed,
+  notifyError,
+} from "@/components/notifications";
 import { useEffect, useState } from "react";
 
 // On non-TLS LAN deployments, copy the visible selection when possible.
@@ -49,16 +54,23 @@ export function useCopy(timeout?: number) {
   }, [copied, timeout]);
 
   async function copy(text: string, target?: HTMLElement | null) {
+    let success = false;
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
+      success = true;
     } catch {
       try {
-        setCopied(copySelection(text, target));
+        success = copySelection(text, target);
       } catch {
-        setCopied(false);
+        // The browser may also block the selection fallback.
       }
     }
+    setCopied(success);
+    if (success) confirmed("Copied.", activeToaster());
+    else
+      notifyError(
+        "Copy was blocked. Use Ctrl+C, ⌘C or your device’s Copy action.",
+      );
   }
   return { copy, copied };
 }

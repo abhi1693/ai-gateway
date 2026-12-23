@@ -1,8 +1,9 @@
 """Built-in provider registration, endpoint resolution and connection choices."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field
@@ -55,11 +56,11 @@ _BY_OAUTH = {item.id: item for item in BUILTINS if item.oauth_url}
 _OAUTH_URLS = {item.oauth_url for item in _BY_OAUTH.values()}
 
 
-def builtin(provider_id):
+def builtin(provider_id: str) -> Definition | None:
     return _BY_ID.get(provider_id)
 
 
-def _configured_builtin(url, provider_id):
+def _configured_builtin(url: str, provider_id: str | None) -> Definition | None:
     return _BY_ID.get(provider_id) if provider_id else _BY_URL.get(url.rstrip("/"))
 
 
@@ -80,11 +81,11 @@ class ConnectionTarget:
     local_id: str | None = None
 
     @property
-    def service(self):
+    def service(self) -> str:
         return self.provider or self.local_id or "custom"
 
 
-def connection_target(config, name):
+def connection_target(config: Mapping[str, Any], name: str) -> ConnectionTarget:
     if name in config["accounts"]:
         account = config["accounts"][name]
         return ConnectionTarget("openai", account.get("auth", "chatgpt") == "chatgpt")

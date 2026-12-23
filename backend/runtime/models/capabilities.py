@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal, get_args
+from typing import Any, Literal, TypeGuard, get_args
 
 import content_files
 import image_inputs
@@ -14,6 +15,20 @@ from settings import Strict
 
 ImageProtocol = Literal["openai_images", "openai_responses_image", "openrouter_images"]
 VideoProtocol = Literal["video", "openai_hosted"]
+
+
+# Only the upstream JSON payloads have provider-specific, open-ended fields.
+type Metadata = Mapping[str, object]
+type Request = Mapping[str, Any]
+type Dimensions = Sequence[tuple[int, int]]
+
+
+def is_image_protocol(value: str) -> TypeGuard[ImageProtocol]:
+    return value in get_args(ImageProtocol)
+
+
+def is_video_protocol(value: str) -> TypeGuard[VideoProtocol]:
+    return value in get_args(VideoProtocol)
 
 
 class ImageProfile(Strict):
@@ -34,7 +49,7 @@ class ImageProfile(Strict):
     image_preserve_unmasked: bool = False
 
 
-def reasoning_levels(row):
+def reasoning_levels(row: Metadata) -> tuple[str, ...] | None:
     """Read explicit levels only. Missing metadata is distinct from an empty list."""
     caps = row.get("capabilities")
     raw = row.get("supportedReasoningEfforts", row.get("supported_reasoning_efforts"))
@@ -56,7 +71,7 @@ def reasoning_levels(row):
     return tuple(levels) if levels or not raw else None
 
 
-def modalities(row, kind):
+def modalities(row: Metadata, kind: str) -> tuple[str, ...] | None:
     """Read advertised media types only. A missing list means unconfirmed."""
     for source in (
         row.get("architecture"),
@@ -136,23 +151,23 @@ class Capabilities:
     media_min_tokens: int | None = None
 
     @property
-    def video_only(self):
-        return self.protocol in get_args(VideoProtocol)
+    def video_only(self) -> bool:
+        return is_video_protocol(self.protocol)
 
     @property
-    def image_only(self):
-        return self.protocol in get_args(ImageProtocol)
+    def image_only(self) -> bool:
+        return is_image_protocol(self.protocol)
 
     @property
-    def image_inputs(self):
+    def image_inputs(self) -> bool:
         return "image" in (self.inputs or ()) and "image" in (self.outputs or ())
 
-    def image_profile(self, flags):
+    def image_profile(self, flags: Mapping[str, bool]) -> ImageProfile:
         edit = self.image_inputs and flags["image_editing"]
         refs = self.image_inputs and flags["image_references"]
         mask = self.accepts_mask and edit and flags["image_mask"]
         return ImageProfile(
-            image_backend=self.protocol if self.image_only else None,
+            image_backend=self.protocol if is_image_protocol(self.protocol) else None,
             image_output_formats=list(self.image_output_formats),
             image_sizes=list(self.image_sizes),
             image_aspect_ratios=list(self.image_ratios),
@@ -168,7 +183,7 @@ class Capabilities:
         )
 
     @classmethod
-    def transcriber(cls):
+    def transcriber(cls) -> Capabilities:
         return cls(
             protocol="transcription",
             transcription=True,
@@ -178,7 +193,7 @@ class Capabilities:
         )
 
     @classmethod
-    def moderator(cls, inputs):
+    def moderator(cls, inputs: tuple[str, ...]) -> Capabilities:
         return cls(
             protocol="moderation",
             moderation=inputs,
@@ -188,12 +203,12 @@ class Capabilities:
         )
 
     @classmethod
-    def reranker(cls):
+    def reranker(cls) -> Capabilities:
         return cls(
             protocol="rerank", rerank=True, inputs=("text",), outputs=("scores",)
         )
 
-    def for_request(self, request):
+    def for_request(self, request: Request) -> Capabilities:
         if "_rerank" in request and self.rerank and self.protocol != "rerank":
             return self.reranker()
         if (
@@ -222,7 +237,14 @@ class Capabilities:
             return replace(self, protocol="responses")
         return self
 
-    def unsupported(self, request, budget, *, max_tokens=None, dimensions=()):
+    def unsupported(
+        self,
+        request: Request,
+        budget: int | None,
+        *,
+        max_tokens: int | None = None,
+        dimensions: Dimensions = (),
+    ) -> str | None:
         variant = self.for_request(request)
         if variant is not self:
             return variant.unsupported(
@@ -292,7 +314,9 @@ class Capabilities:
             or self._unsupported_options(request, budget)
         )
 
-    def _unsupported_modalities(self, request, inputs, outputs):
+    def _unsupported_modalities(
+        self, request: Request, inputs: set[str], outputs: set[str]
+    ) -> str | None:
         for kind, actual, available in (
             ("input", inputs, self.inputs),
             ("output", outputs, self.outputs),
@@ -309,7 +333,7 @@ class Capabilities:
             return "unsupported_audio_format"
         return None
 
-    def _unsupported_options(self, request, budget):
+    def _unsupported_options(self, request: Request, budget: int | None) -> str | None:
         choice = request.get("tool_choice")
         if self.forced_tools is False and (
             choice == "required" or isinstance(choice, dict)
@@ -336,7 +360,9 @@ class Capabilities:
             return "usage_reporting_unavailable"
         return None
 
-    def _unsupported_image(self, request, dimensions):
+    def _unsupported_image(
+        self, request: Request, dimensions: Dimensions
+    ) -> str | None:
         if not (plan := image_inputs.layout(request)):
             return None
         if plan.edit and not self.image_inputs:
@@ -356,7 +382,7 @@ class Capabilities:
             return "image_model_dimensions"
         return self._unsupported_image_options(request.get("image", {}))
 
-    def _unsupported_image_options(self, options):
+    def _unsupported_image_options(self, options: Metadata) -> str | None:
         if (
             "output_format" in options
             and options["output_format"] not in self.image_output_formats
@@ -377,7 +403,13 @@ class Capabilities:
                 return "unsupported_image_options"
         return None
 
-    def _unsupported_video(self, request, outputs, budget, max_tokens):
+    def _unsupported_video(
+        self,
+        request: Request,
+        outputs: set[str],
+        budget: int | None,
+        max_tokens: int | None,
+    ) -> str | None:
         options = request.get("video")
         if options and (
             not self.video_only
@@ -418,7 +450,7 @@ class Capabilities:
                 return "video_budget_unsupported"
         return None
 
-    def _unsupported_search(self, request):
+    def _unsupported_search(self, request: Request) -> str | None:
         if self.search_only and "web_search_options" not in request:
             return "web_search_required"
         if searxng.requested(request):

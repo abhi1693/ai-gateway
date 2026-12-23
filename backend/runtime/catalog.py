@@ -4,6 +4,7 @@
 import argparse
 import asyncio
 import json
+from collections.abc import Iterator, Mapping
 from contextvars import Context
 from pathlib import Path
 
@@ -119,11 +120,11 @@ async def http_models(
         )
 
 
-def is_visible(models, name):
+def is_visible(models: Mapping[str, object], name: str) -> bool:
     return models.get(name, "hidden") != "hidden"
 
 
-def visible_names(models):
+def visible_names(models: Mapping[str, object]) -> Iterator[str]:
     """Disabled models remain visible to workspace administrators."""
     return (name for name in models if is_visible(models, name))
 

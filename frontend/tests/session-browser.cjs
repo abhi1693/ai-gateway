@@ -106,8 +106,14 @@ async function run({ origin }) {
       p.waitForResponse((r) => r.url() === origin + "/auth/accounts"),
       p.goto(origin),
     ]);
+    const mark = p.locator(".poster .brand img");
+    await mark.evaluate((img) => img.decode());
+    const icon = await p.locator('link[rel="icon"]').getAttribute("href");
+    assert.equal(await mark.getAttribute("src"), icon);
+    await shot("sign-in");
     await action("Create account").click();
     await workspace(p).waitFor();
+    assert.equal(await p.locator("aside .brand img").getAttribute("src"), icon);
     const initial = await workspace(p).getAttribute("href");
     const secondTab = await ctx.newPage();
     await secondTab.goto(origin + initial);

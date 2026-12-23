@@ -1,17 +1,16 @@
 :root {
-  --ink: #152e2c;
-  --muted: #586c69;
-  --forest: #103633;
-  --action: #086555;
-  --line: #dae3df;
-  --lime: #c4f49c;
-  --paper: #f6f8f6;
+  --ink: #101821;
+  --muted: #506174;
+  --action: #075e91;
+  --line: #dce5ed;
+  --sky: #bce7fd;
+  --paper: #f7f9fc;
 
-  --rail: #e6ede8;
-  --selected: #d6f4c4;
-  --hover: #edf6f2;
-  --border: #c9d6d1;
-  --focus: #087667;
+  --rail: #eaf1f7;
+  --selected: var(--sky);
+  --hover: #e5f3fc;
+  --border: #c1cfdd;
+  --focus: #076da8;
   --error: #9e3029;
   --warning: #f4b54c;
   --orange: #cf5b12;
@@ -28,7 +27,7 @@
   --row-height: 48px;
   --rail-width: 216px;
   --gutter: clamp(16px, 1.6vw, 24px);
-  --shadow: 0 12px 36px #1036331a;
+  --shadow: 0 12px 36px #1018211a;
   --title: clamp(1.625rem, 2.4vw, 2rem);
   --section: clamp(1.25rem, 1.65vw, 1.5rem);
   --body: 1rem;

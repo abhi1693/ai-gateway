@@ -1,8 +1,9 @@
 """Reviewed YAML profiles and bounded, non-executable public model facts."""
 
+from collections.abc import Iterable
 from datetime import date
 from hashlib import sha256
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from costs.rates import SELECTORS
 from model_facts import reference_id
@@ -37,7 +38,7 @@ def stable_id(*parts: str) -> str:
     return sha256("\0".join(parts).encode()).hexdigest()[:32]
 
 
-def offering_id(provider, subscription, model):
+def offering_id(provider: str, subscription: bool, model: str) -> str:
     return stable_id(
         provider,
         "subscription" if subscription else "api",
@@ -78,11 +79,11 @@ class Price(Strict):
     quality: Code | None = None
 
     @property
-    def conditional(self):
+    def conditional(self) -> bool:
         return any(getattr(self, key) is not None for key in SELECTORS)
 
     @model_validator(mode="after")
-    def constraints(self):
+    def constraints(self) -> Self:
         for stamp in (self.starts, self.ends):
             if stamp and date.fromisoformat(stamp).isoformat() != stamp or stamp == "":
                 raise ValueError("Use an ISO date")
@@ -96,7 +97,7 @@ class Price(Strict):
             raise ValueError("Invalid context range")
         return self
 
-    def selector(self):
+    def selector(self) -> tuple[object, ...]:
         return (
             self.medium,
             self.unit,
@@ -115,7 +116,7 @@ class Retirement(Strict):
 
     @field_validator("shutdown")
     @classmethod
-    def valid_day(cls, value):
+    def valid_day(cls, value: str) -> str:
         date.fromisoformat(value)
         return value
 
@@ -155,7 +156,7 @@ class Facts(Strict):
     prices: list[Price] = Field(default_factory=list, max_length=32)
 
     @model_validator(mode="after")
-    def check(self):
+    def check(self) -> Self:
         if not self.name.isprintable() or "\x00" in self.description:
             raise ValueError("Invalid model text")
         for stamp in (self.released, self.knowledge):
@@ -238,17 +239,17 @@ class Offering(Strict):
     facts: Facts
 
     @property
-    def id(self):
+    def id(self) -> str:
         return offering_id(
             self.provider, self.channel == "subscription", self.upstream_id
         )
 
     @property
-    def model_id(self):
+    def model_id(self) -> str:
         return stable_id("release", self.canonical_id)
 
 
-def kinds(modes):
+def kinds(modes: Iterable[str]) -> list[str]:
     return sorted(
         {"file" if s.startswith("application/") else s.split("/")[0] for s in modes}
     )

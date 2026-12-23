@@ -1,6 +1,7 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
-import { CheckCircle2, CircleAlert, Plug } from "lucide-react";
+import { CheckCircle2, Plug } from "lucide-react";
 import { Button } from "@/ui/atoms";
 import { useConnectionCheck } from "./account-update";
 
@@ -21,10 +22,7 @@ export function ConnectionCheck({
         {pending ? "Testing…" : "Test connection"}
       </Button>
       {typeof result === "string" ? (
-        <div role="alert">
-          <CircleAlert />
-          {result}
-        </div>
+        <ErrorToast message={result} />
       ) : (
         <div role="status" data-verified={!!result}>
           {result ? (

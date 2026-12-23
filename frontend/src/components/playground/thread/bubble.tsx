@@ -1,7 +1,8 @@
 "use client";
 
 import { MessagePrimitive } from "@assistant-ui/react";
-import { FileText, Pencil, Repeat2, RotateCcw, Waypoints } from "lucide-react";
+import { FileText, Pencil, Repeat2, RotateCcw } from "lucide-react";
+import { BrandMark } from "@/components/brand";
 import { Button, Icon, IconButton } from "@/ui/atoms";
 import { CopyButton } from "@/ui/molecules/fields";
 import { Files } from "@/components/media/files";
@@ -29,11 +30,7 @@ export function Bubble({
     >
       {!user && (
         <div className="pg-speaker">
-          {assistant && (
-            <span className="pg-avatar">
-              <Icon icon={Waypoints} />
-            </span>
-          )}
+          {assistant && <BrandMark className="pg-avatar" />}
           {assistant
             ? item.model || "Assistant"
             : item.role === "developer"

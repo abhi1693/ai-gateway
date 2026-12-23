@@ -1,14 +1,20 @@
 """Resolve exact trusted provider paths. A public entry can never grant access."""
 
+from collections.abc import Container
 from dataclasses import dataclass
+from typing import Any
 
+from database import Workspace
 from providers.registry import builtin, connection_target
 from sqlalchemy import text
+from sqlmodel.ext.asyncio.session import AsyncSession
 
-from .schema import offering_id
+from .schema import Operation, offering_id
 
 
-def adapter(provider, channel, model, operation, protocols):
+def adapter(
+    provider: str, channel: str, model: str, operation: str, protocols: Container[str]
+) -> bool:
     """Operation implemented for this service, before private inventory checks."""
     item = builtin(provider)
     return item is not None and item.supports_operation(
@@ -22,9 +28,9 @@ class Contract:
     provider: str
     model_id: str
     offering_id: str
-    operation: str
+    operation: Operation
     implemented: bool
-    prices: tuple = ()
+    prices: tuple[dict[str, Any], ...] = ()
     reviewed: int = 0
     creator: str | None = None
     batch: bool | None = None
@@ -40,16 +46,16 @@ class Binding:
     service: str | None = None
     local: bool = False
 
-    def resolve(self, model):
+    def resolve(self, model: str) -> Contract | None:
         if self.provider is None:
             return None
         return self.index.get(offering_id(self.provider, self.subscription, model))
 
-    def compatible(self, model):
+    def compatible(self, model: str) -> bool:
         contract = self.resolve(model)
         return not contract or contract.implemented
 
-    def attach(self, link, model, operation):
+    def attach(self, link: dict[str, Any], model: str, operation: str | None) -> None:
         if self.connection_id:
             link["connection_id"] = self.connection_id
         if contract := self.resolve(model):
@@ -62,7 +68,9 @@ class Binding:
             )
 
 
-async def bindings(session, row, revision=None):
+async def bindings(
+    session: AsyncSession, row: Workspace, revision: str | None = None
+) -> dict[str, Binding]:
     paths = {
         name: connection_target(row.config, name)
         for name in (*row.config["providers"], *row.config["accounts"])
@@ -70,7 +78,8 @@ async def bindings(session, row, revision=None):
     known = sorted({path.provider for path in paths.values() if path.provider})
     index = {}
     if known:
-        result = await session.exec(
+        conn = await session.connection()
+        result = await conn.execute(
             text("""
             SELECT o.revision,o.id,provider,channel,model_id,upstream_id,
                 (facts->>'dimensions')::bigint AS dimensions,
@@ -81,7 +90,7 @@ async def bindings(session, row, revision=None):
             WHERE o.revision=COALESCE(CAST(:revision AS text),(SELECT revision FROM catalogstate))
                 AND provider=ANY(:providers)
         """),
-            params={"providers": known, "revision": revision},
+            parameters={"providers": known, "revision": revision},
         )
         for r in result:
             index[r.id] = Contract(

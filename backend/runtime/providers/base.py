@@ -1,13 +1,14 @@
 """Default behavior for OpenAI-compatible catalogs and custom endpoints."""
 
+from collections.abc import Container
 from dataclasses import dataclass, replace
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from async_work import compute, decode
 from models import Model
 from models.capabilities import Capabilities, reasoning_levels
 from pydantic import Field
-from settings import FEATURE_DEFAULTS, Strict
+from settings import FEATURE_DEFAULTS, Provider, Strict
 
 from .embedding import EmbeddingAdapter
 from .moderation import ModerationAdapter
@@ -103,18 +104,20 @@ class Definition(
             base_url=None if self.local and not configured else self.url,
         )
 
-    def model(self, name, *, provider=None):
+    def model(self, name: str, *, provider: Provider | None = None) -> Model:
         for family in self.model_families:
             if family.matches(name):
                 return family(name)
         return self.model_type(name)
 
-    def listing(self, name, channel):
+    def listing(self, name: str, channel: str) -> Model | None:
         if channel == "subscription":
             return self.subscription_model(name) if self.subscription_model else None
         return self.model(name)
 
-    def supports_operation(self, channel, model, operation, protocols):
+    def supports_operation(
+        self, channel: str, model: str, operation: str, protocols: Container[str]
+    ) -> bool:
         if operation == "realtime":
             return (
                 channel == "api"
@@ -193,7 +196,7 @@ class Definition(
                 raise ValueError
         return models, cursor
 
-    def model_facts(self, row):
+    def model_facts(self, row: dict[str, Any]) -> dict[str, object]:
         return self.model(row.get("id", "")).model_facts(row)
 
     def capabilities(self, row, *, provider=None):

@@ -4,6 +4,35 @@ import { useEffect } from "react";
 import { Toaster, toast } from "sonner";
 import { navigationTarget } from "@/lib/navigation";
 
+// A modal makes the page toaster inert. Target the innermost open dialog.
+export function activeToaster() {
+  const dialog = Array.from(
+    document.querySelectorAll<HTMLDialogElement>("dialog:modal[data-toaster]"),
+  ).at(-1);
+  return dialog?.dataset.toaster;
+}
+
+export function notifyError(message: string) {
+  if (!message) return;
+  const toasterId = activeToaster();
+  return toast.error(message, {
+    id: JSON.stringify(["error", toasterId, message]),
+    toasterId,
+    duration: 6500,
+  });
+}
+
+// A failed polling query may re-render many times before it recovers.
+export function ErrorToast({ message }: { message: string }) {
+  useEffect(() => {
+    const id = notifyError(message);
+    return () => {
+      if (id !== undefined) toast.dismiss(id);
+    };
+  }, [message]);
+  return null;
+}
+
 const key = "gateway:confirmation";
 
 // A successful action can start a full document navigation before it returns.

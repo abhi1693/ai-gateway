@@ -1,5 +1,5 @@
 import { replacePage } from "@/lib/navigation";
-import { confirmed } from "@/components/notifications";
+import { confirmed, notifyError } from "@/components/notifications";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -84,11 +84,13 @@ export function useBrowserActions(session: BrowserAccounts) {
         location.replace("/");
         return;
       }
-      setFailure(
-        e instanceof ApiError
-          ? e
-          : new Error("Couldn’t update this sign-in. Please try again."),
-      );
+      if (e instanceof ApiError && e.status === 422) setFailure(e);
+      else
+        notifyError(
+          e instanceof ApiError
+            ? e.message
+            : "Couldn’t update this sign-in. Please try again.",
+        );
       setBusy(false);
     }
   };

@@ -3,9 +3,10 @@
 import base64
 import io
 import wave
+from collections.abc import Sequence
 
 
-def pcm_wav(parts):
+def pcm_wav(parts: Sequence[str]) -> bytes:
     # Providers split either the encoded string or individually encoded frames.
     try:
         raw = base64.b64decode("".join(parts), validate=True)
@@ -22,7 +23,7 @@ def pcm_wav(parts):
     return out.getvalue()
 
 
-def finalize_wav(raw):
+def finalize_wav(raw: bytes) -> bytes:
     """Resolve streaming RIFF lengths only when both sizes are unknown."""
     unknown = b"\xff" * 4
     if raw[:12] != b"RIFF" + unknown + b"WAVE":

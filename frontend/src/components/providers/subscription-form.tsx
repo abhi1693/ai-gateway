@@ -1,6 +1,6 @@
 "use client";
 
-import { confirmed } from "@/components/notifications";
+import { confirmed, notifyError } from "@/components/notifications";
 import {
   CircuitSettings,
   readCircuit,
@@ -136,7 +136,7 @@ export function SubscriptionForm({
       });
       setPending({ ...challenge, name: label });
     } catch (e) {
-      setError(
+      notifyError(
         e instanceof ApiError
           ? e.message
           : "Could not reach AI Gateway. Try again.",
@@ -173,7 +173,7 @@ export function SubscriptionForm({
           location.replace("/");
           return;
         }
-        setError(
+        notifyError(
           e instanceof ApiError
             ? e.message
             : "Connection interrupted. Try checking again.",
@@ -207,7 +207,7 @@ export function SubscriptionForm({
         location.reload();
         return;
       }
-      setError("Could not cancel. Try again.");
+      notifyError("Could not cancel. Try again.");
     } finally {
       setStarting(false);
     }
@@ -222,7 +222,7 @@ export function SubscriptionForm({
         busy={busy}
         onClose={(message) => {
           setApproval(undefined);
-          setError(message ?? "");
+          if (message) notifyError(message);
         }}
       />
     );

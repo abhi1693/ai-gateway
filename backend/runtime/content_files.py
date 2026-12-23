@@ -5,8 +5,10 @@ import base64
 import json
 import re
 import sys
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import image_inputs
 from async_work import complete, compute, decode, limits
@@ -407,7 +409,7 @@ def validate(data, wire_size):
         raise FileProblem("file_stream_unsupported")
 
 
-def message_parts(data):
+def message_parts(data: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     """Iterate structured message parts without treating plain text as a sequence."""
     for message in data.get("messages", ()):
         content = message.get("content")
@@ -415,7 +417,7 @@ def message_parts(data):
             yield from content
 
 
-def requirements(data):
+def requirements(data: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     inputs = {
         INPUT_MODES[p["type"]] for p in message_parts(data) if p["type"] in INPUT_MODES
     }
@@ -447,7 +449,7 @@ def history(messages, data=None):
         result.append(entry)
     if data and "image" in data.get("modalities", ()) and len(result) == 1:
         files = result[0].get("attachments", [])
-        plan = image_inputs.layout(data, len(files))
+        plan = image_inputs.require_layout(data, len(files))
         if plan.mask:
             _, encoded = read_url(data["image"]["mask"], "image")
             files.append(

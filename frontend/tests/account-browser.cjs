@@ -217,6 +217,28 @@ async function run({ origin, cookies, first }) {
     assert(await button("Create workspace").isDisabled());
     await catalogInterval.fill("120");
     await shot("workspace-new");
+    // A failed save stays in the modal and must not leave a banner on the page.
+    await p.route("**/api/account/workspaces", (r) => r.abort(), { times: 1 });
+    await button("Create workspace").click();
+    const problem = modal.locator("[data-sonner-toast][data-type=error]");
+    await problem
+      .getByText("Could not reach AI Gateway. Please try again.")
+      .waitFor();
+    assert.equal(
+      await p
+        .locator("[role=alert]")
+        .filter({ hasText: "Could not reach AI Gateway" })
+        .count(),
+      0,
+    );
+    assert.equal(
+      await p.locator("[data-sonner-toast][data-type=error]").count(),
+      1,
+    );
+    await problem.getByRole("button", { name: "Dismiss notification" }).hover();
+    await shot("workspace-error-toast");
+    await problem.getByRole("button", { name: "Dismiss notification" }).click();
+    await problem.waitFor({ state: "detached" });
     await button("Create workspace").click();
     await link("Staging").waitFor();
     await button("Edit Staging").click();
@@ -238,6 +260,24 @@ async function run({ origin, cookies, first }) {
     );
     assert.equal(await p.getByText("No calls", { exact: true }).count(), 1);
     await shot("workspaces");
+    await p.route("**/api/account/workspaces/*/default", (r) => r.abort(), {
+      times: 1,
+    });
+    await button("Make Design studio default").click();
+    const failure = p.locator("[data-sonner-toast][data-type=error]");
+    await failure
+      .getByText("Could not reach AI Gateway. Please try again.")
+      .waitFor();
+    assert.equal(
+      await p
+        .getByText("Could not reach AI Gateway. Please try again.")
+        .count(),
+      1,
+    );
+    await failure.getByRole("button", { name: "Dismiss notification" }).hover();
+    await shot("workspaces-page-error");
+    await failure.getByRole("button", { name: "Dismiss notification" }).click();
+    await failure.waitFor({ state: "detached" });
     const second = await link("Design studio").getAttribute("href");
     assert.match(second, /^\/w\/[a-f0-9]{32}\/overview$/);
     const another = await ctx.newPage();

@@ -20,13 +20,13 @@ class Timeline:
         self.streaming = False
         self.queue_wait_ms = None
 
-    def offset(self, at=None):
+    def offset(self, at: float | None = None) -> int:
         return max(
             0,
             round(((at if at is not None else time.monotonic()) - self.started) * 1000),
         )
 
-    def mark(self, name, start, end=None):
+    def mark(self, name: str, start: float, end: float | None = None) -> None:
         if len(self.steps) < 96:
             begin = self.offset(start)
             self.steps.append(

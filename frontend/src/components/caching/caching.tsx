@@ -1,4 +1,5 @@
 "use client";
+import { ErrorToast } from "@/components/notifications";
 
 import { Database, Plus } from "lucide-react";
 import { Missing } from "@/components/resources/missing";
@@ -44,9 +45,7 @@ function Content({ ctx, view }: { ctx: Context; view: Page }) {
   return (
     <>
       {query.isError && (
-        <div role="alert">
-          Could not refresh cache settings. Showing the last available data.
-        </div>
+        <ErrorToast message="Could not refresh cache settings. Showing the last available data." />
       )}
       {view === "list" ? (
         <>
