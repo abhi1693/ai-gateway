@@ -322,6 +322,30 @@ def test_concurrent_workspace_changes(storage):
         assert change(first) == 409
 
 
+def test_missing_default_during_switch_returns_conflict(storage, monkeypatch):
+    idp = IdP()
+    with app(storage, idp) as c:
+        idp.login(c, "member", register=True)
+        target = create(c)
+        before = account(c)["workspaces"]
+        original = db.lock_account
+
+        async def clear_default(session, who):
+            await original(session, who)
+            current = await session.get(db.Workspace, before[0]["id"])
+            current.is_default = False
+            await session.flush()
+
+        monkeypatch.setattr(db, "lock_account", clear_default)
+        response = c.put(
+            ROOT + "/" + target["id"] + "/default",
+            headers=headers(c),
+            json={"version": target["version"]},
+        )
+        assert response.status_code == 409
+        assert account(c)["workspaces"] == before
+
+
 def test_deleted_between_authorization_and_data_load(storage, monkeypatch):
     idp = IdP()
     with app(storage, idp) as c:

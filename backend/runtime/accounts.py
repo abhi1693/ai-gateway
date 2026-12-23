@@ -5,12 +5,13 @@ from contextlib import nullcontext
 from typing import TYPE_CHECKING, Annotated, Any
 
 import database as db
-from browser_sessions import BrowserAccounts
+from browser_sessions import BrowserAccounts, SignIns
 from fastapi import FastAPI, HTTPException, Path, Response, params
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from settings import DEFAULT_CATALOG_MINUTES, CatalogMinutes, Strict
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import Select
@@ -33,12 +34,12 @@ class WorkspaceInput(Strict):
 
     @field_validator("name", "description", mode="before")
     @classmethod
-    def trim(cls, value):
+    def trim(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
 
     @field_validator("name", "description")
     @classmethod
-    def printable(cls, value, info):
+    def printable(cls, value: str, info: ValidationInfo) -> str:
         text = (
             value.replace("\n", "").replace("\r", "")
             if info.field_name == "description"
@@ -88,31 +89,41 @@ class AccountToken(Strict):
     expires: int | None
 
 
-def summaries(who):
-    count = select(func.count(T.id)).where(T.owner == W.id).scalar_subquery()
+SummaryQuery = Select[str, str, str, int, int, bool, int | None, int]
+
+
+def summaries(who: str) -> SummaryQuery:
+    count = (
+        select(func.count(col(T.id))).where(col(T.owner) == col(W.id)).scalar_subquery()
+    )
     return (
-        select(
-            W.id,
-            W.name,
-            W.description,
+        SummaryQuery(
+            col(W.id),
+            col(W.name),
+            col(W.description),
             func.coalesce(
-                W.config["model_catalog_minutes"].as_integer(), DEFAULT_CATALOG_MINUTES
+                col(W.config)["model_catalog_minutes"].as_integer(),
+                DEFAULT_CATALOG_MINUTES,
             ).label("model_catalog_minutes"),
-            W.version,
-            W.is_default,
-            W.registered_at.label("created"),
+            col(W.version),
+            col(W.is_default),
+            col(W.registered_at).label("created"),
             count.label("token_count"),
         )
-        .where(W.identity == who, W.registered_at.is_not(None))
-        .order_by(W.is_default.desc(), func.lower(W.name), W.id)
+        .where(col(W.identity) == who, col(W.registered_at).is_not(None))
+        .order_by(col(W.is_default).desc(), func.lower(col(W.name)), col(W.id))
     )
 
 
-async def existing(s, who, workspace_id, version):
+async def existing(s: AsyncSession, who: str, workspace_id: str, version: int) -> W:
     await db.lock_account(s, who)
     row = await s.scalar(
         select(W)
-        .where(W.id == workspace_id, W.identity == who, W.registered_at.is_not(None))
+        .where(
+            col(W.id) == workspace_id,
+            col(W.identity) == who,
+            col(W.registered_at).is_not(None),
+        )
         .with_for_update()
     )
     if not row:
@@ -122,21 +133,26 @@ async def existing(s, who, workspace_id, version):
     return row
 
 
-async def check_name(s, who, name, exclude=None):
+async def check_name(
+    s: AsyncSession, who: str, name: str, exclude: str | None = None
+) -> None:
     taken = await s.scalar(
-        select(W.id).where(
-            W.identity == who, func.lower(W.name) == func.lower(name), W.id != exclude
+        select(col(W.id)).where(
+            col(W.identity) == who,
+            func.lower(col(W.name)) == func.lower(name),
+            col(W.id) != exclude,
         )
     )
     if taken:
         raise HTTPException(409, "A workspace with this name already exists.")
 
 
-async def summary(s, row):
+async def summary(s: AsyncSession, row: W) -> WorkspaceSummary:
     await s.flush()
-    return (
-        (await s.exec(summaries(row.identity).where(W.id == row.id))).mappings().one()
-    )
+    assert row.identity is not None
+    query = summaries(row.identity).where(col(W.id) == row.id)
+    result = await SQLAlchemySession.execute(s, query)
+    return WorkspaceSummary.model_validate(dict(result.mappings().one()))
 
 
 def install(
@@ -147,24 +163,35 @@ def install(
     cache: "Cache",
 ) -> None:
     @api.get("/api/account", operation_id="getAccount", response_model=AccountInfo)
-    async def account(response: Response, user=session):
+    async def account(
+        response: Response, user: Annotated[dict[str, Any], session]
+    ) -> AccountInfo:
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s:
-            browser = await user["browser"].choices(s)
-            rows = (await s.exec(summaries(user["identity"]))).mappings().all()
-        return {
-            "name": user.get("name"),
-            "email": user.get("email"),
-            **browser.model_dump(),
-            "workspaces": rows,
-        }
+            sign_ins: SignIns = user["browser"]
+            browser = await sign_ins.choices(s)
+            rows = (
+                (await SQLAlchemySession.execute(s, summaries(user["identity"])))
+                .mappings()
+                .all()
+            )
+        return AccountInfo.model_validate(
+            {
+                "name": user.get("name"),
+                "email": user.get("email"),
+                **browser.model_dump(),
+                "workspaces": [dict(row) for row in rows],
+            }
+        )
 
     @api.get(
         "/api/account/tokens",
         operation_id="getAccountTokens",
         response_model=list[AccountToken],
     )
-    async def tokens(response: Response, user=session):
+    async def tokens(
+        response: Response, user: Annotated[dict[str, Any], session]
+    ) -> list[AccountToken]:
         response.headers["Cache-Control"] = "no-store"
         # No secret, digest, provider credential or policy grant in an account overview.
         query = (
@@ -204,7 +231,9 @@ def install(
         status_code=201,
         response_model=WorkspaceSummary,
     )
-    async def create(body: WorkspaceInput, user=session):
+    async def create(
+        body: WorkspaceInput, user: Annotated[dict[str, Any], session]
+    ) -> WorkspaceSummary:
         who = user["identity"]
         async with AsyncSession(engine) as s, s.begin():
             await db.lock_account(s, who)
@@ -221,10 +250,14 @@ def install(
         operation_id="updateWorkspace",
         response_model=WorkspaceSummary,
     )
-    async def edit(workspace_id: WorkspaceID, body: WorkspaceEdit, user=session):
+    async def edit(
+        workspace_id: WorkspaceID,
+        body: WorkspaceEdit,
+        user: Annotated[dict[str, Any], session],
+    ) -> WorkspaceSummary:
         async with AsyncSession(engine) as s, s.begin():
             row = await existing(s, user["identity"], workspace_id, body.version)
-            await check_name(s, row.identity, body.name, row.id)
+            await check_name(s, user["identity"], body.name, row.id)
             row.name, row.description = body.name, body.description
             if (
                 "model_catalog_minutes" in body.model_fields_set
@@ -244,15 +277,23 @@ def install(
         operation_id="setDefaultWorkspace",
         response_model=WorkspaceSummary,
     )
-    async def choose(workspace_id: WorkspaceID, body: WorkspaceVersion, user=session):
+    async def choose(
+        workspace_id: WorkspaceID,
+        body: WorkspaceVersion,
+        user: Annotated[dict[str, Any], session],
+    ) -> WorkspaceSummary:
         async with AsyncSession(engine) as s, s.begin():
             row = await existing(s, user["identity"], workspace_id, body.version)
             if not row.is_default:
                 previous = await s.scalar(
                     select(W)
-                    .where(W.identity == row.identity, W.is_default)
+                    .where(col(W.identity) == user["identity"], col(W.is_default))
                     .with_for_update()
                 )
+                if previous is None:
+                    raise HTTPException(
+                        409, "Default workspace changed. Refresh and try again."
+                    )
                 previous.is_default = False
                 previous.version += 1
                 await s.flush()
@@ -263,7 +304,11 @@ def install(
     @api.delete(
         ROOT + "/{workspace_id}", operation_id="deleteWorkspace", status_code=204
     )
-    async def remove(workspace_id: WorkspaceID, body: WorkspaceDeletion, user=session):
+    async def remove(
+        workspace_id: WorkspaceID,
+        body: WorkspaceDeletion,
+        user: Annotated[dict[str, Any], session],
+    ) -> None:
         # Serialize with device sign-in. Never orphan an on-disk subscription home.
         guard = subscriptions.lock(workspace_id) if subscriptions else nullcontext()
         async with guard, AsyncSession(engine) as s, s.begin():
@@ -286,15 +331,16 @@ def install(
             pending = (
                 select(db.InferenceJob.id)
                 .where(
-                    db.InferenceJob.owner == row.id, db.InferenceJob.finished.is_(None)
+                    col(db.InferenceJob.owner) == row.id,
+                    col(db.InferenceJob.finished).is_(None),
                 )
                 .limit(1)
             )
             active = (
                 select(db.AdmissionLease.trace_id)
                 .where(
-                    db.AdmissionLease.owner == row.id,
-                    db.AdmissionLease.expires > time.time(),
+                    col(db.AdmissionLease.owner) == row.id,
+                    col(db.AdmissionLease.expires) > time.time(),
                 )
                 .limit(1)
             )
