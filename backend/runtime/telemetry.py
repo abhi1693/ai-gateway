@@ -53,6 +53,7 @@ PHASES = frozenset(
         "authorization",
         "database_checkout",
         "authorization_query",
+        "token_counting",
         "oauth_refresh",
         "quota_refresh",
         "pool_selection",

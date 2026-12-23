@@ -11,6 +11,7 @@ from costs import controls
 from costs.models import CostBudget, CostCall, CostPeriod
 from fastapi.testclient import TestClient
 from sqlmodel import select
+from telemetry import PHASES
 from test_native_api import (
     ANTHROPIC_COUNT,
     AUTH,
@@ -31,6 +32,16 @@ async def configure(storage, mode, limit="0.1", margin=10):
         cap = (await s.exec(select(CostBudget))).one()
         cap.token_counting = mode
         cap.safety_margin_pct = margin
+
+
+async def check_count_timing(storage, expected):
+    async with db.AsyncSession(storage) as session:
+        row = (await session.exec(select(db.RequestLog))).one()
+    names = [step["name"] for step in row.monitor["steps"] if step["name"] in PHASES]
+    assert names.count("token_counting") == int(expected)
+    if expected:
+        phases = [name for name in names if name in {"admission", "token_counting"}]
+        assert phases == ["admission", "token_counting", "admission"]
 
 
 @pytest.mark.parametrize(
@@ -57,6 +68,8 @@ async def test_counting(storage, mode, limit, requests, status):
         resp = client.post(OPENAI, json=RESP)
         assert resp.status_code == status, resp.text
         assert calls == requests
+    if status == 200:
+        await check_count_timing(storage, OPENAI_COUNT in calls)
     async with db.AsyncSession(storage) as s:
         rows = (await s.exec(select(CostCall))).all()
         if status == 429:
@@ -91,6 +104,7 @@ async def test_claude_margin(storage):
         r = client.post(CLAUDE, json=MSG)
         assert r.status_code == 200, r.text
     assert calls == [ANTHROPIC_COUNT, CLAUDE]
+    await check_count_timing(storage, True)
 
 
 @pytest.mark.parametrize("target", ["test", "a/m"])
@@ -139,6 +153,8 @@ async def test_count_failure_uses_local_bound(storage, mode, limit, status):
         assert r.status_code == status, r.text
         assert "private" not in r.text
     assert calls == ([OPENAI_COUNT, OPENAI] if status == 200 else [OPENAI_COUNT])
+    if status == 200:
+        await check_count_timing(storage, True)
 
 
 async def test_overlap(storage):
@@ -267,3 +283,19 @@ def test_custom_endpoint_never_counts(protocol):
 
     provider = Provider(base_url="https://example.com/v1")
     assert not supported(provider, protocol, {})
+
+
+async def test_adaptive_claude_skips_count_when_estimate_fits(storage):
+    await configure(storage, "adaptive", margin=0)
+    calls = []
+
+    def send(req):
+        if req.method == "POST":
+            calls.append(req.url.path)
+        return upstream(req)
+
+    with TestClient(make(storage, send), headers=AUTH) as client:
+        reply = client.post(CLAUDE, json=MSG)
+        assert reply.status_code == 200, reply.text
+    assert calls == [CLAUDE]
+    await check_count_timing(storage, False)

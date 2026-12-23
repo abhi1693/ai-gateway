@@ -1,5 +1,6 @@
 """Price and admit a single provider call before dispatch."""
 
+import time
 from dataclasses import dataclass
 
 import circuits
@@ -70,7 +71,11 @@ async def _admit_meter(
     if error == "count_input":
         # The tentative reservation rolled back. No SQL locks or RPM slots
         # are held while the provider counts. Revalidate every grant afterward.
-        meter.provider_input_tokens = await counter(data, headers) or 0
+        start = time.monotonic()
+        try:
+            meter.provider_input_tokens = await counter(data, headers) or 0
+        finally:
+            job.phase("token_counting", start)
         error = await meter.admit(continuation=continuation)
     if error:
         return _denial(meter, error)
