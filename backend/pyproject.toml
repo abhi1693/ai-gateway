@@ -96,6 +96,8 @@ files = [
     "runtime/workspace_jobs.py",
     "runtime/conversations.py",
     "runtime/accounts.py",
+    "runtime/activity.py",
+    "runtime/aggregates.py",
     "runtime/response_store.py",
     "runtime/background_responses.py",
     "runtime/openai_batch.py",

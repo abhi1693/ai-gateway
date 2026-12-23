@@ -1,8 +1,9 @@
 """Mergeable workspace totals. Only terminal executions contribute to rates."""
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from math import ceil
-from typing import Any
+from typing import Any, TypedDict
 
 from settings import Strict
 from timeline import recorded_steps
@@ -86,7 +87,24 @@ class Latencies(Strict):
     p99_ms: int | None
 
 
-def quantile(bins, fraction):
+class Totals(dict[str, int | float]):
+    """Add counts and fractional costs without rounding or dropping zero values."""
+
+    def __missing__(self, key: str) -> int:
+        return 0
+
+    def add(self, values: Mapping[str, int | float]) -> None:
+        for key, value in values.items():
+            self[key] += value
+
+
+class ActivityData(TypedDict):
+    total: Mapping[str, int | float]
+    models: Mapping[str, Mapping[str, int | float]]
+    tokens: Mapping[str, Mapping[str, int | float]]
+
+
+def quantile(bins: Mapping[int, int], fraction: float) -> int | None:
     threshold = ceil(sum(bins.values()) * fraction)
     for upper in sorted(bins):
         threshold -= bins[upper]
@@ -116,11 +134,11 @@ def terminal(data: dict[str, Any], delivery: dict[str, Any] | None) -> str:
 
 
 class Aggregate:
-    def __init__(self):
-        self.counts = Counter()
-        self.bins = defaultdict(Counter)
+    def __init__(self) -> None:
+        self.counts = Totals()
+        self.bins: defaultdict[str, Counter[int]] = defaultdict(Counter)
 
-    def measure(self, name, ms):
+    def measure(self, name: str, ms: float | None) -> None:
         if ms is not None:
             # Keep small integer millisecond samples exact. Larger bins span
             # at most 1/64 of their lower bound. Merge counts, never quantiles.
@@ -128,7 +146,12 @@ class Aggregate:
             width = 1 << max(0, ms.bit_length() - 7)
             self.bins[name][((ms + width - 1) // width) * width] += 1
 
-    def add(self, row, monitor=None, delivery=None):
+    def add(
+        self,
+        row: dict[str, Any],
+        monitor: dict[str, Any] | None = None,
+        delivery: dict[str, Any] | None = None,
+    ) -> None:
         c = self.counts
         outcome = terminal(row, delivery)
         c[outcome] += 1
@@ -159,7 +182,8 @@ class Aggregate:
                 c["fo_extra_ms"] += info["extra_ms"]
                 c["fo_unknown_costs"] += int(info["extra_usd"] is None)
                 c["fo_extra_usd"] += info["extra_usd"] or 0
-            c.update("reason." + reason for reason in info["reasons"])
+            for reason in info["reasons"]:
+                c["reason." + reason] += 1
         c["decision_hits"] += int(row.get("decision_cache") == "hit")
         c["lookup_count"] += int(row.get("decision_cache") in ("hit", "miss"))
         c["unknown_usage"] += int(row.get("total_tokens") is None)
@@ -206,7 +230,7 @@ class Aggregate:
                     self.measure(
                         "first_provider", call["first_ms"] - call["dispatch_ms"]
                     )
-        phases = Counter()
+        phases: Counter[str] = Counter()
         for step in recorded_steps(monitor, delivery):
             phases[step["name"]] += step["duration_ms"]
         for name, ms in (phases or row.get("phases_ms", {})).items():
@@ -229,12 +253,12 @@ class Aggregate:
         elif last.get("structured"):
             c["final_unchecked"] += 1
 
-    def merge(self, raw):
-        self.counts.update(raw["counts"])
+    def merge(self, raw: dict[str, Any]) -> None:
+        self.counts.add(raw["counts"])
         for name, values in raw["bins"].items():
             self.bins[name].update({int(k): v for k, v in values.items()})
 
-    def dump(self):
+    def dump(self) -> dict[str, Any]:
         return {
             "counts": dict(self.counts),
             "bins": {name: dict(v) for name, v in self.bins.items()},
@@ -310,23 +334,25 @@ class Aggregate:
             }
         )
 
-    def metrics(self):
+    def metrics(self) -> Metrics:
         return Metrics(**self.totals().model_dump(include=set(Metrics.model_fields)))
 
 
 class Breakdown:
     """Additive activity counters for hourly rollups and unsummarized periods."""
 
-    def __init__(self):
-        self.total = Counter()
-        self.models = defaultdict(Counter)
-        self.tokens = defaultdict(Counter)
+    def __init__(self) -> None:
+        self.total = Totals()
+        self.models: defaultdict[str, Totals] = defaultdict(Totals)
+        self.tokens: defaultdict[str, Totals] = defaultdict(Totals)
 
-    def add(self, token_id, data, delivery):
+    def add(
+        self, token_id: str, data: dict[str, Any], delivery: dict[str, Any] | None
+    ) -> None:
         outcome = terminal(data, delivery)
         if outcome == "pending":
             return
-        request = Counter(
+        request = Totals(
             requests=1,
             completed=int(outcome == "completed"),
             retries=data.get("retries", 0),
@@ -367,15 +393,15 @@ class Breakdown:
                 "cached_tokens": cached or 0,
                 "cache_input": (prompt or 0) if cached is not None else 0,
             }
-            request.update(measure)
-            self.models[model].update(measure)
+            request.add(measure)
+            self.models[model].add(measure)
         if last:
             self.models[last]["requests"] += 1
             self.models[last]["completed"] += int(outcome == "completed")
-        self.total.update(request)
-        self.tokens[token_id].update(request)
+        self.total.add(request)
+        self.tokens[token_id].add(request)
 
-    def dump(self):
+    def dump(self) -> ActivityData:
         return {
             "total": dict(self.total),
             "models": dict(self.models),
