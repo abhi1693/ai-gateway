@@ -76,7 +76,7 @@ async def receive(response, mime, data, native, meter, stack):
         if mime != "text/event-stream":
             raise ValueError
         return Stream(
-            _events(response, claude, meter, stored_id, native.conversation, inputs),
+            _events(response, native, meter, stored_id, inputs),
             stack,
         )
     if mime != "application/json":
@@ -91,6 +91,8 @@ async def receive(response, mime, data, native, meter, stack):
         _observe(body, claude, meter)
     except (AttributeError, KeyError) as exc:
         raise ValueError from exc
+    if native.previous_id:
+        body["previous_response_id"] = native.previous_id
     if stored_id or native.conversation:
         error = await response_store.save(
             meter, body, stored_id, native.conversation, inputs
@@ -102,9 +104,9 @@ async def receive(response, mime, data, native, meter, stack):
     )
 
 
-async def _events(
-    response, claude, meter, stored_id=None, conversation=None, inputs=None
-):
+async def _events(response, native, meter, stored_id, inputs):
+    claude = native.protocol == "messages"
+    conversation = native.conversation
     obs = meter.observation if meter else None
     started = False
     try:
@@ -148,7 +150,7 @@ async def _events(
                     done = True
                 elif kind == "response.output_text.delta" and obs:
                     obs.token()
-                if (stored_id or conversation) and (
+                if (stored_id or conversation or native.previous_id) and (
                     "response" in event or "response_id" in event
                 ):
                     if stored_id and "response_id" in event:
@@ -156,10 +158,13 @@ async def _events(
                     if "response" in event:
                         if stored_id:
                             nested.update(id=stored_id, store=True)
+                        if native.previous_id:
+                            nested["previous_response_id"] = native.previous_id
                         if conversation:
                             nested["conversation"] = {"id": conversation.row.id}
                     if (
                         done
+                        and (stored_id or conversation)
                         and await response_store.save(
                             meter, nested, stored_id, conversation, inputs
                         )

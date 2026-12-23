@@ -7,6 +7,7 @@ import response_store
 from async_work import compute
 from chat_protocol import failure
 from cryptography.fernet import InvalidToken
+from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response
 from router_json import render
 
@@ -46,6 +47,31 @@ def encode(job, view, encrypted, params):
         store=True,
     )
     return render(body)
+
+
+def unpack_previous(job, encrypted):
+    _, raw = job_store.unpack(job)
+    body = json.loads(job_store.decrypt(job, "response", encrypted))
+    return body, response_store.snapshot(json.loads(raw)["input"], response_id=job.id)
+
+
+async def previous(meter, key):
+    identifier = key.removeprefix("resp_bg_")
+    view, encrypted, job = await job_store.lookup(
+        meter, identifier, background=True, inputs=True, result=True
+    )
+    if view["status"] == "expired":
+        raise HTTPException(404, "response_not_found")
+    if encrypted is None:
+        raise HTTPException(409, "response_not_completed")
+    try:
+        saved = await compute(unpack_previous, job, encrypted)
+    except (InvalidToken, ValueError, KeyError, TypeError):
+        raise HTTPException(503, "response_unavailable") from None
+    current, _, _ = await job_store.lookup(meter, identifier, background=True)
+    if current["status"] != "succeeded":
+        raise HTTPException(404, "response_not_found")
+    return saved
 
 
 async def resource(request, key):

@@ -238,6 +238,7 @@ class JobRunner:
             )
         headers, body = await compute(store.unpack, job)
         background = headers.pop("__responses", False)
+        previous_id = headers.pop("__previous_id", None)
         if background != store.is_response(job):
             raise LostClaim
         # Never downgrade a Batch request if the queue metadata disagrees.
@@ -251,6 +252,8 @@ class JobRunner:
                 0, round((job.started - job.created) * 1000)
             )
             scope["job_claim"] = claim
+            if previous_id:
+                scope["job_previous_id"] = previous_id
             scope["batch_job"] = job.batch
             scope["job_dedupe"] = job.dedupe
             status = 500

@@ -103,6 +103,14 @@ def history(value):
     return {k: v for k, v in value.items() if k not in ("id", "status")}
 
 
+def generated_items(output):
+    return [
+        item(x, generated=True)
+        for x in output
+        if x.get("type") in ("message", "function_call")
+    ]
+
+
 @dataclass
 class Conversation:
     row: StoredResponse
@@ -133,11 +141,7 @@ class Conversation:
         return size
 
     def complete(self, output):
-        self.doc["items"].extend(
-            item(x, generated=True)
-            for x in output
-            if x.get("type") in ("message", "function_call")
-        )
+        self.doc["items"].extend(generated_items(output))
 
 
 def validate_key(key):

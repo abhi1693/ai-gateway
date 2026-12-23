@@ -29,12 +29,15 @@ from test_native_api import OPENAI, RESP, output, setup_native, upstream
 )
 async def test_response_storage(storage, service):
     base = await configure(storage, service)
+    sent = []
 
     def send(request):
         if request.method == "GET":
             return upstream(request)
         assert str(request.url) == base.rstrip("/") + "/responses"
         body = json.loads(request.content)
+        sent.append(body)
+        assert "previous_response_id" not in body
         assert body["model"] == "m" and body["store"] is False
         return httpx.Response(200, json=output(False))
 
@@ -54,11 +57,18 @@ async def test_response_storage(storage, service):
         ]
         assert fetched.json() == data
         assert fetched.headers["cache-control"] == "no-store"
+        follow = {**RESP, "input": "second", "previous_response_id": data["id"]}
+        reply = c.post(OPENAI, json=follow)
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["previous_response_id"] == data["id"]
+        assert [i["role"] for i in sent[1]["input"]] == ["user", "assistant", "user"]
+        assert sent[1]["input"][1]["content"][0]["text"] == "Hi"
         assert c.delete(path).json() == {
             "id": data["id"],
             "object": "response.deleted",
             "deleted": True,
         }
+        assert c.post(OPENAI, json=follow).status_code == 404
         assert c.get(path + "/input_items").status_code == 404
         assert c.get(path).status_code == 404
 
@@ -122,6 +132,14 @@ async def test_another_valid_token_cannot_read_or_delete(storage):
         path = OPENAI + "/" + result["id"]
         assert c.get("/v1/models", headers=other).status_code == 200
         assert c.get(path + "/input_items", headers=other).status_code == 404
+        assert (
+            c.post(
+                OPENAI,
+                json={**RESP, "previous_response_id": result["id"]},
+                headers=other,
+            ).status_code
+            == 404
+        )
         assert c.get(path, headers=other).status_code == 404
         assert c.delete(path, headers=other).status_code == 404
         assert c.get(path).json() == result
@@ -200,3 +218,113 @@ async def test_snapshot_fields():
     )
     assert page["data"] == items
     assert items[1]["call_id"] == "call1"
+
+
+async def test_chain_across_connections(storage):
+    from openai import AsyncOpenAI
+    from service import Router
+    from test_native_api import OPENAI_COUNT, events
+
+    await setup_native(storage)
+    async with db.AsyncSession(storage) as session, session.begin():
+        ws = await session.get(db.Workspace, "local")
+        cfg = json.loads(json.dumps(ws.config))
+        cfg["providers"]["b"] = {
+            "provider_id": "groq",
+            "base_url": "https://api.groq.com/openai/v1",
+        }
+        ws.config = cfg
+    sent = []
+
+    def send(req):
+        if req.method == "GET":
+            return upstream(req)
+        body = json.loads(req.content)
+        sent.append((req.url.host, body))
+        assert "previous_response_id" not in body
+        if req.url.path == OPENAI_COUNT:
+            return httpx.Response(
+                200, json={"object": "response.input_tokens", "input_tokens": 9}
+            )
+        if body.get("stream"):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text="".join("data: " + json.dumps(e) + "\n\n" for e in events(False)),
+            )
+        return httpx.Response(200, json=output(False))
+
+    app = Router(storage, transport=httpx.MockTransport(send))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test", headers=AUTH
+    ) as c:
+        api = AsyncOpenAI(
+            api_key="air_test", base_url="http://test/v1", http_client=c, max_retries=0
+        ).responses
+        first = await api.create(**RESP, store=True, instructions="first only")
+        follow = {**RESP, "input": "second", "previous_response_id": first.id}
+        assert (
+            await c.post(OPENAI, json={**follow, "conversation": "conv_invalid"})
+        ).status_code == 400
+        counted = await c.post(
+            OPENAI_COUNT,
+            json={"model": "a/m", "input": "second", "previous_response_id": first.id},
+        )
+        assert counted.json()["input_tokens"] == 9, counted.text
+        assert len(sent[-1][1]["input"]) == 3
+        stream = await api.create(**{**follow, "model": "b/m"}, stream=True, store=True)
+        frames = [event async for event in stream]
+        second = frames[-1].response
+        assert second.previous_response_id == first.id
+        assert sent[-1][0] == "api.groq.com" and "instructions" not in sent[-1][1]
+        await api.delete(first.id)
+        third = await api.create(**RESP, previous_response_id=second.id, store=True)
+        assert third.previous_response_id == second.id
+        assert len(sent[-1][1]["input"]) == 5
+        assert len((await api.input_items.list(third.id)).data) == 5
+
+
+async def test_continue_function_and_limits(storage):
+    from content_files import TEXT_LIMIT
+
+    await setup_native(storage)
+    calls = []
+    tool = {
+        "type": "function_call",
+        "call_id": "call_one",
+        "name": "lookup",
+        "arguments": "{}",
+    }
+
+    def send(req):
+        if req.method == "GET":
+            return upstream(req)
+        calls.append(json.loads(req.content))
+        reply = output(False)
+        if len(calls) == 1:
+            reply["output"] = [
+                {"type": "reasoning", "id": "private", "summary": []},
+                {**tool, "id": "fc_private", "status": "completed"},
+            ]
+        return httpx.Response(200, json=reply)
+
+    with TestClient(make(storage, send), headers=AUTH) as c:
+        first = c.post(OPENAI, json={**RESP, "store": True})
+        assert first.status_code == 200, first.text
+        follow = {**RESP, "previous_response_id": first.json()["id"]}
+        result = {
+            "type": "function_call_output",
+            "call_id": "call_one",
+            "output": "found",
+        }
+        answer = c.post(OPENAI, json={**follow, "input": [result]})
+        assert answer.status_code == 200, answer.text
+        assert calls[-1]["input"][1:] == [tool, result]
+        assert "private" not in json.dumps(calls[-1])
+        assert (
+            c.post(
+                OPENAI, json={**follow, "input": "x" * (TEXT_LIMIT - 150)}
+            ).status_code
+            == 413
+        )
+        assert len(calls) == 2

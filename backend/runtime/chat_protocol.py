@@ -195,7 +195,7 @@ def failure(
     if code == "invalid_background_request":
         message = "Background responses require non-streaming inline input. Omit conversation and set store to true or omit it."
     if code == "invalid_native_request":
-        message = "Check the native request fields. Use inline inputs and client-side tools. Previous response references and hosted tools are unavailable."
+        message = "Check the native request fields. Use inline inputs and client-side tools. For continuation, use a gateway-stored response ID without conversation. Hosted tools are unavailable."
     if code == "forced_tool_choice_not_supported":
         message = (
             'This model cannot force a tool call. Set tool_choice to "auto" or omit it.'
@@ -356,6 +356,7 @@ async def _read_payload(request, decision, allow_tools):
         try:
             size = len(body)
             conversation = None
+            previous_id = request.scope.get("job_previous_id")
             if protocol in ("responses", "responses/input_tokens"):
                 from compaction import decode_input
                 from conversations import load
@@ -375,6 +376,14 @@ async def _read_payload(request, decision, allow_tools):
                         ):
                             return failure(400, "invalid_background_request")
                         request.scope["background_response"] = True
+                if "previous_response_id" in body:
+                    from response_store import expand_previous
+
+                    previous_id = body.pop("previous_response_id")
+                    if previous_id is not None:
+                        size = await expand_previous(
+                            request.scope["token_meter"], previous_id, body
+                        )
                 if "conversation" in body:
                     key = body.pop("conversation")
                     if isinstance(key, dict) and set(key) == {"id"}:
@@ -387,6 +396,7 @@ async def _read_payload(request, decision, allow_tools):
                 request.headers.get("anthropic-version"),
                 conversation,
                 size,
+                previous_id,
             )
         except HTTPException as exc:
             return failure(exc.status_code, exc.detail)
@@ -421,10 +431,12 @@ async def _read_payload(request, decision, allow_tools):
     return parse(body, decision, allow_tools, meter=meter, scope=request.scope)
 
 
-def _native_payload(body, protocol, version, conversation, size):
+def _native_payload(body, protocol, version, conversation, size, previous_id):
     if conversation:
         size = conversation.expand(body)
-    native, view = native_api.parse(body, protocol, version, conversation=conversation)
+    native, view = native_api.parse(
+        body, protocol, version, conversation=conversation, previous_id=previous_id
+    )
     return native, validate_payload(view, size, decision=False, allow_tools=True)
 
 

@@ -130,3 +130,33 @@ async def test_sdk_cancel_running(storage):
         final = await client.responses.retrieve(response.id)
         assert final.status == "cancelled" and not final.output
         assert await job_store.claim(storage) is None
+
+
+async def test_continue_background(storage):
+    await setup_native(storage)
+    sent = []
+
+    def send(req):
+        if req.method == "GET":
+            return upstream(req)
+        assert "__previous_id" not in req.headers
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=output(False))
+
+    router = Router(storage, transport=httpx.MockTransport(send))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as c:
+        first = (await c.post(OPENAI, json=BODY)).json()["id"]
+        follow = {**BODY, "previous_response_id": first}
+        assert (await c.post(OPENAI, json=follow)).status_code == 409
+        assert await router.jobs.execute(await job_store.claim(storage)) == "succeeded"
+        second = (await c.post(OPENAI, json=follow)).json()["id"]
+        assert (await c.delete(OPENAI + "/" + first)).status_code == 200
+        assert await router.jobs.execute(await job_store.claim(storage)) == "succeeded"
+        assert (await c.get(OPENAI + "/" + second)).json()[
+            "previous_response_id"
+        ] == first
+        assert len(sent[-1]["input"]) == 3 and "previous_response_id" not in sent[-1]
+        third = await c.post(OPENAI, json={**RESP, "previous_response_id": second})
+        assert third.status_code == 200 and len(sent[-1]["input"]) == 5

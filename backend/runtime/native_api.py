@@ -77,6 +77,7 @@ class Native:
     version: str | None
     count_only: bool = False
     conversation: "Conversation | None" = None
+    previous_id: str | None = None
 
     @property
     def path(self):
@@ -248,7 +249,7 @@ def _options(body, claude, view):
         )
 
 
-def parse(raw, path, version, *, conversation=None):
+def parse(raw, path, version, *, conversation=None, previous_id=None):
     protocol = path.split("/", 1)[0]
     count_only = path != protocol
     if count_only and path != COUNT_PATHS[protocol]:
@@ -274,4 +275,4 @@ def parse(raw, path, version, *, conversation=None):
     if not count_only and (claude or "max_output_tokens" in body):
         view["max_tokens"] = body["max_tokens" if claude else "max_output_tokens"]
     _options(body, claude, view)
-    return Native(protocol, body, version, count_only, conversation), view
+    return Native(protocol, body, version, count_only, conversation, previous_id), view

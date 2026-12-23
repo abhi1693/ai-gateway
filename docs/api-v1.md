@@ -293,7 +293,7 @@ with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
 
 | Route | Upstream | Behavior |
 | --- | --- | --- |
-| `POST /v1/responses` | OpenAI Responses | Accepts a string or inline input items. The gateway always sends `store: false` upstream. Set `store: true` to retain the result in the gateway. The project output limit applies when omitted. |
+| `POST /v1/responses` | OpenAI Responses | Accepts a string or inline input items. The gateway always sends `store: false` upstream. Set `store: true` to retain the result in the gateway and [continue from its ID](#continue-a-response). The project output limit applies when omitted. |
 | `POST /v1/messages` | Anthropic Messages | Requires `messages` and `max_tokens`. Accepts `anthropic-version` values `2023-06-01` and `2026-10-21`, defaulting to the latter. |
 
 Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
@@ -434,7 +434,27 @@ with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
 
 `GET /v1/responses/{response_id}/input_items` lists the inputs as they were at generation time, including expanded conversation history. Later conversation edits do not change this snapshot. A string input becomes one user message. Results are newest first by default. Use `order=asc` for chronological order, `limit` (1–100, default 20) and `after` with the previous page’s `last_id`. Inline image URLs are saved but omitted from the list unless you request `include[]=message.input_image.image_url`. Other include options are unsupported. Responses saved before input capture return 404 on this route.
 
-Use the same gateway token and unchanged project, permissions and workspace revision. Retrieval and deletion are local operations. Neither contacts the provider or repeats inference. Unknown, expired, deleted and inaccessible IDs return 404. Deletion removes the saved inputs and envelope and leaves usage accounting intact. The gateway does not accept upstream IDs for lookup, replay SSE events, or implement `previous_response_id`.
+Use the same gateway token and unchanged project, permissions and workspace revision. Retrieval and deletion are local operations. Neither contacts the provider or repeats inference. Unknown, expired, deleted and inaccessible IDs return 404. Deletion removes the saved inputs and envelope and leaves usage accounting intact. Upstream IDs and replay of SSE events are unsupported.
+
+### Continue a response
+
+Pass a saved gateway response ID as `previous_response_id` on `POST /v1/responses`. Use the same workspace token. You can switch to another authorized direct Responses model, including one on a different provider. The new provider receives the expanded history, including earlier input attachments. Use a destination approved for that data.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    first = client.responses.create(
+        model=os.environ["OPENAI_TARGET"], input="Suggest a day trip from Lisbon.", store=True
+    )
+    follow_up = client.responses.create(
+        model=os.environ["SECOND_TARGET"], previous_response_id=first.id,
+        input="How can I get there by train?", store=True
+    )
+    print(follow_up.output_text)
+```
+
+The gateway prepends saved input items and the prior assistant’s text or function calls to the new input. It strips item IDs and skips private reasoning. Supply instructions and tool definitions again when needed. Each turn uses the selected model’s normal context and budget limits. Earlier tokens can be billed again. The same ID works on `POST /v1/responses/input_tokens` where input counting is supported.
+
+Use either `conversation` or `previous_response_id` per request. Set `store: true` on each foreground turn you want to continue. For streaming, use the ID from the terminal response. For background jobs, wait for a successful result. Unfinished, failed and cancelled jobs return 409 when referenced. Deleted, expired or inaccessible records return 404. Each saved child has its own history snapshot, so deleting the parent does not erase the child or change a follow-up already queued.
 
 ### Count input tokens
 

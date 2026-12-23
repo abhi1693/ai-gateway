@@ -5,6 +5,7 @@ import re
 import secrets
 import time
 
+import content_files
 import database as db
 import job_store
 import journal
@@ -181,6 +182,45 @@ async def load(meter, key, kind):
         ):
             raise HTTPException(404, kind + "_not_found")
     return row, data
+
+
+def expand_input(body, saved):
+    from conversations import generated_items, history
+
+    if isinstance(saved, dict):
+        raise HTTPException(404, "response_inputs_not_stored")
+    previous, inputs = saved
+    values = body["input"]
+    if isinstance(values, str):
+        values = [{"role": "user", "content": values}]
+    if not isinstance(values, list) or not values:
+        raise ValueError
+    try:
+        outputs = generated_items(previous["output"])
+    except HTTPException:
+        raise HTTPException(400, "unsupported_previous_output") from None
+    if not outputs:
+        raise HTTPException(400, "unsupported_previous_output")
+    body["input"] = [history(x) for x in inputs + outputs] + values
+    size = len(render(body))
+    if size > content_files.WIRE_LIMIT:
+        raise HTTPException(413, "request_too_large")
+    return size
+
+
+async def expand_previous(meter, key, body):
+    if not isinstance(key, str) or "conversation" in body:
+        raise ValueError
+    if re.fullmatch("resp_bg_[a-f0-9]{32}", key):
+        import background_responses
+
+        saved = await background_responses.previous(meter, key)
+    elif re.fullmatch("resp_[a-f0-9]{32}", key):
+        _, raw = await load(meter, key, "response")
+        saved = await compute(json.loads, raw)
+    else:
+        raise ValueError
+    return await compute(expand_input, body, saved)
 
 
 def read_response(data, params):

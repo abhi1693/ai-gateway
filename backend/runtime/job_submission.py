@@ -261,6 +261,8 @@ class JobSubmission:
             return failure(400, "native_connection_required")
         headers = forwarded(request.headers)
         headers["__responses"] = True
+        if native.previous_id:
+            headers["__previous_id"] = native.previous_id
         view = await self.schedule(
             request, {**native.body, "store": False}, headers, target, background=True
         )
