@@ -353,7 +353,7 @@ async def register(
     import circuits
 
     run = meter.run
-    assert run is not None
+    assert run is not None and run.project is not None
     request = {
         "owner": meter.owner,
         "subject": meter.identity,
@@ -481,6 +481,7 @@ async def reserve(
                     col(table.trace_id) != trace,
                 )
             )
+            assert busy is not None
             if busy >= meter.capacity:
                 return "provider_busy"
         lease = await session.get(table, trace)

@@ -8,34 +8,35 @@ import database as db
 from sqlalchemy import func, select, text
 
 if TYPE_CHECKING:
+    from sqlmodel.ext.asyncio.session import AsyncSession
     from token_policy import Meter
 
 WINDOWS = {"5m": 300, "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000}
 
 
-def validate(content, schema):
+def validate(content: object, schema: object) -> bool | None:
     return contracts.validate(content, schema)
 
 
 class Observation:
-    def __init__(self):
+    def __init__(self) -> None:
         self.start = time.monotonic()
-        self.model = None
-        self.reported_model = None
-        self.dispatched = None
-        self.first = None
+        self.model: str | None = None
+        self.reported_model: str | None = None
+        self.dispatched: float | None = None
+        self.first: float | None = None
         self.status = 0
-        self.provider_status = None
-        self.failure = None
+        self.provider_status: int | None = None
+        self.failure: str | None = None
         self.images = 0
         self.success = False
         self.structured = False
-        self.valid = None
-        self.schema = None
-        self.content = None
-        self.fragments = []
+        self.valid: bool | None = None
+        self.schema: object | None = None
+        self.content: str | None = None
+        self.fragments: list[str] = []
         self.length = 0
-        self.finished = None
+        self.finished: float | None = None
 
     def dispatch(self) -> None:
         self.dispatched = time.monotonic()
@@ -65,7 +66,7 @@ class Observation:
         ):
             self.content = content
 
-    def check_output(self):
+    def check_output(self) -> None:
         if self.content is not None:
             if self.valid is None:
                 self.valid = validate(self.content, self.schema)
@@ -127,9 +128,9 @@ def sample(meter: "Meter") -> dict[str, Any] | None:
     return {"sample_" + key: value for key, value in values.items()}
 
 
-async def record(session, meter):
+async def record(session: "AsyncSession", meter: "Meter") -> None:
     if values := sample(meter):
-        await session.exec(INCREMENT, params=values)
+        await session.execute(INCREMENT, params=values)
 
 
 async def summary(session, owner, now, *, targets=None):

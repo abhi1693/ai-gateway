@@ -16,6 +16,7 @@ import catalog
 
 if TYPE_CHECKING:
     from pool import Pool
+    from token_policy import Meter
 
 _SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
 _DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ms|[dhms])")
@@ -152,7 +153,9 @@ def header_quota(headers: Mapping[str, str], model: str) -> dict[str, Any] | Non
     return None
 
 
-def activity_update(meter, previous, total):
+def activity_update(
+    meter: "Meter", previous: dict[str, Any] | None, total: int
+) -> dict[str, Any]:
     """Merge connection counters while settlement holds the workspace lock."""
     a = dict(previous or {})
     if meter.report and meter.report["checked_at"] >= a.get("quota", {}).get(

@@ -386,7 +386,7 @@ async def _settlement(
 async def settle(
     s: AsyncSession,
     meter: Meter,
-    bill: Receipt,
+    bill: Receipt | None,
     *,
     outcome: dict[str, Any] | None,
     controlled: bool = True,
@@ -396,6 +396,8 @@ async def settle(
         return None
     if meter.run is None:
         raise ValueError("Cost settlement requires an active execution")
+    if bill is None:
+        raise ValueError("Cost settlement requires a receipt")
     await _apply_receipt(settlement, meter, bill, outcome)
     meter.run.cost_ids[settlement.item.id] = meter.call
     if outcome is not None:

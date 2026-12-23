@@ -10,17 +10,25 @@ import console
 from async_work import complete, compute
 from pydantic import Field, model_validator
 from settings import Name, Project, Settings, Strict
+from sqlalchemy import Row, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
+from sqlmodel import col
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
+    from caching.runtime import Exchange
     from costs.messages import Blocked
     from costs.models import CostCall
-    from costs.pricing import Pricing
-    from database import ApiToken
+    from costs.pricing import Pricing, Receipt
+    from database import ApiToken, ProviderCircuit
+    from execution import Execution
+    from job_store import Claim
+    from journal import SettlementActivity
     from model_registry.resolve import Binding
     from pool import Account
+    from settings import CircuitBreaker
     from timeline import CallLink
 
 
@@ -36,7 +44,7 @@ class Policy(Strict):
     paused: bool = False
 
     @model_validator(mode="after")
-    def valid(self):
+    def valid(self) -> "Policy":
         if self.models is not None and (
             not self.models
             or any(not 1 <= len(m) <= 256 or not m.isprintable() for m in self.models)
@@ -47,13 +55,13 @@ class Policy(Strict):
     def active(self) -> bool:
         return not self.paused and (self.expires is None or self.expires > time.time())
 
-    def restricted(self):
+    def restricted(self) -> bool:
         return (
             self.aliases is not None
             or self.connections is not None
             or self.models is not None
-            or self.rpm
-            or self.budget
+            or self.rpm is not None
+            or self.budget is not None
         )
 
     def allows_alias(self, name: str) -> bool:
@@ -123,13 +131,13 @@ class Policy(Strict):
                 raise ValueError("Choose connections available to this project")
 
 
-def window(period, now):
+def window(period: str, now: float) -> str:
     return datetime.fromtimestamp(now, UTC).strftime(
         "%Y-%m-%d" if period == "day" else "%Y-%m"
     )
 
 
-def until_reset(period, now):
+def until_reset(period: str, now: float) -> int:
     midnight = datetime.fromtimestamp(now, UTC).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
@@ -140,7 +148,7 @@ def until_reset(period, now):
     return int(end.timestamp()) - int(now)
 
 
-def usage(activity, period, now):
+def usage(activity: dict[str, Any], period: str, now: float) -> dict[str, Any]:
     return (
         activity.get(period, {})
         if activity.get(period, {}).get("window") == window(period, now)
@@ -148,7 +156,9 @@ def usage(activity, period, now):
     )
 
 
-def update_usage(activity, meter, total, *, count_request=False):
+def update_usage(
+    activity: dict[str, Any], meter: "Meter", total: int, *, count_request: bool = False
+) -> None:
     """Settle only windows that still contain the request's start time."""
     now = time.time()
     for period in ("day", "month"):
@@ -180,7 +190,7 @@ class BudgetState(NamedTuple):
     pending: bool
 
 
-def budget_state(policy: Policy, activity: dict, now: float) -> BudgetState:
+def budget_state(policy: Policy, activity: dict[str, Any], now: float) -> BudgetState:
     current = usage(activity, policy.period, now)
     used = current.get("tokens", 0)
     unreported = current.get("unreported", 0)
@@ -241,6 +251,7 @@ class Meter:
     unbounded: bool
     stream_requested: bool
     provider_input_tokens: int | None
+    call_start: float
     call: dict[str, Any]
     link: "CallLink"
     intent: "CostCall"
@@ -251,13 +262,20 @@ class Meter:
     cost_id: str
     cost_denial: "Blocked | None"
 
-    def __init__(self, engine, token, revision, *, claim=None):
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        token: "ApiToken | Row[Any]",
+        revision: int,
+        *,
+        claim: "Claim | None" = None,
+    ) -> None:
         self.claim = claim
         self.owner = token.owner
         self.identity = token.issued_to
         self.revision = revision
         self.connection: str | None = None
-        self.report = None
+        self.report: dict[str, Any] | None = None
         self.engine = engine
         self.digest = token.digest
         self.identifier = token.id
@@ -270,20 +288,20 @@ class Meter:
 
         self.stats = Usage()
         self.enforced = getattr(token, "cost_enforced", True)
-        self.capacity = None
-        self.run = None
+        self.capacity: int | None = None
+        self.run: Execution | None = None
         self.role = "answer"
         self.operations: dict[str, str] = {}
-        self.searches = set()
+        self.searches: set[str] = set()
         self.searxng: dict[str, Any] | None = None
         self.include_search_query = True
         self.retry_after = 1
-        self.started = 0
+        self.started: float = 0
         self.sent = False
         self.priming = False
-        self.breaker = None
-        self.probe = None
-        self.replay = None
+        self.breaker: CircuitBreaker | None = None
+        self.probe: ProviderCircuit | None = None
+        self.replay: Exchange | None = None
 
     async def authorized(
         self, session: AsyncSession, *, read: bool = False, admission: bool = False
@@ -325,17 +343,15 @@ class Meter:
 
     async def recheck(self) -> str | None:
         """For adapters with a potentially slow handshake after admission."""
-        import database as db
 
-        async with db.AsyncSession(self.engine) as session:
+        async with AsyncSession(self.engine) as session:
             return (await self.authorized(session, read=True))[1]
 
-    async def waiter_error(self, run):
+    async def waiter_error(self, run: "Execution") -> str | None:
         """Wake-up checks never register a request, lease, or provider hold."""
-        import database as db
         import journal
 
-        async with db.AsyncSession(self.engine) as s, s.begin():
+        async with AsyncSession(self.engine) as s, s.begin():
             _, error = await self.authorized(s, read=True)
             if (
                 not error
@@ -345,14 +361,20 @@ class Meter:
                 return "duplicate_request"
             return error
 
-    async def admit_replay(self, run, guard):
+    async def admit_replay(self, run: "Execution", guard: "Exchange") -> str | None:
         self.run = run
         self.replay = guard
         return await self.admit()
 
     def reserve_activity(
-        self, activity, policy, now, *, continuation, count_only=False
-    ):
+        self,
+        activity: dict[str, Any],
+        policy: Policy,
+        now: float,
+        *,
+        continuation: bool,
+        count_only: bool = False,
+    ) -> str | None:
         """Stage token counters on a copy until admission succeeds."""
         if policy.budget and not count_only:
             budget = budget_state(policy, activity, now)
@@ -377,7 +399,7 @@ class Meter:
             await session.connection(execution_options=options)
             self.run.timeline.mark("database_checkout", start)
 
-    def can_register_directly(self, continuation):
+    def can_register_directly(self, continuation: bool) -> bool:
         """Leave specialized admission checks on the staged transaction path."""
         if (
             not self.run
@@ -392,11 +414,10 @@ class Meter:
         policy = Policy.model_validate(self.policy)
         return not (policy.rpm or policy.budget or policy.expires or policy.paused)
 
-    async def begin(self, continuation=False):
+    async def begin(self, continuation: bool = False) -> str | None:
         """The classifier already consumed the request slot on a continuation.
         Revalidate grants and reserve the remaining budget for the answer.
         """
-        import database as db
         import journal
         from costs import ledger
 
@@ -407,30 +428,38 @@ class Meter:
             prepared = ledger.prepare_intent(self, time.time())
             self.run.refresh_totals()
         # Commit the rate slot only after every admission check succeeds.
-        async with db.AsyncSession(self.engine) as s:
+        async with AsyncSession(self.engine) as s:
             now, error = await self._reserve(s, prepared, job_scope, continuation)
             if error:
                 return error
             await s.commit()
+        assert now is not None
         self.started = now
         if self.run:
             self.run.registered = True
             console.annotate(trace=self.run.report["trace_id"])
         return None
 
-    async def admit_count(self):
+    async def admit_count(self) -> str | None:
         """Commit a request slot without opening a generation or token hold."""
-        import database as db
 
         if self.run or self.started:
             raise RuntimeError("Expected a fresh meter")
-        async with db.AsyncSession(self.engine) as session:
+        async with AsyncSession(self.engine) as session:
             _, error = await self._reserve(session, None, None, False, count_only=True)
             if not error:
                 await session.commit()
             return error
 
-    async def _reserve(self, s, prepared, job_scope, continuation, *, count_only=False):
+    async def _reserve(
+        self,
+        s: AsyncSession,
+        prepared: "CostCall | None",
+        job_scope: str | None,
+        continuation: bool,
+        *,
+        count_only: bool = False,
+    ) -> tuple[float | None, str | None]:
         import journal
         from costs import ledger
 
@@ -438,6 +467,7 @@ class Meter:
         atomic = direct and not self.enforced
         await self._checkout(s, atomic=atomic)
         if direct:
+            assert self.run is not None and job_scope is not None
             locked = time.monotonic()
             error, controlled, now = await journal.register(
                 s, self, prepared, job_scope, atomic=atomic
@@ -493,6 +523,7 @@ class Meter:
         if self.replay and not await self.replay.valid_for_admission(s):
             return None, "cache_fill_invalidated"
         if self.run:
+            assert job_scope is not None
             if error := await journal.reserve(
                 s, self, now, activity, prepared, job_scope
             ):
@@ -503,7 +534,7 @@ class Meter:
             token.activity = activity
         return now, None
 
-    async def admit(self, continuation=False):
+    async def admit(self, continuation: bool = False) -> str | None:
         start = time.monotonic()
         try:
             return await complete(self.begin(True) if continuation else self.begin())
@@ -524,14 +555,20 @@ class Meter:
         self.observation.dispatch()
         console.dispatch(self.role)
 
-    def _activity(self, previous, total):
+    def _activity(self, previous: dict[str, Any], total: int) -> dict[str, Any]:
         a = dict(previous)
         if a.get("pending") == self.started:
             a.pop("pending")
         update_usage(a, self, total)
         return a
 
-    async def _connection_update(self, s, revision, activity, total):
+    async def _connection_update(
+        self,
+        s: AsyncSession,
+        revision: int,
+        activity: "SettlementActivity | None",
+        total: int,
+    ) -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
         import database as db
         import measurements
         from connection_usage import activity_update
@@ -547,9 +584,9 @@ class Meter:
             activity.connection
             if activity
             else await s.scalar(
-                db.select(db.ConnectionUsage.activity).where(
-                    db.ConnectionUsage.owner == self.owner,
-                    db.ConnectionUsage.name == self.connection,
+                select(col(db.ConnectionUsage.activity)).where(
+                    col(db.ConnectionUsage.owner) == self.owner,
+                    col(db.ConnectionUsage.name) == self.connection,
                 )
             )
         )
@@ -566,7 +603,16 @@ class Meter:
         }
         return connection, counters, sample
 
-    async def _persist(self, s, revision, activity, total, bill, *, final):
+    async def _persist(
+        self,
+        s: AsyncSession,
+        revision: int,
+        activity: "SettlementActivity | None",
+        total: int,
+        bill: "Receipt | None",
+        *,
+        final: bool,
+    ) -> None:
         import journal
         from costs import ledger
 
@@ -606,8 +652,7 @@ class Meter:
             token=token,
         )
 
-    async def finish(self):
-        import database as db
+    async def finish(self) -> None:
         import journal
 
         if self.observation.content is not None:
@@ -622,13 +667,13 @@ class Meter:
             self.run.refresh_totals()
         total = self.stats.get("total_tokens") or 0
         final = bool(self.run and self.role == "answer" and self.run.status)
-        async with db.AsyncSession(self.engine) as s:
+        async with AsyncSession(self.engine) as s:
             if not final or not await journal.settle_request(s, self, bill):
                 await self._checkout(s)
                 revision, activity = await journal.locked_activity(s, self)
                 await self._persist(s, revision, activity, total, bill, final=final)
             await s.commit()
-        if final:
+        if final and self.run:
             self.run.settled = True
         if (
             self.run
@@ -638,7 +683,7 @@ class Meter:
         ):
             self.run.reuse.record_prompt_usage(self.stats)
 
-    async def close(self):
+    async def close(self) -> None:
         start = time.monotonic()
         try:
             await complete(self.finish())

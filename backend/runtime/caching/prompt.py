@@ -90,7 +90,7 @@ def prefix(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def write_covered(
     meter: Meter, info: dict[str, Any], payload: dict[str, Any], expected_provider: str
 ) -> bool:
-    if meter.run is None or meter.connection is None:
+    if meter.run is None or meter.run.project is None or meter.connection is None:
         return False
     binding = meter.registry.get(meter.connection)
     pricing = ledger.calculator(
@@ -119,6 +119,8 @@ def plan(
         return Hint("none", reason="unsupported_target")
     run = meter.run
     flow = run.reuse
+    if flow is None:
+        return Hint("none", reason="unsupported_target")
     instructions = prefix(original["messages"])
     session = run.chat_id or flow.options.session
     if run.alias and not run.alias.session_affinity:

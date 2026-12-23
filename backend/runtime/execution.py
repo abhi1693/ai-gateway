@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Coroutine
 
     from caching.runtime import Exchange
+    from costs.pricing import Receipt
     from fastapi import Request, Response
     from intent import Assessment
     from protocols.registry import Native
@@ -229,6 +230,7 @@ class Execution:
         self.settled = False
         self.input_tokens: int
         self.answer_info: dict[str, Any] = {}
+        self.final_cost = False
         self.cost_ids: dict[str, dict[str, Any]] = {}
         self.chat_id = request.scope.get("playground_chat")
         self.pin_key: str | None = None
@@ -607,7 +609,7 @@ class Execution:
         }
         self.timeline.calls.append(meter.link)
 
-    def record_usage(self, meter):
+    def record_usage(self, meter: "Meter") -> "Receipt | None":
         item = meter.call
         obs = meter.observation
         meter.link["connection"] = meter.connection
@@ -756,7 +758,7 @@ class Execution:
         self.report["status"] = self.status or 499
         return self.report
 
-    def cancel(self, *, expired=False):
+    def cancel(self, *, expired: bool = False) -> None:
         if not self.abort:
             self.abort = "deadline" if expired else "cancelled"
             self.status = 504 if expired else 499
