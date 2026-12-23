@@ -155,8 +155,14 @@ class ProviderRejection(HTTPException):
     """Carry the provider HTTP code through a nested classifier or evaluator."""
 
     def __init__(
-        self, status_code, detail, *, provider_status, provider_error=None, headers=None
-    ):
+        self,
+        status_code: int,
+        detail: str,
+        *,
+        provider_status: int | None,
+        provider_error: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(status_code, detail, headers=headers)
         self.provider_status = provider_status
         self.provider_error = provider_error

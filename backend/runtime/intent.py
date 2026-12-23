@@ -86,7 +86,7 @@ def prepare(cfg: Settings, d: DecisionModel, prompt: str) -> tuple[str, dict[str
     }
 
 
-def parse(path, result):
+def parse(path: str, result: dict[str, Any]) -> Assessment:
     try:
         if path == "/v1/systemone":
             values = {k: a["noul"] for k, a in result["answers"].items()}
@@ -104,7 +104,7 @@ def parse(path, result):
             type(v) not in (int, float) or not 0 <= v <= 1 for v in values.values()
         ):
             raise ValueError
-        top = max(QUESTIONS, key=values.get)
+        top = max(QUESTIONS, key=values.__getitem__)
         confidence = values[top]
         second = sorted(values.values(), reverse=True)[1]
         # Independent probabilities need not sum to one. Compare the raw lead.
@@ -195,7 +195,7 @@ def review(
     }
 
 
-def verdict(result):
+def verdict(result: dict[str, Any]) -> bool:
     try:
         (choice,) = result["choices"]
         value = document(choice["message"]["content"])

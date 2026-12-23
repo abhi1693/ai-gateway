@@ -109,6 +109,8 @@ files = [
     "runtime/completion_pipeline/counting.py",
     "runtime/claude_messages.py",
     "runtime/claude_output.py",
+    "runtime/service.py",
+    "runtime/intent.py",
     "runtime/image_inputs.py",
     "runtime/searxng.py",
     "runtime/measurements.py",

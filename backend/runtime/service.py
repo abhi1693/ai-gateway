@@ -1,10 +1,13 @@
 """Authorize each API request before entering its owner's isolated router."""
 
+from __future__ import annotations
+
 import asyncio
 import time
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from weakref import WeakValueDictionary
 
 import database as db
@@ -22,22 +25,30 @@ from endpoints import Connections
 from fastapi import HTTPException, WebSocket
 from gateway import gateway
 from job_runner import JobRunner
-from model_registry.resolve import bindings
+from model_registry.resolve import Binding, bindings
 from pool import Pool
 from provider_oauth import credential
+from settings import DecisionModel, Evaluator, Settings
 from sqlalchemy import Row, Select, bindparam, literal_column, text
 from sqlalchemy import select as select_columns
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
+from sqlalchemy.sql.elements import ColumnClause
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 from token_policy import Meter, Policy
+
+if TYPE_CHECKING:
+    from execution import Execution
 
 # Keep credentials, the workspace document and rolling token histories out of
 # authorization queries, including on cache hits and WebSocket messages.
-CATALOG_REVISION = literal_column("(SELECT revision FROM catalogstate)")
+CATALOG_REVISION: ColumnClause[str] = literal_column(
+    "(SELECT revision FROM catalogstate)"
+)
 
 AUTHORIZATION = (
     select_columns(
@@ -90,12 +101,14 @@ class WorkspaceVersion:
 class CachedGateway:
     revision: int
     catalog_revision: str
-    app: object
-    pool: object
+    app: ASGIApp
+    pool: Pool | None
     projects: frozenset[str]
 
 
-async def resolve(engine, headers, *, allow_api_key=False):
+async def resolve(
+    engine: AsyncEngine, headers: Headers, *, allow_api_key: bool = False
+) -> ResolvedToken | None:
     values = headers.getlist("authorization")
     if allow_api_key:
         values.extend("Bearer " + key for key in headers.getlist("x-api-key"))
@@ -138,18 +151,29 @@ async def resolve_credential(
     return (token, WorkspaceVersion(token.owner, token.revision)) if token else None
 
 
-async def load_configuration(engine, token, row, catalog_revision):
+type ProviderKey = str | Callable[[], Awaitable[dict[str, str]]]
+type Configuration = tuple[
+    Settings, dict[str, list[str]], dict[str, ProviderKey], dict[str, Binding]
+]
+
+
+async def load_configuration(
+    engine: AsyncEngine,
+    token: db.ApiToken | Row[Any],
+    row: db.Workspace | WorkspaceVersion,
+    catalog_revision: str,
+) -> Configuration | None:
     async with AsyncSession(engine) as session:
         # A catalog publication must never evict contracts between the two reads.
-        await session.exec(
-            text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        await SQLAlchemySession.execute(
+            session, text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         )
         saved = (
             await session.exec(
                 select(db.Workspace).where(
                     db.Workspace.id == row.id,
                     db.Workspace.identity == token.issued_to,
-                    db.Workspace.registered_at.is_not(None),
+                    col(db.Workspace.registered_at).is_not(None),
                     db.Workspace.revision == row.revision,
                     CATALOG_REVISION == catalog_revision,
                 )
@@ -159,9 +183,13 @@ async def load_configuration(engine, token, row, catalog_revision):
             return None
         registered = await bindings(session, saved, catalog_revision)
 
-    def prepare():
+    def prepare() -> Configuration:
         cfg = db.configuration(saved)
-        keys = {name: credential(engine, saved, name) for name in cfg.providers}
+        keys = {
+            name: key
+            for name in cfg.providers
+            if (key := credential(engine, saved, name)) is not None
+        }
         return cfg, saved.disabled, keys, registered
 
     return await compute(prepare)
@@ -200,11 +228,11 @@ class Router:
         self.active: dict[str, int] = {}
         self.expiry: dict[str, asyncio.TimerHandle] = {}
 
-    def expire(self, owner):
+    def expire(self, owner: str) -> None:
         self.expiry.pop(owner)
         self.admissions.pop(owner)
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         start = time.monotonic()
         try:
             result = await resolve(
@@ -225,8 +253,15 @@ class Router:
             return await deny(scope, receive, send, 401, "invalid_api_key")
         await self.dispatch(scope, receive, send, *result)
 
-    async def internal_post(self, token, row, path, payload, **context):
-        async def direct(scope, receive, send):
+    async def internal_post(
+        self,
+        token: db.ApiToken | Row[Any],
+        row: db.Workspace | WorkspaceVersion,
+        path: str,
+        payload: bytes | dict[str, Any],
+        **context: object,
+    ) -> httpx.Response:
+        async def direct(scope: Scope, receive: Receive, send: Send) -> None:
             scope.update(context)
             await self.dispatch(scope, receive, send, token, row)
 
@@ -239,7 +274,15 @@ class Router:
                 )
             return await client.post(path, json=payload)
 
-    async def auxiliary(self, token, row, path, payload, parent, role):
+    async def auxiliary(
+        self,
+        token: db.ApiToken | Row[Any],
+        row: db.Workspace | WorkspaceVersion,
+        path: str,
+        payload: dict[str, Any],
+        parent: Execution,
+        role: str,
+    ) -> dict[str, Any]:
         response = await self.internal_post(
             token, row, path, payload, parent_execution=parent, auxiliary_role=role
         )
@@ -279,13 +322,18 @@ class Router:
                 provider_error=detail.get("provider_error"),
                 headers=headers,
             )
-        return await decode(response.content)
+        result: dict[str, Any] = await decode(response.content)
+        return result
 
-    async def application(self, token, row):
+    async def application(
+        self, token: db.ApiToken | Row[Any], row: db.Workspace | WorkspaceVersion
+    ) -> CachedGateway | None:
         catalog_revision = getattr(token, "catalog_revision", None)
         if not catalog_revision:
             async with self.engine.connect() as conn:
                 catalog_revision = await conn.scalar(select(CATALOG_REVISION))
+        if catalog_revision is None:
+            return None
         # A cache rebuild must not split simultaneous requests between
         # different decision caches or duplicate catalogue refreshes.
         async with self.build_locks.setdefault(row.id, asyncio.Lock()):
@@ -333,14 +381,21 @@ class Router:
         try:
             headers = Headers(scope=scope)
 
-            async def assess(cfg, decision, prompt, parent):
+            async def assess(
+                cfg: Settings, decision: DecisionModel, prompt: str, parent: Execution
+            ) -> intent.Assessment:
                 path, payload = intent.prepare(cfg, decision, prompt)
                 result = await self.auxiliary(
                     token, row, path, payload, parent, "classifier"
                 )
                 return intent.parse(path, result)
 
-            async def review(evaluator, messages, answer, parent):
+            async def review(
+                evaluator: Evaluator,
+                messages: list[dict[str, Any]],
+                answer: dict[str, Any],
+                parent: Execution,
+            ) -> bool:
                 payload = await compute(intent.review, evaluator, messages, answer)
                 result = await self.auxiliary(
                     token,
@@ -352,10 +407,10 @@ class Router:
                 )
                 return intent.verdict(result)
 
-            async def summarize(payload, key):
+            async def summarize(payload: bytes, key: str | None) -> httpx.Response:
                 from compaction import PATH
 
-                context = {"auto_summary": True, "job_dedupe": key}
+                context: dict[str, object] = {"auto_summary": True, "job_dedupe": key}
                 if claim:
                     context["job_claim"] = claim
                 return await self.internal_post(token, row, PATH, payload, **context)
@@ -395,7 +450,7 @@ class Router:
         scope["cache_token"] = token
         if scope["type"] == "websocket":
 
-            async def valid():
+            async def valid() -> bool:
                 fresh = await resolve(self.engine, headers)
                 return bool(
                     fresh
