@@ -107,7 +107,7 @@ def prompt_and_urls(request: Mapping[str, Any]) -> tuple[str, list[str]]:
     return prompt, urls
 
 
-def chat_request(request):
+def chat_request(request: Mapping[str, Any]) -> dict[str, Any]:
     """Compatible chat providers take ordered image_url parts, without router options."""
     data = dict(request)
     options = data.pop("image", {})

@@ -2,10 +2,10 @@
 
 import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import claude_messages
 import grok_responses
@@ -24,6 +24,7 @@ from chat_protocol import (
     image_output_blocks,
 )
 from fastapi.responses import JSONResponse, Response
+from protocols.base import Payload
 from providers import Capabilities
 from providers.anthropic import Anthropic
 from providers.embedding import EmbeddingExchange
@@ -31,7 +32,7 @@ from providers.registry import catalog_adapter
 from settings import FeaturePolicy, Settings
 from upstream import ProviderCall
 
-from catalog import resolve_headers
+from catalog import Headers, resolve_headers
 
 from . import counting
 from .admission import CallAdmission
@@ -41,16 +42,18 @@ if TYPE_CHECKING:
     from typing import Any
 
     from completions import Admission
+    from content_files import Delivery
     from execution import Execution
     from fastapi import Request
     from httpx import AsyncBaseTransport
     from pool import Pool
+    from protocols.registry import Native
     from settings import Project
     from starlette.types import Scope
     from token_policy import Meter, Policy
 
 
-def token_limit(data, maximum) -> int | JSONResponse:
+def token_limit(data: Payload, maximum: int) -> int | JSONResponse:
     if "max_tokens" in data and "max_completion_tokens" in data:
         return failure(400, "conflicting_token_limits")
     limit = data.get("max_tokens", data.get("max_completion_tokens", maximum))
@@ -72,15 +75,15 @@ def responses_error(support: "Capabilities", data: "dict[str, Any]") -> str:
 @dataclass(frozen=True, slots=True, repr=False)
 class PreparedHTTP:
     url: str
-    headers: dict
+    headers: dict[str, str]
     tls: ssl.SSLContext
     support: Capabilities
-    data: dict
+    data: Payload
     include_usage: bool
     token_field: str
-    translated: dict | None
+    translated: Payload | None
 
-    def payload(self, data, *, external_search):
+    def payload(self, data: Payload, *, external_search: bool) -> Payload:
         if self.translated is None:
             return data
         # Search adds evidence after admission, invalidating the preflight translation.
@@ -95,8 +98,15 @@ class PreparedHTTP:
 
 
 async def _prepare_provider_payload(
-    original, support, url, token_field, budget, *, decision, delivery
-):
+    original: Payload,
+    support: Capabilities,
+    url: str,
+    token_field: str,
+    budget: int,
+    *,
+    decision: bool,
+    delivery: "Delivery|None",
+) -> tuple[str, Payload]:
     data = dict(original)
     data.pop("max_tokens", None)
     data.pop("max_completion_tokens", None)
@@ -158,16 +168,23 @@ async def _retrieve_search(
 class ProviderDispatch:
     cfg: Settings
     pool: "Pool | None"
-    bindings: dict
-    support_for: Callable
-    batch_supported: Callable
+    bindings: Mapping[str, tuple[str, Headers, ssl.SSLContext, str]]
+    support_for: Callable[[str, str], Capabilities]
+    batch_supported: Callable[[str, str, Payload], bool]
     default_policy: FeaturePolicy
     calls: CallAdmission
     transport: "AsyncBaseTransport | None"
 
     async def prepare_http(
-        self, source_name, original, maximum, *, decision, delivery, native=None
-    ):
+        self,
+        source_name: str,
+        original: Payload,
+        maximum: int,
+        *,
+        decision: bool,
+        delivery: "Delivery | None",
+        native: "Native | None" = None,
+    ) -> PreparedHTTP | JSONResponse:
         url, headers, tls, token_field = self.bindings[source_name]
         budget = token_limit(original, maximum)
         if isinstance(budget, JSONResponse):
@@ -202,35 +219,46 @@ class ProviderDispatch:
                 translated = grok_responses.translate(data, token_field)
             except (TypeError, KeyError, AttributeError, ValueError):
                 return failure(400, responses_error(support, data))
-        return await self.authorize_http(
-            PreparedHTTP(
-                url=url,
-                headers=headers,
-                tls=tls,
-                support=support,
-                data=data,
-                include_usage=include_usage,
-                token_field=token_field,
-                translated=translated,
-            ),
-            native,
+        resolved = await self.authorize_http(headers, support, native)
+        if isinstance(resolved, JSONResponse):
+            return resolved
+        return PreparedHTTP(
+            url=url,
+            headers=resolved,
+            tls=tls,
+            support=support,
+            data=data,
+            include_usage=include_usage,
+            token_field=token_field,
+            translated=translated,
         )
 
     @staticmethod
-    async def authorize_http(prepared, native=None):
+    async def authorize_http(
+        headers: Headers, support: Capabilities, native: "Native | None" = None
+    ) -> dict[str, str] | JSONResponse:
         # Credential refresh can wait on both the identity provider and database.
         # Revalidate all grants after it, immediately before the actual request.
         try:
-            outgoing_headers = await resolve_headers(prepared.headers)
+            outgoing_headers = await resolve_headers(headers)
         except (ValueError, httpx.HTTPError):
             return failure(503, "provider_credentials_unavailable")
-        if prepared.support.protocol == "messages":
+        if support.protocol == "messages":
             outgoing_headers = {**outgoing_headers, **Anthropic.catalog_headers}
             if native and native.version:
                 outgoing_headers["anthropic-version"] = native.version
-        return replace(prepared, headers=outgoing_headers)
+        return outgoing_headers
 
-    def validate(self, request, project, policy, data, member, decision, run):
+    def validate(
+        self,
+        request: "Request",
+        project: "Project",
+        policy: "Policy | None",
+        data: Payload,
+        member: str,
+        decision: bool,
+        run: "Execution|None",
+    ) -> dict[str, bool] | JSONResponse:
         model = data["model"]
         if request.scope.get("batch_job") and (
             not run
@@ -257,7 +285,7 @@ class ProviderDispatch:
             return failure(403, denied)
         if unsupported := self.support_for(member, model).unsupported(
             data,
-            policy and policy.budget,
+            policy.budget if policy is not None else None,
             max_tokens=project.max_tokens,
             dimensions=request.scope.get("image_dimensions", ()),
         ):
@@ -266,16 +294,16 @@ class ProviderDispatch:
 
     async def prepare(
         self,
-        call,
-        source_name,
-        member,
-        original,
-        project,
-        decision,
+        call: ProviderCall,
+        source_name: str,
+        member: str,
+        original: Payload,
+        project: "Project",
+        decision: bool,
         *,
-        embedding=None,
-        audio_upload=None,
-    ):
+        embedding: Payload | None = None,
+        audio_upload: tuple[str, bytes, str] | None = None,
+    ) -> PreparedHTTP | tuple[Payload, Payload] | Response:
         if source_name == "codex":
             if self.pool is None:
                 return failure(503, "codex_unavailable")
@@ -295,6 +323,9 @@ class ProviderDispatch:
             _, headers, tls, _ = self.bindings[source_name]
             provider = self.cfg.providers[source_name]
             adapter = catalog_adapter(provider)
+            protocol: Literal[
+                "transcription", "rerank", "moderation", "embeddings", "speech"
+            ]
             if audio_upload is not None:
                 protocol = "transcription"
                 call.transcription_adapter = adapter
@@ -333,23 +364,22 @@ class ProviderDispatch:
                 url, translated = adapter.speech_request(
                     provider, speech.outbound(original)
                 )
-            prepared = await self.authorize_http(
-                PreparedHTTP(
-                    url=url,
-                    headers=headers,
-                    tls=tls,
-                    support=Capabilities(protocol=protocol),
-                    data=translated,
-                    include_usage=False,
-                    token_field="",
-                    translated=None,
-                )
+            support = Capabilities(protocol=protocol)
+            resolved = await self.authorize_http(headers, support)
+            if isinstance(resolved, JSONResponse):
+                return resolved
+            if protocol == "speech":
+                resolved = adapter.speech_headers(provider, resolved)
+            return PreparedHTTP(
+                url=url,
+                headers=resolved,
+                tls=tls,
+                support=support,
+                data=translated,
+                include_usage=False,
+                token_field="",
+                translated=None,
             )
-            if protocol == "speech" and isinstance(prepared, PreparedHTTP):
-                return replace(
-                    prepared, headers=adapter.speech_headers(provider, prepared.headers)
-                )
-            return prepared
         return await self.prepare_http(
             source_name,
             original,
@@ -359,7 +389,9 @@ class ProviderDispatch:
             native=call.passthrough,
         )
 
-    def reserve_source(self, member, admission, stack):
+    def reserve_source(
+        self, member: str, admission: "Admission", stack: "AsyncExitStack"
+    ) -> str | None:
         if member in self.cfg.accounts:
             return "codex"
         if admission.providers[member] >= self.cfg.providers[member].concurrency:
@@ -428,7 +460,7 @@ class ProviderDispatch:
             embedding=request.scope.get("embedding_body"),
             audio_upload=request.scope.get("audio_upload"),
         )
-        if isinstance(prepared, JSONResponse):
+        if isinstance(prepared, Response):
             return prepared
         http = prepared if isinstance(prepared, PreparedHTTP) else None
         counter = None
@@ -468,7 +500,7 @@ class ProviderDispatch:
             if not isinstance(suffix, str):
                 return suffix
             data = searxng.augment(data, suffix)
-        if http is None:
+        if not isinstance(prepared, PreparedHTTP):
             return await call.codex(
                 data,
                 self.pool,
@@ -476,17 +508,18 @@ class ProviderDispatch:
                 None if external_search else prepared,
                 image_blocks,
             )
+        assert outgoing_headers is not None
         return await call.http(
-            http.payload(data, external_search=external_search),
-            url=http.url,
+            prepared.payload(data, external_search=external_search),
+            url=prepared.url,
             headers=outgoing_headers,
-            tls=http.tls,
+            tls=prepared.tls,
             source_name=source_name,
             provider=self.cfg.providers[source_name],
-            support=http.support,
+            support=prepared.support,
             sockets=request.scope.get("connections"),
             transport=self.transport,
             decision=decision,
-            include_usage=http.include_usage,
+            include_usage=prepared.include_usage,
             policy=policy,
         )

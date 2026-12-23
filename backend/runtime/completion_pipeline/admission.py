@@ -1,7 +1,11 @@
 """Price and admit a single provider call before dispatch."""
 
+from __future__ import annotations
+
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import circuits
 import routing
@@ -11,10 +15,33 @@ from chat_protocol import (
     rejection,
 )
 from costs import ledger
+from protocols.base import Payload
 from settings import Settings
 
+if TYPE_CHECKING:
+    from contextlib import AsyncExitStack
 
-def _begin_call(cfg, registered, job, meter, role, original, decision):
+    from execution import Execution
+    from fastapi.responses import JSONResponse
+    from model_registry.resolve import Binding
+    from settings import Project
+    from starlette.types import Scope
+    from token_policy import Meter
+    from upstream import ProviderCall
+
+type Headers = dict[str, str]
+type CounterCall = Callable[[Payload, Headers], Awaitable[int | None]]
+
+
+def _begin_call(
+    cfg: Settings,
+    registered: dict[str, Binding],
+    job: Execution,
+    meter: Meter,
+    role: str,
+    original: Payload,
+    decision: bool,
+) -> None:
     model = original["model"]
     meter.registry = registered
     operation = "decision" if decision else ledger.operation(original)
@@ -30,7 +57,7 @@ def _begin_call(cfg, registered, job, meter, role, original, decision):
         )
 
 
-def _check_call_cost(job, meter):
+def _check_call_cost(job: Execution, meter: Meter) -> JSONResponse | None:
     quote = meter.pricing.quote(
         meter.input_bound,
         meter.output_bound,
@@ -44,8 +71,9 @@ def _check_call_cost(job, meter):
     return None
 
 
-def _denial(meter, error):
+def _denial(meter: Meter, error: str) -> JSONResponse:
     if error in {"cost_unbounded", "cost_budget_exhausted"}:
+        assert meter.cost_denial is not None
         return rejection(meter.cost_denial)
     code = {
         "invalid_api_key": 401,
@@ -62,8 +90,16 @@ def _denial(meter, error):
 
 
 async def _admit_meter(
-    meter, job, scope, original, routed, stack, counter, data, headers
-):
+    meter: Meter,
+    job: Execution | None,
+    scope: Scope,
+    original: Payload,
+    routed: bool,
+    stack: AsyncExitStack,
+    counter: CounterCall | None,
+    data: Payload,
+    headers: Headers | None,
+) -> JSONResponse | None:
     continuation = bool(job and job.registered)
     meter.can_count_input = counter is not None
     meter.provider_input_tokens = None
@@ -71,6 +107,7 @@ async def _admit_meter(
     if error == "count_input":
         # The tentative reservation rolled back. No SQL locks or RPM slots
         # are held while the provider counts. Revalidate every grant afterward.
+        assert job is not None and counter is not None and headers is not None
         start = time.monotonic()
         try:
             meter.provider_input_tokens = await counter(data, headers) or 0
@@ -85,7 +122,7 @@ async def _admit_meter(
     fmt = original.get("response_format")
     kind = fmt.get("type") if isinstance(fmt, dict) else None
     meter.observation.structured = kind in ("json_object", "json_schema")
-    if kind == "json_schema":
+    if isinstance(fmt, dict) and kind == "json_schema":
         spec = fmt.get("json_schema")
         meter.observation.schema = (
             spec.get("schema", False) if isinstance(spec, dict) else False
@@ -97,32 +134,36 @@ async def _admit_meter(
 @dataclass(frozen=True, slots=True, repr=False)
 class CallAdmission:
     cfg: Settings
-    registered: dict
+    registered: dict[str, Binding]
     snapshots: routing.Snapshots
 
-    async def call_pricing(self, job, meter, model, *, routed_answer):
+    async def call_pricing(
+        self, job: Execution, meter: Meter, model: str, *, routed_answer: bool
+    ) -> Payload:
         if routed_answer:
             return job.answer_info
         name = meter.connection
+        assert name is not None
         if name in self.cfg.accounts and self.cfg.accounts[name].auth == "chatgpt":
             return {"subscription": True}
         details = await self.snapshots.get(meter, [name], {}, prices_only=True)
-        return details[name].get("insights", {}).get(model, {})
+        info: Payload = details[name].get("insights", {}).get(model, {})
+        return info
 
     async def admit_call(
         self,
-        call,
-        scope,
-        project,
-        source_name,
-        original,
-        decision,
-        data,
+        call: ProviderCall,
+        scope: Scope,
+        project: Project,
+        source_name: str,
+        original: Payload,
+        decision: bool,
+        data: Payload,
         *,
-        protocol,
-        headers=None,
-        counter=None,
-    ):
+        protocol: str,
+        headers: Headers | None = None,
+        counter: CounterCall | None = None,
+    ) -> tuple[Payload, Headers | None] | JSONResponse:
         """Return the admitted payload and headers, or a rejection before dispatch."""
         if call.native and call.native.count_only:
             token = scope.get("token_meter")
@@ -153,8 +194,9 @@ class CallAdmission:
                 and protocol
                 not in ("embeddings", "speech", "transcription", "moderation", "rerank")
             ):
+                assert headers is not None
                 data, headers, priced = await prompt_cache.prepare(
-                    self.cfg.providers[meter.connection],
+                    self.cfg.providers[source_name],
                     protocol,
                     meter,
                     info,

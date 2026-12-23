@@ -3,7 +3,7 @@
 import json
 import re
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import content_files
 from contracts import unique_object
@@ -63,7 +63,7 @@ def parse(raw):
     return data
 
 
-def outbound(data):
+def outbound(data: dict[str, Any]) -> dict[str, Any]:
     inputs = [m["content"] for m in data["messages"]]
     return {
         "model": data["model"],

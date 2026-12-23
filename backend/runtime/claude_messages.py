@@ -2,6 +2,7 @@
 
 import json
 import re
+from typing import Any
 
 import content_files
 from contracts import unique_object
@@ -10,13 +11,16 @@ UNSUPPORTED = {"seed", "frequency_penalty", "presence_penalty", "temperature", "
 TOOL_FIELDS = {"tools", "tool_choice", "parallel_tool_calls"}
 
 
-def _name(value):
+type Payload = dict[str, Any]
+
+
+def _name(value: object) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value):
         raise ValueError
     return value
 
 
-def _tools(data):
+def _tools(data: Payload) -> Payload:
     tools = []
     names = set()
     for item in data["tools"]:
@@ -44,7 +48,7 @@ def _tools(data):
         name = choice["function"]["name"]
         if name not in names:
             raise ValueError
-        selected = {"type": "tool", "name": name}
+        selected: Payload = {"type": "tool", "name": name}
     elif choice in ("auto", "none", "required"):
         selected = {"type": "any" if choice == "required" else choice}
     else:
@@ -57,7 +61,7 @@ def _tools(data):
     return {"tools": tools, "tool_choice": selected}
 
 
-def _part(part):
+def _part(part: Payload) -> Payload:
     if part["type"] == "text":
         return part
     if part["type"] != "image_url":
@@ -73,9 +77,10 @@ def _part(part):
     }
 
 
-def _messages(history):
-    system, messages = [], []
-    pending = set()
+def _messages(history: list[Payload]) -> tuple[list[Payload], list[Payload]]:
+    system: list[Payload] = []
+    messages: list[Payload] = []
+    pending: set[str] = set()
     for msg in history:
         role, content = msg["role"], msg["content"]
         if role == "tool":
@@ -92,7 +97,7 @@ def _messages(history):
             continue
         if pending or "name" in msg:
             raise ValueError
-        blocks = (
+        blocks: list[Payload] = (
             ([{"type": "text", "text": content}] if content else [])
             if isinstance(content, str)
             else [_part(p) for p in content]
@@ -130,7 +135,7 @@ def _messages(history):
     return messages, system
 
 
-def translate(data, token_field):
+def translate(data: Payload, token_field: str) -> Payload:
     if data.keys() & UNSUPPORTED:
         raise ValueError
     messages, system = _messages(data["messages"])
@@ -148,7 +153,7 @@ def translate(data, token_field):
         body["stop_sequences"] = [stop] if isinstance(stop, str) else stop
     if "tools" in data:
         body.update(_tools(data))
-    output = {}
+    output: Payload = {}
     effort = data.get("reasoning_effort")
     if effort == "none":
         body["thinking"] = {"type": "disabled"}

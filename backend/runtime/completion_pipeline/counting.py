@@ -15,7 +15,10 @@ from upstream import ProviderCall
 if TYPE_CHECKING:
     from typing import Any
 
+    from protocols.base import Payload
     from settings import Provider
+
+    from .dispatch import PreparedHTTP
 
 
 def supported(
@@ -26,7 +29,7 @@ def supported(
     return count_protocol(provider) == ("responses" if protocol == "chat" else protocol)
 
 
-def count_request(http, data):
+def count_request(http: "PreparedHTTP", data: "Payload") -> Native:
     """Count the prepared prompt, excluding output and generation controls."""
     body = http.payload(data, external_search=False)
     protocol = http.support.protocol
@@ -39,13 +42,21 @@ def count_request(http, data):
             http.token_field,
         )
         protocol = "responses"
+    if protocol != "responses" and protocol != "messages":
+        raise ValueError("Unsupported counting protocol")
     fields = ADAPTERS[protocol].count_fields
     return Native(
         protocol, {k: v for k, v in body.items() if k in fields}, None, count_only=True
     )
 
 
-async def count_input(http, data, headers, provider, transport):
+async def count_input(
+    http: "PreparedHTTP",
+    data: "Payload",
+    headers: dict[str, str],
+    provider: "Provider",
+    transport: httpx.AsyncBaseTransport | None,
+) -> int | None:
     """Keep the transport and usage meter separate from the actual generation."""
     try:
         async with asyncio.timeout(5), AsyncExitStack() as stack:
@@ -66,7 +77,9 @@ async def count_input(http, data, headers, provider, transport):
                 policy=None,
             )
             if response.status_code == 200:
-                return (await unpack(response))["input_tokens"]
+                count = (await unpack(response))["input_tokens"]
+                if type(count) is int and count >= 0:
+                    return count
     except (
         TimeoutError,
         httpx.HTTPError,

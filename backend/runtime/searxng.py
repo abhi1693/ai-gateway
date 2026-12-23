@@ -125,7 +125,7 @@ def prompt(rows: list[dict[str, str]]) -> str:
     )
 
 
-async def search(text):
+async def search(text: str) -> list[dict[str, str]]:
     url = endpoint()
     if not url:
         raise SearchError("searxng_unconfigured")
@@ -153,7 +153,7 @@ async def search(text):
         raise SearchError("searxng_unavailable") from None
 
 
-def augment(data, suffix):
+def augment(data: dict[str, Any], suffix: str) -> dict[str, Any]:
     messages = data["messages"]
     last = messages[-1]
     text = last["content"]

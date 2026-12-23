@@ -589,7 +589,7 @@ class Execution:
         )
         self.meter = meter
 
-    def begin_call(self, meter, role, model):
+    def begin_call(self, meter: "Meter", role: str, model: str) -> None:
         meter.run = self
         meter.role = role
         meter.call_start = time.monotonic()

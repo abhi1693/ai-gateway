@@ -250,6 +250,8 @@ class Meter:
     output_bound: int | None
     unbounded: bool
     stream_requested: bool
+    routed: bool
+    can_count_input: bool
     provider_input_tokens: int | None
     call_start: float
     call: dict[str, Any]

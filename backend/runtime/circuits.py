@@ -26,14 +26,14 @@ class Health(Strict):
     retry_at: int | None
 
 
-def policy(cfg, name):
+def policy(cfg: "Settings", name: str) -> CircuitBreaker:
     settings = cfg.features.get(name)
     return (
         settings.circuit_breaker if settings and settings.circuit_breaker else DEFAULT
     )
 
 
-def key(config, model):
+def key(config: CircuitBreaker, model: str) -> str:
     return model if config.scope == "model" else ""
 
 

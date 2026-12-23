@@ -643,7 +643,14 @@ def denied_feature(data: "dict[str, Any]", flags: dict[str, bool]) -> str | None
     return _disabled_feature(routing.requested(data), flags)
 
 
-def image_output_blocks(member, data, flags, *, decision, alias):
+def image_output_blocks(
+    member: str,
+    data: dict[str, Any],
+    flags: dict[str, bool],
+    *,
+    decision: bool,
+    alias: "Alias|None",
+) -> dict[str, str]:
     """Block implicit image output at delivery while allowing vision-to-text."""
     if decision or "image" in data.get("modalities", ()):
         return {}
