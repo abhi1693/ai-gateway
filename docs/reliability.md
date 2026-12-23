@@ -137,7 +137,28 @@ At `25792e6`, four runs used 160 timed requests per case, a shared test token, s
 | Alias | 4 | JSON | 1.49 | 6.70 | 8.69 | 11.13 | 0.75 | 36.69 | 31.29 |
 | Alias | 4 | Stream | 1.44 | 7.35 | 9.66 | 12.36 | 0.98 | 38.77 | 32.24 |
 
-The diagnostic changes every checkout in the test pool. Response differences also include scheduling and contention effects. To isolate lock waits, compare simultaneous requests sharing a token with requests using independent tokens under the same project and provider limits.
+The diagnostic changes every checkout in the test pool. Response differences also include scheduling and contention effects.
+
+### Concurrent registration and capacity locks
+
+Use `PROFILE_TOKENS=independent PROFILE_REQUESTS=200 bash scripts/test-postgres.sh --profile-responses` to give each concurrent caller a distinct token. The default `shared` mode uses one token. Both modes share the same project and provider limits.
+
+Migration 048 lets PostgreSQL commit eligible unbudgeted registrations at statement completion. Token, project and provider locks still protect the capacity checks and writes. A budget detected during registration rolls back the attempted writes before the gateway repeats admission in a transaction. The admission tests verify lock availability from another connection, budget rejection without leftover writes and concurrent capacity checks.
+
+The paired comparison against `59ee0c7` alternated versions every four requests and reversed the order each round. Each version handled 200 timed uncached `hi` requests per case after five warm-ups, with four concurrent callers, pool health checks enabled, separate PostgreSQL 17 schemas and CPUs 2–5. Every request reached the mock provider. Times are milliseconds. Authorization includes execution and scheduling as well as lock waits.
+
+| Tokens | Target | Mode | Authorization p50 | Admission p50 | Response p50 | Response p95 | First text p50 | Requests/s |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Direct | JSON | 6.48 → 4.29 | 11.08 → 8.30 | 29.69 → 27.27 | 39.85 → 37.51 | — | 112.24 → 121.58 |
+| 1 | Direct | Stream | 8.19 → 5.00 | 14.38 → 9.83 | 37.98 → 33.87 | 58.08 → 54.81 | 26.80 → 23.77 | 83.90 → 93.60 |
+| 1 | Alias | JSON | 6.49 → 4.22 | 11.29 → 8.14 | 37.26 → 35.55 | 51.29 → 45.21 | — | 94.01 → 100.22 |
+| 1 | Alias | Stream | 6.65 → 4.27 | 11.24 → 7.87 | 36.37 → 33.83 | 49.77 → 42.63 | 27.93 → 25.98 | 96.51 → 104.25 |
+| 4 | Direct | JSON | 5.95 → 4.20 | 10.33 → 7.61 | 25.89 → 25.90 | 37.75 → 37.40 | — | 123.47 → 126.04 |
+| 4 | Direct | Stream | 7.14 → 4.12 | 12.03 → 8.17 | 30.81 → 27.99 | 40.76 → 39.45 | 22.77 → 19.27 | 104.15 → 111.39 |
+| 4 | Alias | JSON | 7.06 → 4.53 | 11.57 → 8.29 | 37.02 → 35.50 | 51.11 → 48.84 | — | 93.79 → 98.75 |
+| 4 | Alias | Stream | 7.29 → 4.52 | 12.66 → 8.53 | 38.78 → 36.91 | 55.53 → 52.93 | 31.76 → 27.44 | 87.71 → 94.09 |
+
+Authorization improved in all eight cases. Splitting tokens alone had mixed effects. The direct JSON median with four tokens was essentially unchanged. These measurements cover gateway overhead and exclude external inference.
 
 ### Async request path
 

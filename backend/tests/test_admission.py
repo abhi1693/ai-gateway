@@ -267,3 +267,94 @@ async def test_policy_paused_after_routing_rejects_before_registration(
         assert await session.scalar(text("SELECT count(*) FROM admissionlease")) == 0
         assert await session.scalar(text("SELECT count(*) FROM requestlog")) == 0
         assert await session.scalar(text("SELECT count(*) FROM costcall")) == 0
+
+
+async def test_budget_added_after_discovery_rolls_back_atomic_registration(
+    storage, monkeypatch
+):
+    from test_costs import budget
+
+    await seed(storage, Policy())
+    register = journal.register
+    paths = []
+
+    async def add_budget(session, meter, *args, **kwargs):
+        paths.append(kwargs.get("atomic", False))
+        if len(paths) == 1:
+            async with AsyncSession(storage) as writer, writer.begin():
+                writer.add(budget("0.00000001"))
+        return await register(session, meter, *args, **kwargs)
+
+    monkeypatch.setattr(journal, "register", add_budget)
+    calls = []
+    with TestClient(make(storage, provider(calls)), headers=AUTH) as client:
+        reply = client.post(CHAT, json=DIRECT)
+    assert paths == [True, False]
+    assert reply.status_code == 429, reply.text
+    assert reply.json()["error"]["code"] == "cost_budget_exhausted"
+    assert not calls
+    async with AsyncSession(storage) as reader:
+        assert (await reader.get(db.ApiToken, db.digest("air_test"))).activity == {}
+        assert await reader.scalar(text("SELECT count(*) FROM admissionlease")) == 0
+        assert await reader.scalar(text("SELECT count(*) FROM requestlog")) == 0
+        assert await reader.scalar(text("SELECT count(*) FROM costcall")) == 0
+
+
+async def test_atomic_registration_releases_locks_before_client_commit(
+    storage, monkeypatch
+):
+    await seed(storage, Policy())
+    register = journal.register
+    observed = []
+
+    async def inspect(session, meter, *args, **kwargs):
+        result = await register(session, meter, *args, **kwargs)
+        async with AsyncSession(storage) as other:
+            token = await other.get(
+                db.ApiToken, meter.digest, with_for_update={"nowait": True}
+            )
+            assert token.activity["requests"] == 1
+            for namespace, resource in [(40001, "local/app"), (40002, "local/a")]:
+                assert await other.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(:ns, hashtext(:resource))"),
+                    {"ns": namespace, "resource": resource},
+                )
+            observed.append(
+                await other.scalar(text("SELECT count(*) FROM admissionlease"))
+            )
+        return result
+
+    monkeypatch.setattr(journal, "register", inspect)
+    with TestClient(make(storage, provider([])), headers=AUTH) as client:
+        reply = client.post(CHAT, json=DIRECT)
+    assert reply.status_code == 200, reply.text
+    assert observed == [1]
+
+
+@pytest.mark.parametrize("second", [AUTH, SECOND])
+async def test_atomic_registration_respects_shared_project_rpm(storage, second):
+    await seed_pair(storage)
+    async with AsyncSession(storage) as session, session.begin():
+        row = await session.get(db.Workspace, "local")
+        config = row.config
+        projects = config["projects"]
+        row.config = {
+            **config,
+            "projects": {
+                **projects,
+                "app": {**projects["app"], "requests_per_minute": 1},
+            },
+        }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=make(storage, provider([]))),
+        base_url="http://test",
+    ) as client:
+        replies = await asyncio.gather(
+            *(client.post(CHAT, json=DIRECT, headers=h) for h in (AUTH, second))
+        )
+    assert sorted(r.status_code for r in replies) == [200, 429], [
+        r.text for r in replies
+    ]
+    async with AsyncSession(storage) as session:
+        assert await session.scalar(text("SELECT count(*) FROM admissionlease")) == 1
+        assert await session.scalar(text("SELECT count(*) FROM requestlog")) == 1

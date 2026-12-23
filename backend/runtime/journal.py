@@ -287,22 +287,31 @@ TOKEN_UPDATE = (
     .values(activity=bindparam("token_activity"))
 )
 
+_REGISTRATION_PARAMS = (
+    *(
+        bindparam(key, type_=JSONB(none_as_null=True))
+        for key in ("request", "policy", "monitor", "bill")
+    ),
+    bindparam("summary", type_=JSON()),
+)
+ATOMIC_REGISTER = text("""
+    SELECT * FROM atomic_register_request(:request, :policy, :summary, :monitor, :bill)
+""").bindparams(*_REGISTRATION_PARAMS)
+
 REGISTER = text("""
     SELECT * FROM shared_register_request(
         :request, :policy, :activity, :summary, :monitor, :bill, :started
     )
 """).bindparams(
-    *(
-        bindparam(key, type_=JSONB(none_as_null=True))
-        for key in ("request", "policy", "monitor", "bill")
-    ),
+    *_REGISTRATION_PARAMS,
     bindparam("activity", type_=JSON(none_as_null=True)),
-    bindparam("summary", type_=JSON()),
     bindparam("started", type_=Float()),
 )
 
 
-async def register(session, meter, intent, job_scope, *, now=None, activity=None):
+async def register(
+    session, meter, intent, job_scope, *, now=None, activity=None, atomic=False
+):
     """A missing start time asks PostgreSQL to acquire and validate the grant."""
     import circuits
 
@@ -338,7 +347,7 @@ async def register(session, meter, intent, job_scope, *, now=None, activity=None
         "started": now,
     }
     error, oldest, controlled, started = (
-        await session.exec(REGISTER, params=params)
+        await session.exec(ATOMIC_REGISTER if atomic else REGISTER, params=params)
     ).one()
     if error == "check_circuit":
         if now is None:

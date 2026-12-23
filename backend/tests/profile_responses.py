@@ -57,9 +57,27 @@ async def test_profile_responses(storage, monkeypatch):
     monkeypatch.setattr(Timeline, "mark", observe_phase)
     count = int(os.getenv("PROFILE_REQUESTS", "100"))
     assert 1 <= count <= 1000
+    mode = os.getenv("PROFILE_TOKENS", "shared")
+    assert mode in ("shared", "independent")
+    headers = [AUTH]
     await seed(storage, Policy())
     await update_alias(storage, strategy="failover", targets=[A, B], streaming=True)
     async with AsyncSession(storage) as session, session.begin():
+        if mode == "independent":
+            for i in range(1, 4):
+                key = f"air_test{i}"
+                headers.append({"Authorization": f"Bearer {key}"})
+                session.add(
+                    db.ApiToken(
+                        owner="local",
+                        issued_to="owner",
+                        project="app",
+                        digest=db.digest(key),
+                        id=f"test{i}",
+                        label=f"test{i}",
+                        policy=Policy().model_dump(),
+                    )
+                )
         row = await session.get(db.Workspace, "local")
         cfg = json.loads(json.dumps(row.config))
         cfg["projects"]["app"].update(requests_per_minute=10000, concurrency=8)
@@ -106,14 +124,16 @@ async def test_profile_responses(storage, monkeypatch):
         await app(scope, receive, forward)
 
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=observe), base_url="http://test", headers=AUTH
+        transport=httpx.ASGITransport(app=observe), base_url="http://test"
     ) as client:
 
-        async def one(body):
+        async def one(body, index):
             marks = []
             timing.set(marks)
             start = perf_counter()
-            reply = await client.post(OPENAI, json=body)
+            reply = await client.post(
+                OPENAI, json=body, headers=headers[index % len(headers)]
+            )
             end = perf_counter()
             assert reply.status_code == 200, reply.text
             if body["stream"]:
@@ -126,8 +146,8 @@ async def test_profile_responses(storage, monkeypatch):
             for model in ("a/m", "test"):
                 for stream in (False, True):
                     body = {**RESP, "model": model, "store": False, "stream": stream}
-                    for _ in range(5):
-                        await one(body)
+                    for i in range(5):
+                        await one(body, i % concurrency)
                     samples = []
                     for values in phases.values():
                         values.clear()
@@ -137,8 +157,8 @@ async def test_profile_responses(storage, monkeypatch):
                         samples.extend(
                             await asyncio.gather(
                                 *(
-                                    one(body)
-                                    for _ in range(min(concurrency, count - offset))
+                                    one(body, i)
+                                    for i in range(min(concurrency, count - offset))
                                 )
                             )
                         )
@@ -160,6 +180,7 @@ async def test_profile_responses(storage, monkeypatch):
                                 "stream": stream,
                                 "concurrency": concurrency,
                                 "requests": count,
+                                "tokens": min(concurrency, len(headers)),
                                 "availability_queries": reads,
                                 "pool_pre_ping": POOL_PRE_PING,
                                 "phase_p50_ms": {

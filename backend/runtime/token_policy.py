@@ -336,10 +336,11 @@ class Meter:
         )
         return None
 
-    async def _checkout(self, session):
+    async def _checkout(self, session, *, atomic=False):
         if self.run:
             start = time.monotonic()
-            await session.connection()
+            options = {"isolation_level": "AUTOCOMMIT"} if atomic else None
+            await session.connection(execution_options=options)
             self.run.timeline.mark("database_checkout", start)
 
     def can_register_directly(self, continuation):
@@ -373,7 +374,6 @@ class Meter:
             self.run.refresh_totals()
         # Commit the rate slot only after every admission check succeeds.
         async with db.AsyncSession(self.engine) as s:
-            await self._checkout(s)
             now, error = await self._reserve(s, prepared, job_scope, continuation)
             if error:
                 return error
@@ -400,10 +400,13 @@ class Meter:
         import journal
         from costs import ledger
 
-        if self.can_register_directly(continuation):
+        direct = self.can_register_directly(continuation)
+        atomic = direct and not self.enforced
+        await self._checkout(s, atomic=atomic)
+        if direct:
             locked = time.monotonic()
             error, controlled, now = await journal.register(
-                s, self, prepared, job_scope
+                s, self, prepared, job_scope, atomic=atomic
             )
             self.run.timeline.mark("authorization_query", locked)
             if not error:
