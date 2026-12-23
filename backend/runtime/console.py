@@ -7,6 +7,7 @@ import logging
 import queue
 import re
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from logging.handlers import QueueHandler, QueueListener
@@ -173,7 +174,7 @@ def recovered():
 
 
 @contextmanager
-def phase(name):
+def phase(name: str) -> Iterator[None]:
     context = _context.get()
     start = time.monotonic()
     try:

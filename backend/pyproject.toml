@@ -65,5 +65,6 @@ files = [
     "runtime/telemetry.py",
     "runtime/completions.py",
     "runtime/database.py",
+    "runtime/provider_oauth.py",
     "runtime/timeline.py",
 ]

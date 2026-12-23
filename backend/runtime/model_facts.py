@@ -15,7 +15,7 @@ GROK_BASELINE = "1.0.116"
 VERSION = r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}"
 
 
-def grok_version(value):
+def grok_version(value: object) -> dict[str, str]:
     if not isinstance(value, str) or not re.fullmatch(VERSION, value):
         raise ValueError("Invalid Grok release")
     return {"version": value}
