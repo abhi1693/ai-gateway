@@ -392,10 +392,9 @@ def test_schema_validation_is_local_and_bounded():
 
 
 async def test_google_resource_names_stay_intact():
+    from catalog import connection, http_models
     from model_facts import public_id, reference_id
     from settings import Provider
-
-    from catalog import connection, http_models
 
     p = Provider(
         provider_id="gemini",
@@ -555,3 +554,28 @@ async def test_monitoring_failure_does_not_skip_cost_or_registry_refresh(
     monitoring.assert_awaited_once()
     costs.assert_awaited_once()
     registry.assert_awaited_once()
+
+
+@pytest.mark.parametrize("status", [404, 410, 503])
+async def test_endpoint_http_errors_keep_snapshot_and_identify_public_model(
+    storage, caplog, status
+):
+    now = int(time.time())
+    key = "endpoint/" + KEY
+    await worker.save(storage, key, {"previous": {}}, now - 1000)
+    retry_after = {}
+    caplog.set_level("INFO", logger="metadata")
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(status, text="sensitive-response")
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        cycle = worker._Refresh(storage, client, CONFIG, now, retry_after)
+        await cycle.fetch(
+            key, worker.BASE + "/" + KEY + "/endpoints?secret=value", worker.endpoints
+        )
+    assert KEY in caplog.text and f"HTTP {status}" in caplog.text
+    assert "sensitive-response" not in caplog.text and "secret=value" not in caplog.text
+    assert retry_after == ({} if status == 503 else {KEY: now + 900})
+    async with AsyncSession(storage) as session:
+        old = await session.get(db.PublicFeed, key)
+        assert old.checked == now - 1000 and old.data == {"previous": {}}

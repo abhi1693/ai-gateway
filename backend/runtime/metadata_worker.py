@@ -9,6 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from decimal import Decimal
 
+import catalog
 import database as db
 import httpx
 import job_store
@@ -32,8 +33,6 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
-
-import catalog
 
 REFRESH_ERRORS = (
     httpx.HTTPError,
@@ -241,9 +240,9 @@ class _Refresh:
 
     async def fetch(self, key, url, parse):
         async with self.slots:
+            endpoint = key.startswith("endpoint/")
             try:
                 raw = await download(self.client, url)
-                endpoint = key.startswith("endpoint/")
                 if endpoint and raw["data"]["id"] != key[9:]:
                     # Aliases can resolve to another public release. Keep the last match.
                     delay = self.settings.metadata_endpoint_seconds
@@ -258,12 +257,25 @@ class _Refresh:
                 if not data and not (endpoint and raw["data"]["endpoints"] == []):
                     raise ValueError("empty catalog")
                 await save(self.engine, key, data, int(time.time()))
+            except httpx.HTTPStatusError as exc:
+                # Only public catalog IDs reach this path. Never log URLs or bodies.
+                status = exc.response.status_code
+                if endpoint and status in (404, 410):
+                    delay = max(
+                        self.settings.metadata_catalog_seconds,
+                        self.settings.metadata_endpoint_seconds,
+                    )
+                    self.retry_after[key[9:]] = self.now + delay
+                    LOG.info(
+                        "OpenRouter endpoint statistics unavailable for %s (HTTP %d). Retrying in %d seconds.",
+                        key[9:],
+                        status,
+                        delay,
+                    )
+                    return
+                LOG.warning("Feed refresh failed (%s, HTTP %d)", key, status)
             except REFRESH_ERRORS as exc:
-                LOG.warning(
-                    "Feed refresh failed (%s, %s)",
-                    key.split("/")[0],
-                    type(exc).__name__,
-                )
+                LOG.warning("Feed refresh failed (%s, %s)", key, type(exc).__name__)
 
     async def refresh_endpoints(self):
         keys = [
