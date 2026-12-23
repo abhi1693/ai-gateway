@@ -7,6 +7,10 @@ if [[ ${1:-} == --profile ]]; then
   shift
   target=(backend/tests/profile_router.py)
   set -- -s -q "$@"
+elif [[ ${1:-} == --profile-responses ]]; then
+  shift
+  target=(backend/tests/profile_responses.py)
+  set -- -s -q "$@"
 elif [[ ${1:-} == --browser ]]; then
   shift
   target=(backend/tests/*_browser.py)

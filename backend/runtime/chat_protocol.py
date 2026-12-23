@@ -20,7 +20,7 @@ import searxng
 import speech
 import transcription
 import uploads
-from async_work import LARGE, compute
+from async_work import LARGE, compute, sized_compute
 from contracts import unique_object
 from costs import messages as cost_messages
 from fastapi import HTTPException
@@ -367,8 +367,8 @@ async def _read_payload(request, decision, allow_tools):
                 from compaction import decode_input
                 from conversations import load
 
-                body = await compute(
-                    decode_input, body, request.scope.get("token_meter")
+                body = await sized_compute(
+                    size, decode_input, body, request.scope.get("token_meter")
                 )
                 if protocol == "responses":
                     if "context_management" in body:
@@ -399,7 +399,9 @@ async def _read_payload(request, decision, allow_tools):
                     if isinstance(key, dict) and set(key) == {"id"}:
                         key = key["id"]
                     conversation = await load(request.scope["token_meter"], key)
-            native, view = await compute(
+            # Conversation expansion can add a full history to a tiny wire request.
+            native, view = await sized_compute(
+                None if conversation else size,
                 _native_payload,
                 body,
                 protocol,

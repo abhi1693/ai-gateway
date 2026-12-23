@@ -69,6 +69,25 @@ The [profiler](../backend/tests/profile_router.py) uses the real ASGI applicatio
 
 The default `local` run includes in-app monitoring and final-delivery writes. The `collector` and `outage` modes exercise the private sampler and 100% trace export to a temporary loopback receiver or a closed port. The test checks delivery rows, token settlement and reservation release in each mode. Check the telemetry line for accepted and dropped traces.
 
+### Responses latency
+
+Run `PROFILE_REQUESTS=100 bash scripts/test-postgres.sh --profile-responses` for the [Responses profile](../backend/tests/profile_responses.py). It posts `hi` with `store: false` to a direct model and a two-target failover alias. Each timed request must reach the mock provider exactly once. Five warm-ups per case prime the catalog and connection pool. The stream timer records the first text delta at the ASGI send boundary. Total time includes the final gateway work before the client call returns.
+
+The baseline was `82639dd`. The change runs small JSON operations inline, keeping conversation expansion and large payloads on workers. Each cell shows the median of three run-level measurements before → after. Runs used separate schemas on the same disposable PostgreSQL 17 instance with the Python process pinned to CPUs 2–5. Run order was baseline, updated, updated, baseline, baseline, updated. Each run covered 100 requests per case, in batches of one or four. The 4,800 timed requests used immediate synthetic provider replies and no external network or model generation.
+
+| Target | Callers | Mode | p50 ms | p95 ms | First text p50 ms | Requests/s |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Direct | 1 | JSON | 13.24 → 12.27 | 19.08 → 18.75 | — | 71.89 → 77.76 |
+| Direct | 1 | Stream | 15.33 → 12.37 | 21.44 → 18.99 | 9.63 → 7.78 | 64.47 → 74.85 |
+| Alias | 1 | JSON | 16.45 → 16.04 | 24.56 → 21.97 | — | 57.40 → 60.84 |
+| Alias | 1 | Stream | 17.94 → 16.39 | 25.43 → 22.87 | 12.46 → 11.14 | 51.93 → 59.22 |
+| Direct | 4 | JSON | 32.05 → 25.61 | 41.22 → 36.10 | — | 101.12 → 122.30 |
+| Direct | 4 | Stream | 30.50 → 27.52 | 39.37 → 36.65 | 20.65 → 18.16 | 109.92 → 109.04 |
+| Alias | 4 | JSON | 39.20 → 37.28 | 49.57 → 43.14 | — | 82.54 → 97.09 |
+| Alias | 4 | Stream | 40.42 → 38.62 | 50.17 → 48.74 | 31.07 → 28.80 | 88.40 → 91.35 |
+
+Host load varied. Direct JSON single-caller p50 ranged from 11.75 to 28.40 ms before and 11.78 to 12.92 ms after. Small differences, including the 0.8% decrease in direct streaming throughput at four callers, may be noise. An isolated check of `chat_protocol.payload` plus `protocols.output.deliver` for the same direct JSON fixture took 0.268 → 0.040 ms at p50 over 2,000 iterations after 100 warm-ups. This isolates the three avoided worker handoffs. The full request timings also include database and scheduling costs.
+
 ### Async request path
 
 Three runs per mode used a fresh PostgreSQL 18 instance per run and 200 timed requests per case. The table shows the median of the three run-level p95 measurements for the validated route. This measures inline requests. Background jobs also wait for queue capacity.

@@ -21,7 +21,7 @@ async def empty_database(monkeypatch, request):
     # between loops. The ASGI load profile runs on a single loop.
     options = (
         {}
-        if request.module.__name__.endswith("profile_router")
+        if request.module.__name__.endswith(("profile_router", "profile_responses"))
         else {"poolclass": NullPool}
     )
     test = create_async_engine(

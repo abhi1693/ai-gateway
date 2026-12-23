@@ -56,6 +56,13 @@ async def compute(fn, /, *args, **kwargs):
     )
 
 
+async def sized_compute(size, fn, /, *args, **kwargs):
+    """Run bounded JSON work inline when its wire size is known."""
+    if size is not None and size < LARGE:
+        return fn(*args, **kwargs)
+    return await compute(fn, *args, **kwargs)
+
+
 async def file_io(fn, /, *args, **kwargs):
     return await to_thread.run_sync(
         partial(fn, *args, **kwargs), limiter=limits()["file"]
@@ -91,17 +98,13 @@ async def _isolated(fn, /, *args, **options):
 async def decode(raw, **options):
     if len(raw) >= ISOLATE:
         return await _isolated(loads, raw, **options)
-    if len(raw) < LARGE:
-        return loads(raw, **options)
-    return await compute(loads, raw, **options)
+    return await sized_compute(len(raw), loads, raw, **options)
 
 
 async def encode(value, size, **options):
     if size >= ISOLATE:
         return await _isolated(json.dumps, value, **options)
-    if size < LARGE:
-        return json.dumps(value, **options)
-    return await compute(json.dumps, value, **options)
+    return await sized_compute(size, json.dumps, value, **options)
 
 
 class Document(JSONResponse):

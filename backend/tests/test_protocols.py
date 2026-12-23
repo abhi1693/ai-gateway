@@ -191,3 +191,44 @@ def test_parallel_calls_cannot_bypass_message_limit():
     }
     with pytest.raises(ValueError):
         parse({"model": "m", "input": [call] * (MAX_MESSAGES + 1)}, "responses", None)
+
+
+@pytest.mark.parametrize("length,offloaded", [(2, False), (65536, True)])
+async def test_responses_json_scheduling(monkeypatch, length, offloaded):
+    import json
+
+    import async_work
+    import chat_protocol
+    from fastapi import Request
+    from protocols.output import deliver
+
+    calls = []
+    worker = async_work.compute
+
+    async def observe(fn, *args, **kwargs):
+        calls.append(fn.__name__)
+        return await worker(fn, *args, **kwargs)
+
+    monkeypatch.setattr(async_work, "compute", observe)
+    text = "x" * length
+    body = json.dumps({"model": "a/m", "input": text}).encode()
+
+    async def read():
+        return {"type": "http.request", "body": body}
+
+    request = Request(
+        {"type": "http", "headers": [], "native_protocol": "responses"}, read
+    )
+    view = await chat_protocol.payload(request)
+    assert view["messages"] == [{"role": "user", "content": text}]
+    answer = await deliver(
+        {"output": text},
+        len(body),
+        request.scope["native_request"],
+        None,
+        stored_id=None,
+    )
+    assert json.loads(answer.body) == {"output": text}
+    assert calls == (
+        ["decode_input", "_native_payload", "Document"] if offloaded else []
+    )

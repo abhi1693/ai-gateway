@@ -8,7 +8,7 @@ import failover
 import grok_responses
 import httpx
 import response_store
-from async_work import compute, decode, json_response, unpack
+from async_work import LARGE, Document, decode, json_response, sized_compute, unpack
 from chat_output import Stream, capture_usage, event_data, mark_stream_error
 from claude_output import capture_native_usage
 from contracts import unique_object
@@ -243,7 +243,11 @@ async def deliver(body, size, native, meter, *, stored_id):
         )
         if error is not None:
             return error
-    return await json_response(body, size=size, headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "no-store"}
+    # Translated output can echo request settings much larger than the reply.
+    if 0 < size < LARGE and not native.translated and not native.body.get("tools"):
+        return Document(body, headers=headers)
+    return await json_response(body, size=size, headers=headers)
 
 
 def alias_fields(body, native):
@@ -308,7 +312,9 @@ async def _events(response, native, meter, stored_id, inputs, adapter, routed):
                     is not None
                 ):
                     raise ValueError
-                raw = await compute(render, event)
+                # Alias frames can inherit the entire tool catalog.
+                size = None if routed and native.body.get("tools") else len(raw)
+                raw = await sized_compute(size, render, event)
             yield b"event: " + kind.encode() + b"\ndata: " + raw + b"\n\n"
             if done:
                 return
