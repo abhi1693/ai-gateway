@@ -157,7 +157,7 @@ def install(
                 )
             except (InvalidToken, ValueError, KeyError, TypeError, IndexError):
                 return failure(503, "job_result_unavailable")
-            if time.time() >= job.expires:
+            if job.expires is None or time.time() >= job.expires:
                 return failure(410, "job_expired")
             # Recheck after potentially expensive decryption, including deletion.
             current, _, _ = await store.lookup(meter, job_id, video=video)

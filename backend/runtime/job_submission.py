@@ -203,7 +203,11 @@ class JobSubmission:
         except (TypeError, ValueError, RecursionError, TimeoutError):
             return failure(400, "invalid_request")
         current, _, _ = await store.lookup(meter, job_id)
-        if current["status"] != "succeeded" or time.time() >= job.expires:
+        if (
+            current["status"] != "succeeded"
+            or job.expires is None
+            or time.time() >= job.expires
+        ):
             return failure(410, "job_expired")
         return await self.enqueue(request, body, Headers(headers))
 

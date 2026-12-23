@@ -18,7 +18,7 @@ from database import InferenceJob as Job
 from fastapi import HTTPException
 from router_json import render
 from sqlalchemy import case, delete, func, or_, tuple_, update
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.orm import aliased, defer
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -30,10 +30,12 @@ if TYPE_CHECKING:
 PENDING = ("queued", "running", "cancelling")
 LEASE_SECONDS = 45
 RETENTION_SECONDS = 86400
-SUMMARY = select(Job).options(defer(Job.request), defer(Job.response))
+SUMMARY = select(Job).options(
+    defer(db.attribute(Job.request)), defer(db.attribute(Job.response))
+)
 
 
-def binding(job, purpose):
+def binding(job: Job, purpose: str) -> bytes:
     return (
         json.dumps(
             [
@@ -50,11 +52,11 @@ def binding(job, purpose):
     )
 
 
-def encrypt(job, purpose, data):
+def encrypt(job: Job, purpose: str, data: bytes) -> bytes:
     return db.cipher().encrypt(binding(job, purpose) + data)
 
 
-def decrypt(job, purpose, value):
+def decrypt(job: Job, purpose: str, value: bytes) -> bytes:
     prefix = binding(job, purpose)
     plain = db.cipher().decrypt(value)
     if not hmac.compare_digest(prefix, plain[: len(prefix)]):
@@ -62,16 +64,18 @@ def decrypt(job, purpose, value):
     return plain[len(prefix) :]
 
 
-def unpack(job):
+def unpack(job: Job) -> tuple[dict[str, Any], bytes]:
+    if job.request is None:
+        raise InvalidToken
     headers, body = json.loads(decrypt(job, "request", job.request))
     return headers, json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def is_response(job):
+def is_response(job: Job) -> bool:
     return job.group_id == "resp_bg_" + job.id
 
 
-def result_bytes(job, encrypted):
+def result_bytes(job: Job, encrypted: bytes) -> bytes:
     """Join the visible transcript at read time without duplicating sensitive input."""
     raw = decrypt(job, "response", encrypted)
     if not job.request or is_response(job):
@@ -93,7 +97,9 @@ def result_bytes(job, encrypted):
     return render(result)
 
 
-def follow_up(job, encrypted, content, search_query=None):
+def follow_up(
+    job: Job, encrypted: bytes, content: str, search_query: str | None = None
+) -> tuple[dict[str, Any], bytes]:
     """Rebuild context only under the same active token and current grants."""
     if is_response(job):
         raise HTTPException(400, "unsupported_job_operation")
@@ -130,7 +136,15 @@ def follow_up(job, encrypted, content, search_query=None):
     return headers, render(body)
 
 
-def prepare(meter, body, headers, dedupe, ttl, target, restart_of=None):
+def prepare(
+    meter: "Meter",
+    body: dict[str, Any],
+    headers: dict[str, Any],
+    dedupe: str | None,
+    ttl: float,
+    target: str,
+    restart_of: str | None = None,
+) -> Job:
     # Never store the bearer, client idempotency key, cookies or arbitrary headers.
     canonical = json.dumps([headers, body], ensure_ascii=False, sort_keys=True).encode()
     now = time.time()
@@ -200,18 +214,22 @@ def describe(job: Job, *, now: float | None = None) -> dict[str, Any]:
     return view
 
 
-async def authorize(session, meter, *, read=True):
+async def authorize(
+    session: AsyncSession, meter: "Meter", *, read: bool = True
+) -> None:
     _, error = await meter.authorized(session, read=read)
     if error:
         raise HTTPException(409 if error == "workspace_changed" else 401, error)
 
 
-async def enqueue(meter, job, limit):
+async def enqueue(meter: "Meter", job: Job, limit: int) -> tuple[dict[str, Any], bool]:
     rows, created = await enqueue_many(meter, [job], limit)
     return describe(rows[0]), created
 
 
-async def enqueue_many(meter, jobs, limit):
+async def enqueue_many(
+    meter: "Meter", jobs: list[Job], limit: int
+) -> tuple[list[Job], bool]:
     # Serialize the entire admission across every token of this workspace.
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
@@ -222,7 +240,7 @@ async def enqueue_many(meter, jobs, limit):
         prior = {
             j.dedupe: j
             for j in await session.exec(
-                SUMMARY.where(Job.dedupe.in_([j.dedupe for j in jobs]))
+                SUMMARY.where(col(Job.dedupe).in_([j.dedupe for j in jobs]))
             )
         }
         if prior and all(
@@ -255,16 +273,20 @@ async def enqueue_many(meter, jobs, limit):
     return jobs, True
 
 
-async def check_capacity(session, owner, limit, size, now):
-    count = await session.scalar(
-        select(func.count())
-        .select_from(Job)
-        .where(
-            Job.owner == owner,
-            Job.finished.is_(None),
-            or_(Job.status != "queued", Job.deadline > now),
+async def check_capacity(
+    session: AsyncSession, owner: str, limit: int, size: int, now: float
+) -> None:
+    count = (
+        await session.exec(
+            select(func.count())
+            .select_from(Job)
+            .where(
+                col(Job.owner) == owner,
+                col(Job.finished).is_(None),
+                or_(col(Job.status) != "queued", col(Job.deadline) > now),
+            )
         )
-    )
+    ).one()
     if count + size > limit:
         raise HTTPException(429, "job_queue_full")
 
@@ -277,23 +299,26 @@ def retained(now: float) -> sqlalchemy.ColumnElement[bool]:
 def scoped(
     meter: "Meter", *, workspace: bool = False, include_input: bool = False
 ) -> SelectOfScalar[Job]:
-    query = select(Job).where(Job.owner == meter.owner, retained(time.time()))
+    query = select(Job).where(col(Job.owner) == meter.owner, retained(time.time()))
     if not workspace:
         query = query.where(
-            Job.token_id == meter.identifier, Job.scope == journal.scope(meter)
+            col(Job.token_id) == meter.identifier,
+            col(Job.scope) == journal.scope(meter),
         )
     if not include_input:
         query = query.options(defer(db.attribute(Job.request)))
     return query.options(defer(db.attribute(Job.response)))
 
 
-async def restart_source(meter, identifier, *, workspace=False):
+async def restart_source(
+    meter: "Meter", identifier: str, *, workspace: bool = False
+) -> Job:
     # Only the workspace session may select a replacement credential. API
     # clients have exactly the visibility they would have for a result read.
     async with AsyncSession(meter.engine, expire_on_commit=False) as s, s.begin():
         await authorize(s, meter)
         query = scoped(meter, workspace=workspace, include_input=True)
-        job = (await s.exec(query.where(Job.id == identifier))).first()
+        job = (await s.exec(query.where(col(Job.id) == identifier))).first()
         if job is None:
             raise HTTPException(404, "job_not_found")
         if describe(job)["status"] in PENDING:
@@ -305,26 +330,28 @@ async def restart_source(meter, identifier, *, workspace=False):
         return job
 
 
-async def recent(meter):
+async def recent(meter: "Meter") -> list[dict[str, Any]]:
     async with AsyncSession(meter.engine) as session, session.begin():
         await authorize(session, meter)
         rows = await session.exec(
-            scoped(meter).order_by(Job.created.desc(), Job.id.desc()).limit(50)
+            scoped(meter)
+            .order_by(col(Job.created).desc(), col(Job.id).desc())
+            .limit(50)
         )
         return [describe(job) for job in rows]
 
 
 async def lookup(
-    meter,
-    identifier,
+    meter: "Meter",
+    identifier: str,
     *,
-    result=False,
-    cancel=False,
-    video=False,
-    background=False,
-    inputs=False,
-    remove=False,
-):
+    result: bool = False,
+    cancel: bool = False,
+    video: bool = False,
+    background: bool = False,
+    inputs: bool = False,
+    remove: bool = False,
+) -> tuple[dict[str, Any], bytes | None, Job]:
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
@@ -332,11 +359,11 @@ async def lookup(
         await authorize(session, meter)
         query = scoped(
             meter, include_input=inputs or (result and not background)
-        ).where(Job.id == identifier)
+        ).where(col(Job.id) == identifier)
         if video:
             query = query.where(col(Job.video_options).is_not(None))
         if background:
-            query = query.where(Job.group_id == "resp_bg_" + identifier)
+            query = query.where(col(Job.group_id) == "resp_bg_" + identifier)
         if cancel or remove:
             query = query.with_for_update()
         job = (await session.exec(query)).first()
@@ -355,14 +382,18 @@ async def lookup(
         view = describe(job, now=now)
         value = None
         if result and view["status"] == "succeeded":
-            value = await session.scalar(select(Job.response).where(Job.id == job.id))
+            value = await session.scalar(
+                select(col(Job.response)).where(col(Job.id) == job.id)
+            )
         return view, value, job
 
 
 async def cancel_pending(session: AsyncSession, owner: str, token_id: str) -> None:
     """Stop work authorized by a revoked token without deleting workspace results."""
     query = SUMMARY.where(
-        Job.owner == owner, Job.token_id == token_id, col(Job.finished).is_(None)
+        col(Job.owner) == owner,
+        col(Job.token_id) == token_id,
+        col(Job.finished).is_(None),
     ).with_for_update()
     for job in await session.exec(query):
         cancel_or_erase(job, time.time())
@@ -414,41 +445,43 @@ class Claim:
     id: str
     ticket: str
 
-    async def valid(self, session, meter, *, read):
+    async def valid(self, session: AsyncSession, meter: "Meter", *, read: bool) -> bool:
         return bool(
             await session.scalar(
-                select(Job.id)
+                select(col(Job.id))
                 .where(
-                    Job.id == self.id,
-                    Job.ticket == self.ticket,
-                    Job.status == "running",
-                    Job.lease_until > time.time(),
-                    Job.owner == meter.owner,
-                    Job.token_id == meter.identifier,
-                    Job.scope == journal.scope(meter),
+                    col(Job.id) == self.id,
+                    col(Job.ticket) == self.ticket,
+                    col(Job.status) == "running",
+                    col(Job.lease_until) > time.time(),
+                    col(Job.owner) == meter.owner,
+                    col(Job.token_id) == meter.identifier,
+                    col(Job.scope) == journal.scope(meter),
                 )
                 .with_for_update(read=read)
             )
         )
 
 
-def budget_available(now):
+def budget_available(now: float) -> sqlalchemy.ColumnElement[bool]:
     # Budgeted tokens allow only one outstanding charge. Consider the oldest
     # eligible job even if another consumer is about to lock it. SKIP LOCKED
     # can then move on to other tokens without racing for the same budget.
     earlier = aliased(Job)
     blocked = (
-        select(earlier.id)
+        select(col(earlier.id))
         .where(
-            earlier.owner == Job.owner,
-            earlier.token_id == Job.token_id,
-            earlier.finished.is_(None),
+            col(earlier.owner) == col(Job.owner),
+            col(earlier.token_id) == col(Job.token_id),
+            col(earlier.finished).is_(None),
             or_(
-                earlier.status.in_(("running", "cancelling")),
-                (earlier.deadline > now)
+                col(earlier.status).in_(("running", "cancelling")),
+                (col(earlier.deadline) > now)
                 & (
-                    tuple_(earlier.available, earlier.created, earlier.id)
-                    < tuple_(Job.available, Job.created, Job.id)
+                    tuple_(
+                        col(earlier.available), col(earlier.created), col(earlier.id)
+                    )
+                    < tuple_(col(Job.available), col(Job.created), col(Job.id))
                 ),
             ),
         )
@@ -461,16 +494,16 @@ def budget_available(now):
         hour=0, minute=0, second=0, microsecond=0
     )
     start = case(
-        (token.policy["period"].as_string() == "day", day.timestamp()),
+        (col(token.policy)["period"].as_string() == "day", day.timestamp()),
         else_=day.replace(day=1).timestamp(),
     )
-    pending = func.coalesce(token.activity["pending"].as_float(), 0)
+    pending = func.coalesce(col(token.activity)["pending"].as_float(), 0)
     return or_(
-        token.policy["budget"].as_string().is_(None), (pending < start) & ~blocked
+        col(token.policy)["budget"].as_string().is_(None), (pending < start) & ~blocked
     )
 
 
-async def claim(engine, *, batch=None):
+async def claim(engine: AsyncEngine, *, batch: bool | None = None) -> Job | None:
     async with AsyncSession(engine, expire_on_commit=False) as session, session.begin():
         now = time.time()
         job = (
@@ -478,17 +511,18 @@ async def claim(engine, *, batch=None):
                 select(Job)
                 .join(
                     db.ApiToken,
-                    (db.ApiToken.id == Job.token_id) & (db.ApiToken.owner == Job.owner),
+                    (col(db.ApiToken.id) == col(Job.token_id))
+                    & (col(db.ApiToken.owner) == col(Job.owner)),
                 )
                 .where(
-                    Job.finished.is_(None),
-                    Job.status == "queued",
-                    Job.available <= now,
-                    True if batch is None else Job.batch == batch,
-                    Job.deadline > now,
+                    col(Job.finished).is_(None),
+                    col(Job.status) == "queued",
+                    col(Job.available) <= now,
+                    True if batch is None else col(Job.batch) == batch,
+                    col(Job.deadline) > now,
                     budget_available(now),
                 )
-                .order_by(Job.available, Job.created, Job.id)
+                .order_by(col(Job.available), col(Job.created), col(Job.id))
                 .limit(1)
                 .with_for_update(of=Job, skip_locked=True)
             )
@@ -502,39 +536,45 @@ async def claim(engine, *, batch=None):
         return job
 
 
-async def heartbeat(engine, job):
+async def heartbeat(engine: AsyncEngine, job: Job) -> str | None:
+    if job.ticket is None:
+        return None
     async with AsyncSession(engine) as session, session.begin():
         now = time.time()
-        return await session.scalar(
-            update(Job)
-            .where(
-                Job.id == job.id,
-                Job.ticket == job.ticket,
-                col(Job.lease_until) > now,
-                Job.status == "running",
+        return (
+            await session.exec(
+                update(Job)
+                .where(
+                    col(Job.id) == job.id,
+                    col(Job.ticket) == job.ticket,
+                    col(Job.lease_until) > now,
+                    col(Job.status) == "running",
+                )
+                .values(lease_until=now + LEASE_SECONDS)
+                .returning(col(Job.id))
             )
-            .values(lease_until=now + LEASE_SECONDS)
-            .returning(Job.id)
-        )
+        ).scalar_one_or_none()
 
 
 async def finish(
-    engine,
-    job,
+    engine: AsyncEngine,
+    job: Job,
     *,
-    status,
-    meter=None,
-    error=None,
-    code=None,
-    provider_status=None,
-    provider_error=None,
-    cost_reason=None,
-    response=None,
-    ttl=None,
-    retry=False,
-    delay=0,
-):
+    status: str,
+    meter: "Meter | None" = None,
+    error: str | None = None,
+    code: int | None = None,
+    provider_status: int | None = None,
+    provider_error: dict[str, Any] | None = None,
+    cost_reason: str | None = None,
+    response: bytes | None = None,
+    ttl: float | None = None,
+    retry: bool = False,
+    delay: float = 0,
+) -> str | None:
     """A cancellation or lost grant wins over a late inference response."""
+    if job.ticket is None:
+        return None
     async with AsyncSession(engine) as session, session.begin():
         denied = (
             (await meter.authorized(session, read=True))[1]
@@ -544,12 +584,16 @@ async def finish(
         row = (
             await session.exec(
                 SUMMARY.where(
-                    Job.id == job.id, Job.ticket == job.ticket
+                    col(Job.id) == job.id,
+                    col(Job.ticket) == job.ticket,
+                    col(Job.status).in_(("running", "cancelling")),
                 ).with_for_update()
             )
         ).first()
         if row is None:
             return None
+        # The queue constraint requires a lease for running and cancelling jobs.
+        assert row.lease_until is not None
         now = time.time()
         if row.status == "cancelling":
             end(row, "cancelled", now)
@@ -602,38 +646,44 @@ async def stats(
     }
 
 
-async def cleanup(engine):
+async def cleanup(engine: AsyncEngine) -> None:
     # Never retry an abandoned claim. A provider could already have charged it.
     now = time.time()
-    pending = Job.finished.is_(None)
+    pending = col(Job.finished).is_(None)
+    expired_lease = col(Job.lease_until) <= now
     async with AsyncSession(engine) as session, session.begin():
         for condition, status, error, code in (
             (
-                pending & (Job.status == "queued") & (Job.deadline <= now),
+                pending & (col(Job.status) == "queued") & (col(Job.deadline) <= now),
                 "expired",
                 "job_queue_timeout",
                 410,
             ),
             (
-                pending & (Job.status == "running") & (Job.lease_until <= now),
+                pending & (col(Job.status) == "running") & expired_lease,
                 "interrupted",
                 "job_interrupted",
                 503,
             ),
             (
-                pending & (Job.status == "cancelling") & (Job.lease_until <= now),
+                pending & (col(Job.status) == "cancelling") & expired_lease,
                 "cancelled",
                 None,
                 None,
             ),
-            (Job.response.is_not(None) & (Job.expires <= now), "expired", None, None),
+            (
+                col(Job.response).is_not(None) & (col(Job.expires) <= now),
+                "expired",
+                None,
+                None,
+            ),
         ):
             await session.exec(
                 update(Job)
                 .where(condition)
                 .values(
                     status=status,
-                    finished=func.coalesce(Job.finished, now),
+                    finished=func.coalesce(col(Job.finished), now),
                     ticket=None,
                     lease_until=None,
                     response=None,
@@ -646,10 +696,12 @@ async def cleanup(engine):
             )
         await session.exec(
             delete(db.BatchInput).where(
-                db.BatchInput.created <= now - RETENTION_SECONDS
+                col(db.BatchInput.created) <= now - RETENTION_SECONDS
             )
         )
         await session.exec(
-            delete(db.StoredResponse).where(db.StoredResponse.expires <= now)
+            delete(db.StoredResponse).where(col(db.StoredResponse.expires) <= now)
         )
-        await session.exec(delete(Job).where(Job.finished <= now - RETENTION_SECONDS))
+        await session.exec(
+            delete(Job).where(col(Job.finished) <= now - RETENTION_SECONDS)
+        )

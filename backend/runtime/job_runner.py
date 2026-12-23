@@ -128,6 +128,7 @@ class JobRunner:
                             self.observer.signals.queue_slots.labels("in_use").set(
                                 len(self.active)
                             )
+                            assert job.started is not None
                             self.observer.signals.queue_wait.observe(
                                 max(0, job.started - job.created)
                             )

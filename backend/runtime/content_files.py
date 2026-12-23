@@ -152,7 +152,7 @@ class FileProblem(ValueError):
     """Only fixed codes are safe for returning parser errors to callers."""
 
 
-def filename(name, format=None):
+def filename(name: object, format: str | None = None) -> str:
     if (
         not isinstance(name, str)
         or not 1 <= len(name) <= 120
@@ -169,7 +169,7 @@ def filename(name, format=None):
     return ext
 
 
-def read_url(url, expected=None):
+def read_url(url: object, expected: str | None = None) -> tuple[str, str]:
     if not isinstance(url, str) or not url.startswith("data:"):
         raise FileProblem("invalid_attachment")
     header, sep, encoded = url.partition(",")
@@ -182,7 +182,7 @@ def read_url(url, expected=None):
     return ext, encoded
 
 
-def size_of(value):
+def size_of(value: object) -> int:
     if not isinstance(value, str) or not value or not value.isascii():
         raise FileProblem("invalid_attachment")
     if len(value) > ((WIRE_LIMIT + 2) // 3) * 4:
@@ -196,7 +196,7 @@ def size_of(value):
     return len(raw)
 
 
-def part_info(part):
+def part_info(part: object) -> tuple[str, str, str, int] | None:
     if not isinstance(part, dict) or not isinstance(part.get("type"), str):
         raise FileProblem("invalid_attachment")
     kind = part["type"]
@@ -427,7 +427,9 @@ def requirements(data: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     return inputs, set(data.get("modalities", ())) - {"text"}
 
 
-def history(messages, data=None):
+def history(
+    messages: list[dict[str, Any]], data: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
     # Keep attachments out of model selection, approval checks, and prompt echoes.
     result = []
     for m in messages:
@@ -639,6 +641,8 @@ async def prepare(data: "dict[str, Any]", scope: "Scope") -> None:
                 if editing:
                     scope["image_dimensions"] = checked["dimensions"]
                 if keep:
+                    if inline_mask is None:
+                        raise FileProblem("image_preservation_requires_mask")
                     source_size = checked["source_size"]
                     if options.get("size", "auto") not in ("auto", source_size):
                         raise FileProblem("image_preservation_size_mismatch")
@@ -723,9 +727,11 @@ def provider_media(choices, delivery):
                 delivery.audio_format and ext != delivery.audio_format
             ):
                 raise FileProblem("invalid_provider_file")
-            encoded = item.get("data")
-            files.append((ext, encoded))
-            audio = {"format": ext, "data": encoded}
+            audio_data = item.get("data")
+            if not isinstance(audio_data, str):
+                raise FileProblem("invalid_provider_file")
+            files.append((ext, audio_data))
+            audio = {"format": ext, "data": audio_data}
             if isinstance(item.get("transcript"), str):
                 audio["transcript"] = item["transcript"]
             message["audio"] = audio
