@@ -176,25 +176,6 @@ def result(body):
     return JSONResponse(body, headers=store.PRIVATE)
 
 
-def page(values, params):
-    order = params.get("order", "desc")
-    limit = params.get("limit", "20")
-    check(order in ("asc", "desc") and re.fullmatch("[1-9][0-9]?|100", limit))
-    check(not set(params) - {"order", "limit", "after"})
-    if order == "desc":
-        values = values[::-1]
-    if "after" in params:
-        values = values[position(values, params["after"]) + 1 :]
-    return queue_pages.listing(values[: int(limit)], len(values) > int(limit))
-
-
-def position(values, key):
-    for index, entry in enumerate(values):
-        if entry["id"] == key:
-            return index
-    raise HTTPException(404, "conversation_item_not_found")
-
-
 def install(api, endpoint):
     @api.post(PATH, max_body_size=content_files.TEXT_LIMIT)
     @endpoint
@@ -240,7 +221,11 @@ def install(api, endpoint):
         meter = request.scope["token_meter"]
         conv = await load(meter, conversation_id)
         if request.method == "GET":
-            return result(page(conv.doc["items"], request.query_params))
+            return result(
+                queue_pages.item_page(
+                    conv.doc["items"], request.query_params, "conversation"
+                )
+            )
         data = await read(request)
         check(set(data) == {"items"})
         added = items(data["items"])
@@ -255,7 +240,7 @@ def install(api, endpoint):
         meter = request.scope["token_meter"]
         conv = await load(meter, conversation_id)
         values = conv.doc["items"]
-        index = position(values, item_id)
+        index = queue_pages.position(values, item_id, "conversation")
         if request.method == "GET":
             return result(values[index])
         values.pop(index)

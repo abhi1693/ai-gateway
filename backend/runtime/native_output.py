@@ -71,11 +71,13 @@ def _count(body, claude):
 async def receive(response, mime, data, native, meter, stack):
     claude = native.protocol == "messages"
     stored_id = response_store.identifier() if native.body.get("store") else None
+    inputs = native.body["input"] if stored_id else None
     if data.get("stream"):
         if mime != "text/event-stream":
             raise ValueError
         return Stream(
-            _events(response, claude, meter, stored_id, native.conversation), stack
+            _events(response, claude, meter, stored_id, native.conversation, inputs),
+            stack,
         )
     if mime != "application/json":
         raise ValueError
@@ -90,7 +92,9 @@ async def receive(response, mime, data, native, meter, stack):
     except (AttributeError, KeyError) as exc:
         raise ValueError from exc
     if stored_id or native.conversation:
-        error = await response_store.save(meter, body, stored_id, native.conversation)
+        error = await response_store.save(
+            meter, body, stored_id, native.conversation, inputs
+        )
         if error is not None:
             return error
     return await json_response(
@@ -98,7 +102,9 @@ async def receive(response, mime, data, native, meter, stack):
     )
 
 
-async def _events(response, claude, meter, stored_id=None, conversation=None):
+async def _events(
+    response, claude, meter, stored_id=None, conversation=None, inputs=None
+):
     obs = meter.observation if meter else None
     started = False
     try:
@@ -155,7 +161,7 @@ async def _events(response, claude, meter, stored_id=None, conversation=None):
                     if (
                         done
                         and await response_store.save(
-                            meter, nested, stored_id, conversation
+                            meter, nested, stored_id, conversation, inputs
                         )
                         is not None
                     ):

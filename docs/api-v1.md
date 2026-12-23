@@ -24,6 +24,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Anthropic Message
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
 | `POST /v1/responses/compact` | [Compact conversation history](#compact-conversation-history) for reuse with a text model or alias. |
 | `POST /v1/conversations` | [Create a conversation](#conversations) and reuse history across compatible Responses models. |
+| `GET /v1/responses/{response_id}/input_items` | List [saved response inputs](#stored-responses) with cursor pagination. |
 | `GET /v1/responses/{response_id}`, `DELETE /v1/responses/{response_id}` | [Read or delete a saved response](#stored-responses) using the token that created it. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
@@ -366,7 +367,7 @@ Encrypted history expires 24 hours after the last write. Access requires the ori
 
 ### Stored responses
 
-Storage is off by default. Send the JSON boolean `store: true` on `POST /v1/responses` to save the final response envelope, including any metadata or instructions it contains. The gateway assigns a new `resp_…` ID and encrypts the result for 24 hours. For streaming requests, use the ID from the terminal `response.completed` or `response.incomplete` event. An interrupted stream leaves no retrievable partial response.
+Storage is off by default. Send the JSON boolean `store: true` on `POST /v1/responses` to save the input items and final response envelope, including any metadata or instructions it contains. The gateway assigns a new `resp_…` ID and encrypts the result for 24 hours. For streaming requests, use the ID from the terminal `response.completed` or `response.incomplete` event. An interrupted stream leaves no retrievable partial response.
 
 ```python
 with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
@@ -374,10 +375,13 @@ with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
         model=os.environ["OPENAI_TARGET"], input="Say hello", store=True
     )
     print(client.responses.retrieve(saved.id).output_text)
+    print(client.responses.input_items.list(saved.id, order="asc").data)
     client.responses.delete(saved.id)
 ```
 
-Use the same gateway token and unchanged project, permissions and workspace revision. Retrieval and deletion are local operations. Neither contacts the provider or repeats inference. Unknown, expired, deleted and inaccessible IDs return 404. Deletion removes the saved envelope and leaves usage accounting intact. The gateway does not accept upstream IDs for lookup, replay SSE events, or implement `previous_response_id` or background cancellation.
+`GET /v1/responses/{response_id}/input_items` lists the inputs as they were at generation time, including expanded conversation history. Later conversation edits do not change this snapshot. A string input becomes one user message. Results are newest first by default. Use `order=asc` for chronological order, `limit` (1–100, default 20) and `after` with the previous page’s `last_id`. Inline image URLs are saved but omitted from the list unless you request `include[]=message.input_image.image_url`. Other include options are unsupported. Responses saved before input capture return 404 on this route.
+
+Use the same gateway token and unchanged project, permissions and workspace revision. Retrieval and deletion are local operations. Neither contacts the provider or repeats inference. Unknown, expired, deleted and inaccessible IDs return 404. Deletion removes the saved inputs and envelope and leaves usage accounting intact. The gateway does not accept upstream IDs for lookup, replay SSE events, or implement `previous_response_id` or background cancellation.
 
 ### Count input tokens
 

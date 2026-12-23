@@ -42,3 +42,26 @@ def listing(data, has_more):
         "first_id": data[0]["id"] if data else None,
         "last_id": data[-1]["id"] if data else None,
     }
+
+
+def item_page(values, params, kind):
+    order = params.get("order", "desc")
+    limit = params.get("limit", "20")
+    if (
+        order not in ("asc", "desc")
+        or not re.fullmatch("[1-9][0-9]?|100", limit)
+        or set(params) - {"order", "limit", "after"}
+    ):
+        raise HTTPException(400, f"invalid_{kind}_request")
+    if order == "desc":
+        values = values[::-1]
+    if "after" in params:
+        values = values[position(values, params["after"], kind) + 1 :]
+    return listing(values[: int(limit)], len(values) > int(limit))
+
+
+def position(values, key, kind):
+    for index, entry in enumerate(values):
+        if entry["id"] == key:
+            return index
+    raise HTTPException(404, kind + "_item_not_found")

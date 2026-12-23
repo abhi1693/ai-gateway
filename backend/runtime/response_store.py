@@ -8,6 +8,7 @@ import time
 import database as db
 import job_store
 import journal
+import queue_pages
 from async_work import compute
 from chat_protocol import failure
 from cryptography.fernet import InvalidToken
@@ -55,10 +56,32 @@ def new_row(meter, key):
     )
 
 
-async def commit(meter, body=None, conversation=None):
+def snapshot(inputs):
+    if isinstance(inputs, str):
+        inputs = [{"role": "user", "content": inputs}]
+    values = []
+    prefixes = {
+        "message": "msg_",
+        "function_call": "fc_",
+        "function_call_output": "fco_",
+    }
+    for value in inputs:
+        kind = value.get("type", "message")
+        item = {**value, "type": kind, "id": prefixes[kind] + secrets.token_hex(16)}
+        if kind == "message" and isinstance(item["content"], str):
+            item["content"] = [{"type": "input_text", "text": item["content"]}]
+        values.append(item)
+    return values
+
+
+def pack_response(row, body, inputs):
+    return encrypt(row, [body, snapshot(inputs)])
+
+
+async def commit(meter, body=None, conversation=None, inputs=None):
     if body is not None:
         saved = new_row(meter, body["id"])
-        saved.payload = await compute(encrypt, saved, body)
+        saved.payload = await compute(pack_response, saved, body, inputs)
     if conversation:
         row = conversation.row
         payload = await compute(conversation.pack)
@@ -87,14 +110,14 @@ async def commit(meter, body=None, conversation=None):
             session.add(saved)
 
 
-async def save(meter, body, stored_id, conversation):
+async def save(meter, body, stored_id, conversation, inputs):
     if stored_id:
         body.update(id=stored_id, store=True)
     try:
         if conversation:
             body["conversation"] = {"id": conversation.row.id}
             conversation.complete(body["output"])
-        await commit(meter, body if stored_id else None, conversation)
+        await commit(meter, body if stored_id else None, conversation, inputs)
     except HTTPException as exc:
         return failure(exc.status_code, exc.detail)
     except SQLAlchemyError:
@@ -150,17 +173,49 @@ async def load(meter, key, kind):
     return row, data
 
 
+def read_response(data, params):
+    saved = json.loads(data)
+    # Earlier response records contain only the provider envelope.
+    if isinstance(saved, dict):
+        if params is not None:
+            raise HTTPException(404, "response_inputs_not_stored")
+        return data
+    body, items = saved
+    if params is None:
+        return render(body)
+    includes = params.getlist("include") + params.getlist("include[]")
+    if any(field != "message.input_image.image_url" for field in includes):
+        raise HTTPException(400, "unsupported_response_options")
+    page = queue_pages.item_page(
+        items,
+        {k: v for k, v in params.items() if k not in ("include", "include[]")},
+        "response",
+    )
+    if not includes:
+        for item in page["data"]:
+            if item["type"] == "message":
+                for block in item["content"]:
+                    if block["type"] == "input_image":
+                        block.pop("image_url", None)
+    return render(page)
+
+
 def install(api, endpoint):
+    @api.get("/v1/responses/{response_id}/input_items")
     @api.get("/v1/responses/{response_id}")
     @api.delete("/v1/responses/{response_id}")
     @endpoint
     async def resource(request: Request, response_id: str):
         if not re.fullmatch("resp_[a-f0-9]{32}", response_id):
             return failure(404, "response_not_found")
-        if request.query_params:
+        inputs = request.url.path.endswith("/input_items")
+        if not inputs and request.query_params:
             return failure(400, "unsupported_response_options")
         meter = request.scope["token_meter"]
         if request.method == "DELETE":
             return await remove(meter, response_id, "response")
         _, data = await load(meter, response_id, "response")
+        data = await compute(
+            read_response, data, request.query_params if inputs else None
+        )
         return Response(data, media_type="application/json", headers=PRIVATE)
