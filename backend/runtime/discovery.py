@@ -509,7 +509,10 @@ def install(
             return describe(
                 "POST",
                 **contract,
-                parameters=sorted(FIELDS - {"provider"} if restricted else FIELDS),
+                parameters=sorted(
+                    (FIELDS - {"provider"} if restricted else FIELDS)
+                    | {"store", "metadata"}
+                ),
                 model_patterns=["<alias>"]
                 if restricted
                 else [

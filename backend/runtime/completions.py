@@ -647,6 +647,10 @@ def install(
     async def validate_request(request: Request):
         return await inference(request, decision=False, preview=True)
 
+    import stored_chats
+
+    stored_chats.install(api, jobs.endpoint)
+
     @api.post("/v1/systemone")
     async def systemone(request: Request):
         return await inference(request, decision=True)
@@ -753,7 +757,11 @@ def install(
                 cfg_alias,
                 routed=routed,
             )
-            return await _watch_inference(request, stack, operation)
+            response = await _watch_inference(request, stack, operation)
+            snapshot = request.scope.get("chat_snapshot")
+            if snapshot and not preview and response.status_code == 200:
+                return await stored_chats.save(request, snapshot, response)
+            return response
 
     def cache_destination(choice, data, *, caps=None):
         name = choice.connection

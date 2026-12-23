@@ -28,17 +28,18 @@ def check(condition):
         raise HTTPException(400, "invalid_conversation_request")
 
 
-def metadata(value):
+def metadata(value, *, error="invalid_conversation_request"):
     if value is None:
         return {}
-    check(
+    if not (
         isinstance(value, dict)
         and len(value) <= 16
         and all(
             0 < len(k) <= 64 and isinstance(v, str) and len(v) <= 512
             for k, v in value.items()
         )
-    )
+    ):
+        raise HTTPException(400, error)
     return value
 
 

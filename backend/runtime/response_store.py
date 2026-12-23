@@ -133,8 +133,11 @@ async def save(meter, body, stored_id, conversation, inputs):
 
 
 def visible(meter, response_id):
+    return (StoredResponse.id == response_id, *scope_filters(meter))
+
+
+def scope_filters(meter):
     return (
-        StoredResponse.id == response_id,
         StoredResponse.owner == meter.owner,
         StoredResponse.token_id == meter.identifier,
         StoredResponse.scope == journal.scope(meter),

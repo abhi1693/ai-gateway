@@ -415,8 +415,10 @@ async def _read_payload(request, decision, allow_tools):
         else None
     )
     if len(body) >= LARGE:
-        return await compute(parse, body, decision, allow_tools, meter=meter)
-    return parse(body, decision, allow_tools, meter=meter)
+        return await compute(
+            parse, body, decision, allow_tools, meter=meter, scope=request.scope
+        )
+    return parse(body, decision, allow_tools, meter=meter, scope=request.scope)
 
 
 def _native_payload(body, protocol, version, conversation, size):
@@ -426,7 +428,7 @@ def _native_payload(body, protocol, version, conversation, size):
     return native, validate_payload(view, size, decision=False, allow_tools=True)
 
 
-def parse(body, decision=False, allow_tools=False, *, meter=None):
+def parse(body, decision=False, allow_tools=False, *, meter=None, scope=None):
     if len(body) > INPUT_LIMIT and (decision or len(body) > content_files.WIRE_LIMIT):
         raise OverflowError
     data = json.loads(body, object_pairs_hook=unique_object)
@@ -443,6 +445,15 @@ def parse(body, decision=False, allow_tools=False, *, meter=None):
         from compaction import restore
 
         restore(data.get("messages"), meter)
+        save = data.pop("store", False)
+        if type(save) is not bool:
+            raise ValueError
+        if save and scope is None:
+            raise ValueError
+        if save:
+            from stored_chats import capture
+
+            scope["chat_snapshot"] = capture(data)
     return validate_payload(data, len(body), decision, allow_tools)
 
 

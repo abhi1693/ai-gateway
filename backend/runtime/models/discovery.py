@@ -32,7 +32,7 @@ class RequestFields(ABC):
             "routing_task",
             "task_id",
         }
-        params.update(("output_file", "include_input"))
+        params.update(("output_file", "include_input", "store", "metadata"))
         if caps.outputs is not None:
             if "audio" not in caps.outputs:
                 params.discard("audio")

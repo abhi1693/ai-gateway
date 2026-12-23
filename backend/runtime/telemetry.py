@@ -435,6 +435,13 @@ class Observer:
         }.get(scope["path"], "workspace")
         if scope.get("job_claim"):
             operation = "job_execution"
+        elif (
+            scope["path"] == "/v1/chat/completions" and scope.get("method") == "GET"
+        ) or (
+            scope["path"].startswith("/v1/chat/completions/")
+            and scope["path"] != "/v1/chat/completions/validate"
+        ):
+            operation = "stored_chat"
         elif scope["path"].startswith("/v1/responses/") and scope["path"] not in (
             "/v1/responses/input_tokens",
             "/v1/responses/compact",

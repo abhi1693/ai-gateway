@@ -31,6 +31,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Anthropic Message
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
+| `GET /v1/chat/completions` | List [stored Chat Completions](#stored-chat-completions) for the current token. |
 | `POST /v1/chat/completions` | One chat response or an SSE stream. A named policy may call more than one upstream. |
 | `GET /v1/traces` | The latest 50 admitted requests for this credential under the current grants and workspace revision. `data` contains summaries, `quality` aggregates caller feedback. |
 | `GET /v1/traces/{trace_id}` | Retrieve one summary by `X-AI-Trace-ID` under the same permissions as the list, including records outside the latest 50. Returns the summary directly. Unknown, inaccessible and expired IDs return 404. Retention is 30 days. |
@@ -298,6 +299,35 @@ with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
 Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
 
 Use a direct Anthropic API connection for Messages. Responses routing is enabled for OpenAI, OpenRouter, xAI, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The selected server and model must support the Responses wire format and the requested options. Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+
+### Stored Chat Completions
+
+For any authorized direct chat model or workspace alias, set `store: true` on a non-streaming `POST /v1/chat/completions` request. The gateway saves the input messages, optional metadata and successful final answer locally for 24 hours. This includes inline attachments in the messages. Storage is off by default. Validation requests and failed generations do not create records.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    chats = client.chat.completions
+    saved = chats.create(
+        model=os.environ["OPENAI_TARGET"],
+        messages=[{"role": "user", "content": "Say hello"}],
+        store=True,
+        metadata={"project": "demo"},
+    )
+    print(chats.retrieve(saved.id).choices[0].message.content)
+    print(chats.messages.list(saved.id).data)
+    chats.update(saved.id, metadata={"project": "reviewed"})
+    chats.delete(saved.id)
+```
+
+| Operation | Behavior |
+| --- | --- |
+| `GET /v1/chat/completions` | List answers, optionally filtered by requested or returned `model` and exact tags such as `metadata[project]=demo`. |
+| `GET /v1/chat/completions/{id}` | Retrieve the final completion and metadata. |
+| `GET /v1/chat/completions/{id}/messages` | List the input messages for this completion. |
+| `POST /v1/chat/completions/{id}` | Replace only `metadata`. Supply up to 16 string pairs, with keys up to 64 characters and values up to 512. An empty object clears the tags. |
+| `DELETE /v1/chat/completions/{id}` | Delete the encrypted answer, messages and metadata. Usage accounting remains intact. |
+
+Both lists default to oldest first. Use `order=desc` for newest first, `limit` (1–100, default 20), and `after` with the previous page’s `last_id`. Large records can shorten a page. Follow `has_more` to continue. Use the original token with unchanged permissions and workspace revision. Reads, updates and deletion do not call a provider or extend the expiry.
 
 ### Compact conversation history
 
