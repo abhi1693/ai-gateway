@@ -111,6 +111,8 @@ files = [
     "runtime/claude_output.py",
     "runtime/service.py",
     "runtime/videos.py",
+    "runtime/jobs.py",
+    "runtime/job_submission.py",
     "runtime/intent.py",
     "runtime/image_inputs.py",
     "runtime/searxng.py",

@@ -33,10 +33,12 @@ from settings import Settings
 from starlette.datastructures import Headers
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from typing import Any
 
     from fastapi import Response
-    from settings import Alias
+    from settings import Alias, Project
+    from token_policy import Policy
 
 PRIVATE = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
 
@@ -59,7 +61,7 @@ def forwarded(headers: Headers) -> dict[str, str]:
     return result
 
 
-async def read_follow_up(request):
+async def read_follow_up(request: Request) -> dict[str, str]:
     async with asyncio.timeout(15):
         raw = bytearray()
         async for chunk in request.stream():
@@ -92,8 +94,8 @@ def batch_requested(headers: Headers, inherited: Headers) -> bool:
 @dataclass(frozen=True, slots=True, repr=False)
 class JobSubmission:
     cfg: Settings
-    selection: Callable
-    disabled: dict
+    selection: "Callable[[Project, Sequence[str], bool], dict[str, str]]"
+    disabled: dict[str, list[str]]
 
     def target(
         self, request: "Request", headers: "Headers", body: "dict[str, Any]"
@@ -119,7 +121,13 @@ class JobSubmission:
             return model, alias
         return self.direct_target(project, policy, headers, body), None
 
-    def direct_target(self, project, policy, headers, body):
+    def direct_target(
+        self,
+        project: "Project",
+        policy: "Policy",
+        headers: Headers,
+        body: "dict[str, Any]",
+    ) -> str:
         if policy.aliases is not None:
             raise HTTPException(403, "alias_required")
         data = body.copy()
@@ -160,7 +168,7 @@ class JobSubmission:
             n in self.cfg.providers and self.cfg.providers[n].openai_api for n in names
         )
 
-    async def submit(self, request: Request):
+    async def submit(self, request: Request) -> JSONResponse:
         queue = request.scope["job_queue"]
         if queue.stopping:
             return failure(503, "job_queue_stopping")
@@ -171,7 +179,7 @@ class JobSubmission:
             return body
         return await self.enqueue(request, body, request.headers)
 
-    async def follow_up(self, request: Request, job_id: str):
+    async def follow_up(self, request: Request, job_id: str) -> JSONResponse:
         if request.scope["job_queue"].stopping:
             return failure(503, "job_queue_stopping")
         if forwarded(request.headers):
@@ -213,7 +221,7 @@ class JobSubmission:
             return failure(410, "job_expired")
         return await self.enqueue(request, body, Headers(headers))
 
-    async def restart(self, request: Request, job_id: str):
+    async def restart(self, request: Request, job_id: str) -> JSONResponse:
         if request.scope["job_queue"].stopping:
             return failure(503, "job_queue_stopping")
         # This action only replays an existing input. Do not silently accept
@@ -339,7 +347,14 @@ class JobSubmission:
             queue.wake.set()
         return view
 
-    async def enqueue(self, request, body, headers, *, restart_of=None):
+    async def enqueue(
+        self,
+        request: Request,
+        body: "dict[str, Any]",
+        headers: Headers,
+        *,
+        restart_of: str | None = None,
+    ) -> JSONResponse:
         view = await self.create(request, body, headers, restart_of=restart_of)
         return JSONResponse(
             view,

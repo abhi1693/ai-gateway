@@ -5,7 +5,7 @@ import json
 import re
 import time
 from functools import wraps
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import batches
 import content_files
@@ -22,15 +22,22 @@ from job_submission import PRIVATE, JobSubmission
 from sqlalchemy.exc import SQLAlchemyError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import AsyncIterator, Callable, Sequence
+    from typing import Any
 
     from fastapi import FastAPI
+    from job_runner import JobRunner
     from settings import Project, Settings
+    from token_policy import Meter
 
 
-def endpoint(fn):
+class CheckedEndpoint(Protocol):
+    async def __call__(self, request: Request, **kwargs: str) -> Response: ...
+
+
+def endpoint(fn: response_store.Handler) -> CheckedEndpoint:
     @wraps(fn)
-    async def checked(request: Request, **kwargs):
+    async def checked(request: Request, **kwargs: str) -> Response:
         if not request.scope.get("job_queue"):
             return failure(401, "invalid_api_key")
         if "job_id" in kwargs and not re.fullmatch("[a-f0-9]{32}", kwargs["job_id"]):
@@ -43,7 +50,9 @@ def endpoint(fn):
     return checked
 
 
-async def changes(meter, view, queue):
+async def changes(
+    meter: "Meter", view: "dict[str, Any]", queue: "JobRunner"
+) -> "AsyncIterator[str]":
     last = None
     heartbeat = time.monotonic()
     while True:
@@ -73,7 +82,7 @@ def install(
 
     @api.options("/v1/jobs")
     @endpoint
-    async def options(request: Request):
+    async def options(request: Request) -> JSONResponse:
         settings = request.scope["job_queue"].settings
         return JSONResponse(
             {
@@ -99,22 +108,22 @@ def install(
 
     @api.post("/v1/jobs", max_body_size=content_files.WIRE_LIMIT)
     @endpoint
-    async def submit(request: Request):
+    async def submit(request: Request) -> JSONResponse:
         return await submission.submit(request)
 
     @api.post("/v1/jobs/{job_id}/continue", max_body_size=content_files.TEXT_LIMIT)
     @endpoint
-    async def follow_up(request: Request, job_id: str):
+    async def follow_up(request: Request, job_id: str) -> JSONResponse:
         return await submission.follow_up(request, job_id)
 
     @api.post("/v1/jobs/{job_id}/restart")
     @endpoint
-    async def restart(request: Request, job_id: str):
+    async def restart(request: Request, job_id: str) -> JSONResponse:
         return await submission.restart(request, job_id)
 
     @api.get("/v1/jobs")
     @endpoint
-    async def listing(request: Request):
+    async def listing(request: Request) -> JSONResponse:
         return JSONResponse(
             {
                 "object": "list",
@@ -125,13 +134,13 @@ def install(
 
     @api.get("/v1/jobs/{job_id}")
     @endpoint
-    async def status(request: Request, job_id: str):
+    async def status(request: Request, job_id: str) -> JSONResponse:
         view, _, _ = await store.lookup(request.scope["token_meter"], job_id)
         return JSONResponse(view, headers=PRIVATE)
 
     @api.delete("/v1/jobs/{job_id}")
     @endpoint
-    async def cancel(request: Request, job_id: str):
+    async def cancel(request: Request, job_id: str) -> JSONResponse:
         view, _, _ = await store.lookup(
             request.scope["token_meter"], job_id, cancel=True
         )
@@ -142,10 +151,12 @@ def install(
 
     @api.get("/v1/jobs/{job_id}/result")
     @endpoint
-    async def result(request: Request, job_id: str):
+    async def result(request: Request, job_id: str) -> Response:
         return await read_result(request, job_id)
 
-    async def read_result(request, job_id, *, video=False):
+    async def read_result(
+        request: Request, job_id: str, *, video: bool = False
+    ) -> Response:
         meter = request.scope["token_meter"]
         view, encrypted, job = await store.lookup(
             meter, job_id, result=True, video=video
@@ -194,7 +205,7 @@ def install(
 
     @api.get("/v1/jobs/{job_id}/events")
     @endpoint
-    async def events(request: Request, job_id: str):
+    async def events(request: Request, job_id: str) -> StreamingResponse:
         meter = request.scope["token_meter"]
         view, _, _ = await store.lookup(meter, job_id)
         return StreamingResponse(
