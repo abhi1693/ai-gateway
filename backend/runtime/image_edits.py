@@ -6,6 +6,28 @@ import content_files
 from starlette.datastructures import UploadFile
 
 PATH = "/v1/images/edits"
+VARIATIONS = "/v1/images/variations"
+SOURCE_PATHS = (PATH, VARIATIONS)
+
+
+def variation(data):
+    """Adapt a prompt-free variation to a single authorized image edit."""
+    images = data.get("images")
+    if (
+        "prompt" in data
+        or "mask" in data
+        or not isinstance(images, list)
+        or len(images) != 1
+    ):
+        raise content_files.FileProblem("invalid_image_variation")
+    return {
+        **data,
+        "prompt": (
+            "Create a distinct variation of the source image. Keep the main subject, "
+            "visual style and any lettering recognizable. Vary the lighting, textures "
+            "and fine details without adding text or unrelated objects."
+        ),
+    }
 
 
 def upload(part):

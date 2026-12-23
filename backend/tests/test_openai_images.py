@@ -352,3 +352,11 @@ async def test_alias_only_image_job_and_safe_failure(storage):
         assert edited.headers["X-AI-Trace-ID"]
         assert edited.json()["data"] == [{"b64_json": png()}]
         assert calls == ["/v1/responses"] * 3
+        variations = "/v1/images/variations"
+        assert variations in detail.json()["supported_endpoints"]
+        varied = await c.post(
+            variations, json={"model": "art", "images": edit["images"]}
+        )
+        assert varied.status_code == 200, varied.text[:200]
+        assert varied.json()["data"] == [{"b64_json": png()}]
+        assert calls == ["/v1/responses"] * 4

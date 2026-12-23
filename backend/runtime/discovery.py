@@ -202,6 +202,11 @@ def model_endpoints(variants, purpose, provider):
         paths.append(image_generation.PATH)
     if any(v.get("image_editing") for v in variants):
         paths.append(image_edits.PATH)
+    if any(
+        v.get("image_editing") and v["image_min_inputs"] <= 1 <= v["image_max_inputs"]
+        for v in variants
+    ):
+        paths.append(image_edits.VARIATIONS)
     return paths
 
 

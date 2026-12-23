@@ -529,7 +529,7 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
     # Retain the PNG signature, IHDR and IEND, but remove the image data.
     raw = base64.b64decode(returned)
     corrupt = base64.b64encode(raw[:33] + raw[-12:]).decode()
-    results = iter((returned, corrupt, returned, returned, returned))
+    results = iter((returned, corrupt, returned, returned, returned, returned))
     turns = []
     tid = str(uuid4())
     saved = tmp_path / "generated_images" / tid / "picture.png"
@@ -639,6 +639,11 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
                 },
             )
             assert edited.json()["data"] == [{"b64_json": returned}]
+            varied = await client.post(
+                "/v1/images/variations",
+                json={"model": body["model"], "images": [{"image_url": SOURCE}]},
+            )
+            assert varied.json()["data"] == [{"b64_json": returned}]
             assert "Image 1 is the source" in turns[-1][0]
             assert not saved.exists()
             assert account.active == 0
@@ -758,6 +763,15 @@ async def test_reference_jobs_match_alias_permissions(storage):
         assert not calls
         detail = (await c.get("/v1/models/new?purpose=image")).json()
         assert "/v1/images/edits" not in detail["supported_endpoints"]
+        assert "/v1/images/variations" not in detail["supported_endpoints"]
+        denied = await c.post(
+            "/v1/images/variations",
+            json={"model": "new", "images": [{"image_url": SOURCE}]},
+        )
+        assert (
+            denied.status_code == 403
+            and denied.json()["error"]["code"] == "image_editing_disabled"
+        )
         gallery = (await c.options(CHAT, params={"model": "team"})).json()
         assert all(not v["image_references"] for v in gallery["variants"])
         assert {v["image_mask"] for v in gallery["variants"]} == {True, False}

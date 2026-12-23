@@ -11,6 +11,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/models` | Token-scoped OpenAI model list. Each entry includes `id`, `object`, `created`, `owned_by` and `is_alias`. `X-AI-Provider: name` narrows discovery to a permitted account. |
 | `GET /v1/models/{model_id}` | Retrieve one visible catalog entry by exact ID. The same purpose and provider filters apply. Hidden and unknown IDs return 404. |
 | `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
+| `POST /v1/images/variations` | Create one variation from one source image without supplying a prompt. |
 | `POST /v1/images/edits` | Edit a source image with optional references and a mask where supported. |
 | `POST /v1/images/generations` | Generate one inline image from a prompt using a permitted model or alias. |
 | `POST /v1/audio/translations` | Translate one audio file into English using an authorized model or alias. |
@@ -340,6 +341,21 @@ Choose `output_format` from one variant’s `image_output_formats` with `image_m
 - OpenAI Images supports `png`, `jpeg` and `webp`. [GPT Image 2.6](https://developers.openai.com/api/docs/guides/image-generation) also supports `gif` and `svg` through the direct Image API, subject to provider access.
 - [OpenRouter Images](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) uses the model’s advertised formats. Codex and generic chat paths return their native format without a format selector.
 - The gateway accepts static SVG geometry and text with explicit dimensions or a viewBox. It rejects active content, stylesheets, embedded images and external links. GIFs are limited to 128 frames and 64 Mi pixels across frames.
+
+### Image variations
+
+Choose a model or alias with `/v1/images/variations` in `supported_endpoints` from `GET /v1/models/{id}?purpose=image`. Upload one still PNG, JPEG or WebP image up to 5 MiB.
+
+```sh
+curl "$GATEWAY_ORIGIN/v1/images/variations" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -F "model=$IMAGE_TARGET" -F "image=@source.png" \
+  -F "response_format=b64_json"
+```
+
+For JSON, send `model` and an `images` array containing one `{"image_url":"data:image/png;base64,…"}` object. The result contains one base64 image in `data[0].b64_json`. Use the target’s supported edit sizes, qualities and output formats. Use `/v1/images/edits` for a custom prompt, references or a mask.
+
+[OpenAI retired the native variations endpoint](https://developers.openai.com/api/reference/resources/images/methods/create_variation). The gateway uses the selected provider’s image editing workflow and standard edit pricing. It asks the model to vary lighting, textures and fine details while keeping the subject, style and lettering recognizable. Results depend on the model.
 
 ### Image edits
 

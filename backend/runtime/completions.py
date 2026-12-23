@@ -572,6 +572,7 @@ def install(
             return failure(exc.status_code, exc.detail)
         return JSONResponse({"recorded": True}, headers={"Cache-Control": "no-store"})
 
+    @api.post(image_edits.VARIATIONS, max_body_size=content_files.WIRE_LIMIT)
     @api.post(image_edits.PATH, max_body_size=content_files.WIRE_LIMIT)
     @api.post(image_generation.PATH, max_body_size=content_files.WIRE_LIMIT)
     async def images(request: Request):
@@ -699,7 +700,7 @@ def install(
             if media_type(request) != "multipart/form-data":
                 return failure(415, "expected_multipart")
         elif not is_json_request(request) and not is_edit_upload(request):
-            if request.scope.get("image_endpoint") == image_edits.PATH:
+            if request.scope.get("image_endpoint") in image_edits.SOURCE_PATHS:
                 return failure(415, "expected_json_or_multipart")
             return failure(415, "expected_json")
         now = time.monotonic()

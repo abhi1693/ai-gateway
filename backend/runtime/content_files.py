@@ -63,6 +63,7 @@ FILE_ERRORS = {
     "image_source_required": "Attach a source image to edit or choose generation without a mask.",
     "image_instruction_required": "Describe what to generate or which parts of the source to edit.",
     "image_edit_requires_new_job": "Start a new image job with the returned image as the source. Add any references and mask again.",
+    "invalid_image_variation": "Send exactly one source image. For a custom prompt, mask or references, use /v1/images/edits.",
     "invalid_image_input": "Use still PNG, JPEG or WebP images. Check that each file opens and matches its declared type.",
     "image_pixels_exceeded": "Choose a smaller image. Each file can contain at most 33,554,432 pixels.",
     "image_input_limit": "Use up to 6 files totaling 5 MiB, including the source, references and mask.",

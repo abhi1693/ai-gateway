@@ -271,7 +271,7 @@ def is_json_request(request):
 
 def is_edit_upload(request):
     return (
-        request.scope.get("image_endpoint") == image_edits.PATH
+        request.scope.get("image_endpoint") in image_edits.SOURCE_PATHS
         and media_type(request) == "multipart/form-data"
     )
 
@@ -296,13 +296,13 @@ async def bounded_body(request, limit):
         yield chunk
 
 
-def image_payload(body, edit):
+def image_payload(body, endpoint):
     if isinstance(body, dict):
         size = len(json.dumps(body, ensure_ascii=False).encode())
     else:
         size = len(body)
         body = json.loads(body, object_pairs_hook=unique_object)
-    view = image_generation.parse(body, edit=edit)
+    view = image_generation.parse(body, endpoint=endpoint)
     return validate_payload(view, size, decision=False, allow_tools=False)
 
 
@@ -339,7 +339,7 @@ async def _read_payload(request, decision, allow_tools):
     if request.scope.get("speech_request"):
         return await compute(speech.parse, body)
     if endpoint:
-        return await compute(image_payload, body, endpoint == image_edits.PATH)
+        return await compute(image_payload, body, endpoint)
     if request.scope.get("embedding_request"):
         from embeddings import parse as parse_embedding
 

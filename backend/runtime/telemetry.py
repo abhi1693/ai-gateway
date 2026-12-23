@@ -426,6 +426,7 @@ class Observer:
             "/v1/audio/speech": "speech",
             "/v1/images/generations": "image",
             "/v1/images/edits": "image",
+            "/v1/images/variations": "image",
             "/v1/systemone": "decision",
             "/v1/feedback": "feedback",
             "/v1/traces": "traces",

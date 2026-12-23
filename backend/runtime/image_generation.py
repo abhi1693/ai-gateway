@@ -19,7 +19,10 @@ FIELDS = {
 }
 
 
-def parse(data, *, edit):
+def parse(data, *, endpoint):
+    edit = endpoint in image_edits.SOURCE_PATHS
+    if endpoint == image_edits.VARIATIONS and isinstance(data, dict):
+        data = image_edits.variation(data)
     allowed = FIELDS | {"images", "mask"} if edit else FIELDS
     if not isinstance(data, dict) or not {"model", "prompt"} <= data.keys() <= allowed:
         raise ValueError

@@ -123,3 +123,65 @@ def test_invalid_edits_never_dispatch():
             ).status_code
             == 415
         )
+
+
+VARIATIONS = "/v1/images/variations"
+
+
+def test_variation_sdk():
+    def send(req):
+        assert req.url.path == PATH
+        data = json.loads(req.content)
+        assert data["images"] == IMAGES[:1] and "mask" not in data
+        assert "distinct variation" in data["prompt"]
+        return generated(SOURCE.split(",")[1])
+
+    with client(send) as c:
+        model = BODY["model"]
+        detail = c.get("/v1/models/" + model + "?purpose=image").json()
+        assert VARIATIONS in detail["supported_endpoints"]
+        sdk = OpenAI(
+            api_key=c.headers["authorization"].split()[1],
+            base_url="http://testserver/v1",
+            http_client=c,
+            max_retries=0,
+        )
+        with pytest.warns(DeprecationWarning):
+            result = sdk.images.create_variation(
+                model=model,
+                image=("file.png", raw(SOURCE), "image/png"),
+                n=1,
+                response_format="b64_json",
+            )
+        assert result.data[0].b64_json == SOURCE.split(",")[1]
+
+
+def test_openrouter_variation():
+    def send(req):
+        assert req.url.path.endswith("/images")
+        data = json.loads(req.content)
+        assert data["input_references"] == [picture(SOURCE)]
+        assert "distinct variation" in data["prompt"]
+        return httpx.Response(200, json={"data": [{"b64_json": PNG.split(",")[1]}]})
+
+    with router_client(send) as c:
+        model = TARGET + NAME
+        result = c.post(VARIATIONS, json={"model": model, "images": IMAGES[:1]})
+        assert result.status_code == 200, result.text[:200]
+        assert result.json()["data"] == [{"b64_json": PNG.split(",")[1]}]
+
+
+def test_invalid_variation_never_dispatches():
+    with client(lambda _: pytest.fail("unexpected generation")) as c:
+        body = {"model": BODY["model"], "images": IMAGES[:1]}
+        for bad in (
+            {"images": []},
+            {"images": IMAGES},
+            {"images": [{"image_url": "https://example.com/private"}]},
+            {"mask": {"image_url": MASK}},
+            {"prompt": "change it"},
+            {"n": 2},
+            {"response_format": "url"},
+        ):
+            assert c.post(VARIATIONS, json={**body, **bad}).status_code == 400
+        assert c.post(VARIATIONS, content=b"no").status_code == 415
