@@ -59,4 +59,5 @@ files = [
     "runtime/model_registry",
     "runtime/providers",
     "runtime/usage.py",
+    "runtime/costs",
 ]

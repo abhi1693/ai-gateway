@@ -1,12 +1,14 @@
+from __future__ import annotations
+
 import re
 from decimal import Decimal
 
-from ..rates import rate_amount
+from ..rates import Prices, Rate, rate_amount
 from .base import MediaQuote, Unavailable
 
 
 class ImageQuote(MediaQuote):
-    def media_cost(self, rate, prices):
+    def media_cost(self, rate: Rate, prices: Prices) -> Decimal:
         if rate["unit"] not in ("image", "request", "megapixel"):
             raise Unavailable("image_output")
         price = rate_amount(rate["usd"])

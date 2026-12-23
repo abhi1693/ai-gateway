@@ -1,7 +1,19 @@
 """Monetary precision, rate snapshots and selector precedence."""
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
 from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
 from itertools import combinations
+from typing import TYPE_CHECKING, Any, overload
+
+if TYPE_CHECKING:
+    from model_registry.resolve import Contract
+    from model_registry.schema import Price
+
+type Rate = dict[str, Any]
+type Prices = dict[tuple[str, str], Rate | None]
+
 
 ZERO = Decimal(0)
 UNIT = Decimal("0.000000000001")
@@ -33,17 +45,21 @@ def rate_amount(value: object) -> Decimal:
     return amount
 
 
-def usd(value, *, upper=False):
+def usd(value: Decimal, *, upper: bool = False) -> Decimal:
     with localcontext() as ctx:
         ctx.prec = 40
         return value.quantize(UNIT, rounding=ROUND_CEILING if upper else ctx.rounding)
 
 
-def money(value):
+@overload
+def money(value: Decimal | int) -> str: ...
+@overload
+def money(value: None) -> None: ...
+def money(value: Decimal | int | None) -> str | None:
     return format(value, "f") if value is not None else None
 
 
-def private_rates(override):
+def private_rates(override: dict[str, Any]) -> dict[str, Any]:
     return {
         "values": override,
         "sources": dict.fromkeys(override, "Override"),
@@ -51,17 +67,20 @@ def private_rates(override):
     }
 
 
-def reviewed_rates(contract, at):
+def reviewed_rates(contract: Contract | None, at: float) -> tuple[Rate, ...]:
     if contract and contract.reviewed + REVIEW_TTL > at:
         return contract.prices
     return ()
 
 
-def price_book(contract, insight, at):
+def price_book(
+    contract: Contract | None, insight: dict[str, Any], at: float
+) -> list[Rate]:
     """Keep a small, immutable copy. Stale/missing metadata grants no rate."""
     rows = [
         {**r, "source": "Registry", "checked": contract.reviewed}
         for r in reviewed_rates(contract, at)
+        if contract is not None
     ]
     public = insight.get("public_prices")
     if (
@@ -109,7 +128,7 @@ OPTION_SELECTORS = ("tier", "quality", "resolution")
 SELECTORS = ("starts", "ends", "min_context", "max_context", *OPTION_SELECTORS)
 
 
-def in_range(rate, day, inputs):
+def in_range(rate: Rate, day: str, inputs: int | None) -> bool:
     if (rate.get("starts") or "") > day or (rate.get("ends") and rate["ends"] <= day):
         return False
     low, high = rate.get("min_context"), rate.get("max_context")
@@ -118,7 +137,7 @@ def in_range(rate, day, inputs):
     return high is None or (inputs is not None and inputs <= high)
 
 
-def applies(rate, day, inputs, options):
+def applies(rate: Rate, day: str, inputs: int | None, options: dict[str, Any]) -> bool:
     return in_range(rate, day, inputs) and all(
         not rate.get(key) or rate[key] == options.get(key) for key in OPTION_SELECTORS
     )
@@ -126,7 +145,7 @@ def applies(rate, day, inputs, options):
 
 TOKEN_UNITS = {"input": ("token",), "output": ("token",), "cache_read": ("token",)}
 TIME_UNITS = tuple(SECONDS_PER_UNIT)
-PRIVATE_UNITS = {
+PRIVATE_UNITS: dict[str, dict[str, tuple[str, ...]]] = {
     "text": {**TOKEN_UNITS, "cache_write": ("token",), "request": ("request",)},
     "image": {
         **TOKEN_UNITS,
@@ -142,11 +161,11 @@ PRIVATE_UNITS = {
 }
 
 
-def specificity(r):
+def specificity(r: Rate) -> int:
     return sum(r.get(k) is not None for k in SELECTORS)
 
 
-def overlap(a, b):
+def overlap(a: Rate, b: Rate) -> bool:
     if any(a.get(k) and b.get(k) and a[k] != b[k] for k in OPTION_SELECTORS):
         return False
     for low, high in ((a, b), (b, a)):
@@ -161,7 +180,7 @@ def overlap(a, b):
     return True
 
 
-def _conflict(a, b):
+def _conflict(a: Rate, b: Rate) -> bool:
     if a["medium"] != b["medium"]:
         return False
     if a["direction"] == b["direction"]:
@@ -174,7 +193,7 @@ def _conflict(a, b):
     )
 
 
-def valid_private_rates(prices):
+def valid_private_rates(prices: Iterable[Price]) -> bool:
     rows = []
     for price in prices:
         units = PRIVATE_UNITS[price.medium].get(price.direction, ())
@@ -188,10 +207,12 @@ def valid_private_rates(prices):
 _SOURCE_PRIORITY = {"Registry": 0, "OpenRouter": 2, "Provider": 3, "Override": 4}
 
 
-def rates_for(rows, day, inputs, options):
+def rates_for(
+    rows: Sequence[Rate], day: str, inputs: int | None, options: dict[str, Any]
+) -> Prices:
     """A more specific selector wins within a source. Fail closed on ambiguity."""
-    rates = {}
-    order = {}
+    rates: Prices = {}
+    order: dict[tuple[str, str], tuple[int, int]] = {}
     # A published tier replaces a whole unit's schedule. If the provider
     # omits a long-context price, don't silently apply the standard tier.
     replaced = {
@@ -222,7 +243,7 @@ def rates_for(rows, day, inputs, options):
 MEDIA_COUNTS = {"image": "images", "audio": "audio", "video": "video"}
 
 
-def token_sides(operation, prices) -> tuple[str, ...]:
+def token_sides(operation: str, prices: Prices) -> tuple[str, ...]:
     if operation == "embedding":
         return ("input",)
     # A decision can be input-only. An ambiguous output rate still needs checking.

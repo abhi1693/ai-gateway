@@ -2,6 +2,7 @@
 
 import json
 import time
+from typing import Any
 
 import database as db
 import measurements
@@ -168,7 +169,9 @@ async def reference_feeds(session, config, snapshots, ranking):
     return feeds
 
 
-async def projected_feeds(session, models, prices):
+async def projected_feeds(
+    session: AsyncSession, models: set[str], prices: set[str]
+) -> dict[str, Any]:
     if not models and not prices:
         return {}
     # These feeds are large JSON objects. Filter them in PostgreSQL before
@@ -197,7 +200,7 @@ async def projected_feeds(session, models, prices):
         .where(or_(*filters))
         .group_by(feed.key, feed.checked)
     )
-    return {r.key: r for r in await session.exec(query)}
+    return {r[0]: r for r in await session.exec(query)}
 
 
 async def registry_hints(session, config, snapshots):

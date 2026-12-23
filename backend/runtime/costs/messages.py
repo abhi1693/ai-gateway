@@ -1,6 +1,10 @@
 """Safe explanations shared by the API, Playground, queued jobs and native turns."""
 
+from __future__ import annotations
+
 import time
+from collections.abc import Iterable
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -35,7 +39,9 @@ LIMITS = {
 }
 
 
-def explanation(code, reason=None, reset_at=None):
+def explanation(
+    code: str, reason: str | None = None, reset_at: int | None = None
+) -> dict[str, Any]:
     if code == "cost_budget_exhausted":
         reason = reason if reason in LIMITS else "insufficient_budget"
         return {
@@ -46,7 +52,8 @@ def explanation(code, reason=None, reset_at=None):
     if code != "cost_unbounded":
         return {}
     fields = {
-        "message": "Your budget blocked this request. " + REASONS.get(reason, UNBOUNDED)
+        "message": "Your budget blocked this request. "
+        + REASONS.get(reason or "", UNBOUNDED)
     }
     if reason in REASONS:
         fields["cost_reason"] = reason
@@ -54,7 +61,7 @@ def explanation(code, reason=None, reset_at=None):
 
 
 class Blocked(HTTPException):
-    def __init__(self, reason=None, reset_at=None):
+    def __init__(self, reason: str | None = None, reset_at: int | None = None) -> None:
         self.cost_reason = reason
         self.reset_at = reset_at
         if reset_at:
@@ -66,7 +73,7 @@ class Blocked(HTTPException):
             super().__init__(400, "cost_unbounded")
 
 
-def common(reasons):
+def common(reasons: Iterable[str | None]) -> str | None:
     """Do not blame one option when a pool has several different blockers."""
     unique = set(reasons)
     return unique.pop() if len(unique) == 1 else None

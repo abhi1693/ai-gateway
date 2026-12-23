@@ -1,14 +1,18 @@
 """Itemized charges from observed usage and effective rates."""
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any
 
 from .rates import (
     DIVISOR,
     MEDIA_COUNTS,
     SECONDS_PER_UNIT,
     ZERO,
+    Prices,
     money,
     rate_amount,
     rates_for,
@@ -21,10 +25,10 @@ from .rates import (
 class Receipt:
     state: str
     amount: Decimal | None
-    details: dict
+    details: dict[str, Any]
     savings: Decimal | None = None
 
-    def summary(self):
+    def summary(self) -> dict[str, Any]:
         return {
             "state": self.state,
             "usd": money(self.amount),
@@ -33,7 +37,7 @@ class Receipt:
         }
 
 
-def estimate(operation, details, interrupted):
+def estimate(operation: str, details: dict[str, Any], interrupted: bool) -> Receipt:
     units = details["units"]
     options = details["options"]
     prices = rates_for(details["rates"], details["day"], units.get("input"), options)
@@ -47,16 +51,18 @@ def estimate(operation, details, interrupted):
 class _UsageCharges:
     """Accumulate one receipt at full precision, rounding only for display and settlement."""
 
-    prices: dict
+    prices: Prices
     operation: str
-    options: dict
-    units: dict
-    lines: list = field(default_factory=list, init=False)
-    missing: list = field(default_factory=list, init=False)
+    options: dict[str, Any]
+    units: dict[str, Any]
+    lines: list[dict[str, Any]] = field(default_factory=list, init=False)
+    missing: list[str] = field(default_factory=list, init=False)
     total: Decimal = field(default=ZERO, init=False)
     savings: Decimal | None = field(default=None, init=False)
 
-    def add(self, medium, direction, n, unit="token"):
+    def add(
+        self, medium: str, direction: str, n: int | Decimal | None, unit: str = "token"
+    ) -> None:
         if n == 0:
             return
         rate = self.prices.get((medium, direction))
@@ -81,7 +87,7 @@ class _UsageCharges:
             }
         )
 
-    def _add_timed_media(self, medium):
+    def _add_timed_media(self, medium: str) -> None:
         side = "input" if self.operation == "transcription" else "output"
         if medium == "video" and ("video", "request") in self.prices:
             side = "request"
@@ -98,7 +104,7 @@ class _UsageCharges:
         quantity = Decimal(seconds) / scale if scale and seconds is not None else None
         self.add(medium, side, quantity, unit)
 
-    def picture(self, side, n):
+    def picture(self, side: str, n: int | None) -> None:
         rate = self.prices.get(("image", side))
         if not rate and side == "output" and ("image", "request") in self.prices:
             side = "request"
@@ -115,7 +121,7 @@ class _UsageCharges:
         else:
             self.add("image", side, n, "image")
 
-    def add_tokens(self):
+    def add_tokens(self) -> None:
         # Some native media endpoints charge per result, without token charges.
         native = (
             self.operation == "transcription"
@@ -137,7 +143,7 @@ class _UsageCharges:
                     side, require_media_breakdown=not native or token_media
                 )
 
-    def _token_side(self, side, *, require_media_breakdown):
+    def _token_side(self, side: str, *, require_media_breakdown: bool) -> None:
         tokens = self.units.get(side)
         if side == "input" and tokens is None and self.operation == "decision":
             tokens = self.units.get("decision_input")
@@ -158,7 +164,7 @@ class _UsageCharges:
                 return
         self._charge_text(side, tokens, cache, written)
 
-    def _charge_text(self, side, tokens, cache, written):
+    def _charge_text(self, side: str, tokens: int, cache: int, written: int) -> None:
         if cache < 0 or tokens < cache + written:
             self.missing.append("Inconsistent token breakdown")
             return
@@ -178,12 +184,14 @@ class _UsageCharges:
                 )
         self.add("text", "cache_write", written)
 
-    def _expects_media(self, medium, side):
+    def _expects_media(self, medium: str, side: str) -> bool:
         if side == "input":
-            return self.options.get(MEDIA_COUNTS[medium])
+            return bool(self.options.get(MEDIA_COUNTS[medium]))
         return medium == self.operation and not self.options.get("hosted")
 
-    def _media_tokens(self, side, tokens, cache, require_media_breakdown):
+    def _media_tokens(
+        self, side: str, tokens: int | None, cache: int, require_media_breakdown: bool
+    ) -> tuple[int | None, int] | None:
         """Return the remaining text counters, or None if they cannot be separated."""
         unclassified = False
         for medium in ("audio", "image", "video"):
@@ -210,8 +218,8 @@ class _UsageCharges:
             self.add(medium, "cache_read", cached)
         return None if unclassified else (tokens, cache)
 
-    def _reasoning_tokens(self, tokens):
-        reason = self.units.get("reasoning")
+    def _reasoning_tokens(self, tokens: int) -> int | None:
+        reason: int | None = self.units.get("reasoning")
         ordinary = self.prices.get(("text", "output"))
         reasoning = self.prices["reasoning", "output"]
         if (
@@ -231,7 +239,7 @@ class _UsageCharges:
         self.add("reasoning", "output", reason)
         return tokens
 
-    def add_requests_and_media(self):
+    def add_requests_and_media(self) -> None:
         if ("text", "request") in self.prices:
             self.add("text", "request", 1, "request")
         self._add_images()
@@ -246,7 +254,7 @@ class _UsageCharges:
         if self.options.get("search") or self.units.get("searches"):
             self.add("web_search", "request", self.units.get("searches"), "search")
 
-    def _add_images(self):
+    def _add_images(self) -> None:
         for side, n in (
             ("output", self.units.get("images")),
             ("input", self.options.get("images")),
@@ -258,7 +266,7 @@ class _UsageCharges:
             ):
                 self.picture(side, n)
 
-    def receipt(self, details, interrupted):
+    def receipt(self, details: dict[str, Any], interrupted: bool) -> Receipt:
         if interrupted:
             self.missing.append("Interrupted before final usage")
         if not self.lines:

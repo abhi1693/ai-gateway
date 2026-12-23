@@ -1,18 +1,23 @@
 """Explicit, previewed corrections and unallocated comparisons against provider statements."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import time
 from collections import defaultdict
+from collections.abc import Sequence
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal, Self, overload
 
 import database as db
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 from settings import Strict
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm.attributes import flag_modified
-from sqlmodel import select
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import budgets, ledger, totals
 from .controls import USD, subjects
@@ -34,7 +39,7 @@ class Correction(Strict):
     confirm: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
-    def distinct(self):
+    def distinct(self) -> Self:
         if len({e.call_id for e in self.entries}) != len(self.entries):
             raise ValueError("Duplicate calls.")
         refs = [e.reference for e in self.entries if e.reference]
@@ -87,11 +92,13 @@ class Comparison(Statement):
     incomplete: bool
 
 
-async def workspace(s, who, owner, *, lock=False):
+async def workspace(
+    s: AsyncSession, who: str, owner: str, *, lock: bool = False
+) -> db.Workspace:
     q = select(db.Workspace).where(
         db.Workspace.id == owner,
         db.Workspace.identity == who,
-        db.Workspace.registered_at.is_not(None),
+        col(db.Workspace.registered_at).is_not(None),
     )
     row = (await s.exec(q.with_for_update() if lock else q)).first()
     if not row:
@@ -99,7 +106,7 @@ async def workspace(s, who, owner, *, lock=False):
     return row
 
 
-def snap(call):
+def snap(call: CostCall) -> dict[str, Any]:
     return {
         "usd": money(call.usd),
         "reserved": money(call.reserved),
@@ -109,7 +116,7 @@ def snap(call):
     }
 
 
-def _legacy_cost(record):
+def _legacy_cost(record: dict[str, Any]) -> dict[str, Any]:
     """Older traces stored only a numeric estimate and a subscription flag."""
     value = record.get("usage_estimate_usd")
     state = "estimated" if value is not None else "unknown"
@@ -119,7 +126,7 @@ def _legacy_cost(record):
     }
 
 
-def _sync_receipts(data, items):
+def _sync_receipts(data: dict[str, Any], items: list[CostCall]) -> None:
     for item in items:
         # Standalone simulation classifiers were recorded as attempts.
         attempt = item.role == "answer" or item.source == "simulation"
@@ -140,7 +147,9 @@ def _sync_receipts(data, items):
     ledger.record_cost(data, ledger.summary(calls))
 
 
-async def update_journal(s, owner, by_trace):
+async def update_journal(
+    s: AsyncSession, owner: str, by_trace: dict[str, list[CostCall]]
+) -> None:
     for trace, items in by_trace.items():
         log = await s.get(db.RequestLog, trace, with_for_update=True)
         if log and log.owner == owner:
@@ -148,7 +157,9 @@ async def update_journal(s, owner, by_trace):
             flag_modified(log, "data")
 
 
-def _preview(row, bill):
+def _preview(row: CostCall, bill: Receipt) -> ProposedCharge:
+    if bill.amount is None:
+        raise HTTPException(409, "A correction requires a known charge.")
     return ProposedCharge(
         id=row.id,
         previous=money(row.usd),
@@ -160,7 +171,9 @@ def _preview(row, bill):
     )
 
 
-def _proposal(owner, body, changes):
+def _proposal(
+    owner: str, body: Correction, changes: Sequence[tuple[CostCall, Receipt]]
+) -> Proposal:
     previews = [_preview(row, bill) for row, bill in changes]
     key = hashlib.sha256(
         json.dumps(
@@ -175,13 +188,20 @@ def _proposal(owner, body, changes):
     ).hexdigest()
     return Proposal(
         calls=previews,
-        delta=money(sum(Decimal(x.delta) for x in previews)),
+        delta=money(sum((Decimal(x.delta) for x in previews), ZERO)),
         confirm=key,
         applied=False,
     )
 
 
-async def _apply(s, who, owner, reason, changes, now):
+async def _apply(
+    s: AsyncSession,
+    who: str,
+    owner: str,
+    reason: str,
+    changes: Sequence[tuple[CostCall, Receipt]],
+    now: int,
+) -> None:
     updated = defaultdict(list)
     for row, bill in changes:
         previous = snap(row)
@@ -204,14 +224,16 @@ async def _apply(s, who, owner, reason, changes, now):
     await update_journal(s, owner, updated)
 
 
-async def correct(engine, who, owner, body):
-    async with db.AsyncSession(engine) as s, s.begin():
+async def correct(
+    engine: AsyncEngine, who: str, owner: str, body: Correction
+) -> Proposal:
+    async with AsyncSession(engine) as s, s.begin():
         modifying = bool(body.confirm)
         w = await workspace(s, who, owner, lock=modifying)
         requests = {e.call_id: e for e in body.entries}
         q = (
             select(CostCall)
-            .where(CostCall.owner == owner, CostCall.id.in_(requests))
+            .where(CostCall.owner == owner, col(CostCall.id).in_(requests))
             .order_by(CostCall.id)
         )
         rows = (await s.exec(q.with_for_update() if modifying else q)).all()
@@ -234,17 +256,19 @@ async def correct(engine, who, owner, body):
         return proposal
 
 
-async def history(engine, who, owner, key):
-    async with db.AsyncSession(engine) as s:
+async def history(
+    engine: AsyncEngine, who: str, owner: str, key: str
+) -> list[Adjustment]:
+    async with AsyncSession(engine) as s:
         q = (
             select(CostAdjustment)
             .join(CostCall)
             .where(
                 CostCall.owner == owner,
-                CostCall.owner.in_(db.owned_workspaces(who)),
+                col(CostCall.owner).in_(db.owned_workspaces(who)),
                 CostCall.id == key,
             )
-            .order_by(CostAdjustment.revision)
+            .order_by(col(CostAdjustment.revision))
         )
         return [
             Adjustment(
@@ -258,7 +282,9 @@ async def history(engine, who, owner, key):
         ]
 
 
-async def compare(s, owner, statement, now):
+async def compare(
+    s: AsyncSession, owner: str, statement: CostStatement, now: int
+) -> Comparison:
     f = totals.CostFilters(
         provider=statement.provider, connection=statement.connection_id, channel="api"
     )
@@ -287,9 +313,25 @@ async def compare(s, owner, statement, now):
     )
 
 
-async def statements(engine, who, owner, body=None, key=None):
+@overload
+async def statements(engine: AsyncEngine, who: str, owner: str) -> list[Comparison]: ...
+@overload
+async def statements(
+    engine: AsyncEngine, who: str, owner: str, body: Statement
+) -> Comparison: ...
+@overload
+async def statements(
+    engine: AsyncEngine, who: str, owner: str, *, key: str
+) -> None: ...
+async def statements(
+    engine: AsyncEngine,
+    who: str,
+    owner: str,
+    body: Statement | None = None,
+    key: str | None = None,
+) -> Comparison | list[Comparison] | None:
     now = int(time.time())
-    async with db.AsyncSession(engine) as s, s.begin():
+    async with AsyncSession(engine) as s, s.begin():
         if not body and not key:
             await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         await workspace(s, who, owner, lock=bool(body or key))
@@ -298,7 +340,7 @@ async def statements(engine, who, owner, body=None, key=None):
             if not item or item.owner != owner:
                 raise HTTPException(404, "Statement not found.")
             await s.delete(item)
-            return
+            return None
         if body:
             if (
                 body.start % totals.DAY
@@ -334,7 +376,7 @@ async def statements(engine, who, owner, body=None, key=None):
         items = await s.exec(
             select(CostStatement)
             .where(CostStatement.owner == owner)
-            .order_by(CostStatement.created.desc())
+            .order_by(col(CostStatement.created).desc())
             .limit(24)
         )
         return [await compare(s, owner, x, now) for x in items]

@@ -3,13 +3,21 @@
 import asyncio
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import console
 from async_work import complete, compute
 from pydantic import Field, model_validator
 from settings import Name, Strict
 from sqlalchemy.exc import SQLAlchemyError
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+if TYPE_CHECKING:
+    from costs.messages import Blocked
+    from costs.models import CostCall
+    from costs.pricing import Pricing
+    from database import ApiToken
+    from model_registry.resolve import Binding
 
 
 class Policy(Strict):
@@ -220,6 +228,21 @@ def describe(t):
 class Meter:
     """Count chat requests and reported token usage, including streaming responses."""
 
+    # Populated during routing and admission. Presence of pricing marks a priced call.
+    registry: dict[str, "Binding"]
+    pricing: "Pricing"
+    operation: str | None
+    input_bound: int
+    output_bound: int | None
+    unbounded: bool
+    stream_requested: bool
+    provider_input_tokens: int | None
+    call: dict[str, Any]
+    link: dict[str, Any]
+    intent: "CostCall"
+    cost_id: str
+    cost_denial: "Blocked | None"
+
     def __init__(self, engine, token, revision, *, claim=None):
         self.claim = claim
         self.owner = token.owner
@@ -254,7 +277,9 @@ class Meter:
         self.probe = None
         self.replay = None
 
-    async def authorized(self, session, *, read=False, admission=False):
+    async def authorized(
+        self, session: AsyncSession, *, read: bool = False, admission: bool = False
+    ) -> tuple[tuple["ApiToken", Policy, bool] | None, str | None]:
         """Acquire locks in the same order as owner and permission changes."""
         import journal
 
@@ -425,8 +450,8 @@ class Meter:
         grant, error = await self.authorized(s, admission=True)
         if self.run:
             self.run.timeline.mark("authorization_query", locked)
-        if error:
-            return None, error
+        if error or grant is None:
+            return None, error or "invalid_api_key"
         token, policy, has_window = grant
         now = time.time()
         if (

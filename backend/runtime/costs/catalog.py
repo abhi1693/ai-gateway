@@ -1,5 +1,10 @@
 """Public OpenRouter-style prices from the gateway's active default rate card."""
 
+from __future__ import annotations
+
+from typing import Any
+
+from .quotes import QuoteCalculator
 from .rates import DIVISOR, NON_METERED, rate_amount, rates_for
 
 _FIELDS = {
@@ -14,7 +19,7 @@ _FIELDS = {
 }
 
 
-def _prices_at(book, inputs):
+def _prices_at(book: QuoteCalculator, inputs: int) -> dict[str, str]:
     result = {}
     for key, rate in rates_for(book.rates, book.day, inputs, book.options).items():
         if not rate or key not in _FIELDS:
@@ -26,7 +31,9 @@ def _prices_at(book, inputs):
     return result
 
 
-def catalog_pricing(book, context=None, *, provider_search=True):
+def catalog_pricing(
+    book: QuoteCalculator, context: int | None = None, *, provider_search: bool = True
+) -> dict[str, Any] | None:
     """Publish only fields priced across all reachable prompt lengths."""
     if book.operation == "embedding" and book.channel in NON_METERED:
         return {"prompt": "0"}

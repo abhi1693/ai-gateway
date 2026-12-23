@@ -1,7 +1,10 @@
 """Browser-managed budgets with workspace-checked subjects and optimistic edits."""
 
+from __future__ import annotations
+
 import time
-from typing import Annotated, Literal
+from decimal import Decimal
+from typing import Annotated, Literal, Self, overload
 
 import database as db
 from fastapi import HTTPException
@@ -12,7 +15,9 @@ from pydantic import Field, model_validator
 from settings import Strict
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import budgets
 from .models import CostBudget, CostPeriod
@@ -36,7 +41,7 @@ class BudgetPolicy(Strict):
     limit_usd: USD
 
     @model_validator(mode="after")
-    def valid(self):
+    def valid(self) -> Self:
         if not decimal(self.limit_usd) or not self.subject.isprintable():
             raise ValueError("Enter a positive USD limit and a valid budget target.")
         if self.provider is not None and self.scope != "model":
@@ -67,7 +72,9 @@ class CostControls(Strict):
     models_by_provider: dict[str, list[str]] = Field(default_factory=dict)
 
 
-async def subjects(s, who, owner):
+async def subjects(
+    s: AsyncSession, who: str, owner: str | None
+) -> dict[str, dict[str, str]]:
     choices = {"provider": {p.id: p.name for p in BUILTINS}, "model": {}}
     choices["provider"]["custom"] = "Custom endpoint"
     owners = db.owned_workspaces(who)
@@ -76,19 +83,20 @@ async def subjects(s, who, owner):
         row = (
             await s.exec(
                 select(db.Workspace.connection_ids, db.Workspace.config).where(
-                    db.Workspace.id.in_(owners)
+                    col(db.Workspace.id).in_(owners)
                 )
             )
         ).first()
         if not row:
             raise HTTPException(404, "Workspace not found.")
+        connection_ids, config = row
         choices.update(
             workspace={owner: "This workspace"},
-            connection={v: k for k, v in row.connection_ids.items()},
+            connection={v: k for k, v in connection_ids.items()},
             service={
-                v: connection_target(row.config, k).service
-                for k, v in row.connection_ids.items()
-                if k in row.config["accounts"] or k in row.config["providers"]
+                v: connection_target(config, k).service
+                for k, v in connection_ids.items()
+                if k in config["accounts"] or k in config["providers"]
             },
             token=dict(
                 (
@@ -99,7 +107,7 @@ async def subjects(s, who, owner):
                     )
                 ).all()
             ),
-            alias={k: k for k in row.config.get("aliases", {})},
+            alias={k: k for k in config.get("aliases", {})},
         )
     else:
         choices["account"] = {"": "All workspaces"}
@@ -107,7 +115,7 @@ async def subjects(s, who, owner):
             (
                 await s.exec(
                     select(db.Workspace.id, db.Workspace.name)
-                    .where(db.Workspace.id.in_(owners))
+                    .where(col(db.Workspace.id).in_(owners))
                     .order_by(db.Workspace.name)
                 )
             ).all()
@@ -115,8 +123,10 @@ async def subjects(s, who, owner):
     return choices
 
 
-async def get(engine, who, owner, *, include_models=False):
-    async with db.AsyncSession(engine) as s, s.begin():
+async def get(
+    engine: AsyncEngine, who: str, owner: str | None, *, include_models: bool = False
+) -> CostControls:
+    async with AsyncSession(engine) as s, s.begin():
         await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         now = int(time.time())
         options = await subjects(s, who, owner)
@@ -133,7 +143,7 @@ async def get(engine, who, owner, *, include_models=False):
         )
 
 
-async def _lock_scope(s, who, owner):
+async def _lock_scope(s: AsyncSession, who: str, owner: str | None) -> None:
     # Match admission's lock order, including concurrent workspace creation.
     await db.lock_account(s, who)
     q = db.owned_workspaces(who)
@@ -144,7 +154,9 @@ async def _lock_scope(s, who, owner):
     await budgets.policy_lock(s, who, editing=True)
 
 
-async def _existing(s, who, owner, key, revision):
+async def _existing(
+    s: AsyncSession, who: str, owner: str | None, key: str, revision: int | None
+) -> CostBudget:
     query = budgets.managed(who, owner).where(CostBudget.id == key).with_for_update()
     budget = (await s.exec(query)).first()
     if not budget:
@@ -154,7 +166,9 @@ async def _existing(s, who, owner, key, revision):
     return budget
 
 
-async def _validate_target(s, who, owner, body):
+async def _validate_target(
+    s: AsyncSession, who: str, owner: str | None, body: BudgetPolicy
+) -> None:
     options = await subjects(s, who, owner)
     if body.scope != "model":
         if body.subject not in options.get(body.scope, {}):
@@ -173,7 +187,7 @@ async def _validate_target(s, who, owner, body):
         )
 
 
-async def _edit(s, budget, body):
+async def _edit(s: AsyncSession, budget: CostBudget, body: BudgetPolicy) -> None:
     if (budget.scope, budget.subject, budget.provider) != (
         body.scope,
         body.subject,
@@ -182,42 +196,70 @@ async def _edit(s, budget, body):
         raise HTTPException(422, "Create a new budget for another target.")
     if (budget.period, budget.period_count) != (body.period, body.period_count):
         # Rebuild derived balances, including holds, before releasing the lock.
-        await s.exec(delete(CostPeriod).where(CostPeriod.budget_id == budget.id))
+        await s.exec(delete(CostPeriod).where(col(CostPeriod.budget_id) == budget.id))
     budget.revision += 1
 
 
-async def save(engine, who, owner, body=None, key=None, revision=None):
+@overload
+async def save(
+    engine: AsyncEngine, who: str, owner: str | None, body: BudgetPolicy
+) -> BudgetStatus: ...
+@overload
+async def save(
+    engine: AsyncEngine, who: str, owner: str | None, body: BudgetEdit, key: str
+) -> BudgetStatus: ...
+@overload
+async def save(
+    engine: AsyncEngine, who: str, owner: str | None, *, key: str, revision: int
+) -> None: ...
+async def save(
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    body: BudgetPolicy | None = None,
+    key: str | None = None,
+    revision: int | None = None,
+) -> BudgetStatus | None:
     try:
-        async with db.AsyncSession(engine) as s, s.begin():
+        async with AsyncSession(engine) as s, s.begin():
             await _lock_scope(s, who, owner)
             now = int(time.time())
             if key:
                 budget = await _existing(
-                    s, who, owner, key, body.revision if body else revision
+                    s,
+                    who,
+                    owner,
+                    key,
+                    body.revision if isinstance(body, BudgetEdit) else revision,
                 )
                 if body is None:
                     await s.delete(budget)
-                    return
+                    return None
                 await _edit(s, budget, body)
+                budget.period = body.period
+                budget.mode = body.mode
+                budget.limit_usd = Decimal(body.limit_usd)
             else:
+                if body is None:
+                    raise HTTPException(422, "Provide a budget policy.")
                 await _validate_target(s, who, owner, body)
                 # Both screens manage the same workspace-owned row.
                 budget = CostBudget(
                     identity=who,
+                    period=body.period,
+                    mode=body.mode,
+                    limit_usd=Decimal(body.limit_usd),
                     owner=body.subject if body.scope == "workspace" else owner,
                     scope=body.scope,
                     subject=body.subject,
                     provider=body.provider,
                 )
                 s.add(budget)
-            budget.period = body.period
             budget.period_count = body.period_count
-            budget.mode = body.mode
             if not key or "token_counting" in body.model_fields_set:
                 budget.token_counting = body.token_counting
             if not key or "safety_margin_pct" in body.model_fields_set:
                 budget.safety_margin_pct = body.safety_margin_pct
-            budget.limit_usd = decimal(body.limit_usd)
             await s.flush()
             period = await budgets.balance(s, budget, now)
             return BudgetStatus(**budgets.describe(budget, period, now))

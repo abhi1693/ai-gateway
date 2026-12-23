@@ -1,14 +1,19 @@
 """Bounded drill-downs. Neither prompts nor provider secrets are exportable here."""
 
+from __future__ import annotations
+
 import csv
 import io
 import time
+from collections.abc import Sequence
+from typing import Literal, overload
 
-import database as db
 from async_work import compute
 from fastapi import HTTPException, Response
 from settings import Strict
-from sqlalchemy import text
+from sqlalchemy import RowMapping, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import totals
 from .pricing import money
@@ -81,7 +86,7 @@ class CostCalls(Strict):
     incomplete: bool
 
 
-def values(row):
+def values(row: RowMapping) -> CallCost:
     raw = dict(row)
     details = raw.pop("details")
     for key in ("usd", "reserved", "savings"):
@@ -106,7 +111,7 @@ def values(row):
     )
 
 
-def safe(value):
+def safe(value: object) -> object:
     if isinstance(value, str) and (
         value.lstrip().startswith(("=", "-", "+", "@"))
         or value.startswith(("\t", "\r", "\n"))
@@ -115,7 +120,7 @@ def safe(value):
     return value
 
 
-def export(rows):
+def export(rows: Sequence[RowMapping]) -> Response:
     result = io.StringIO(newline="")
     columns = [k for k in CallCost.model_fields if k != "lines"]
     writer = csv.writer(result)
@@ -133,7 +138,34 @@ def export(rows):
     )
 
 
-async def list_calls(engine, who, owner, f, *, download=False):
+@overload
+async def list_calls(
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    f: totals.CallFilters,
+    *,
+    download: Literal[False] = False,
+) -> CostCalls: ...
+@overload
+async def list_calls(
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    f: totals.CostFilters,
+    *,
+    download: Literal[True],
+) -> Response: ...
+async def list_calls(
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    f: totals.CostFilters,
+    *,
+    download: bool = False,
+) -> CostCalls | Response:
+    page = f.page if isinstance(f, totals.CallFilters) else 1
+    by_cost = isinstance(f, totals.CallFilters) and f.sort == "cost"
     now = int(time.time())
     start, end = f.dates(now)
     since = now // totals.DAY * totals.DAY - totals.RAW_DAYS * totals.DAY
@@ -141,8 +173,10 @@ async def list_calls(engine, who, owner, f, *, download=False):
         raise HTTPException(
             422, "Export a range within the last 35 days of individual calls."
         )
-    async with db.AsyncSession(engine) as s, s.begin():
-        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    async with AsyncSession(engine) as s, s.begin():
+        connection = await s.connection(
+            execution_options={"isolation_level": "REPEATABLE READ"}
+        )
         owners = await totals.owned(s, who, owner, f)
         limit = MAX_CSV if download else PAGE
         params = {
@@ -150,13 +184,13 @@ async def list_calls(engine, who, owner, f, *, download=False):
             "start": start,
             "end": end,
             "limit": limit + 1,
-            "offset": 0 if download else (f.page - 1) * PAGE,
+            "offset": 0 if download else (page - 1) * PAGE,
         }
         filters = where(f, params, raw=True)
-        sort = "usd DESC NULLS LAST," if not download and f.sort == "cost" else ""
+        sort = "usd DESC NULLS LAST," if not download and by_cost else ""
         sql = f"""SELECT * FROM costcall WHERE owner=ANY(:owners) AND created>=:start
                AND created<:end AND {filters} ORDER BY {sort}created DESC,id LIMIT :limit OFFSET :offset"""
-        rows = (await s.exec(text(sql), params=params)).mappings().all()
+        rows = (await connection.execute(text(sql), params)).mappings().all()
     if download:
         if len(rows) > limit:
             raise HTTPException(

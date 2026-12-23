@@ -1,19 +1,30 @@
 """Spend caps. The ledger mutation and every matching balance share one transaction."""
 
+from __future__ import annotations
+
 import time
+from collections.abc import Iterable
 from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import database as db
 from sqlalchemy import or_, text, tuple_
-from sqlmodel import select
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
 
 from .balances import INCOMPLETE, SCOPES, CallBalance, RetainedBalance
 from .messages import Blocked
-from .models import CostBudget, CostPeriod
+from .models import CostBudget, CostCall, CostPeriod
 from .pricing import NON_METERED, ZERO, money
 
+if TYPE_CHECKING:
+    from token_policy import Meter
 
-def interval(period, at, count=1):
+
+def interval(period: str, at: float, count: int = 1) -> tuple[int, int]:
     """Fixed UTC windows. Monday origin aligns seven days with calendar weeks."""
     if period in ("hour", "day"):
         span = (3600 if period == "hour" else 86400) * count
@@ -21,7 +32,7 @@ def interval(period, at, count=1):
         start = origin + (int(at) - origin) // span * span
         return start, start + span
 
-    def boundary(index):
+    def boundary(index: int) -> int:
         year, month = divmod(index, 12)
         return int(datetime(year + 1970, month + 1, 1, tzinfo=UTC).timestamp())
 
@@ -31,31 +42,31 @@ def interval(period, at, count=1):
     return boundary(first), boundary(first + count)
 
 
-def window(b, at):
+def window(b: CostBudget, at: float) -> tuple[int, int]:
     return interval(b.period, at, b.period_count)
 
 
-async def policy_lock(s, who, *, editing=False):
+async def policy_lock(s: AsyncSession, who: str, *, editing: bool = False) -> None:
     # Allow concurrent admissions. Serialize policy edits (including new rows)
     # with all affected dispatches, so backfill cannot miss an in-flight call.
     fn = "pg_advisory_xact_lock" if editing else "pg_advisory_xact_lock_shared"
-    await s.exec(
+    await s.scalar(
         text(f"SELECT {fn}(hashtextextended(:who, 246862))"), params={"who": who}
     )
 
 
-def applicable(who, owner):
+def applicable(who: str, owner: str | None) -> SelectOfScalar[CostBudget]:
     return (
         select(CostBudget)
         .where(
             CostBudget.identity == who,
-            or_(CostBudget.owner == None, CostBudget.owner == owner),
+            or_(col(CostBudget.owner) == None, col(CostBudget.owner) == owner),
         )
         .order_by(CostBudget.id)
     )
 
 
-def matches(b, call):
+def matches(b: CostBudget, call: CostCall | SimpleNamespace) -> bool:
     field = SCOPES[b.scope]
     return (
         (b.owner is None or call.owner == b.owner)
@@ -69,7 +80,7 @@ def matches(b, call):
     )
 
 
-async def balance(s, b, at):
+async def balance(s: AsyncSession, b: CostBudget, at: float) -> CostPeriod:
     """Seed missing balances under the policy row lock."""
     start, end = window(b, at)
     period = await s.get(CostPeriod, (b.id, start))
@@ -86,15 +97,23 @@ async def balance(s, b, at):
     return period
 
 
-async def locked(s, who, call):
-    if call.channel in NON_METERED:
+async def locked(
+    s: AsyncSession, who: str | None, call: CostCall
+) -> list[tuple[CostBudget, CostPeriod]]:
+    if who is None or call.channel in NON_METERED:
         return []
     await policy_lock(s, who)
     rows = await s.exec(applicable(who, call.owner).with_for_update())
     return [(b, await balance(s, b, call.created)) for b in rows if matches(b, call)]
 
 
-def denial(b, p, quote, at, issue=None):
+def denial(
+    b: CostBudget,
+    p: CostPeriod,
+    quote: Decimal | None,
+    at: float,
+    issue: str | None = None,
+) -> Blocked | None:
     if b.mode != "enforce" or quote == 0:
         return None
     if p.spent >= b.limit_usd:
@@ -114,12 +133,14 @@ def denial(b, p, quote, at, issue=None):
     return Blocked(reason, window(b, at)[1])
 
 
-def binding_limit(blocks):
+def binding_limit(blocks: Iterable[Blocked | None]) -> Blocked | None:
     # A call has to clear every applicable cap. Show the last reset it needs.
     return max((b for b in blocks if b), key=lambda b: b.reset_at or 0, default=None)
 
 
-def count_margin(pairs, quote):
+def count_margin(
+    pairs: list[tuple[CostBudget, CostPeriod]], quote: Decimal
+) -> int | None:
     """One count per attempt. Use the largest requested safety margin."""
     margins = []
     for b, p in pairs:
@@ -135,14 +156,16 @@ def count_margin(pairs, quote):
     return max(margins, default=None)
 
 
-def counted_quote(meter, call, quote, margin):
+def counted_quote(
+    meter: Meter, call: CostCall, quote: Decimal, margin: int
+) -> Decimal | None:
     tokens = meter.provider_input_tokens
     if not tokens:
         call.details["count_fallback"] = True
         return quote
     # Round up the padded input. Preserve the full output limit and all rates.
     inputs = (tokens * (100 + margin) + 99) // 100
-    adjusted = meter.pricing.quote(inputs, meter.output_bound)
+    adjusted: Decimal | None = meter.pricing.quote(inputs, meter.output_bound)
     if adjusted is None:
         call.details["quote_issue"] = meter.pricing.issue
         return None
@@ -156,7 +179,9 @@ def counted_quote(meter, call, quote, margin):
     return adjusted
 
 
-async def hold(s, meter, call, quote):
+async def hold(
+    s: AsyncSession, meter: Meter, call: CostCall, quote: Decimal | None
+) -> str | None:
     pairs = await locked(s, meter.identity, call)
     if quote and getattr(meter, "can_count_input", False):
         margin = count_margin(pairs, quote)
@@ -164,14 +189,15 @@ async def hold(s, meter, call, quote):
             if meter.provider_input_tokens is None:
                 return "count_input"
             quote = counted_quote(meter, call, quote, margin)
-    meter.cost_denial = binding_limit(
+    denied = binding_limit(
         denial(b, p, quote, call.created, call.details.get("quote_issue"))
         for b, p in pairs
     )
-    if meter.cost_denial:
-        if meter.cost_denial.reset_at:
-            meter.retry_after = max(1, meter.cost_denial.reset_at - int(time.time()))
-        return meter.cost_denial.detail
+    meter.cost_denial = denied
+    if denied:
+        if denied.reset_at:
+            meter.retry_after = max(1, denied.reset_at - int(time.time()))
+        return denied.detail
     call.reserved = quote or ZERO
     for _, p in pairs:
         p.reserved += call.reserved
@@ -179,7 +205,15 @@ async def hold(s, meter, call, quote):
     return None
 
 
-async def change(s, who, call, *, amount, state, reserved=ZERO):
+async def change(
+    s: AsyncSession,
+    who: str | None,
+    call: CostCall,
+    *,
+    amount: Decimal | None,
+    state: str,
+    reserved: Decimal = ZERO,
+) -> None:
     """Lock before mutating. A budget created mid-flight already includes the hold."""
     for b, p in await locked(s, who, call):
         p.spent += (amount or ZERO) - (call.usd or ZERO)
@@ -190,7 +224,7 @@ async def change(s, who, call, *, amount, state, reserved=ZERO):
     call.reserved = reserved
 
 
-def describe(b, p, now):
+def describe(b: CostBudget, p: CostPeriod | None, now: float) -> dict[str, Any]:
     start, end = window(b, now)
     spent = p.spent if p else ZERO
     held = p.reserved if p else ZERO
@@ -215,20 +249,22 @@ def describe(b, p, now):
     }
 
 
-def managed(who, owner):
+def managed(who: str, owner: str | None) -> SelectOfScalar[CostBudget]:
     # An account can manage the shared workspace cap, never an individual
     # workspace's token, provider, alias or model policies by ID.
-    target = CostBudget.owner == owner
+    target = col(CostBudget.owner) == owner
     if owner is None:
         target = or_(
             target,
-            (CostBudget.scope == "workspace")
-            & CostBudget.owner.in_(db.owned_workspaces(who)),
+            (col(CostBudget.scope) == "workspace")
+            & col(CostBudget.owner).in_(db.owned_workspaces(who)),
         )
     return select(CostBudget).where(CostBudget.identity == who, target)
 
 
-async def current(s, who, owner, now, *, visible=False):
+async def current(
+    s: AsyncSession, who: str, owner: str | None, now: float, *, visible: bool = False
+) -> list[tuple[CostBudget, CostPeriod]]:
     if visible:
         q = managed(who, owner).order_by(
             CostBudget.scope, CostBudget.subject, CostBudget.period
@@ -261,6 +297,6 @@ async def current(s, who, owner, now, *, visible=False):
     ]
 
 
-async def restrictions(meter):
-    async with db.AsyncSession(meter.engine) as s:
+async def restrictions(meter: Meter) -> list[tuple[CostBudget, CostPeriod]]:
+    async with AsyncSession(meter.engine) as s:
         return await current(s, meter.identity, meter.owner, time.time())

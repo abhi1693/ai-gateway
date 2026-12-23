@@ -2,17 +2,18 @@
 
 import secrets
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import BigInteger, Column, Float, Numeric
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 
-def identifier():
+def identifier() -> str:
     return secrets.token_hex(16)
 
 
-def amount(*, nullable=False):
+def amount(*, nullable: bool = False) -> Column[Decimal]:
     return Column(Numeric(34, 12), nullable=nullable)
 
 
@@ -53,7 +54,7 @@ class CostCall(SQLModel, table=True):
     outcome: str | None = None
     accepted: bool | None = None
     elapsed_ms: int | None = None
-    details: dict = Field(sa_column=Column(JSONB, nullable=False))
+    details: dict[str, Any] = Field(sa_column=Column(JSONB, nullable=False))
     revision: int = 1
 
 
@@ -93,8 +94,8 @@ class CostAdjustment(SQLModel, table=True):
     created: int
     actor: str
     reason: str
-    previous: dict = Field(sa_column=Column(JSONB, nullable=False))
-    updated: dict = Field(sa_column=Column(JSONB, nullable=False))
+    previous: dict[str, Any] = Field(sa_column=Column(JSONB, nullable=False))
+    updated: dict[str, Any] = Field(sa_column=Column(JSONB, nullable=False))
 
 
 class CostStatement(SQLModel, table=True):

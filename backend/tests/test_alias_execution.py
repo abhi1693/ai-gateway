@@ -674,6 +674,37 @@ def test_execution_lease_covers_deadline(batch, deadline_ms, lease_seconds):
     assert run.lease_seconds == lease_seconds
 
 
+def test_alias_budget_distinguishes_missing_usage_from_zero():
+    from types import SimpleNamespace
+
+    from execution import Execution
+    from fastapi import Request
+
+    request = Request(
+        {"type": "http", "headers": [], "token_meter": SimpleNamespace(revision=1)}
+    )
+    alias = Alias(
+        targets=[{"connection": "a", "model": "m"}],
+        max_total_tokens=10,
+        max_tokens_per_call=8,
+    )
+    run = Execution(request, alias, DATA, None, None)
+    answer = {"dispatched": True}
+    run.report["attempts"] = [answer, {"dispatched": False}]
+    run.report["auxiliary"] = [{"dispatched": True, "tokens": 2, "estimated_usd": 0.01}]
+
+    assert run.budget_error() == "alias_usage_unknown"
+    assert run.cost() == float("inf")
+    answer.update(tokens=0, estimated_usd=0)
+    assert run.budget_error() is None
+    assert run.cost() == 0.01
+    answer["tokens"] = 8
+    assert run.budget_error() is None
+    assert run.budget_error(calls_needed=1) == "alias_token_limit"
+    answer["tokens"] = 9
+    assert run.budget_error() == "call_token_limit"
+
+
 async def test_deadline_cancels_and_accounts_before_output(storage):
     await seed(storage, Policy(budget=100))
     await update_alias(storage, deadline_ms=350)

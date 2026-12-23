@@ -2,11 +2,12 @@
 
 import json
 from decimal import Decimal
+from typing import Any
 
 from contracts import document
 from fastapi import HTTPException
 from providers import definition
-from settings import Strict, Weights
+from settings import DecisionModel, Evaluator, Settings, Strict, Weights
 
 QUESTIONS = {
     "reasoning": "Does this require difficult multi-step reasoning, design or debugging?",
@@ -46,7 +47,7 @@ def permitted(alias, names, policy, disabled):
     )
 
 
-def prepare(cfg, d, prompt):
+def prepare(cfg: Settings, d: DecisionModel, prompt: str) -> tuple[str, dict[str, Any]]:
     if not prompt or not prompt.strip():
         raise HTTPException(400, "decision_prompt_required")
     p = cfg.providers.get(d.connection)
@@ -154,7 +155,9 @@ def parse(path, result):
         raise HTTPException(502, "invalid_decision_response") from None
 
 
-def review(evaluator, messages, answer):
+def review(
+    evaluator: Evaluator, messages: list[dict[str, Any]], answer: dict[str, Any]
+) -> dict[str, Any]:
     question = next(
         (m["content"] for m in reversed(messages) if m["role"] == "user"), ""
     )

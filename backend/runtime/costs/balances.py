@@ -1,12 +1,17 @@
 """Seed a budget period from individual calls or retained daily summaries."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
+from decimal import Decimal
 
 import database as db
 from sqlalchemy import func
-from sqlmodel import select
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
 
-from .models import CostCall, CostPeriod
+from .models import CostBudget, CostCall, CostPeriod
 from .pricing import NON_METERED, ZERO
 
 SCOPES = {
@@ -22,7 +27,9 @@ INCOMPLETE = ("partial", "unknown")
 
 
 class BalanceSource(ABC):
-    async def load(self, session, budget, start, end):
+    async def load(
+        self, session: AsyncSession, budget: CostBudget, start: int, end: int
+    ) -> CostPeriod:
         filters = {}
         if budget.scope not in ("account", "workspace"):
             filters[budget.scope] = budget.subject
@@ -45,38 +52,62 @@ class BalanceSource(ABC):
         )
 
     @abstractmethod
-    async def amounts(self, session, owners, filters, start, end):
+    async def amounts(
+        self,
+        session: AsyncSession,
+        owners: SelectOfScalar[str],
+        filters: dict[str, str],
+        start: int,
+        end: int,
+    ) -> tuple[Decimal, Decimal, int]:
         """Return spend, outstanding reservations and unresolved call count."""
 
 
 class CallBalance(BalanceSource):
-    async def amounts(self, session, owners, filters, start, end):
+    async def amounts(
+        self,
+        session: AsyncSession,
+        owners: SelectOfScalar[str],
+        filters: dict[str, str],
+        start: int,
+        end: int,
+    ) -> tuple[Decimal, Decimal, int]:
         query = select(
             func.coalesce(func.sum(CostCall.usd), 0),
             func.coalesce(func.sum(CostCall.reserved), 0),
-            func.count().filter(CostCall.state.in_(INCOMPLETE)),
+            func.count().filter(col(CostCall.state).in_(INCOMPLETE)),
         ).where(
-            CostCall.owner.in_(owners),
+            col(CostCall.owner).in_(owners),
             CostCall.created >= start,
             CostCall.created < end,
-            CostCall.channel.not_in(NON_METERED),
+            col(CostCall.channel).not_in(NON_METERED),
         )
         for scope, value in filters.items():
             if scope == "alias":
-                query = query.where(CostCall.alias_path.contains([value]))
+                query = query.where(col(CostCall.alias_path).contains([value]))
             else:
-                query = query.where(getattr(CostCall, SCOPES[scope]) == value)
+                field = SCOPES[scope]
+                if field is None:
+                    raise ValueError("Account scope cannot be a column filter")
+                query = query.where(getattr(CostCall, field) == value)
         return (await session.exec(query)).one()
 
 
 class RetainedBalance(BalanceSource):
-    async def amounts(self, session, owners, filters, start, end):
+    async def amounts(
+        self,
+        session: AsyncSession,
+        owners: SelectOfScalar[str],
+        filters: dict[str, str],
+        start: int,
+        end: int,
+    ) -> tuple[Decimal, Decimal, int]:
         from . import totals
 
         rows = await totals.read(
             session,
             list(await session.exec(owners)),
-            totals.CostFilters(channel="api", **filters),
+            totals.CostFilters.model_validate({**filters, "channel": "api"}),
             start,
             end,
         )

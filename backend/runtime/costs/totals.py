@@ -1,16 +1,22 @@
 """Private cost rollups. A closed interval has exactly one source in each snapshot."""
 
+from __future__ import annotations
+
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import database as db
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from settings import Strict
-from sqlalchemy import text
+from sqlalchemy import Row, RowMapping, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import budgets
 from .pricing import ZERO, money, usd
@@ -56,8 +62,8 @@ Id = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 class CostFilters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     period: Literal["today", "7d", "30d", "month", "custom"] = "month"
-    start: int | None = Field(None, ge=0, le=10**11)
-    end: int | None = Field(None, ge=0, le=10**11)
+    start: int | None = Field(default=None, ge=0, le=10**11)
+    end: int | None = Field(default=None, ge=0, le=10**11)
     group: Group = "provider"
     workspace_id: Label | None = None
     provider: Label | None = None
@@ -82,7 +88,7 @@ class CostFilters(BaseModel):
     chat_id: Label | None = None
     turn_id: Label | None = None
 
-    def dates(self, now):
+    def dates(self, now: int) -> tuple[int, int]:
         today = now // DAY * DAY
         if self.period == "custom":
             if (
@@ -98,7 +104,7 @@ class CostFilters(BaseModel):
         n = {"today": 1, "7d": 7, "30d": 30}[self.period]
         return today - (n - 1) * DAY, now + 1
 
-    def detail(self):
+    def detail(self) -> bool:
         return any(getattr(self, key) for key in EXACT)
 
 
@@ -168,15 +174,20 @@ class CostReport(Strict):
     days: list[DailySpend]
 
 
-async def read(s, owners, f, start, end):
+async def read(
+    s: AsyncSession, owners: list[str], f: CostFilters, start: int, end: int
+) -> Sequence[RowMapping]:
     if not owners or start >= end:
         return []
     query = DetailQuery if f.detail() else RollupQuery
     return await query(f, owners, start, end).execute(s)
 
 
-def spend(c, *, whole=True):
-    result = {
+type Metrics = defaultdict[str, Decimal | int]
+
+
+def spend(c: Metrics, *, whole: bool = True) -> Spend:
+    result: dict[str, Any] = {
         key: int(c[key])
         for key in (*COUNTS, "api_tokens", "subscription_tokens", "local_tokens")
         if key in Spend.model_fields
@@ -200,33 +211,54 @@ def spend(c, *, whole=True):
     )
     result.update(
         mean_ms=round(c["duration"] / c["samples"]) if c["samples"] else None,
-        per_completed=money(usd(c["known"] / c["completed"])) if complete else None,
-        per_accepted=money(usd(c["known"] / c["accepted"]))
+        per_completed=money(usd(Decimal(c["known"]) / c["completed"]))
+        if complete
+        else None,
+        per_accepted=money(usd(Decimal(c["known"]) / c["accepted"]))
         if complete and c["accepted"] and c["rated"] == c["completed"]
         else None,
     )
     return Spend(**result)
 
 
-def summarize(rows):
-    by_day = defaultdict(Counter)
-    groups = defaultdict(Counter)
-    total = Counter()
+def summarize(
+    rows: Sequence[RowMapping],
+) -> tuple[
+    Metrics,
+    dict[int, Metrics],
+    dict[str, Metrics],
+]:
+    by_day: defaultdict[int, Metrics] = defaultdict(lambda: defaultdict(int))
+    groups: defaultdict[str, Metrics] = defaultdict(lambda: defaultdict(int))
+    total: Metrics = defaultdict(int)
     for row in rows:
-        values = {k: row[k] or ZERO for k in METRICS}
-        total.update(values)
-        by_day[row["day"]].update(values)
-        groups[row["label"] or MISSING].update(values)
+        day = by_day[row["day"]]
+        group = groups[row["label"] or MISSING]
+        for key in METRICS:
+            value = row[key] or ZERO
+            total[key] += value
+            day[key] += value
+            group[key] += value
     return total, by_day, groups
 
 
-def calendar_floor(now):
+def calendar_floor(now: int) -> int:
     at = datetime.fromtimestamp(now, UTC)
     yr, month = divmod(at.year * 12 + at.month - 1 - 13, 12)
     return int(datetime(yr, month + 1, 1, tzinfo=UTC).timestamp())
 
 
-def build(f, now, start, end, labels, current, previous, history, raw_since):
+def build(
+    f: CostFilters,
+    now: int,
+    start: int,
+    end: int,
+    labels: dict[str, str],
+    current: Sequence[RowMapping],
+    previous: Sequence[RowMapping] | None,
+    history: int,
+    raw_since: int,
+) -> CostReport:
     total, days, groups = summarize(current)
     prev, _, prior = summarize(previous or [])
     incomplete = (
@@ -303,32 +335,44 @@ def build(f, now, start, end, labels, current, previous, history, raw_since):
     )
 
 
-async def owned(s, who, owner, f):
+async def owned(
+    s: AsyncSession, who: str, owner: str | None, f: CostFilters
+) -> Sequence[Row[Any]]:
     if owner and (
         f.group == "workspace" or (f.workspace_id and f.workspace_id != owner)
     ):
         raise HTTPException(403, "Workspace scope required.")
-    q = db.select(
+    q = select(
         db.Workspace.id,
         db.Workspace.name,
         db.Workspace.connection_ids,
         db.Workspace.registered_at,
-    ).where(db.Workspace.id.in_(db.owned_workspaces(who)))
+    ).where(col(db.Workspace.id).in_(db.owned_workspaces(who)))
     if key := owner or f.workspace_id:
         q = q.where(db.Workspace.id == key)
-    rows = (await s.exec(q)).all()
+    connection = await s.connection()
+    rows = (await connection.execute(q)).all()
     if not rows and key:
         raise HTTPException(404, "Workspace not found.")
     return rows
 
 
-async def report(engine, who, owner, f, *, now=None):
+async def report(
+    engine: AsyncEngine,
+    who: str,
+    owner: str | None,
+    f: CostFilters,
+    *,
+    now: int | None = None,
+) -> CostReport:
     from async_work import compute
 
     now = int(now or time.time())
     start, end = f.dates(now)
-    async with db.AsyncSession(engine) as s, s.begin():
-        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    async with AsyncSession(engine) as s, s.begin():
+        connection = await s.connection(
+            execution_options={"isolation_level": "REPEATABLE READ"}
+        )
         rows = await owned(s, who, owner, f)
         owners = [r.id for r in rows]
         labels = {}
@@ -340,8 +384,8 @@ async def report(engine, who, owner, f, *, now=None):
             labels = dict(
                 (
                     await s.exec(
-                        db.select(db.ApiToken.id, db.ApiToken.label).where(
-                            db.ApiToken.owner.in_(owners)
+                        select(db.ApiToken.id, db.ApiToken.label).where(
+                            col(db.ApiToken.owner).in_(owners)
                         )
                     )
                 ).all()
@@ -358,7 +402,7 @@ async def report(engine, who, owner, f, *, now=None):
             )
             labels = dict(
                 (
-                    await s.exec(
+                    await connection.execute(
                         text(
                             lookup
                             + " WHERE revision=(SELECT revision FROM catalogstate)"
@@ -396,34 +440,34 @@ async def report(engine, who, owner, f, *, now=None):
     )
 
 
-async def refresh(engine, now=None, limit=128):
+async def refresh(engine: AsyncEngine, now: int | None = None, limit: int = 128) -> int:
     now = int(now or time.time())
-    async with db.AsyncSession(engine) as s, s.begin():
-        await s.exec(
+    async with engine.begin() as connection:
+        await connection.execute(
             text("""DELETE FROM costbucket WHERE
             (span=3600 AND bucket<:raw) OR (span=86400 AND bucket<:cutoff)"""),
-            params={
+            parameters={
                 "raw": now // DAY * DAY - RAW_DAYS * DAY,
                 "cutoff": calendar_floor(now),
             },
         )
-        await s.exec(
+        await connection.execute(
             text("DELETE FROM costperiod WHERE start<:cutoff"),
-            params={"cutoff": calendar_floor(now)},
+            parameters={"cutoff": calendar_floor(now)},
         )
-        await s.exec(
+        await connection.execute(
             text('DELETE FROM coststatement WHERE "end"<:cutoff'),
-            params={"cutoff": calendar_floor(now)},
+            parameters={"cutoff": calendar_floor(now)},
         )
         work = (
-            await s.exec(
+            await connection.execute(
                 text("""SELECT owner,span,bucket FROM costbucket WHERE data IS NULL
               AND bucket+span<=:at ORDER BY bucket,span DESC LIMIT :limit"""),
-                params={"at": now, "limit": limit},
+                parameters={"at": now, "limit": limit},
             )
         ).all()
     for owner, span, bucket in work:
-        async with db.AsyncSession(engine) as s, s.begin():
+        async with engine.begin() as connection:
             # Lock the marker before reading. An overlapping write invalidates it again.
             params = {
                 "owner": owner,
@@ -431,13 +475,13 @@ async def refresh(engine, now=None, limit=128):
                 "start": bucket,
                 "end": bucket + span,
             }
-            if not await s.scalar(
+            if not await connection.scalar(
                 text("""SELECT 1 FROM costbucket WHERE owner=:owner AND span=:span
                  AND bucket=:start AND data IS NULL FOR UPDATE SKIP LOCKED"""),
                 params,
             ):
                 continue
-            await s.exec(
+            await connection.execute(
                 text(f"""
                 WITH rows AS (SELECT {DIM_SELECT},{METRIC_SELECT} FROM costcall
                  WHERE owner=:owner AND created>=:start AND created<:end GROUP BY {BY_DIM})
@@ -445,15 +489,15 @@ async def refresh(engine, now=None, limit=128):
                 WHERE owner=:owner AND span=:span AND bucket=:start AND NOT EXISTS (
                    SELECT 1 FROM rows WHERE pending>0)
             """),
-                params=params,
+                parameters=params,
             )
-    async with db.AsyncSession(engine) as s, s.begin():
+    async with engine.begin() as connection:
         # Keep whole raw days until their final summary is durable.
-        await s.exec(
+        await connection.execute(
             text("""DELETE FROM costcall c WHERE c.created<:raw AND (
            c.created<:cutoff OR EXISTS(SELECT 1 FROM costbucket b WHERE b.owner=c.owner
              AND b.span=86400 AND b.bucket=floor(c.created/86400)::bigint*86400 AND b.data IS NOT NULL))"""),
-            params={
+            parameters={
                 "raw": now // DAY * DAY - RAW_DAYS * DAY,
                 "cutoff": calendar_floor(now),
             },

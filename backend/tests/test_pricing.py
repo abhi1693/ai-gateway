@@ -35,6 +35,17 @@ def calc(*rates, op="chat", provider="openai", channel="api", **options):
     return Pricing(channel, provider, op, list(rates), options, TODAY)
 
 
+@pytest.mark.parametrize("limit", [None, False, -1])
+def test_unknown_or_invalid_bounds_cannot_be_quoted_as_zero(limit):
+    price = calc(*TEXT)
+    assert price.quote(limit, 0) is None
+    assert price.issue == "output_limit"
+    assert price.quote(0, limit) is None
+    assert price.issue == "output_limit"
+    assert price.quote(0, 0) == 0
+    assert price.issue is None
+
+
 def test_provider_receipt_once_and_only_for_trusted_channels():
     data = {
         "id": "gen-az_34",

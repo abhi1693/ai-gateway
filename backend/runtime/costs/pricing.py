@@ -1,9 +1,12 @@
 """Capture billing evidence and select the receipt basis for each call."""
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import content_files
 import searxng
@@ -46,11 +49,11 @@ __all__ = [
 _REPORTERS = {p.id: p for p in BUILTINS if isinstance(p, ReportedBilling)}
 
 
-def conditions(data, protocol):
+def conditions(data: dict[str, Any], protocol: str) -> dict[str, Any]:
     """Only allowlisted options and counts. Never copy the request into a receipt."""
-    image = data.get("image") if isinstance(data.get("image"), dict) else {}
-    video = data.get("video") if isinstance(data.get("video"), dict) else {}
-    options = {"audio": 1} if protocol == "transcription" else {}
+    image = data["image"] if isinstance(data.get("image"), dict) else {}
+    video = data["video"] if isinstance(data.get("video"), dict) else {}
+    options: dict[str, Any] = {"audio": 1} if protocol == "transcription" else {}
     for key, value in (
         ("resolution", image.get("size") or video.get("resolution")),
         ("quality", image.get("quality")),
@@ -75,18 +78,18 @@ def conditions(data, protocol):
 
 @dataclass
 class Pricing(QuoteCalculator):
-    counts: dict = field(default_factory=dict)
+    counts: dict[str, int] = field(default_factory=dict)
     reported: Decimal | None = None
     basis: str | None = None
     reference: str | None = None
     host: str | None = None
     rejected: bool = False
 
-    def count(self, key, value):
+    def count(self, key: str, value: object) -> None:
         if valid_count(value):
             self.counts[key] = max(self.counts.get(key, 0), value)
 
-    def capture(self, body):
+    def capture(self, body: dict[str, Any]) -> None:
         self._capture_metadata(body)
         usage = body.get("usage")
         if not isinstance(usage, dict):
@@ -111,7 +114,7 @@ class Pricing(QuoteCalculator):
                 "decision_input", usage.get("input_tokens", usage.get("prompt_tokens"))
             )
 
-    def _capture_metadata(self, body):
+    def _capture_metadata(self, body: dict[str, Any]) -> None:
         if self.provider in ("openrouter", "openai", "xai"):
             ref = body.get("id")
             if isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref):
@@ -141,8 +144,8 @@ class Pricing(QuoteCalculator):
             ):
                 self.host = host
 
-    def _capture_charge(self, usage):
-        reporter = _REPORTERS.get(self.provider)
+    def _capture_charge(self, usage: dict[str, Any]) -> None:
+        reporter = _REPORTERS.get(self.provider or "")
         if reporter is None:
             return
         charge = reporter.reported_usd(usage, self.options)
@@ -151,7 +154,7 @@ class Pricing(QuoteCalculator):
             self.reported = charge
             self.basis = reporter.charge_basis
 
-    def _capture_tokens(self, side, detail):
+    def _capture_tokens(self, side: str, detail: dict[str, Any]) -> None:
         for medium in ("image", "audio", "video", "text"):
             self.count(medium + "_" + side, detail.get(medium + "_tokens"))
         if side != "input":
@@ -163,7 +166,7 @@ class Pricing(QuoteCalculator):
             for medium in ("audio", "image", "video"):
                 self.count(medium + "_cached", cached.get(medium + "_tokens"))
 
-    def units(self, usage):
+    def units(self, usage: dict[str, Any]) -> dict[str, int]:
         counts = dict(self.counts)
         for name, v in (
             ("input", usage.get("prompt_tokens", usage.get("input_tokens"))),
@@ -181,7 +184,7 @@ class Pricing(QuoteCalculator):
                 counts[name] = v
         return counts
 
-    def receipt(self, usage, *, interrupted=False):
+    def receipt(self, usage: dict[str, Any], *, interrupted: bool = False) -> Receipt:
         units = self.units(usage)
         if (
             self.rejected
@@ -200,8 +203,8 @@ class Pricing(QuoteCalculator):
             )
         return self.calculate(units, interrupted=interrupted)
 
-    def calculate(self, c, *, interrupted=False):
-        details = {
+    def calculate(self, c: dict[str, int], *, interrupted: bool = False) -> Receipt:
+        details: dict[str, Any] = {
             "units": c,
             "options": self.options,
             "rates": self.rates,
@@ -239,5 +242,5 @@ class Pricing(QuoteCalculator):
         return estimate(self.operation, details, interrupted)
 
 
-def day_at(now):
+def day_at(now: float) -> str:
     return datetime.fromtimestamp(now, UTC).date().isoformat()

@@ -1,7 +1,10 @@
 """Account for a native Codex turn without retaining the conversation or RPC ids."""
 
+from __future__ import annotations
+
 import time
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import database as db
@@ -9,6 +12,7 @@ from insights import projected_feeds
 from model_facts import SyncSettings
 from price_feeds import select_prices
 from price_feeds.rates import price_id
+from sqlmodel.ext.asyncio.session import AsyncSession
 from usage import Usage, valid_count
 
 from . import budgets, ledger
@@ -16,6 +20,11 @@ from .models import CostCall
 from .pricing import ZERO, Pricing
 from .rates import private_rates, reviewed_rates
 from .settlement import BudgetSettlement, pending
+
+if TYPE_CHECKING:
+    from model_registry.resolve import Binding, Contract
+    from pool import Account
+    from token_policy import Meter
 
 
 class TurnUsage(Usage):
@@ -29,8 +38,8 @@ class TurnUsage(Usage):
         ("reasoningOutputTokens", "reasoning_tokens", "completion_tokens_details"),
     )
 
-    def observe(self, counts, previous):
-        update = {}
+    def observe(self, counts: dict[str, Any], previous: dict[str, int]) -> None:
+        update: dict[str, Any] = {}
         for key, name, group in self.counters:
             value = counts.get(key)
             baseline = previous.get(key, 0)
@@ -40,7 +49,7 @@ class TurnUsage(Usage):
             target[name] = value - baseline
         self.update(update)
 
-    def advance(self, previous):
+    def advance(self, previous: dict[str, int]) -> None:
         for key, name, group in self.counters:
             source = self.get(group, {}) if group else self
             if (value := source.get(name)) is not None:
@@ -54,22 +63,22 @@ class Turn:
     price: Pricing
     started: float = field(default_factory=time.monotonic)
     usage: TurnUsage = field(default_factory=TurnUsage)
-    searches: set = field(default_factory=set)
+    searches: set[str | None] = field(default_factory=set)
 
 
 class Socket:
     """One in-flight turn per thread. Socket turns have no enforceable output ceiling."""
 
-    def __init__(self, meter, binding, account):
+    def __init__(self, meter: Meter, binding: Binding | None, account: Account) -> None:
         self.meter = meter
         self.account = account
         self.binding = binding
         self.sync = SyncSettings()
-        self.models = {}
-        self.active = {}
-        self.previous = {}
+        self.models: dict[str, str] = {}
+        self.active: dict[str, Turn] = {}
+        self.previous: dict[str, dict[str, int]] = {}
 
-    async def start(self, params, request_id):
+    async def start(self, params: dict[str, Any], request_id: str | int) -> str | None:
         thread = params["threadId"]
         if thread in self.active or any(
             v.request_id == request_id for v in self.active.values()
@@ -81,7 +90,7 @@ class Socket:
         ):
             return "invalid_model"
         meter = self.meter
-        async with db.AsyncSession(meter.engine) as s, s.begin():
+        async with AsyncSession(meter.engine) as s, s.begin():
             _, error = await meter.authorized(s)
             if error:
                 return error
@@ -104,7 +113,9 @@ class Socket:
         self.active[thread] = turn
         return None
 
-    async def _pricing_info(self, s, model, contract, now):
+    async def _pricing_info(
+        self, s: AsyncSession, model: str, contract: Contract | None, now: float
+    ) -> dict[str, Any]:
         if not self.account.api:
             return {"subscription": True}
         override = await s.get(
@@ -120,6 +131,8 @@ class Socket:
             and self.sync.metadata_public_sync
         ):
             key = price_id(binding.provider, model)
+            if key is None:
+                return info
             feeds = await projected_feeds(s, set(), {key})
             public = select_prices(
                 feeds,
@@ -133,7 +146,9 @@ class Socket:
                 info.update(public_prices=public, times={source: feeds[source].checked})
         return info
 
-    def _intent(self, model, contract, price, now):
+    def _intent(
+        self, model: str, contract: Contract | None, price: Pricing, now: float
+    ) -> CostCall:
         meter = self.meter
         binding = self.binding
         return CostCall(
@@ -161,14 +176,16 @@ class Socket:
             },
         )
 
-    async def handle(self, msg):
+    async def handle(self, msg: dict[str, Any]) -> None:
         if "error" in msg and "method" not in msg:
-            for thread, turn in list(self.active.items()):
-                if msg.get("id") == turn.request_id:
-                    await self.finish(thread, "failed")
+            for active_thread, active_turn in list(self.active.items()):
+                if msg.get("id") == active_turn.request_id:
+                    await self.finish(active_thread, "failed")
             return
         params = msg.get("params") or {}
         thread = params.get("threadId")
+        if not isinstance(thread, str):
+            return
         turn = self.active.get(thread)
         if not turn:
             return
@@ -186,20 +203,20 @@ class Socket:
                 thread, outcome if outcome in ("completed", "failed") else "interrupted"
             )
 
-    async def finish(self, thread, outcome):
+    async def finish(self, thread: str, outcome: str) -> None:
         turn = self.active.pop(thread)
         u = turn.usage
         u.advance(self.previous.setdefault(thread, {}))
         if turn.searches:
             turn.price.count("searches", len(turn.searches))
         receipt = turn.price.receipt(u, interrupted=outcome != "completed")
-        async with db.AsyncSession(self.meter.engine) as s, s.begin():
+        async with AsyncSession(self.meter.engine) as s, s.begin():
             if item := await pending(s, turn.key):
                 settlement = BudgetSettlement(item, s, self.meter.identity)
                 await settlement.apply(receipt, u, outcome == "completed")
                 item.outcome = outcome
                 item.elapsed_ms = round((time.monotonic() - turn.started) * 1000)
 
-    async def close(self):
+    async def close(self) -> None:
         for thread in list(self.active):
             await self.finish(thread, "interrupted")

@@ -1,5 +1,8 @@
 """Public price downloads, in fallback order. Each has an independent snapshot."""
 
+from collections.abc import Sequence
+from typing import Any
+
 from .base import Feed
 from .genai import GenAIPrices
 from .litellm import LiteLLM
@@ -33,7 +36,15 @@ def covers_variable_prices(blocks, rates, reviewed):
     )
 
 
-def select_prices(feeds, key, now, ttl, reviewed=(), *, operation="chat"):
+def select_prices(
+    feeds: dict[str, Any],
+    key: str,
+    now: float,
+    ttl: int,
+    reviewed: Sequence[dict[str, Any]] = (),
+    *,
+    operation: str = "chat",
+) -> dict[str, Any] | None:
     """Take one whole table, preferring fresh data. No blending across vendors."""
     if any(not r.get("variable") for r in reviewed):
         return None

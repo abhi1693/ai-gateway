@@ -21,9 +21,10 @@ def media_token_fields(token, cached):
     return fields
 
 
-def price_id(provider, model):
-    if provider in HOSTED:
+def price_id(provider: str | None, model: str) -> str | None:
+    if provider is not None and provider in HOSTED:
         return provider + "/" + reference_id(provider, model)
+    return None
 
 
 def amount(value, scale=1):

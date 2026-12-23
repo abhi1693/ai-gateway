@@ -1,20 +1,56 @@
 """Attach a priced provider call to the existing authorization and journal transaction."""
 
+from __future__ import annotations
+
 import json
 import time
+from collections.abc import Callable, Sequence
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import database as db
 from async_work import compute
 from sqlalchemy import update
-from sqlmodel import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import budgets, messages
-from .models import CostCall
-from .pricing import NON_METERED, ZERO, Pricing, conditions, day_at, money, price_book
-from .settlement import BudgetSettlement, JournalSettlement, pending
+from .balances import INCOMPLETE
+from .models import CostBudget, CostCall, CostPeriod
+from .pricing import (
+    NON_METERED,
+    ZERO,
+    Pricing,
+    Receipt,
+    conditions,
+    day_at,
+    money,
+    price_book,
+)
+from .settlement import BudgetSettlement, JournalSettlement, Settlement, pending
+
+if TYPE_CHECKING:
+    from execution import Execution
+    from model_registry.resolve import Binding
+    from routing import Candidate
+    from settings import Project
+    from token_policy import Meter
 
 
-def calculator(binding, model, info, operation, data, protocol, at):
+type Planned = Sequence[tuple[Binding | None, str, Decimal | None, str]]
+
+
+def calculator(
+    binding: Binding | None,
+    model: str,
+    info: dict[str, Any],
+    operation: str,
+    data: dict[str, Any],
+    protocol: str,
+    at: float,
+) -> Pricing:
     contract = binding.resolve(model) if binding else None
     channel = (
         "subscription"
@@ -38,7 +74,7 @@ def calculator(binding, model, info, operation, data, protocol, at):
     )
 
 
-def input_bound(payload):
+def input_bound(payload: dict[str, Any]) -> int:
     from routing import input_estimate
 
     if "messages" in payload:
@@ -46,8 +82,17 @@ def input_bound(payload):
     return len(json.dumps(payload).encode()) + 64
 
 
-async def prepare(meter, model, info, data, protocol, project):
-    binding = meter.registry.get(meter.connection)
+async def prepare(
+    meter: Meter,
+    model: str,
+    info: dict[str, Any],
+    data: dict[str, Any],
+    protocol: str,
+    project: Project,
+) -> None:
+    binding = (
+        meter.registry.get(meter.connection) if meter.connection is not None else None
+    )
     meter.pricing = calculator(
         binding, model, info, meter.operation or "chat", data, protocol, time.time()
     )
@@ -69,11 +114,18 @@ async def prepare(meter, model, info, data, protocol, project):
 
 
 def candidate_filter(
-    rules, meter, registered, alias_name, additional, denials, *, can_count=None
-):
+    rules: list[tuple[CostBudget, CostPeriod]],
+    meter: Meter,
+    registered: dict[str, Binding],
+    alias_name: str | None,
+    additional: Planned,
+    denials: list[messages.Blocked],
+    *,
+    can_count: Callable[[Candidate], bool] | None = None,
+) -> Callable[[Candidate, Decimal | None, str | None], str | None]:
     """Keep full denials for the final error while returning their public detail."""
 
-    def financial(c, quote, issue):
+    def financial(c: Candidate, quote: Decimal | None, issue: str | None) -> str | None:
         reason = check_rules(
             rules,
             meter,
@@ -110,7 +162,13 @@ def candidate_filter(
     return financial
 
 
-def _target(meter, source, name, alias, path):
+def _target(
+    meter: Meter,
+    source: Binding | None,
+    name: str,
+    alias: str | None,
+    path: list[str] | None,
+) -> SimpleNamespace:
     from types import SimpleNamespace
 
     return SimpleNamespace(
@@ -125,8 +183,17 @@ def _target(meter, source, name, alias, path):
 
 
 def check_rules(
-    rules, meter, binding, model, alias, alias_path, quote, issue=None, *, additional=()
-):
+    rules: list[tuple[CostBudget, CostPeriod]],
+    meter: Meter,
+    binding: Binding | None,
+    model: str,
+    alias: str | None,
+    alias_path: list[str] | None,
+    quote: Decimal | None,
+    issue: str | None = None,
+    *,
+    additional: Planned = (),
+) -> messages.Blocked | None:
     """Read-only prefilter. Sum planned calls only for the caps each would use."""
     if not rules:
         return None
@@ -144,12 +211,16 @@ def check_rules(
             (value, reason) for call, value, reason in calls if budgets.matches(b, call)
         ]
         unknown = [reason for value, reason in values if value is None]
-        total = None if unknown else sum((value for value, _ in values), ZERO)
+        total = (
+            None
+            if unknown
+            else sum((value for value, _ in values if value is not None), ZERO)
+        )
         denied.append(budgets.denial(b, p, total, now, messages.common(unknown)))
     return budgets.binding_limit(denied)
 
 
-def operation(data):
+def operation(data: dict[str, Any]) -> str:
     if "_rerank" in data:
         return "reranking"
     if "_moderation" in data:
@@ -164,13 +235,17 @@ def operation(data):
     )
 
 
-def prepare_intent(meter, now):
+def prepare_intent(meter: Meter, now: float) -> CostCall | None:
     if not hasattr(meter, "pricing"):
         return None
     run = meter.run
-    price = meter.pricing
+    if run is None:
+        raise ValueError("Cost admission requires an active execution")
+    price: Pricing = meter.pricing
     model = meter.call["model"]
-    binding = meter.registry.get(meter.connection)
+    binding = (
+        meter.registry.get(meter.connection) if meter.connection is not None else None
+    )
     contract = binding.resolve(model) if binding else None
     price.day = day_at(now)
     quote = price.quote(
@@ -214,12 +289,14 @@ def prepare_intent(meter, now):
     return item
 
 
-def bind_intent(meter, item, now):
+def bind_intent(meter: Meter, item: CostCall | None, now: float) -> CostCall | None:
     """Use admission time even when waiting for the workspace spans UTC midnight."""
     if item is None:
         return None
     if item.details["day"] != day_at(now):
         item = prepare_intent(meter, now)
+        if item is None:
+            return None
     else:
         item.created = now
     meter.cost_id = item.id
@@ -227,8 +304,8 @@ def bind_intent(meter, item, now):
     return item
 
 
-def receipt(meter):
-    price = meter.pricing
+def receipt(meter: Meter) -> Receipt:
+    price: Pricing = meter.pricing
     obs = meter.observation
     if obs.images:
         price.count("images", obs.images)
@@ -253,21 +330,22 @@ def receipt(meter):
     return result
 
 
-def record_cost(record, cost):
+def record_cost(record: dict[str, Any], cost: dict[str, Any]) -> None:
     """Keep the precise receipt and the numeric estimate used by monitoring in sync."""
     record["cost"] = cost
     value = cost.get("usd")
     record["usage_estimate_usd"] = float(value) if value is not None else None
 
 
-def describe(meter):
+def describe(meter: Meter) -> Receipt | None:
     if hasattr(meter, "pricing") and meter.observation.dispatched is not None:
         bill = receipt(meter)
         record_cost(meter.call, bill.summary())
         return bill
+    return None
 
 
-def summary(calls):
+def summary(calls: list[dict[str, Any]]) -> dict[str, Any]:
     bills = [c["cost"] for c in calls if c.get("cost")]
     if not bills:
         return {}
@@ -279,18 +357,20 @@ def summary(calls):
         "usd": money(sum(amounts, ZERO)) if amounts else None,
         "calls": len(bills),
         "metered": len(metered),
-        "unresolved": sum(c["state"] in budgets.INCOMPLETE for c in metered),
+        "unresolved": sum(c["state"] in INCOMPLETE for c in metered),
         "subscription": sum(c["state"] == "subscription" for c in bills),
         "local": sum(c["state"] == "local" for c in bills),
     }
 
 
-async def _settlement(s, meter, controlled):
+async def _settlement(
+    s: AsyncSession, meter: Meter, controlled: bool
+) -> Settlement | None:
     if not getattr(meter, "cost_id", None):
         return None
     dispatched = meter.observation.dispatched is not None
     if dispatched and not controlled:
-        item = meter.intent
+        item: CostCall | None = meter.intent
         return JournalSettlement(item) if item and item.state == "pending" else None
 
     item = await pending(s, meter.cost_id)
@@ -303,10 +383,19 @@ async def _settlement(s, meter, controlled):
     return BudgetSettlement(item, s, meter.identity)
 
 
-async def settle(s, meter, bill, *, outcome, controlled=True):
+async def settle(
+    s: AsyncSession,
+    meter: Meter,
+    bill: Receipt,
+    *,
+    outcome: dict[str, Any] | None,
+    controlled: bool = True,
+) -> dict[str, Any] | None:
     settlement = await _settlement(s, meter, controlled)
     if settlement is None:
         return None
+    if meter.run is None:
+        raise ValueError("Cost settlement requires an active execution")
     await _apply_receipt(settlement, meter, bill, outcome)
     meter.run.cost_ids[settlement.item.id] = meter.call
     if outcome is not None:
@@ -314,14 +403,18 @@ async def settle(s, meter, bill, *, outcome, controlled=True):
     return settlement.parameters()
 
 
-async def preview_settlement(meter, bill, outcome):
+async def preview_settlement(
+    meter: Meter, bill: Receipt, outcome: dict[str, Any] | None
+) -> CostCall:
     """Leave the pending intent untouched until PostgreSQL accepts this path."""
-    item = meter.intent.model_copy()
+    item: CostCall = meter.intent.model_copy()
     await _apply_receipt(JournalSettlement(item), meter, bill, outcome)
     return item
 
 
-async def _apply_receipt(settlement, meter, bill, outcome):
+async def _apply_receipt(
+    settlement: Settlement, meter: Meter, bill: Receipt, outcome: dict[str, Any] | None
+) -> None:
     item = settlement.item
     obs = meter.observation
     await settlement.apply(bill, meter.stats, obs.success)
@@ -334,29 +427,31 @@ async def _apply_receipt(settlement, meter, bill, outcome):
         item.elapsed_ms = outcome["elapsed_ms"]
 
 
-async def finish(s, run):
+async def finish(s: AsyncSession, run: Execution) -> None:
     """Evaluator or buffered delivery can settle before the request outcome is known."""
     if getattr(run, "final_cost", False) or not getattr(run, "cost_ids", None):
         return
     last = next(reversed(run.cost_ids))
     for key, attempt in run.cost_ids.items():
-        fields = {}
+        fields: dict[str, Any] = {}
         if key == last:
             fields.update(
                 outcome=run.report["outcome"], elapsed_ms=run.report["elapsed_ms"]
             )
             if run.report.get("retries"):
-                fields["details"] = CostCall.details.concat({"recovered": True})
+                fields["details"] = col(CostCall.details).concat({"recovered": True})
         if attempt.get("validation") == "evaluation_failed":
             fields["success"] = False
         if fields:
-            await s.exec(update(CostCall).where(CostCall.id == key).values(**fields))
+            await s.exec(
+                update(CostCall).where(col(CostCall.id) == key).values(**fields)
+            )
 
 
-async def recover(engine, now):
+async def recover(engine: AsyncEngine, now: float) -> int:
     # A lost commit leaves intent intact. We cannot assume that a provider
     # never billed a call just because its process lost the final usage event.
-    async with db.AsyncSession(engine) as s:
+    async with AsyncSession(engine) as s:
         stale = (
             select(CostCall.id, db.Workspace.identity)
             .join(db.Workspace)
@@ -375,7 +470,7 @@ async def recover(engine, now):
         )
         ids = (await s.exec(stale)).all()
     for key, who in ids:
-        async with db.AsyncSession(engine) as s, s.begin():
+        async with AsyncSession(engine) as s, s.begin():
             if row := await pending(s, key):
                 state = row.channel if row.channel in NON_METERED else "unknown"
                 await budgets.change(

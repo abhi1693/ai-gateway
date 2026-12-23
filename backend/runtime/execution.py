@@ -8,7 +8,7 @@ import math
 import secrets
 import time
 from collections import Counter, OrderedDict
-from typing import Literal
+from typing import Any, Literal
 from weakref import WeakValueDictionary
 
 import affinity
@@ -592,12 +592,18 @@ class Execution:
 
         return bill
 
-    def calls(self):
-        return self.report["attempts"] + self.report["auxiliary"]
+    def calls(self) -> list[dict[str, Any]]:
+        return [*self.report["attempts"], *self.report["auxiliary"]]
 
-    def cost(self):
-        amounts = [c.get("estimated_usd") for c in self.calls() if c.get("dispatched")]
-        return float("inf") if None in amounts else sum(amounts)
+    def cost(self) -> float:
+        amounts: list[float] = []
+        for call in self.calls():
+            if call.get("dispatched"):
+                amount = call.get("estimated_usd")
+                if amount is None:
+                    return float("inf")
+                amounts.append(amount)
+        return sum(amounts)
 
     def search_budget_error(self, data):
         if "web_search_options" not in data:
@@ -617,25 +623,24 @@ class Execution:
             return "web_operation_limit"
         return None
 
-    def budget_error(self, *, calls_needed=0):
+    def budget_error(self, *, calls_needed: int = 0) -> str | None:
         if not self.alias:
             return None
         charged = [a.get("tokens") for a in self.calls() if a.get("dispatched")]
         if self.alias.max_calls and len(charged) + calls_needed > self.alias.max_calls:
             return "alias_call_limit"
-        if self.alias.max_tokens_per_call is not None:
-            if None in charged:
-                return "alias_usage_unknown"
-            if max(charged, default=0) > self.alias.max_tokens_per_call:
-                return "call_token_limit"
-        if self.alias.max_total_tokens is not None:
-            if None in charged:
-                return "alias_usage_unknown"
-            if (
-                sum(charged) > self.alias.max_total_tokens
-                or calls_needed
-                and sum(charged) == self.alias.max_total_tokens
-            ):
+        per_call = self.alias.max_tokens_per_call
+        total = self.alias.max_total_tokens
+        if per_call is None and total is None:
+            return None
+        if None in charged:
+            return "alias_usage_unknown"
+        tokens = [count for count in charged if count is not None]
+        if per_call is not None and max(tokens, default=0) > per_call:
+            return "call_token_limit"
+        if total is not None:
+            used = sum(tokens)
+            if used > total or (calls_needed and used == total):
                 return "alias_token_limit"
         return None
 

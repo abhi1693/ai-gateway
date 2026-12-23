@@ -1,14 +1,29 @@
 """Estimate outstanding classifier and evaluator calls before ranking answers."""
 
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
 import intent
 from fastapi import HTTPException
 
+from .models import CostBudget, CostPeriod
 
-def _planned_calls(run, cfg, decision, prompt):
+if TYPE_CHECKING:
+    from execution import Execution
+    from model_registry.resolve import Binding
+    from settings import Alias, DecisionModel, Settings
+
+
+def _planned_calls(
+    run: Execution, cfg: Settings, decision: DecisionModel | None, prompt: str
+) -> Iterator[tuple[str, DecisionModel, dict[str, Any]]]:
     if decision:
         _, payload = intent.prepare(cfg, decision, prompt)
         yield "classifier", decision, payload
-    if reviewer := run.alias.evaluator:
+    if run.alias and (reviewer := run.alias.evaluator):
         # The answer length is unknown. Quote the minimum review here and
         # the full request again before dispatch.
         yield (
@@ -18,9 +33,20 @@ def _planned_calls(run, cfg, decision, prompt):
         )
 
 
-def answer_budget(run, *, cfg, decision, prompt, registered, rules, quote_for):
+def answer_budget(
+    run: Execution,
+    *,
+    cfg: Settings,
+    decision: DecisionModel | None,
+    prompt: str,
+    registered: dict[str, Binding],
+    rules: list[tuple[CostBudget, CostPeriod]],
+    quote_for: Callable[..., tuple[Decimal | None, str | None]],
+) -> tuple[Alias, list[tuple[Binding | None, str, Decimal | None, str]]]:
     """Return the alias with remaining spend and the calls for scoped budget checks."""
     alias = run.alias
+    if alias is None:
+        raise ValueError("An alias is required to budget auxiliary calls")
     if alias.max_cost_usd is None and not rules:
         return alias, []
 

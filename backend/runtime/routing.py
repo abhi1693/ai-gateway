@@ -6,7 +6,7 @@ import time
 from collections.abc import Container
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 from weakref import WeakValueDictionary
 
 import affinity
@@ -975,7 +975,7 @@ def reports(pool):
     )
 
 
-def input_estimate(data):
+def input_estimate(data: dict[str, Any]) -> int:
     # Base64 is a transport encoding. Never count it as prompt text or quote
     # text-only prices for media. Leave room for each provider's media tokens.
     reserve = searxng.RESERVE if searxng.requested(data) else 0

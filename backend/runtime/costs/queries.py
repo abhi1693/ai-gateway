@@ -1,8 +1,17 @@
 """Bound cost filters and aggregation over raw calls and retained rollups."""
 
-from abc import ABC, abstractmethod
+from __future__ import annotations
 
-from sqlalchemy import text
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import RowMapping, text
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+if TYPE_CHECKING:
+    from .totals import CostFilters
+
 
 MISSING = "~unattributed"
 DIMS = {
@@ -81,7 +90,7 @@ TYPES = ", ".join(
 BY_DIM = ", ".join(str(i + 1) for i in range(len(DIMS)))
 
 
-def _predicate(key, field, value, params):
+def _predicate(key: str, field: str, value: str, params: dict[str, Any]) -> str:
     if value == MISSING:
         return field + " IS NULL"
     if key == "state" and value == "unresolved":
@@ -92,7 +101,7 @@ def _predicate(key, field, value, params):
     return field + "=:f_" + key
 
 
-def where(f, params, *, raw):
+def where(f: CostFilters, params: dict[str, Any], *, raw: bool) -> str:
     clauses = []
     for key, expr in DIMS.items():
         if key == "alias_path":
@@ -111,15 +120,18 @@ def where(f, params, *, raw):
 
 
 class ReportQuery(ABC):
-    def __init__(self, filters, owners, start, end):
+    def __init__(
+        self, filters: CostFilters, owners: list[str], start: int, end: int
+    ) -> None:
         self.filters = filters
         self.params = {"owners": owners, "start": start, "end": end}
 
-    async def execute(self, session):
+    async def execute(self, session: AsyncSession) -> Sequence[RowMapping]:
         sql = self.sql()
-        return (await session.exec(text(sql), params=self.params)).mappings().all()
+        connection = await session.connection()
+        return (await connection.execute(text(sql), self.params)).mappings().all()
 
-    def raw_calls(self, extra=""):
+    def raw_calls(self, extra: str = "") -> str:
         # Filter before aggregation so only the requested dimension is grouped.
         return f"""
             SELECT floor(created/86400)::bigint*86400 AS day,
@@ -134,13 +146,13 @@ class ReportQuery(ABC):
 
 
 class DetailQuery(ReportQuery):
-    def sql(self):
+    def sql(self) -> str:
         # Trace, job, chat and turn identifiers are absent from stored buckets.
         return self.raw_calls()
 
 
 class RollupQuery(ReportQuery):
-    def sql(self):
+    def sql(self) -> str:
         """Prefer materialized days, then residual hours, then uncovered calls."""
         stored_filter = where(self.filters, self.params, raw=False)
         gaps = self.raw_calls("""AND NOT EXISTS (

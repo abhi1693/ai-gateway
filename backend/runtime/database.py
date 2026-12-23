@@ -368,9 +368,9 @@ def configuration(row):
     return Settings.model_validate(raw)
 
 
-async def lock_account(s, who):
+async def lock_account(s: AsyncSession, who: str) -> None:
     # Serialize registration and workspace lifecycle changes across API processes.
-    await s.exec(
+    await s.scalar(
         text("SELECT pg_advisory_xact_lock(:key)"), params={"key": int(who[:15], 16)}
     )
 
