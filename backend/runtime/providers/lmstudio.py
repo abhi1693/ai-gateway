@@ -6,6 +6,7 @@ from .local_embeddings import LocalDefinition
 
 @dataclass(frozen=True)
 class LMStudio(LocalDefinition):
+    responses_api = True
     id: str = "lmstudio"
     name: str = "LM Studio"
     url: str = "http://host.docker.internal:1234/v1"

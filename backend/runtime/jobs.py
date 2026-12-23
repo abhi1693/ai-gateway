@@ -9,6 +9,7 @@ from functools import wraps
 import batches
 import content_files
 import job_store as store
+import response_store
 import videos
 from async_work import compute
 from chat_protocol import failure
@@ -173,6 +174,7 @@ def install(api, cfg, selection, disabled):
             response.headers["X-AI-Trace-ID"] = job.trace_id
         return response
 
+    response_store.install(api, endpoint)
     batches.install(api, submission, endpoint, result)
     videos.install(api, submission, endpoint, read_result)
 

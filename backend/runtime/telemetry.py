@@ -434,6 +434,11 @@ class Observer:
         }.get(scope["path"], "workspace")
         if scope.get("job_claim"):
             operation = "job_execution"
+        elif (
+            scope["path"].startswith("/v1/responses/")
+            and scope["path"] != "/v1/responses/input_tokens"
+        ):
+            operation = "stored_response"
         elif scope["path"].startswith("/v1/videos/"):
             operation = "video"
         elif scope["path"].startswith("/v1/traces/"):

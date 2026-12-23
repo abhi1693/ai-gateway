@@ -21,6 +21,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/batches` | Queue a group of non-streaming Chat Completions requests. See [bulk inference](#bulk-inference). |
 | `POST /v1/rerank` | Rank text documents against a query and return their original indices and relevance scores. |
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
+| `GET /v1/responses/{response_id}`, `DELETE /v1/responses/{response_id}` | [Read or delete a saved response](#stored-responses) using the token that created it. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
@@ -234,7 +235,7 @@ For [OpenAI model retrieval](https://developers.openai.com/api/reference/resourc
 
 Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. The gateway filters capabilities by access policy and omits provider lifecycle data.
 
-Single-model responses for direct models and aliases include `supported_endpoints` and `capabilities`. Direct text models on official OpenAI or Anthropic API connections also advertise the corresponding native generation and token-counting endpoints. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
+Single-model responses for direct models and aliases include `supported_endpoints` and `capabilities`. Direct text models advertise native generation routes based on the connection adapter. Official OpenAI and Anthropic API connections also advertise their token-counting endpoints. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
 
 The top-level fields `context_length`, `architecture.input_modalities`, `architecture.output_modalities`, `top_provider.max_completion_tokens` and `reasoning_efforts` summarize values shared across all combinations. A summary is `null` when the value is unknown or varies. Check the individual combinations for details.
 
@@ -285,12 +286,27 @@ with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
 
 | Route | Upstream | Behavior |
 | --- | --- | --- |
-| `POST /v1/responses` | OpenAI Responses | Accepts a string or inline input items. The gateway sets `store: false` and applies the project output limit when omitted. |
+| `POST /v1/responses` | OpenAI Responses | Accepts a string or inline input items. The gateway always sends `store: false` upstream. Set `store: true` to retain the result in the gateway. The project output limit applies when omitted. |
 | `POST /v1/messages` | Anthropic Messages | Requires `messages` and `max_tokens`. Accepts `anthropic-version` values `2023-06-01` and `2026-10-21`, defaulting to the latter. |
 
 Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
 
-Use direct API-key connections to the matching official provider. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, stored conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+Use a direct Anthropic API connection for Messages. Responses routing is enabled for OpenAI, OpenRouter, xAI, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The selected server and model must support the Responses wire format and the requested options. Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, stored conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+
+### Stored responses
+
+Storage is off by default. Send the JSON boolean `store: true` on `POST /v1/responses` to save the final response envelope, including any metadata or instructions it contains. The gateway assigns a new `resp_…` ID and encrypts the result for 24 hours. For streaming requests, use the ID from the terminal `response.completed` or `response.incomplete` event. An interrupted stream leaves no retrievable partial response.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    saved = client.responses.create(
+        model=os.environ["OPENAI_TARGET"], input="Say hello", store=True
+    )
+    print(client.responses.retrieve(saved.id).output_text)
+    client.responses.delete(saved.id)
+```
+
+Use the same gateway token and unchanged project, permissions and workspace revision. Retrieval and deletion are local operations. Neither contacts the provider or repeats inference. Unknown, expired, deleted and inaccessible IDs return 404. Deletion removes the saved envelope and leaves usage accounting intact. The gateway does not accept upstream IDs for lookup, replay SSE events, or implement `previous_response_id` or background cancellation.
 
 ### Count input tokens
 

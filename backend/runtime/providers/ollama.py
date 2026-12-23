@@ -6,6 +6,7 @@ from .local_embeddings import LocalDefinition
 
 @dataclass(frozen=True)
 class Ollama(LocalDefinition):
+    responses_api = True
     id: str = "ollama"
     name: str = "Ollama"
     url: str = "http://ollama:11434/v1"

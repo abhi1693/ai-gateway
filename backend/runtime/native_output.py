@@ -4,11 +4,14 @@ import json
 import re
 
 import httpx
-from async_work import decode, json_response
+import response_store
+from async_work import compute, decode, json_response
 from chat_output import Stream, capture_usage, event_data
+from chat_protocol import failure
 from claude_output import capture_native_usage
 from contracts import unique_object
 from providers.transport import bounded
+from router_json import render
 from usage import valid_count
 
 
@@ -68,10 +71,11 @@ def _count(body, claude):
 
 async def receive(response, mime, data, native, meter, stack):
     claude = native.protocol == "messages"
+    stored_id = response_store.identifier() if native.body.get("store") else None
     if data.get("stream"):
         if mime != "text/event-stream":
             raise ValueError
-        return Stream(_events(response, claude, meter), stack)
+        return Stream(_events(response, claude, meter, stored_id), stack)
     if mime != "application/json":
         raise ValueError
     raw = b"".join([part async for part in bounded(response)])
@@ -84,12 +88,16 @@ async def receive(response, mime, data, native, meter, stack):
         _observe(body, claude, meter)
     except (AttributeError, KeyError) as exc:
         raise ValueError from exc
+    if stored_id:
+        body.update(id=stored_id, store=True)
+        if not await response_store.save(meter, body):
+            return failure(503, "response_storage_unavailable")
     return await json_response(
         body, size=len(raw), headers={"Cache-Control": "no-store"}
     )
 
 
-async def _events(response, claude, meter):
+async def _events(response, claude, meter, stored_id=None):
     obs = meter.observation if meter else None
     started = False
     try:
@@ -133,6 +141,14 @@ async def _events(response, claude, meter):
                     done = True
                 elif kind == "response.output_text.delta" and obs:
                     obs.token()
+                if stored_id and ("response" in event or "response_id" in event):
+                    if "response_id" in event:
+                        event["response_id"] = stored_id
+                    if "response" in event:
+                        event["response"].update(id=stored_id, store=True)
+                    if done and not await response_store.save(meter, event["response"]):
+                        raise ValueError
+                    raw = await compute(render, event)
             yield b"event: " + kind.encode() + b"\ndata: " + raw + b"\n\n"
             if done:
                 return

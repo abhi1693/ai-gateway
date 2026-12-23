@@ -193,7 +193,7 @@ def failure(
     if code == "invalid_token_count_request":
         message = "Supply a direct model and inline input or messages. Omit output token limits, streaming, sampling and storage options when counting tokens."
     if code == "invalid_native_request":
-        message = "Check the native request fields. Use inline inputs and client-side tools. Stored responses and hosted tools are unavailable."
+        message = "Check the native request fields. Use inline inputs and client-side tools. Previous response references and hosted tools are unavailable."
     if code == "forced_tool_choice_not_supported":
         message = (
             'This model cannot force a tool call. Set tool_choice to "auto" or omit it.'

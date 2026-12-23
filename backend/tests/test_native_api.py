@@ -198,7 +198,7 @@ async def test_native_rejects_cross_provider_state_and_ambiguous_keys(storage):
             (OPENAI, {**RESP, "model": "b/m"}, AUTH, 400),
             (OPENAI, {**RESP, "model": "test"}, AUTH, 400),
             (OPENAI, {**RESP, "previous_response_id": "resp_1"}, AUTH, 400),
-            (OPENAI, {**RESP, "store": True}, AUTH, 400),
+            (OPENAI, {**RESP, "store": "true"}, AUTH, 400),
             (OPENAI, {**RESP, "tools": [{"type": "web_search"}]}, AUTH, 400),
             (CLAUDE, {**MSG, "tools": [{"type": "web_search_20250305"}]}, KEY, 400),
             (CLAUDE, MSG, {**KEY, "anthropic-version": "bad"}, 400),
@@ -375,6 +375,9 @@ async def test_official_sdk_clients(storage):
         assert o.responses.input_tokens.count(**COUNT_RESP).input_tokens == 11
         assert a.messages.count_tokens(**COUNT_MSG).input_tokens == 7
         assert o.responses.create(**oa).output_text == "Hi"
+        saved = o.responses.create(**oa, store=True)
+        assert o.responses.retrieve(saved.id).output_text == "Hi"
+        o.responses.delete(saved.id)
         assert a.messages.create(**ca).content[0].text == "Hi"
         assert (
             list(o.responses.create(**oa, stream=True))[-1].response.output_text == "Hi"

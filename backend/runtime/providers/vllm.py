@@ -8,6 +8,7 @@ from .transport import ERRORS
 @dataclass(frozen=True)
 class VLLM(LocalDefinition):
     realtime_path = "/realtime"
+    responses_api = True
     id: str = "vllm"
     name: str = "vLLM"
     url: str = "http://vllm:8000/v1"

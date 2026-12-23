@@ -6,6 +6,7 @@ from typing import Literal
 
 from contracts import unique_object
 from providers.anthropic import Anthropic
+from providers.registry import definition
 
 Protocol = Literal["messages", "responses"]
 COMMON = {"model", "stream", "tools", "tool_choice", "metadata"}
@@ -50,11 +51,20 @@ COUNT_FIELDS = {
 
 
 def native_protocol(provider) -> Protocol | None:
-    if provider.openai_api:
+    service = definition(provider.base_url, provider.provider_id)
+    if provider.oauth in (None, "openrouter") and (
+        service.responses_api
+        or service.id == "custom"
+        or service.id.startswith("custom-")
+    ):
         return "responses"
     if provider.anthropic_api:
         return "messages"
     return None
+
+
+def supports_count(provider):
+    return provider.openai_api or provider.anthropic_api
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -69,7 +79,9 @@ class Native:
         return COUNT_PATHS[self.protocol] if self.count_only else self.protocol
 
     def matches(self, provider):
-        return self.protocol == native_protocol(provider)
+        return self.protocol == native_protocol(provider) and (
+            not self.count_only or supports_count(provider)
+        )
 
     def outbound(self, model, limit):
         if self.count_only:
@@ -214,7 +226,7 @@ def _options(body, claude, view):
         if "stop_sequences" in body:
             view["stop"] = body["stop_sequences"]
     else:
-        if body.get("store", False) is not False:
+        if not isinstance(body.get("store", False), bool):
             raise ValueError
         options = body.get("text", {})
         for name in ("temperature", "top_p"):

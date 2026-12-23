@@ -5,6 +5,7 @@ from .base import ListDefinition
 
 @dataclass(frozen=True)
 class Together(ListDefinition):
+    responses_api = True
     id: str = "together"
     name: str = "Together AI"
     url: str = "https://api.together.ai/v1"

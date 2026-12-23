@@ -18,6 +18,7 @@ from .transport import ERRORS, bounded
 @dataclass(frozen=True)
 class OpenRouter(Definition, ReportedBilling):
     realtime_path = "/api/alpha/realtime"
+    responses_api = True
     id: str = "openrouter"
     name: str = "OpenRouter"
     url: str = OPENROUTER_BASE

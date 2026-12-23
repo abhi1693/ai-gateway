@@ -1111,6 +1111,15 @@ class PlaygroundTurn(SQLModel, table=True):
     trace_id: str | None = None
 
 
+class StoredResponse(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE")
+    token_id: str
+    scope: str
+    expires: float = Field(index=True)
+    payload: bytes
+
+
 class BatchInput(SQLModel, table=True):
     id: str = Field(primary_key=True)
     owner: str = Field(foreign_key="workspace.id")

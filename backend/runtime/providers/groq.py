@@ -5,6 +5,7 @@ from .base import Definition
 
 @dataclass(frozen=True)
 class Groq(Definition):
+    responses_api = True
     id: str = "groq"
     name: str = "Groq"
     url: str = "https://api.groq.com/openai/v1"

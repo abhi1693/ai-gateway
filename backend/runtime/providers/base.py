@@ -73,6 +73,7 @@ class Definition(
     local: bool = False
     models_path: str = "/models"
 
+    responses_api: ClassVar[bool] = False
     realtime_path: ClassVar[str | None] = None
     cursor_param: ClassVar[str] = "after"
     catalog_headers: ClassVar[dict[str, str] | None] = None

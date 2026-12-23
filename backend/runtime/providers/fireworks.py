@@ -5,6 +5,7 @@ from .base import ListDefinition
 
 @dataclass(frozen=True)
 class Fireworks(ListDefinition):
+    responses_api = True
     id: str = "fireworks"
     name: str = "Fireworks AI"
     url: str = "https://api.fireworks.ai/inference/v1"

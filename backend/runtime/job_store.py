@@ -607,4 +607,7 @@ async def cleanup(engine):
                 db.BatchInput.created <= now - RETENTION_SECONDS
             )
         )
+        await session.exec(
+            delete(db.StoredResponse).where(db.StoredResponse.expires <= now)
+        )
         await session.exec(delete(Job).where(Job.finished <= now - RETENTION_SECONDS))
