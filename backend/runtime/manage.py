@@ -136,7 +136,7 @@ async def execute(engine, args, parser):
     if args.action in ("set-account", "remove-account", "auto-reset", "set-project"):
         try:
             async with AsyncSession(engine) as s, s.begin():
-                row = await s.get(db.Workspace, args.workspace, with_for_update=True)
+                row = await db.require_workspace(s, args.workspace, lock=True)
                 if args.action in ("set-account", "remove-account") and row.config[
                     "accounts"
                 ].get(args.name, {}).get("home_id"):

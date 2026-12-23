@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 from settings import Strict
 from sqlalchemy import Row, Text, cast, text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlalchemy.orm import InstrumentedAttribute, load_only
+from sqlalchemy.orm import load_only
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -188,13 +188,6 @@ def _account_models(
     return items
 
 
-def _attribute(field: object) -> InstrumentedAttribute[object]:
-    # SQLModel annotates mapped attributes with their instance value types.
-    if not isinstance(field, InstrumentedAttribute):
-        raise TypeError("Expected a mapped workspace attribute")
-    return field
-
-
 async def overlay(engine: AsyncEngine, owner: str) -> bytes:
     async with AsyncSession(engine) as session:
         revision, _ = await snapshot(session)
@@ -203,10 +196,10 @@ async def overlay(engine: AsyncEngine, owner: str) -> bytes:
             owner,
             options=[
                 load_only(
-                    _attribute(db.Workspace.identity),
-                    _attribute(db.Workspace.config),
-                    _attribute(db.Workspace.connection_ids),
-                    _attribute(db.Workspace.rules),
+                    db.attribute(db.Workspace.identity),
+                    db.attribute(db.Workspace.config),
+                    db.attribute(db.Workspace.connection_ids),
+                    db.attribute(db.Workspace.rules),
                 )
             ],
         )

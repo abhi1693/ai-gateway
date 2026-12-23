@@ -412,6 +412,19 @@ async def test_model_features_reject_account_options_atomically(
         assert "private" not in row.config.get("features", {})
 
 
+@pytest.mark.parametrize(
+    "action, error",
+    [("create_alias", "Alias required"), ("features", "Feature change required")],
+)
+async def test_missing_mutation_body_preserves_revision(storage, action, error):
+    with pytest.raises(ValueError, match=error):
+        await db.mutate(storage, "local", action, name="one", revision=1)
+    async with AsyncSession(storage) as session:
+        row = await session.get(db.Workspace, "local")
+        assert row.revision == 1
+        assert "one" not in row.config.get("aliases", {})
+
+
 def test_rule_and_token_crud(storage):
     idp = IdP()
     with app(storage, idp) as client:

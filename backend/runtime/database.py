@@ -7,9 +7,11 @@ import logging
 import secrets
 import select as socket_select
 import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack, overload
 
 import token_policy
 from alembic import command
@@ -20,9 +22,14 @@ from async_work import file_io
 from cryptography.fernet import Fernet
 from pydantic import SecretStr, TypeAdapter
 from settings import (
+    AccountDefaults,
+    Alias,
+    CircuitBreaker,
     DatabaseSettings,
     EncryptionSettings,
+    FeatureFlags,
     Name,
+    Profile,
     Provider,
     Settings,
 )
@@ -30,6 +37,7 @@ from sqlalchemy import (
     JSON,
     URL,
     Column,
+    Connection,
     DateTime,
     delete,
     event,
@@ -38,17 +46,30 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.exc import InvalidatePoolError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.pool import ConnectionPoolEntry, PoolProxiedConnection
 from sqlmodel import Field, SQLModel, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import SelectOfScalar
 
+if TYPE_CHECKING:
+    from workspace import FeatureChange, TokenEdit
+
+
+def attribute[T](field: T) -> InstrumentedAttribute[T]:
+    # SQLModel annotates mapped attributes with their instance value types.
+    if not isinstance(field, InstrumentedAttribute):
+        raise TypeError("Expected a mapped attribute")
+    return field
+
 
 class Workspace(SQLModel, table=True):
     cache_revision: int = 1
-    cache_config: dict = Field(
+    cache_config: dict[str, Any] = Field(
         default_factory=dict, sa_column=Column(JSONB, nullable=False)
     )
     id: str = Field(primary_key=True)
@@ -60,18 +81,22 @@ class Workspace(SQLModel, table=True):
     version: int = 1
     registered_at: int | None = None
     revision: int = 1
-    config: dict = Field(sa_column=Column(JSON))
-    connection_ids: dict = Field(default_factory=dict, sa_column=Column(JSONB))
-    rules: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    config: dict[str, Any] = Field(sa_column=Column(JSON))
+    connection_ids: dict[str, str] = Field(
+        default_factory=dict, sa_column=Column(JSONB)
+    )
+    rules: dict[str, dict[str, bool]] = Field(
+        default_factory=dict, sa_column=Column(JSON)
+    )
 
     @property
-    def disabled(self):
+    def disabled(self) -> dict[str, list[str]]:
         return {
             name: [m for m, enabled in rules.items() if not enabled]
             for name, rules in self.rules.items()
         }
 
-    credentials: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    credentials: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON))
 
 
 class OAuthRefresh(SQLModel, table=True):
@@ -90,11 +115,11 @@ class ResetAttempt(SQLModel, table=True):
 
 
 class ResetLedger:
-    def __init__(self, engine, owner):
+    def __init__(self, engine: AsyncEngine, owner: str) -> None:
         self.engine = engine
         self.owner = owner
 
-    async def recent(self):
+    async def recent(self) -> set[str]:
         async with AsyncSession(self.engine) as session:
             return set(
                 await session.exec(
@@ -105,7 +130,14 @@ class ResetLedger:
                 )
             )
 
-    async def reserve(self, account, key, *, meter=None, reset_at=None):
+    async def reserve(
+        self,
+        account: str,
+        key: str,
+        *,
+        meter: token_policy.Meter | None = None,
+        reset_at: int | None = None,
+    ) -> bool:
         async with AsyncSession(self.engine) as session, session.begin():
             # Lock a stable row even for an account's first attempt. Recheck
             # under the lock so competing workers cannot both spend a credit.
@@ -146,16 +178,18 @@ class ResetLedger:
             )
         return True
 
-    async def finish(self, key, outcome):
+    async def finish(self, key: str, outcome: str) -> None:
         async with AsyncSession(self.engine) as session, session.begin():
             attempt = await session.get(ResetAttempt, (self.owner, key))
+            if attempt is None:
+                raise ValueError("Reset attempt not found")
             attempt.outcome = outcome
 
 
 class ConnectionUsage(SQLModel, table=True):
     owner: str = Field(foreign_key="workspace.id", primary_key=True)
     name: str = Field(primary_key=True)
-    activity: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    activity: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
 
 
 class ProviderCircuit(SQLModel, table=True):
@@ -166,7 +200,9 @@ class ProviderCircuit(SQLModel, table=True):
     failures: int = 0
     openings: int = 0
     retry_at: float = 0
-    probes: dict = Field(default_factory=dict, sa_column=Column(JSONB, nullable=False))
+    probes: dict[str, float] = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False)
+    )
     reason: str
     updated: float
 
@@ -182,8 +218,8 @@ class ApiToken(SQLModel, table=True):
     digest: str = Field(primary_key=True)
     id: str = Field(default_factory=lambda: secrets.token_hex(16))
     owner: str = Field(foreign_key="workspace.id")
-    policy: dict = Field(default_factory=dict, sa_column=Column(JSON))
-    activity: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    policy: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    activity: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     issued_to: str
     label: str
     project: str
@@ -192,7 +228,7 @@ class ApiToken(SQLModel, table=True):
 
 class AccountProfile(SQLModel, table=True):
     cache_revision: int = 1
-    cache_config: dict = Field(
+    cache_config: dict[str, Any] = Field(
         default_factory=dict, sa_column=Column(JSONB, nullable=False)
     )
     identity: str = Field(primary_key=True)
@@ -203,14 +239,14 @@ class AccountProfile(SQLModel, table=True):
 class Browser(SQLModel, table=True):
     digest: str = Field(primary_key=True)
     expires: int
-    data: dict = Field(sa_column=Column(JSON))
+    data: dict[str, Any] = Field(sa_column=Column(JSON))
 
 
-def digest(value):
+def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def identity(issuer, subject):
+def identity(issuer: str, subject: str) -> str:
     return digest(json.dumps([issuer, subject]))
 
 
@@ -223,14 +259,18 @@ BACKGROUND_CONNECTIONS = 4
 PING_INTERVAL = 0.1
 
 
-def check_connections(engine):
+def check_connections(engine: AsyncEngine) -> None:
     """Probe idle or suspect psycopg connections before handing them to callers."""
     dialect = engine.dialect
 
     @event.listens_for(engine.sync_engine, "checkout")
-    def checkout(connection, record, proxy):
+    def checkout(
+        connection: DBAPIConnection,
+        record: ConnectionPoolEntry,
+        proxy: PoolProxiedConnection,
+    ) -> None:
         driver = record.driver_connection
-        if driver.closed or driver.broken:
+        if driver is None or driver.closed or driver.broken:
             raise InvalidatePoolError()
         now = time.monotonic()
         # SQLAlchemy clears info when replacing the physical connection.
@@ -247,7 +287,7 @@ def check_connections(engine):
         try:
             if not dialect.do_ping(connection):
                 raise InvalidatePoolError()
-        except dialect.dbapi.Error as error:
+        except dialect.loaded_dbapi.Error as error:
             if not dialect.is_disconnect(error, connection, None):
                 raise
             raise InvalidatePoolError() from error
@@ -257,7 +297,7 @@ def check_connections(engine):
 def engine(
     *, pool_size: int = POOL_SIZE, max_overflow: int = POOL_OVERFLOW
 ) -> AsyncEngine:
-    env = DatabaseSettings()
+    env = DatabaseSettings.from_env()
     pool = create_async_engine(
         URL.create(
             "postgresql+psycopg",
@@ -277,7 +317,7 @@ def engine(
     return pool
 
 
-def migration_config():
+def migration_config() -> Config:
     migration = Config()
     migration.set_main_option(
         "script_location", str(Path(__file__).parent / "migrations")
@@ -286,12 +326,12 @@ def migration_config():
 
 
 @cache
-def expected_heads():
+def expected_heads() -> frozenset[str]:
     # The migration files are immutable within the running image.
     return frozenset(ScriptDirectory.from_config(migration_config()).get_heads())
 
 
-async def require_current(db):
+async def require_current(db: AsyncEngine) -> None:
     expected = await file_io(expected_heads)
     async with db.connect() as conn:
         installed = await conn.run_sync(
@@ -305,7 +345,15 @@ async def require_current(db):
             )
 
 
-async def wait_current(engine, *, load=None):
+@overload
+async def wait_current(engine: AsyncEngine, *, load: None = None) -> None: ...
+@overload
+async def wait_current[T](
+    engine: AsyncEngine, *, load: Callable[[AsyncEngine], Awaitable[T]]
+) -> T: ...
+async def wait_current[T](
+    engine: AsyncEngine, *, load: Callable[[AsyncEngine], Awaitable[T]] | None = None
+) -> T | None:
     """Retry connection failures with capped backoff. A schema mismatch is fatal."""
     log = logging.getLogger("database")
     delay = 1
@@ -327,10 +375,10 @@ async def wait_current(engine, *, load=None):
             return result
 
 
-async def bootstrap(db):
+async def bootstrap(db: AsyncEngine) -> None:
     from model_registry.store import install
 
-    def upgrade(connection):
+    def upgrade(connection: Connection) -> None:
         migration = migration_config()
         migration.attributes["connection"] = connection
         command.upgrade(migration, "head")
@@ -341,12 +389,13 @@ async def bootstrap(db):
         await install(conn)
 
 
-async def worker_configs(engine):
+async def worker_configs(engine: AsyncEngine) -> dict[str, Settings]:
     async with AsyncSession(engine) as session:
         rows = await session.exec(
             select(Workspace)
             .where(
-                Workspace.identity.is_not(None), Workspace.registered_at.is_not(None)
+                col(Workspace.identity).is_not(None),
+                col(Workspace.registered_at).is_not(None),
             )
             .order_by(Workspace.id)
         )
@@ -355,14 +404,14 @@ async def worker_configs(engine):
         }
 
 
-def personal(config):
+def personal(config: dict[str, Any]) -> dict[str, list[str]]:
     return {
         "providers": list(config["providers"])
         + (["codex"] if config["accounts"] else []),
     }
 
 
-def configuration(row):
+def configuration(row: Workspace) -> Settings:
     raw = dict(row.config)
     raw["projects"] = {**raw["projects"], "_personal": personal(raw)}
     return Settings.model_validate(raw)
@@ -375,7 +424,13 @@ async def lock_account(s: AsyncSession, who: str) -> None:
     )
 
 
-def new_workspace(who, **metadata):
+class WorkspaceMetadata(TypedDict, total=False):
+    name: str
+    description: str
+    is_default: bool
+
+
+def new_workspace(who: str, **metadata: Unpack[WorkspaceMetadata]) -> Workspace:
     return Workspace(
         id=secrets.token_hex(16),
         identity=who,
@@ -404,7 +459,9 @@ async def require_workspace(
     return row
 
 
-async def workspace_for_login(s, who, *, register: bool):
+async def workspace_for_login(
+    s: AsyncSession, who: str, *, register: bool
+) -> Workspace | None:
     await lock_account(s, who)
     row = (
         await s.exec(
@@ -422,11 +479,13 @@ async def workspace_for_login(s, who, *, register: bool):
     return row
 
 
-def cipher():
-    return Fernet(EncryptionSettings().credential_encryption_key.get_secret_value())
+def cipher() -> Fernet:
+    return Fernet(
+        EncryptionSettings.from_env().credential_encryption_key.get_secret_value()
+    )
 
 
-def account_key(owner, name, profile):
+def account_key(owner: str, name: str, profile: Profile) -> SecretStr:
     if profile.auth != "api" or not profile.encrypted_key:
         raise ValueError("Workspace account has no saved API key")
     binding = json.loads(cipher().decrypt(profile.encrypted_key))
@@ -435,9 +494,9 @@ def account_key(owner, name, profile):
     return SecretStr(binding[3])
 
 
-def set_account(row, name, key=None):
+def set_account(row: Workspace, name: str, key: str | None = None) -> None:
     TypeAdapter(Name).validate_python(name)
-    profile = {"auth": "chatgpt"}
+    profile: dict[str, Any] = {"auth": "chatgpt"}
     if caps := row.config["accounts"].get(name, {}).get("quota_caps"):
         profile["quota_caps"] = caps
     if tracking := row.config["accounts"].get(name, {}).get("quota_tracking"):
@@ -454,11 +513,11 @@ def set_account(row, name, key=None):
     row.config = {**row.config, "accounts": {**row.config["accounts"], name: profile}}
 
 
-def seal(owner, name, url, key):
+def seal(owner: str, name: str, url: str, key: str | dict[str, Any]) -> str:
     return cipher().encrypt(json.dumps([owner, name, url, key]).encode()).decode()
 
 
-def read_key(row, name):
+def read_key(row: Workspace, name: str) -> str | dict[str, Any] | None:
     if name in row.credentials:
         owner, provider, url, key = json.loads(cipher().decrypt(row.credentials[name]))
         if (owner, provider, url) != (
@@ -467,11 +526,13 @@ def read_key(row, name):
             row.config["providers"][name]["base_url"],
         ):
             raise ValueError("Invalid credential binding")
+        if not isinstance(key, (str, dict)):
+            raise ValueError("Invalid provider key")
         return key
     return None
 
 
-async def describe(s, row):
+async def describe(s: AsyncSession, row: Workspace) -> dict[str, Any]:
     import circuits
 
     return {
@@ -532,7 +593,13 @@ async def describe(s, row):
     }
 
 
-async def issue(db, user, label, project, policy=None):
+async def issue(
+    db: AsyncEngine,
+    user: Mapping[str, Any],
+    label: str,
+    project: str,
+    policy: token_policy.Policy | None = None,
+) -> dict[str, str]:
     """Only a session established by the OIDC callback can mint credentials."""
     async with AsyncSession(db) as s, s.begin():
         row = await s.get(Workspace, user["owner"], with_for_update=True)
@@ -562,27 +629,31 @@ async def issue(db, user, label, project, policy=None):
         return {"token": value, "id": token.id}
 
 
-def set_video(raw, name, enabled):
+def set_video(raw: dict[str, Any], name: str, enabled: bool) -> None:
     provider = raw["providers"].get(name)
     if not provider or not Provider.model_validate(provider).video_available:
         raise ValueError("Video unavailable for this connection")
     provider["video_generation"] = enabled
 
 
-def set_preferences(raw, name, preferences):
+def set_preferences(
+    raw: dict[str, Any], name: str, preferences: AccountDefaults
+) -> None:
     set_features(raw, name, preferences.flags)
     if preferences.circuit_breaker is not None:
         set_breaker(raw, name, preferences.circuit_breaker)
 
 
-def set_breaker(raw, name, breaker):
+def set_breaker(raw: dict[str, Any], name: str, breaker: CircuitBreaker) -> None:
     raw.setdefault("features", {}).setdefault(name, {})["circuit_breaker"] = (
         breaker.model_dump()
     )
 
 
-def set_features(raw, name, change, model=None):
-    from catalog import model_id
+def set_features(
+    raw: dict[str, Any], name: str, change: FeatureFlags, model: str | None = None
+) -> None:
+    from providers.base import model_id
 
     features = raw.setdefault("features", {})
     policy = features.setdefault(name, {})
@@ -603,7 +674,15 @@ def set_features(raw, name, change, model=None):
         features.pop(name)
 
 
-async def store_provider(s, row, raw, name, provider, method, key):
+async def store_provider(
+    s: AsyncSession,
+    row: Workspace,
+    raw: dict[str, Any],
+    name: str,
+    provider: Provider | dict[str, Any] | None,
+    method: str | None,
+    key: str | None,
+) -> None:
     """Apply an API-key or keyless draft to the locked workspace."""
     providers = raw["providers"]
     old = providers.get(name, {})
@@ -643,7 +722,7 @@ async def store_provider(s, row, raw, name, provider, method, key):
     row.credentials = creds
 
 
-def validate_cache_reference(row, alias):
+def validate_cache_reference(row: Workspace, alias: Alias) -> None:
     connection = alias.cache.response.connection_id
     if connection is None:
         return
@@ -658,7 +737,9 @@ def validate_cache_reference(row, alias):
         )
 
 
-async def _delete_alias(s, owner, aliases, name):
+async def _delete_alias(
+    s: AsyncSession, owner: str, aliases: dict[str, dict[str, Any]], name: str
+) -> None:
     if any(
         t.get("alias") == name for other in aliases.values() for t in other["targets"]
     ):
@@ -668,7 +749,7 @@ async def _delete_alias(s, owner, aliases, name):
     del aliases[name]
     await s.exec(
         delete(AliasRotation).where(
-            AliasRotation.owner == owner, AliasRotation.name == name
+            col(AliasRotation.owner) == owner, col(AliasRotation.name) == name
         )
     )
     # A new policy with a recycled name must not inherit token grants.
@@ -683,18 +764,24 @@ async def _delete_alias(s, owner, aliases, name):
             }
     await s.exec(
         delete(AliasVersion).where(
-            AliasVersion.owner == owner, AliasVersion.name == name
+            col(AliasVersion.owner) == owner, col(AliasVersion.name) == name
         )
     )
 
 
-async def _save_alias(s, row, aliases, name, alias):
+async def _save_alias(
+    s: AsyncSession,
+    row: Workspace,
+    aliases: dict[str, dict[str, Any]],
+    name: str,
+    alias: Alias,
+) -> None:
     owner = row.id
     versions = (
         await s.exec(
             select(AliasVersion)
-            .where(AliasVersion.owner == owner, AliasVersion.name == name)
-            .order_by(AliasVersion.revision.desc())
+            .where(col(AliasVersion.owner) == owner, col(AliasVersion.name) == name)
+            .order_by(col(AliasVersion.revision).desc())
         )
     ).all()
     if name in aliases and (not versions or versions[0].data != aliases[name]):
@@ -720,7 +807,9 @@ async def _save_alias(s, row, aliases, name, alias):
         await s.delete(old)
 
 
-def _set_provider_projects(raw, name, projects):
+def _set_provider_projects(
+    raw: dict[str, Any], name: str, projects: Sequence[str]
+) -> None:
     selected = set(projects)
     if selected - raw["projects"].keys():
         raise ValueError("Unknown project")
@@ -732,7 +821,9 @@ def _set_provider_projects(raw, name, projects):
             allowed.remove(name)
 
 
-async def _remove_provider(s, row, raw, name):
+async def _remove_provider(
+    s: AsyncSession, row: Workspace, raw: dict[str, Any], name: str
+) -> None:
     check_unused(raw, name)
     await adjust_grants(s, row.id, "provider/" + name)
     del raw["providers"][name]
@@ -743,8 +834,14 @@ async def _remove_provider(s, row, raw, name):
 
 
 def _connection_options(
-    raw, name, defaults, video_generation, circuit_breaker, *, model=None
-):
+    raw: dict[str, Any],
+    name: str,
+    defaults: FeatureFlags | None,
+    video_generation: bool | None,
+    circuit_breaker: CircuitBreaker | None,
+    *,
+    model: str | None = None,
+) -> None:
     if video_generation is not None:
         if model is not None:
             raise ValueError("Video is an account setting")
@@ -757,7 +854,9 @@ def _connection_options(
         set_breaker(raw, name, circuit_breaker)
 
 
-async def _mutate_token(s, owner, action, identifier, label):
+async def _mutate_token(
+    s: AsyncSession, owner: str, action: str, identifier: str, label: str
+) -> dict[str, str | bool]:
     token = (
         await s.exec(
             select(ApiToken).where(ApiToken.owner == owner, ApiToken.id == identifier)
@@ -777,34 +876,34 @@ async def _mutate_token(s, owner, action, identifier, label):
     return {"revoked": True}
 
 
-def _check_revision(row, revision):
+def _check_revision(row: Workspace, revision: int | None) -> None:
     if revision != row.revision:
         raise ConnectionConflict("Workspace changed. Reload before saving.")
 
 
 async def mutate(
-    db,
-    owner,
-    action,
+    db: AsyncEngine,
+    owner: str,
+    action: str,
     *,
-    include_profiles=False,
-    label="",
-    name="",
-    model="",
-    provider=None,
-    key=None,
-    method=None,
-    projects=None,
-    quota_caps=None,
-    quota_tracking=None,
-    feature_change=None,
-    alias=None,
-    defaults=None,
-    video_generation=None,
-    circuit_breaker=None,
-    revision=None,
-):
-    from catalog import model_id
+    include_profiles: bool = False,
+    label: str = "",
+    name: str = "",
+    model: str = "",
+    provider: Provider | dict[str, Any] | None = None,
+    key: str | None = None,
+    method: str | None = None,
+    projects: Sequence[str] | None = None,
+    quota_caps: dict[str, int] | None = None,
+    quota_tracking: dict[str, int] | None = None,
+    feature_change: "FeatureChange | None" = None,
+    alias: Alias | None = None,
+    defaults: FeatureFlags | None = None,
+    video_generation: bool | None = None,
+    circuit_breaker: CircuitBreaker | None = None,
+    revision: int | None = None,
+) -> dict[str, Any]:
+    from providers.base import model_id
 
     async with AsyncSession(db) as s, s.begin():
         row = await require_workspace(s, owner, lock=True)
@@ -828,6 +927,8 @@ async def mutate(
             if action == "delete_alias":
                 await _delete_alias(s, owner, aliases, name)
             else:
+                if alias is None:
+                    raise ValueError("Alias required")
                 await _save_alias(s, row, aliases, name, alias)
         elif action == "quota_caps":
             _check_revision(row, revision)
@@ -839,6 +940,8 @@ async def mutate(
         elif action == "features":
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")
+            if feature_change is None:
+                raise ValueError("Feature change required")
             _check_revision(row, feature_change.revision)
             _connection_options(
                 raw,
@@ -889,7 +992,7 @@ class ConnectionConflict(ValueError):
     pass
 
 
-def check_unused(raw, name):
+def check_unused(raw: dict[str, Any], name: str) -> None:
     if any(
         any(t.get("connection") == name for t in r["targets"])
         or any(
@@ -901,7 +1004,14 @@ def check_unused(raw, name):
         raise ConnectionConflict("Remove this connection from its aliases first.")
 
 
-async def move_connection(session, row, raw, name, replacement, subscription):
+async def move_connection(
+    session: AsyncSession,
+    row: Workspace,
+    raw: dict[str, Any],
+    name: str,
+    replacement: str,
+    subscription: bool,
+) -> None:
     """Move a routing name and all its references within the caller's transaction."""
     accounts, providers = raw["accounts"], raw["providers"]
     if replacement in accounts or replacement in providers or replacement == "codex":
@@ -922,6 +1032,7 @@ async def move_connection(session, row, raw, name, replacement, subscription):
             raise ConnectionConflict("Provider credentials are refreshing. Try again.")
         if name in row.credentials:
             key = read_key(row, name)
+            assert key is not None
             creds = dict(row.credentials)
             del creds[name]
             creds[replacement] = seal(
@@ -957,20 +1068,20 @@ async def move_connection(session, row, raw, name, replacement, subscription):
 
 
 async def update_connection(
-    engine,
-    user,
-    name,
-    replacement,
-    revision,
-    subscription,
+    engine: AsyncEngine,
+    user: Mapping[str, Any],
+    name: str,
+    replacement: str,
+    revision: int | None,
+    subscription: bool,
     *,
-    provider=None,
-    method=None,
-    key=None,
-    defaults=None,
-    video_generation=None,
-    circuit_breaker=None,
-):
+    provider: Provider | dict[str, Any] | None = None,
+    method: str | None = None,
+    key: str | None = None,
+    defaults: FeatureFlags | None = None,
+    video_generation: bool | None = None,
+    circuit_breaker: CircuitBreaker | None = None,
+) -> int:
     """Commit the account name, credentials and permissions as one revision."""
     async with AsyncSession(engine) as session, session.begin():
         row = await session.get(Workspace, user["owner"], with_for_update=True)
@@ -997,7 +1108,7 @@ async def update_connection(
         return row.revision
 
 
-async def clear_quota(session, owner, name):
+async def clear_quota(session: AsyncSession, owner: str, name: str) -> None:
     snapshot = await session.get(InventorySnapshot, (owner, name))
     if snapshot:
         await session.delete(snapshot)
@@ -1006,13 +1117,17 @@ async def clear_quota(session, owner, name):
         record.activity = {k: v for k, v in record.activity.items() if k != "quota"}
 
 
-async def adjust_grants(session, owner, old, new=None):
+async def adjust_grants(
+    session: AsyncSession, owner: str, old: str, new: str | None = None
+) -> None:
     for table in (InventorySnapshot, ModelOverride, ModelMinute):
         action = (
             update(table).values(name=new.split("/", 1)[1]) if new else delete(table)
         )
         await session.exec(
-            action.where(table.owner == owner, table.name == old.split("/", 1)[1])
+            action.where(
+                col(table.owner) == owner, col(table.name) == old.split("/", 1)[1]
+            )
         )
     record = await session.get(ConnectionUsage, (owner, old.split("/", 1)[1]))
     if record:
@@ -1033,7 +1148,14 @@ async def adjust_grants(session, owner, old, new=None):
             }
 
 
-async def manage_token(engine, user, identifier, body=None, *, paused=None):
+async def manage_token(
+    engine: AsyncEngine,
+    user: Mapping[str, Any],
+    identifier: str,
+    body: "TokenEdit | None" = None,
+    *,
+    paused: bool | None = None,
+) -> dict[str, str]:
     async with AsyncSession(engine) as s, s.begin():
         row = await s.get(Workspace, user["owner"], with_for_update=True)
         if not row or row.identity != user["identity"] or not row.registered_at:
@@ -1073,7 +1195,7 @@ async def manage_token(engine, user, identifier, body=None, *, paused=None):
 class PublicFeed(SQLModel, table=True):
     key: str = Field(primary_key=True)
     checked: int
-    data: dict = Field(sa_column=Column(JSON))
+    data: dict[str, Any] = Field(sa_column=Column(JSON))
 
 
 class ScopedMetadata(SQLModel):
@@ -1083,13 +1205,13 @@ class ScopedMetadata(SQLModel):
 
 class InventorySnapshot(ScopedMetadata, table=True):
     checked: int
-    data: dict = Field(sa_column=Column(JSON))
+    data: dict[str, Any] = Field(sa_column=Column(JSON))
 
 
 class ModelOverride(ScopedMetadata, table=True):
     model: str = Field(primary_key=True)
     checked: int
-    data: dict = Field(sa_column=Column(JSON))
+    data: dict[str, Any] = Field(sa_column=Column(JSON))
 
 
 class ModelMinute(ScopedMetadata, table=True):
@@ -1115,7 +1237,7 @@ class AliasRotation(SQLModel, table=True):
     owner: str = Field(foreign_key="workspace.id", primary_key=True)
     name: str = Field(primary_key=True)
     fingerprint: str
-    scores: dict = Field(sa_column=Column(JSON))
+    scores: dict[str, Any] = Field(sa_column=Column(JSON))
 
 
 class AliasVersion(SQLModel, table=True):
@@ -1123,7 +1245,7 @@ class AliasVersion(SQLModel, table=True):
     name: str = Field(primary_key=True)
     revision: int = Field(primary_key=True)
     created: int = Field(default_factory=lambda: int(time.time()))
-    data: dict = Field(sa_column=Column(JSON))
+    data: dict[str, Any] = Field(sa_column=Column(JSON))
 
 
 class RequestLog(SQLModel, table=True):
@@ -1134,12 +1256,12 @@ class RequestLog(SQLModel, table=True):
     requested: str
     created: float
     dedupe: str | None = None
-    data: dict = Field(sa_column=Column(JSON))
+    data: dict[str, Any] = Field(sa_column=Column(JSON))
     # Neither field is returned by the token-scoped /v1/traces API.
-    monitor: dict | None = Field(
+    monitor: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB(none_as_null=True))
     )
-    delivery: dict | None = Field(
+    delivery: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB(none_as_null=True))
     )
 
@@ -1208,7 +1330,7 @@ class InferenceJob(SQLModel, table=True):
     batch: bool = False
     group_id: str | None = None
     group_item: bytes | None = None
-    video_options: dict | None = Field(
+    video_options: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB(none_as_null=True))
     )
     # The original can age out of history before an explicitly restarted job.
@@ -1230,7 +1352,7 @@ class InferenceJob(SQLModel, table=True):
     cost_reason: str | None = None
     http_status: int | None = None
     provider_status: int | None = None
-    provider_error: dict | None = Field(
+    provider_error: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB(none_as_null=True))
     )
     request: bytes | None = None
@@ -1240,7 +1362,9 @@ class InferenceJob(SQLModel, table=True):
 class MonitorHour(SQLModel, table=True):
     owner: str = Field(foreign_key="workspace.id", primary_key=True)
     bucket: int = Field(primary_key=True)
-    data: dict | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
+    data: dict[str, Any] | None = Field(
+        default=None, sa_column=Column(JSONB(none_as_null=True))
+    )
     refreshed: int | None = None
 
 

@@ -24,8 +24,9 @@ from model_facts import SyncSettings, identity
 from pool import matches, quota_delay
 from pydantic import Field
 from settings import ROTATING, SEQUENTIAL, FeaturePolicy, Strict
-from sqlalchemy import bindparam, null
+from sqlalchemy import bindparam, null, select
 from sqlalchemy.orm import load_only
+from sqlmodel import col
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
@@ -102,7 +103,12 @@ async def snapshot(
         row = await session.get(
             db.Workspace,
             owner,
-            options=[load_only(db.Workspace.revision, db.Workspace.config)],
+            options=[
+                load_only(
+                    db.attribute(db.Workspace.revision),
+                    db.attribute(db.Workspace.config),
+                )
+            ],
         )
         if not row or row.revision != revision:
             raise HTTPException(409, "Workspace changed. Reload and retry.")
@@ -133,18 +139,18 @@ AVAILABILITY = (
     .where(db.Workspace.id == bindparam("owner_id"))
     # One fresh snapshot for quotas and circuit state, even on a warm cache.
     .union_all(
-        db.select(
-            db.ProviderCircuit.revision,
-            db.ProviderCircuit.connection,
+        select(
+            col(db.ProviderCircuit.revision),
+            col(db.ProviderCircuit.connection),
             null(),
-            db.ProviderCircuit.model,
-            db.ProviderCircuit.retry_at,
-            db.ProviderCircuit.probes,
+            col(db.ProviderCircuit.model),
+            col(db.ProviderCircuit.retry_at),
+            col(db.ProviderCircuit.probes),
         ).where(
-            db.ProviderCircuit.owner == bindparam("owner_id"),
-            db.ProviderCircuit.revision == bindparam("revision"),
-            db.ProviderCircuit.connection.in_(bindparam("names", expanding=True)),
-            db.ProviderCircuit.retry_at > 0,
+            col(db.ProviderCircuit.owner) == bindparam("owner_id"),
+            col(db.ProviderCircuit.revision) == bindparam("revision"),
+            col(db.ProviderCircuit.connection).in_(bindparam("names", expanding=True)),
+            col(db.ProviderCircuit.retry_at) > 0,
         )
     )
 )

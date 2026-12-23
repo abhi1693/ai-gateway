@@ -162,6 +162,13 @@ async def test_batch_job(storage, monkeypatch, payload, wrong):
         )
         assert standard.status_code == 202 and "processing" not in standard.json()
 
+        # A missing retention deadline must never make a stored result permanent.
+        async with db.AsyncSession(storage) as session, session.begin():
+            job = await session.get(db.InferenceJob, res.json()["id"])
+            job.expires = None
+        assert (await c.get(path)).json()["status"] == "expired"
+        assert (await c.get(path + "/result")).status_code == 410
+
 
 def test_batch_rates():
     m = model(

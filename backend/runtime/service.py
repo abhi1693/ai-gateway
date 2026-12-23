@@ -24,8 +24,9 @@ from job_runner import JobRunner
 from model_registry.resolve import bindings
 from provider_oauth import credential
 from sqlalchemy import bindparam, literal_column, text
+from sqlalchemy import select as select_columns
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
 from token_policy import Meter, Policy
@@ -35,17 +36,17 @@ from token_policy import Meter, Policy
 CATALOG_REVISION = literal_column("(SELECT revision FROM catalogstate)")
 
 AUTHORIZATION = (
-    select(
-        db.ApiToken.digest,
-        db.ApiToken.id,
-        db.ApiToken.owner,
-        db.ApiToken.policy,
-        db.ApiToken.issued_to,
-        db.ApiToken.project,
-        db.Workspace.revision,
-        db.Workspace.cache_config,
-        db.AccountProfile.cache_config.label("account_cache"),
-        db.AccountProfile.cache_revision.label("account_cache_revision"),
+    select_columns(
+        col(db.ApiToken.digest),
+        col(db.ApiToken.id),
+        col(db.ApiToken.owner),
+        col(db.ApiToken.policy),
+        col(db.ApiToken.issued_to),
+        col(db.ApiToken.project),
+        col(db.Workspace.revision),
+        col(db.Workspace.cache_config),
+        db.attribute(db.AccountProfile.cache_config).label("account_cache"),
+        db.attribute(db.AccountProfile.cache_revision).label("account_cache_revision"),
         CATALOG_REVISION.label("catalog_revision"),
         select(CostBudget.id)
         .where(
@@ -56,19 +57,22 @@ AUTHORIZATION = (
         .exists()
         .label("cost_enforced"),
     )
-    .join(db.Workspace, db.ApiToken.owner == db.Workspace.id)
-    .outerjoin(db.AccountProfile, db.AccountProfile.identity == db.Workspace.identity)
+    .join(db.Workspace, col(db.ApiToken.owner) == col(db.Workspace.id))
+    .outerjoin(
+        db.AccountProfile,
+        col(db.AccountProfile.identity) == col(db.Workspace.identity),
+    )
     .where(
-        db.Workspace.identity.is_not(None),
-        db.Workspace.registered_at.is_not(None),
-        db.Workspace.identity == db.ApiToken.issued_to,
+        col(db.Workspace.identity).is_not(None),
+        col(db.Workspace.registered_at).is_not(None),
+        col(db.Workspace.identity) == col(db.ApiToken.issued_to),
     )
 )
 
-BY_DIGEST = AUTHORIZATION.where(db.ApiToken.digest == bindparam("digest"))
+BY_DIGEST = AUTHORIZATION.where(col(db.ApiToken.digest) == bindparam("digest"))
 BY_TOKEN = AUTHORIZATION.where(
-    db.ApiToken.id == bindparam("token_id"),
-    db.ApiToken.owner == bindparam("owner_id"),
+    col(db.ApiToken.id) == bindparam("token_id"),
+    col(db.ApiToken.owner) == bindparam("owner_id"),
 )
 
 

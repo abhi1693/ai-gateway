@@ -27,8 +27,10 @@ if TYPE_CHECKING:
 
     from httpx import AsyncBaseTransport
     from model_registry.resolve import Binding
+    from pool import Account as WorkerAccount
     from providers import Capabilities
     from settings import Provider
+    from sqlalchemy.ext.asyncio import AsyncEngine
 
 WORKERS = Path("/run/codex/workers.json")
 
@@ -484,7 +486,12 @@ async def main():
         await engine.dispose()
 
 
-async def listing(engine, args, parser, Account):
+async def listing(
+    engine: "AsyncEngine",
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    Account: "type[WorkerAccount]",
+) -> int:
     async with database.AsyncSession(engine) as session:
         row = await session.get(database.Workspace, args.workspace)
         if not row or not row.identity or row.registered_at is None:

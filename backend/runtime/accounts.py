@@ -2,7 +2,7 @@
 
 import time
 from contextlib import nullcontext
-from typing import Annotated
+from typing import Annotated, Any
 
 import database as db
 from browser_sessions import BrowserAccounts
@@ -10,8 +10,9 @@ from fastapi import HTTPException, Path, Response
 from pydantic import Field, field_validator
 from settings import DEFAULT_CATALOG_MINUTES, CatalogMinutes, Strict
 from sqlalchemy import func
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import Select
 from token_policy import Policy, TokenState, snapshot
 
 W = db.Workspace
@@ -156,32 +157,32 @@ def install(api, session, engine, subscriptions, cache):
         response.headers["Cache-Control"] = "no-store"
         # No secret, digest, provider credential or policy grant in an account overview.
         query = (
-            select(
-                T.id,
-                T.label.label("name"),
-                T.owner.label("workspace_id"),
-                T.created,
-                T.policy,
-                T.activity,
+            Select[str, str, str, int, dict[str, Any], dict[str, Any]](
+                col(T.id),
+                col(T.label),
+                col(T.owner),
+                col(T.created),
+                col(T.policy),
+                col(T.activity),
             )
-            .where(T.owner.in_(db.owned_workspaces(user["identity"])))
-            .order_by(T.created.desc(), T.id)
+            .where(col(T.owner).in_(db.owned_workspaces(user["identity"])))
+            .order_by(col(T.created).desc(), col(T.id))
         )
         async with AsyncSession(engine) as s:
             rows = (await s.exec(query)).all()
         now = time.time()
         inventory = []
-        for row in rows:
-            policy = Policy.model_validate(row.policy)
+        for identifier, name, owner, created, raw_policy, activity in rows:
+            policy = Policy.model_validate(raw_policy)
             inventory.append(
                 AccountToken(
-                    id=row.id,
-                    name=row.name,
-                    workspace_id=row.workspace_id,
-                    created=row.created,
-                    last_used=row.activity.get("last_used"),
+                    id=identifier,
+                    name=name,
+                    workspace_id=owner,
+                    created=created,
+                    last_used=activity.get("last_used"),
                     expires=policy.expires,
-                    status=snapshot(policy, row.activity, now)["status"],
+                    status=snapshot(policy, activity, now)["status"],
                 )
             )
         return inventory

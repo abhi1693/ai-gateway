@@ -64,7 +64,7 @@ def _authorization(*, read, activity=False):
                 db.ApiToken.owner,
                 db.ApiToken.issued_to,
                 db.ApiToken.project,
-                db.ApiToken.policy,
+                db.attribute(db.ApiToken.policy),
                 raiseload=True,
             )
         )
@@ -236,7 +236,7 @@ async def observe_circuit(s, meter, revision, activity):
     await circuits.observe(s, meter, circuit)
 
 
-def scope(meter):
+def scope(meter: "Meter") -> str:
     return hashlib.sha256(
         json.dumps(
             [meter.revision, meter.project, meter.policy, meter.digest], sort_keys=True

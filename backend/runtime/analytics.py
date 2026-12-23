@@ -10,6 +10,7 @@ from execution import policy_id
 from fastapi import HTTPException
 from settings import Alias, Strict
 from sqlalchemy import or_
+from sqlmodel import col
 
 LIMIT = 2000
 
@@ -216,7 +217,7 @@ async def report(engine, owner, name, days):
                 record.owner == owner,
                 record.created >= time.time() - days * 86400,
                 record.requested != name,
-                record.monitor["calls"].contains([{"alias_path": [name]}]),
+                col(record.monitor)["calls"].contains([{"alias_path": [name]}]),
             )
             .order_by(record.created.desc(), record.trace_id.desc())
             .limit(30)

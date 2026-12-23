@@ -167,6 +167,12 @@ def test_same_login_cannot_reset_again_under_an_alias(tmp_path):
     assert first.budget_id() and "synthetic" not in first.budget_id()
 
 
+async def test_reset_finish_requires_a_reservation(ledger):
+    with pytest.raises(ValueError, match="Reset attempt not found"):
+        await ledger.finish("unknown", "reset")
+    assert await ledger.recent() == set()
+
+
 async def test_reset_reservation_is_atomic_across_pools(storage):
     first, second = [database.ResetLedger(storage, "local") for _ in range(2)]
     results = await asyncio.gather(

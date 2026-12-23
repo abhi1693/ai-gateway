@@ -6,6 +6,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 import content_files
 import database as db
@@ -21,6 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.orm import aliased, defer
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 PENDING = ("queued", "running", "cancelling")
 LEASE_SECONDS = 45
@@ -158,10 +163,10 @@ def prepare(meter, body, headers, dedupe, ttl, target, restart_of=None):
     return job
 
 
-def describe(job, *, now=None):
+def describe(job: Job, *, now: float | None = None) -> dict[str, Any]:
     if now is None:
         now = time.time()
-    view = {
+    view: dict[str, Any] = {
         "id": job.id,
         "object": "inference.job",
         "status": job.status,
@@ -179,7 +184,7 @@ def describe(job, *, now=None):
         view.update(
             status="expired", error={"code": "job_queue_timeout", "status": 410}
         )
-    if job.status == "succeeded" and job.expires <= now:
+    if job.status == "succeeded" and (job.expires is None or job.expires <= now):
         view["status"] = "expired"
     if job.batch:
         view["processing"] = "batch"
@@ -264,20 +269,22 @@ async def check_capacity(session, owner, limit, size, now):
         raise HTTPException(429, "job_queue_full")
 
 
-def retained(now):
+def retained(now: float) -> sqlalchemy.ColumnElement[bool]:
     # Keep the logical history window even between cleanup passes.
-    return or_(Job.finished.is_(None), Job.finished > now - RETENTION_SECONDS)
+    return or_(col(Job.finished).is_(None), col(Job.finished) > now - RETENTION_SECONDS)
 
 
-def scoped(meter, *, workspace=False, include_input=False):
+def scoped(
+    meter: "Meter", *, workspace: bool = False, include_input: bool = False
+) -> SelectOfScalar[Job]:
     query = select(Job).where(Job.owner == meter.owner, retained(time.time()))
     if not workspace:
         query = query.where(
             Job.token_id == meter.identifier, Job.scope == journal.scope(meter)
         )
     if not include_input:
-        query = query.options(defer(Job.request))
-    return query.options(defer(Job.response))
+        query = query.options(defer(db.attribute(Job.request)))
+    return query.options(defer(db.attribute(Job.response)))
 
 
 async def restart_source(meter, identifier, *, workspace=False):
@@ -327,7 +334,7 @@ async def lookup(
             meter, include_input=inputs or (result and not background)
         ).where(Job.id == identifier)
         if video:
-            query = query.where(Job.video_options.is_not(None))
+            query = query.where(col(Job.video_options).is_not(None))
         if background:
             query = query.where(Job.group_id == "resp_bg_" + identifier)
         if cancel or remove:
@@ -345,23 +352,23 @@ async def lookup(
             end(job, "expired", now)
         elif cancel and (not background or job.status in PENDING):
             cancel_or_erase(job, now)
-        if result and job.status == "succeeded" and job.expires > now:
+        view = describe(job, now=now)
+        value = None
+        if result and view["status"] == "succeeded":
             value = await session.scalar(select(Job.response).where(Job.id == job.id))
-            if value is not None:
-                return describe(job), value, job
-        return describe(job), None, job
+        return view, value, job
 
 
-async def cancel_pending(session, owner, token_id):
+async def cancel_pending(session: AsyncSession, owner: str, token_id: str) -> None:
     """Stop work authorized by a revoked token without deleting workspace results."""
     query = SUMMARY.where(
-        Job.owner == owner, Job.token_id == token_id, Job.finished.is_(None)
+        Job.owner == owner, Job.token_id == token_id, col(Job.finished).is_(None)
     ).with_for_update()
     for job in await session.exec(query):
         cancel_or_erase(job, time.time())
 
 
-def cancel_or_erase(job, now):
+def cancel_or_erase(job: Job, now: float) -> None:
     """Called with a row lock after the appropriate scope and action checks."""
     if job.status == "queued" and job.deadline <= now:
         end(job, "expired", now, error="job_queue_timeout", code=410)
@@ -374,18 +381,18 @@ def cancel_or_erase(job, now):
 
 
 def end(
-    job,
-    status,
-    now,
+    job: Job,
+    status: str,
+    now: float,
     *,
-    error=None,
-    code=None,
-    provider_status=None,
-    provider_error=None,
-    cost_reason=None,
-    response=None,
-    ttl=None,
-):
+    error: str | None = None,
+    code: int | None = None,
+    provider_status: int | None = None,
+    provider_error: dict[str, Any] | None = None,
+    cost_reason: str | None = None,
+    response: bytes | None = None,
+    ttl: float | None = None,
+) -> None:
     job.finished = job.finished or now
     job.status = status
     job.ticket = job.lease_until = None
@@ -396,6 +403,7 @@ def end(
     job.provider_error = provider_error
     job.response = response
     if response is not None:
+        assert ttl is not None
         job.expires = now + ttl
     elif status == "expired":
         job.expires = now
@@ -502,7 +510,7 @@ async def heartbeat(engine, job):
             .where(
                 Job.id == job.id,
                 Job.ticket == job.ticket,
-                Job.lease_until > now,
+                col(Job.lease_until) > now,
                 Job.status == "running",
             )
             .values(lease_until=now + LEASE_SECONDS)

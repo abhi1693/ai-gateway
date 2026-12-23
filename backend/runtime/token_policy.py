@@ -2,13 +2,14 @@
 
 import asyncio
 import time
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import console
 from async_work import complete, compute
 from pydantic import Field, model_validator
-from settings import Name, Strict
+from settings import Name, Project, Settings, Strict
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -56,7 +57,7 @@ class Policy(Strict):
     def allows_alias(self, name: str) -> bool:
         return self.aliases is None or name in self.aliases
 
-    def narrow(self, project, accounts):
+    def narrow(self, project: Project, accounts: Collection[str]) -> Project:
         if self.connections is None:
             return project
         allowed = set(self.connections)
@@ -72,7 +73,7 @@ class Policy(Strict):
         ]
         return project.model_copy(update={"pin": pins, "providers": sources})
 
-    def validate_access(self, cfg, project):
+    def validate_access(self, cfg: Settings, project: str) -> None:
         p = cfg.projects[project]
         if self.expires is not None and self.expires <= time.time():
             raise ValueError("Expiration must be in the future")
@@ -190,7 +191,7 @@ def budget_state(policy: Policy, activity: dict, now: float) -> BudgetState:
     return BudgetState(used, unreported, exhausted, pending)
 
 
-def snapshot(policy: Policy, activity: dict, now: float):
+def snapshot(policy: Policy, activity: dict[str, Any], now: float) -> dict[str, Any]:
     """One display status for the workspace and account token lists."""
     budget = budget_state(policy, activity, now)
     status: TokenState = "active"
@@ -212,7 +213,7 @@ def snapshot(policy: Policy, activity: dict, now: float):
     }
 
 
-def describe(t):
+def describe(t: "ApiToken") -> dict[str, Any]:
     policy = Policy.model_validate(t.policy)
     return {
         "id": t.id,

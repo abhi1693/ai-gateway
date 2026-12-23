@@ -17,6 +17,7 @@ from database import InferenceJob as Job
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from job_submission import PRIVATE
+from sqlmodel import col
 from sqlmodel.ext.asyncio.session import AsyncSession
 from video_delivery import LIMIT, PATH
 
@@ -163,7 +164,7 @@ def install(api, submission, endpoint, read_result):
         meter = request.scope["token_meter"]
         async with AsyncSession(meter.engine) as session, session.begin():
             await store.authorize(session, meter)
-            query = store.scoped(meter).where(Job.video_options.is_not(None))
+            query = store.scoped(meter).where(col(Job.video_options).is_not(None))
             rows, more = await queue_pages.page(
                 session,
                 query,

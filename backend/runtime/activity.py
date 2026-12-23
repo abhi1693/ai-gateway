@@ -10,6 +10,7 @@ from aggregates import Breakdown
 from fastapi import HTTPException
 from settings import Strict
 from sqlalchemy import BigInteger, func, select
+from sqlmodel import col
 
 Measure = Literal["tokens", "requests", "estimated_usd"]
 
@@ -160,7 +161,13 @@ async def collect(session, owners, start, end, mode, result):
     # a concurrent rollup from counting a row twice or losing it entirely.
     hour = db.MonitorHour
     row = db.RequestLog
-    raw = select(row.owner, row.created, row.data, row.delivery, row.token_id).where(
+    raw = select(
+        col(row.owner),
+        col(row.created),
+        col(row.data),
+        col(row.delivery),
+        col(row.token_id),
+    ).where(
         row.owner.in_(owners),
         row.created >= start,
         row.created < end,
@@ -169,15 +176,15 @@ async def collect(session, owners, start, end, mode, result):
     )
     if result.step >= rollups.HOUR:
         complete = (
-            hour.data[mode]["activity"].is_not(None),
+            col(hour.data)[mode]["activity"].is_not(None),
             hour.bucket >= start,
             hour.bucket + rollups.HOUR <= end,
             (hour.bucket >= result.start)
             | (hour.bucket + rollups.HOUR <= result.start),
         )
-        stored = select(hour.owner, hour.bucket, hour.data[mode]["activity"]).where(
-            hour.owner.in_(owners), *complete
-        )
+        stored = select(
+            col(hour.owner), col(hour.bucket), col(hour.data)[mode]["activity"]
+        ).where(col(hour.owner).in_(owners), *complete)
         async for owner, at, usage in await session.stream(
             stored.execution_options(yield_per=64)
         ):

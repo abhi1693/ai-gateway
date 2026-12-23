@@ -6,6 +6,7 @@ import database as db
 from aggregates import Aggregate, Breakdown, last_connection
 from model_registry.measurements import Calls, consolidate
 from sqlalchemy import and_, delete, or_, select, text
+from sqlmodel import col
 
 HOUR = 3600
 RETENTION = 30 * 86400
@@ -49,12 +50,12 @@ def activity(owner, start, end):
     table = db.RequestLog
     return (
         select(
-            table.created,
-            table.requested,
-            table.data,
-            table.monitor,
-            table.delivery,
-            table.token_id,
+            col(table.created),
+            col(table.requested),
+            col(table.data),
+            col(table.monitor),
+            col(table.delivery),
+            col(table.token_id),
         )
         .where(table.owner == owner, table.created >= start, table.created < end)
         .execution_options(yield_per=250)
@@ -79,7 +80,7 @@ async def refresh(engine, now, interrupted=0, *, limit=120):
         keys = (
             await session.exec(
                 select(table.owner, table.bucket)
-                .where(table.data.is_(None), table.bucket + HOUR <= now)
+                .where(col(table.data).is_(None), table.bucket + HOUR <= now)
                 .order_by(table.bucket.desc(), table.owner)
                 .limit(limit)
             )
@@ -92,7 +93,7 @@ async def refresh(engine, now, interrupted=0, *, limit=120):
                     .where(
                         table.owner == owner,
                         table.bucket == bucket,
-                        table.data.is_(None),
+                        col(table.data).is_(None),
                     )
                     .with_for_update(skip_locked=True)
                 )
@@ -135,13 +136,13 @@ async def window(session, owner, start, end, mode, step):
     full_hours = []
     latest = None
     async for bucket, data, refreshed in await session.stream(
-        select(table.bucket, table.data, table.refreshed)
+        select(col(table.bucket), col(table.data), col(table.refreshed))
         .where(
             step >= HOUR,
             table.owner == owner,
             table.bucket >= start,
             table.bucket + HOUR <= end,
-            table.data.is_not(None),
+            col(table.data).is_not(None),
         )
         .execution_options(yield_per=32)
     ):

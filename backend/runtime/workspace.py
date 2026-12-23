@@ -1,7 +1,7 @@
 """Account and workspace pages and APIs for signed-in users."""
 
 from itertools import batched
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 import accounts
 import analytics
@@ -36,6 +36,7 @@ from settings import (
     FeatureFlags,
     FeaturePolicy,
     Name,
+    Provider,
     QuotaCaps,
     Strict,
 )
@@ -197,6 +198,15 @@ class TokenSecret(Strict):
 
 class TokenLabel(Strict):
     name: str = Field(min_length=1, max_length=100)
+
+
+class ConnectionChanges(TypedDict, total=False):
+    defaults: FeatureFlags | None
+    video_generation: bool | None
+    circuit_breaker: CircuitBreaker | None
+    provider: Provider
+    key: str | None
+    method: str
 
 
 class ConnectionUpdate(Strict):
@@ -569,7 +579,7 @@ def workspace_app(
         response_model=Revision,
     )
     async def update_connection(name: Name, body: ConnectionUpdate, user=session):
-        changes = {
+        changes: ConnectionChanges = {
             "defaults": body.defaults,
             "video_generation": body.video_generation,
             "circuit_breaker": body.circuit_breaker,
@@ -578,7 +588,9 @@ def workspace_app(
             if body.subscription:
                 raise HTTPException(422, "Subscriptions use device login.")
             provider, key = await connections.prepare(body.settings, creating=False)
-            changes.update(provider=provider, method=body.settings.method, key=key)
+            changes["provider"] = provider
+            changes["method"] = body.settings.method
+            changes["key"] = key
         args = user, name, body.name, body.revision, body.subscription
         try:
             if subscriptions:

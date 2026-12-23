@@ -2,16 +2,16 @@
 
 import math
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import database as db
 from failover import TRANSIENT
 from settings import CircuitBreaker, Strict
+from sqlmodel import col
 
 if TYPE_CHECKING:
-    from typing import Any
-
     from settings import Settings
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
 DEFAULT = CircuitBreaker()
 UNHEALTHY = TRANSIENT | {"timeout", "interrupted", "invalid_response", "slow_call"}
@@ -48,14 +48,16 @@ def delay(row, config, now):
     return 0
 
 
-async def describe(s, owner, revision):
+async def describe(
+    s: "AsyncSession", owner: str, revision: int
+) -> dict[str, list[dict[str, Any]]]:
     table = db.ProviderCircuit
-    result = {}
+    result: dict[str, list[dict[str, Any]]] = {}
     now = time.time()
     for row in await s.exec(
         db.select(table)
         .where(table.owner == owner, table.revision == revision)
-        .order_by(table.connection, table.model)
+        .order_by(col(table.connection), col(table.model))
     ):
         state = (
             "open" if row.retry_at > now else "half_open" if row.retry_at else "closed"

@@ -17,8 +17,9 @@ from database import InferenceJob as Job
 from fastapi import HTTPException
 from sqlalchemy import func, tuple_
 from sqlalchemy.orm import defer
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
 
 
 def file_binding(row):
@@ -182,8 +183,8 @@ async def groups(meter, identifier=None, *, cancel=False, prefix="batch", remove
         )
         if identifier is None:
             latest = (
-                query.with_only_columns(Job.group_id)
-                .group_by(Job.group_id)
+                query.with_only_columns(col(Job.group_id))
+                .group_by(col(Job.group_id))
                 .order_by(func.max(Job.created).desc())
                 .limit(20)
             )
@@ -270,7 +271,7 @@ async def page(meter, prefix, limit, cursor, before):
             Job.group_id.startswith(prefix + "_", autoescape=True)
         )
         stamp = func.max(Job.created)
-        keys = query.with_only_columns(Job.group_id).group_by(Job.group_id)
+        keys = query.with_only_columns(col(Job.group_id)).group_by(col(Job.group_id))
         if cursor:
             point = await session.scalar(
                 query.with_only_columns(stamp).where(Job.group_id == cursor)
@@ -282,6 +283,7 @@ async def page(meter, prefix, limit, cursor, before):
                 pair > (point, cursor) if before else pair < (point, cursor)
             )
         order = (stamp, Job.group_id) if before else (stamp.desc(), Job.group_id.desc())
+        assert isinstance(keys, SelectOfScalar)
         ids = (await session.exec(keys.order_by(*order).limit(limit + 1))).all()
         rows = await session.exec(query.where(Job.group_id.in_(ids[:limit])))
         groups = {key: [] for key in ids[:limit]}

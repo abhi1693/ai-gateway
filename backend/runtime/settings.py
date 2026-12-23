@@ -1,6 +1,6 @@
 from functools import cached_property
 from ipaddress import ip_address, ip_network
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -677,6 +677,10 @@ _DOTENV = DotEnvSettingsSource(
 
 
 class Environment(BaseSettings):
+    @classmethod
+    def from_env(cls) -> Self:
+        return cls()
+
     model_config = SettingsConfigDict(
         extra="ignore",
         hide_input_in_errors=True,

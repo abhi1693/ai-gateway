@@ -20,6 +20,8 @@ from settings import Name, Strict
 from sqlalchemy import and_, case, cast, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
+from sqlmodel import col
+from sqlmodel import select as select_rows
 from telemetry import PHASES
 from timeline import recorded_steps
 
@@ -109,8 +111,8 @@ async def log_choices(engine, who, owner, period, mode):
     async with db.AsyncSession(engine) as s, s.begin():
         configs = (
             await s.exec(
-                select(db.Workspace.id, db.Workspace.config).where(
-                    db.Workspace.id.in_(owners)
+                select_rows(col(db.Workspace.id), col(db.Workspace.config)).where(
+                    col(db.Workspace.id).in_(owners)
                 )
             )
         ).all()
@@ -156,7 +158,7 @@ async def log_choices(engine, who, owner, period, mode):
             select(
                 row.requested,
                 func.jsonb_array_elements(
-                    row.monitor["calls"],
+                    col(row.monitor)["calls"],
                     type_=JSONB,
                 ).label("item"),
             )
@@ -728,7 +730,7 @@ def page_query(owner, f, now, position=None):
         statement = statement.where(
             or_(
                 row.requested == f.target,
-                row.monitor["calls"].contains([{"alias_path": [f.target]}]),
+                col(row.monitor)["calls"].contains([{"alias_path": [f.target]}]),
             )
             if "/" not in f.target
             else row.requested.startswith(f.target, autoescape=True)
@@ -736,7 +738,9 @@ def page_query(owner, f, now, position=None):
     if f.connection and f.model:
         # Match both dimensions on the same call. A classifier can use a
         # different connection than the selected answer or a discarded retry.
-        links = func.jsonb_array_elements(row.monitor["calls"]).table_valued("value")
+        links = func.jsonb_array_elements(col(row.monitor)["calls"]).table_valued(
+            "value"
+        )
         link = cast(links.c.value, JSONB)
         calls = case(
             (link["role"].as_string() == "answer", data["attempts"]),
@@ -758,7 +762,7 @@ def page_query(owner, f, now, position=None):
         )
     elif f.connection:
         statement = statement.where(
-            row.monitor["calls"].contains([{"connection": f.connection}])
+            col(row.monitor)["calls"].contains([{"connection": f.connection}])
         )
     if f.model and not f.connection:
         statement = statement.where(
@@ -773,20 +777,21 @@ def page_query(owner, f, now, position=None):
     for field, value in (
         (row.trace_id, f.trace_id),
         (row.token_id, f.token_id),
-        (row.monitor["request_id"].as_string(), f.request_id),
+        (col(row.monitor)["request_id"].as_string(), f.request_id),
         (data["policy_id"].as_string(), f.policy_id),
         (
             data["policy_revision"].as_string(),
             str(f.revision) if f.revision is not None else None,
         ),
         (data["variant"].as_string(), f.variant),
-        (row.monitor["streaming"].as_boolean(), f.stream),
+        (col(row.monitor)["streaming"].as_boolean(), f.stream),
         (
             case(
                 (
                     data["outcome"].as_string() == "completed",
                     func.coalesce(
-                        row.delivery["outcome"].as_string(), data["outcome"].as_string()
+                        col(row.delivery)["outcome"].as_string(),
+                        data["outcome"].as_string(),
                     ),
                 ),
                 else_=data["outcome"].as_string(),
@@ -816,8 +821,8 @@ def page_query(owner, f, now, position=None):
     if f.reason:
         statement = statement.where(
             or_(
-                row.delivery["error"].as_string() == f.reason,
-                row.monitor["error"].as_string() == f.reason,
+                col(row.delivery)["error"].as_string() == f.reason,
+                col(row.monitor)["error"].as_string() == f.reason,
                 data["feedback"]["reason"].as_string() == f.reason,
                 data["attempts"].contains([{"validation": f.reason}]),
             )
@@ -825,7 +830,8 @@ def page_query(owner, f, now, position=None):
     if f.min_ms is not None:
         statement = statement.where(
             func.coalesce(
-                row.delivery["elapsed_ms"].as_float(), data["elapsed_ms"].as_float()
+                col(row.delivery)["elapsed_ms"].as_float(),
+                data["elapsed_ms"].as_float(),
             )
             >= f.min_ms
         )
