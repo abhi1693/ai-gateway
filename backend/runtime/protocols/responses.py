@@ -1,6 +1,84 @@
 """Normalize Responses input for gateway policy and provider adapters."""
 
+import re
+
+from fastapi import HTTPException
+
 from .base import COMMON, RequestAdapter, nested_option, text
+
+
+def allowed_functions(choice):
+    """Resolve a Responses function subset without modifying the native request."""
+    tools = choice["tools"]
+    if (
+        set(choice) != {"type", "mode", "tools"}
+        or choice["mode"] not in ("auto", "required")
+        or not isinstance(tools, list)
+        or not tools
+    ):
+        raise ValueError
+    names = set()
+    for tool in tools:
+        if (
+            not isinstance(tool, dict)
+            or set(tool) != {"type", "name"}
+            or tool["type"] != "function"
+            or not isinstance(tool["name"], str)
+            or tool["name"] in names
+        ):
+            raise ValueError
+        names.add(tool["name"])
+    return names
+
+
+def select_tools(body, view):
+    choice = body.get("tool_choice", "auto")
+    names = {tool["name"] for tool in body.get("tools", [])}
+    if len(names) != len(body.get("tools", [])):
+        raise ValueError
+    if not isinstance(choice, dict):
+        if choice not in ("auto", "none", "required") or (
+            choice == "required" and not names
+        ):
+            raise ValueError
+        if not names:
+            view.pop("tool_choice", None)
+        return
+    if choice.get("type") == "function":
+        if set(choice) != {"type", "name"} or choice["name"] not in names:
+            raise ValueError
+        view["tool_choice"] = nested_option(choice)
+        return
+    if choice.get("type") != "allowed_tools":
+        raise ValueError
+    allowed = allowed_functions(choice)
+    if not allowed <= names:
+        raise ValueError
+    view["tools"] = [t for t in view["tools"] if t["function"]["name"] in allowed]
+    view["tool_choice"] = choice["mode"]
+
+
+def text_options(options):
+    if not isinstance(options, dict):
+        raise TypeError
+    if "format" not in options:
+        return options
+    fmt = options["format"]
+    if not isinstance(fmt, dict) or fmt.get("type") not in (
+        "text",
+        "json_schema",
+        "json_object",
+    ):
+        raise HTTPException(400, "invalid_response_format")
+    if fmt["type"] == "json_schema" and (
+        not isinstance(fmt.get("schema"), dict)
+        or not isinstance(fmt.get("name"), str)
+        or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", fmt["name"])
+        or (fmt.get("strict") is not None and type(fmt["strict"]) is not bool)
+        or ("description" in fmt and not isinstance(fmt["description"], str))
+    ):
+        raise HTTPException(400, "invalid_response_format")
+    return options
 
 
 class Responses(RequestAdapter):
@@ -55,11 +133,13 @@ class Responses(RequestAdapter):
             for tool in body.get("tools", ())
         ):
             return "unsupported_responses_options"
-        choice = body.get("tool_choice", "auto")
-        if isinstance(choice, dict):
-            if choice.get("type") != "function" or choice.keys() - {"type", "name"}:
-                return "unsupported_responses_options"
-        elif choice not in ("auto", "none", "required"):
+        fmt = body.get("text", {}).get("format", {})
+        fields = (
+            {"type", "schema", "name", "strict", "description"}
+            if fmt.get("type") == "json_schema"
+            else {"type"}
+        )
+        if fmt.keys() - fields:
             return "unsupported_responses_options"
         return None
 
@@ -76,9 +156,7 @@ class Responses(RequestAdapter):
         return nested_option(tool)
 
     def options(self, body, view, version, count_only):
-        choice = body.get("tool_choice")
-        if isinstance(choice, dict) and choice.get("type") == "function":
-            view["tool_choice"] = self.tool(choice)
+        select_tools(body, view)
         if "parallel_tool_calls" in body:
             if type(body["parallel_tool_calls"]) is not bool:
                 raise TypeError
@@ -88,7 +166,7 @@ class Responses(RequestAdapter):
             view["max_tokens"] = body["max_output_tokens"]
         if not isinstance(body.get("store", False), bool):
             raise TypeError
-        options = body.get("text", {})
+        options = text_options(body.get("text", {}))
         for name in ("temperature", "top_p"):
             if name in body:
                 view[name] = body[name]

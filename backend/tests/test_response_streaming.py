@@ -248,6 +248,9 @@ async def test_messages_tool_stream(storage):
     def send(req):
         if req.method == "GET":
             return upstream(req)
+        data = json.loads(req.content)
+        assert [t["name"] for t in data["tools"]] == ["lookup"]
+        assert data["tool_choice"] == {"type": "any", "disable_parallel_tool_use": True}
         parts = events(True)
         parts[1]["content_block"] = {
             "type": "tool_use",
@@ -267,7 +270,20 @@ async def test_messages_tool_stream(storage):
     }
     with TestClient(make(storage, send), headers=AUTH) as client:
         items = frames(
-            client.post(OPENAI, json={**BODY, "model": "b/m", "tools": [tool]})
+            client.post(
+                OPENAI,
+                json={
+                    **BODY,
+                    "model": "b/m",
+                    "tools": [tool, {**tool, "name": "other"}],
+                    "tool_choice": {
+                        "type": "allowed_tools",
+                        "mode": "required",
+                        "tools": [{"type": "function", "name": "lookup"}],
+                    },
+                    "parallel_tool_calls": False,
+                },
+            )
         )
         assert items[-1]["type"] == "response.completed", items
         call = items[-1]["response"]["output"][0]

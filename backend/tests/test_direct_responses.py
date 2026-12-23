@@ -28,6 +28,11 @@ async def test_translated(storage, service, tool):
         ]
         assert not {"input", "store", "metadata", "max_output_tokens"} & body.keys()
         assert "air_test" not in str(req.headers)
+        if tool:
+            assert len(body["tools"]) == 1
+            assert body["tool_choice"] == (
+                {"type": "auto"} if service == "anthropic" else "auto"
+            )
         if service == "anthropic":
             assert str(req.url) == base + "/messages"
             assert req.headers["anthropic-version"] != "bad"
@@ -77,9 +82,14 @@ async def test_translated(storage, service, tool):
                     "name": "lookup",
                     "parameters": {"type": "object"},
                     "strict": False,
-                }
+                },
+                {"type": "function", "name": "other", "parameters": {"type": "object"}},
             ],
-            tool_choice="auto",
+            tool_choice={
+                "type": "allowed_tools",
+                "mode": "auto",
+                "tools": [{"type": "function", "name": "lookup"}],
+            },
         )
     with TestClient(make(storage, send), headers=AUTH) as client:
         assert OPENAI in client.get("/v1/models/a/m").json()["supported_endpoints"]

@@ -304,6 +304,17 @@ Use a direct Anthropic API connection for Messages. For Responses, choose a dire
 - Other compatible connections translate JSON replies and streaming events. For example, `client.responses.create(model="anthropic/claude-model", input="hi")` uses Messages when the connection named `anthropic` is an Anthropic API connection. Replace the example ID with one from your catalog. Gemini uses its Chat Completions interface. Subscription connections use their configured adapters.
 - Translated requests support text and model-specific options. Function calls are available over Messages and compatible Chat Completions transports. Codex and Grok subscription adapters do not translate function calls. Use a native Responses connection for reasoning summaries or text verbosity. Input token counting still requires a compatible native counting endpoint.
 
+These controls work on direct and alias requests, including background jobs. Availability depends on the selected model.
+
+| Responses option | Gateway behavior |
+| --- | --- |
+| `reasoning.effort` | Use an advertised level. On Messages, `none` sends `thinking: {"type":"disabled"}` only when the model advertises that capability. |
+| `text.format` | For `json_schema`, include an object-valued `schema` and a `name` of 1–64 letters, digits, underscores or hyphens. The gateway checks the option fields before queueing. Provider-specific schema keyword restrictions still apply. |
+| `tool_choice` | Choose `auto`, `none`, `required`, a named function, or a subset such as `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"lookup"}]}`. Declare each selected function once in `tools`. |
+| `parallel_tool_calls` | Set to `false` to request at most one call. Use `allowed_tools` with `mode: "required"` to require a call from the subset. |
+
+Native Responses requests keep the original tool list and selection. For translated requests, the gateway sends only the allowed subset and rejects calls outside it, including in streams.
+
 Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Responses and Messages bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for gateway-managed search and aliases that require it.
 
 ### Responses through an alias

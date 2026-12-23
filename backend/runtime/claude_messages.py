@@ -149,7 +149,10 @@ def translate(data, token_field):
     if "tools" in data:
         body.update(_tools(data))
     output = {}
-    if effort := data.get("reasoning_effort"):
+    effort = data.get("reasoning_effort")
+    if effort == "none":
+        body["thinking"] = {"type": "disabled"}
+    elif effort:
         body["thinking"] = {"type": "adaptive"}
         output["effort"] = effort
     fmt = data.get("response_format", {})

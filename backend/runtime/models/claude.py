@@ -33,6 +33,8 @@ class Claude(Model):
                 for k in ("low", "medium", "high", "xhigh", "max")
                 if (effort.get(k) or {}).get("supported") is True
             )
+        if (thinking.get("disabled") or {}).get("supported") is True:
+            levels = ("none", *levels)
         return Capabilities(
             protocol="messages",
             forced_tools=not _NO_FORCED_TOOLS.fullmatch(self.id),
@@ -61,5 +63,8 @@ class Claude(Model):
             }
         )
         if caps.efforts:
-            info.update(reasoning=True, reasoning_efforts=list(caps.efforts))
+            info.update(
+                reasoning=any(level != "none" for level in caps.efforts),
+                reasoning_efforts=list(caps.efforts),
+            )
         return info

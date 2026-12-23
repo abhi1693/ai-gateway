@@ -6,6 +6,8 @@ import time
 import response_store
 from usage import Usage
 
+from .responses import allowed_functions
+
 INCOMPLETE = {"length": "max_output_tokens", "content_filter": "content_filter"}
 
 
@@ -43,7 +45,11 @@ class FunctionCalls:
         if choice == "none":
             self.names.clear()
         elif isinstance(choice, dict):
-            self.names &= {choice["name"]}
+            self.names &= (
+                allowed_functions(choice)
+                if choice.get("type") == "allowed_tools"
+                else {choice["name"]}
+            )
         self.parallel = request.get("parallel_tool_calls", True)
         self.seen = set()
 
