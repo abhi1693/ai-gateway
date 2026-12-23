@@ -43,8 +43,8 @@ export function Metrics({
     ["Cache", cacheResult(value.cache)],
     ...(details
       ? [
-          ["Input", usage.prompt_tokens],
-          ["Output", usage.completion_tokens],
+          ["Input", usage.prompt_tokens ?? usage.input_tokens],
+          ["Output", usage.completion_tokens ?? usage.output_tokens],
           [
             "Web searches",
             value.response?.web_search_provider
@@ -55,7 +55,7 @@ export function Metrics({
             "Finish reason",
             Array.isArray(value.response?.choices)
               ? value.response.choices[0]?.finish_reason
-              : null,
+              : value.response?.status,
           ],
           ["Model", value.response?.model],
           ["Request ID", value.request_id],

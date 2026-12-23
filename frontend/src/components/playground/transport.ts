@@ -26,6 +26,14 @@ async function consume(res: Response, update: (text: string) => void) {
         const event = JSON.parse(data);
         if (event.error)
           throw new Error(messageProblem(event) || "The stream ended early.");
+        if (
+          event.type === "response.output_text.delta" ||
+          event.type === "response.refusal.delta"
+        ) {
+          text += event.delta;
+          changed = true;
+          continue;
+        }
         const delta = event.choices?.find(
           (c: { index: number }) => c.index === 0,
         )?.delta;

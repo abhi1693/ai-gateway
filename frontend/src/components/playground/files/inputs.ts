@@ -26,7 +26,8 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
   });
   const [reading, setReading] = useState(false);
   const [error, report] = useState("");
-  const { output, search, video, voice } = opts;
+  const { output, video, voice } = opts;
+  const search = !opts.responses && opts.search;
   const isImage = output === "image";
   const isVideo = output === "video";
   const variants = targets.variants;

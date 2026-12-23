@@ -29,6 +29,7 @@ export function repeatsTurn(value: ChatDetail, next: Payload) {
 
 export function canStream(opts: Options, targets: Targets) {
   return (
+    !(opts.responses && opts.background) &&
     (opts.output === "auto" || opts.output === "text") &&
     (!targets.ready ||
       targets.variants.some((v) => v.parameters.includes("stream")))
@@ -109,6 +110,62 @@ function settingsError(targets: Targets, req: Payload, opts: Options) {
   return "";
 }
 
+function responsesRequest(request: Payload, opts: Options): Payload {
+  const {
+    model,
+    messages,
+    max_completion_tokens,
+    reasoning_effort,
+    temperature,
+    top_p,
+    stream,
+  } = request;
+  if (
+    !Array.isArray(messages) ||
+    messages.some((m) => typeof m.content !== "string" || m.name)
+  )
+    throw new Error(
+      "Responses mode supports text messages. Remove attachments and message names or switch to Chat Completions.",
+    );
+  let schema;
+  if (opts.schema !== null) {
+    try {
+      schema = JSON.parse(opts.schema);
+    } catch {
+      throw new Error("Enter valid JSON for the output schema in Settings.");
+    }
+    if (!schema || typeof schema !== "object" || Array.isArray(schema))
+      throw new Error("Enter a JSON schema object in Settings.");
+  }
+  return {
+    model,
+    input: messages,
+    ...(max_completion_tokens
+      ? { max_output_tokens: max_completion_tokens }
+      : {}),
+    ...(reasoning_effort ? { reasoning: { effort: reasoning_effort } } : {}),
+    ...(temperature !== undefined ? { temperature } : {}),
+    ...(top_p !== undefined ? { top_p } : {}),
+    ...(schema
+      ? {
+          text: {
+            format: {
+              type: "json_schema",
+              name: "answer",
+              strict: true,
+              schema,
+            },
+          },
+        }
+      : {}),
+    ...(opts.background
+      ? { background: true }
+      : stream
+        ? { stream: true }
+        : {}),
+  };
+}
+
 export function outgoing(
   targets: Targets,
   context: Line[],
@@ -124,15 +181,27 @@ export function outgoing(
       ...context,
       { id: "draft", role: "user" as const, text: draft, parts: inputs.parts },
     ];
+    const controls = opts.responses
+      ? { ...opts, seed: "", task: "", routing: "", search: false, extra: "" }
+      : opts;
     const request = buildRequest(
       targets.target,
       all,
-      inputs.useSearxng
+      !opts.responses && inputs.useSearxng
         ? { ...opts, search: true, searchEngine: "searxng" }
-        : opts,
+        : controls,
       opts.stream && canStream(opts, targets),
-      inputs.settings,
+      opts.responses ? {} : inputs.settings,
     );
+    if (opts.responses) {
+      const payload = responsesRequest(request, opts);
+      const issue = settingsError(
+        targets,
+        opts.schema ? { ...request, response_format: true } : request,
+        controls,
+      );
+      return { request: payload, issue };
+    }
     const issue =
       inputs.requiresPrompt && request.messages.length > 1
         ? "This format takes one prompt. Remove the extra messages or start a new chat."

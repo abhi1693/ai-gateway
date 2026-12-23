@@ -28,6 +28,9 @@ export type Line = {
 };
 export type Payload = Record<string, unknown>;
 export type Options = {
+  responses: boolean;
+  background: boolean;
+  schema: string | null;
   stream: boolean;
   search: boolean;
   searchEngine?: "provider" | "searxng";
@@ -45,6 +48,9 @@ export type Options = {
   extra: string;
 };
 export const defaults: Options = {
+  responses: false,
+  background: false,
+  schema: null,
   stream: true,
   search: false,
   output: "auto",
@@ -181,6 +187,21 @@ function withCitations(text: string, annotations: unknown[]) {
 }
 
 export function responseLine(data: Payload | null, id: string) {
+  if (Array.isArray(data?.output)) {
+    const text = data.output
+      .filter((item) => item.type === "message")
+      .flatMap((item) => item.content ?? [])
+      .map((part) => str(part.text) || str(part.refusal))
+      .filter(Boolean)
+      .join("\n");
+    if (!text) return;
+    return {
+      ...line("assistant", text),
+      model: str(data.model),
+      files: [],
+      citedText: undefined,
+    };
+  }
   if (!data || !Array.isArray(data.choices)) return;
   const msg = record(data.choices[0]?.message);
   const text =
@@ -199,13 +220,27 @@ export function responseLine(data: Payload | null, id: string) {
   };
 }
 export function resultLines(d: ChatDetail) {
-  const sent = toLines(d.request.messages);
+  const sent = toLines(d.request.input ?? d.request.messages);
   const answer = responseLine(d.response, d.chat.id);
   return answer
     ? [...sent, { ...answer, partial: d.status !== "completed" }]
     : sent;
 }
 export function savedOptions(body: Payload): Options {
+  if (Array.isArray(body.input)) {
+    const format = record(record(body.text).format);
+    return {
+      ...defaults,
+      responses: true,
+      background: !!body.background,
+      stream: !!body.stream,
+      tokens: String(body.max_output_tokens ?? ""),
+      temperature: String(body.temperature ?? ""),
+      topP: String(body.top_p ?? ""),
+      effort: str(record(body.reasoning).effort),
+      schema: format.schema ? JSON.stringify(format.schema, null, 2) : null,
+    };
+  }
   const {
     model,
     messages,
@@ -336,7 +371,10 @@ export function regenerate(
   if (!settingsChanged) return { ...previous, model: next.model };
   // Reuse the submitted input (including the original order of multipart
   // content). Only the parameters edited for this run should change.
-  const request: Payload = { ...next, messages: previous.messages };
+  const request: Payload = {
+    ...next,
+    [next.input ? "input" : "messages"]: previous.input ?? previous.messages,
+  };
   if (previous.image) {
     const { action, mask, preserve_unmasked } = record(previous.image);
     request.image = { action, mask, preserve_unmasked, ...record(next.image) };

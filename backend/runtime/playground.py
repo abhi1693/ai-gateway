@@ -138,10 +138,85 @@ class Completion:
         }
 
 
+class ResponseEvents:
+    """Keep the terminal Responses envelope and forward text deltas as they arrive."""
+
+    done = False
+    error = None
+    response = None
+
+    async def event(self, raw):
+        if len(raw) > LIMIT:
+            raise OverflowError
+        event = await decode(raw.split(b"data: ", 1)[-1])
+        kind = event.get("type")
+        if kind in ("response.completed", "response.incomplete"):
+            self.response = event["response"]
+            self.done = True
+        elif kind in ("error", "response.failed"):
+            self.error = (
+                event.get("response", {}).get("error")
+                or event.get("error")
+                or {"message": event.get("message", "Response failed.")}
+            )
+        return kind in ("response.output_text.delta", "response.refusal.delta")
+
+    def result(self):
+        return {"error": self.error} if self.error else self.response
+
+
+def turn_status(response):
+    return {
+        "queued": "running",
+        "in_progress": "running",
+        "cancelled": "cancelled",
+        "failed": "failed",
+    }.get(response.get("status"), "completed")
+
+
 def wire_request(data):
     raw = render(data)
     # Bound and validate before persisting arbitrary JSON or allocating message rows.
-    chat_protocol.parse(raw)
+    if "input" in data:
+        if (
+            data.keys()
+            - {
+                "model",
+                "input",
+                "stream",
+                "background",
+                "reasoning",
+                "text",
+                "temperature",
+                "top_p",
+                "max_output_tokens",
+            }
+            or not isinstance(data["input"], list)
+            or not data["input"]
+            or any(
+                not isinstance(m, dict)
+                or set(m) != {"role", "content"}
+                or not isinstance(m["content"], str)
+                for m in data["input"]
+            )
+        ):
+            raise ValueError
+        if (
+            type(data.get("background", False)) is not bool
+            or data.get("background")
+            and data.get("stream")
+        ):
+            raise ValueError
+        chat_protocol._native_payload(
+            {k: v for k, v in data.items() if k != "background"},
+            "responses",
+            None,
+            None,
+            len(raw),
+            None,
+        )
+    else:
+        chat_protocol.parse(raw)
     return raw
 
 
@@ -166,7 +241,12 @@ class GatewayResponse(Response):
         body = self.body_model
         token, workspace = self.credential
         owner = workspace.id
-        path = CHAT + ("/validate" if body.validate_only else "")
+        responses = "input" in body.request
+        path = (
+            "/v1/responses"
+            if responses
+            else CHAT + ("/validate" if body.validate_only else "")
+        )
         headers = [(b"content-type", b"application/json"), (b"host", b"internal")]
         if not body.validate_only:
             headers.append(
@@ -208,7 +288,7 @@ class GatewayResponse(Response):
             playground_chat=chat, playground_turn=body.turn_id, playground_number=number
         )
         start = time.monotonic()
-        recorder = Completion()
+        recorder = ResponseEvents() if responses else Completion()
         streamed = False
         first_token_ms = None
         response = None
@@ -268,11 +348,10 @@ class GatewayResponse(Response):
                 )
             elif header:
                 response = await decode(raw)
-                status = (
-                    "completed"
-                    if header["status"] == 200
-                    else ("cancelled" if header["status"] == 499 else "failed")
-                )
+                if header["status"] == 200:
+                    status = turn_status(response) if responses else "completed"
+                else:
+                    status = "cancelled" if header["status"] == 499 else "failed"
         except (OSError, asyncio.CancelledError):
             status = "cancelled"
             raise
@@ -299,7 +378,9 @@ class GatewayResponse(Response):
                         response,
                         status=status,
                         http_status=header["status"] if header else None,
-                        duration_ms=round((time.monotonic() - start) * 1000),
+                        duration_ms=None
+                        if status == "running"
+                        else round((time.monotonic() - start) * 1000),
                         first_token_ms=first_token_ms,
                         trace_id=trace_id,
                     )
@@ -514,13 +595,17 @@ def install(api, session, engine, router, require):
         credential = await workspace_credential(
             engine, router, user, body.token_id, body.revision
         )
+        if body.validate_only and "input" in body.request:
+            return chat_protocol.failure(400, "unsupported_response_options")
         try:
             wire = await compute(wire_request, body.request)
         except OverflowError:
             return chat_protocol.failure(413, "request_too_large")
         except content_files.FileProblem as exc:
             return chat_protocol.failure(400, str(exc))
-        except (TypeError, ValueError, RecursionError):
+        except HTTPException as exc:
+            return chat_protocol.failure(exc.status_code, exc.detail)
+        except (TypeError, ValueError, RecursionError, AttributeError, KeyError):
             return chat_protocol.failure(400, "invalid_request")
         return GatewayResponse(engine, router, credential, body, wire)
 
@@ -543,6 +628,54 @@ def install(api, session, engine, router, require):
                 503, "Chat history is unavailable.", headers=PRIVATE
             ) from None
 
+    async def background(user, turn, response, cancel_turn=None):
+        if cancel_turn and turn.id != cancel_turn:
+            raise HTTPException(409, "This turn is no longer active.")
+        status, result = await authorized_call(
+            engine,
+            router,
+            user,
+            turn.token_id,
+            None,
+            background_id=response["id"],
+            cancel=bool(cancel_turn),
+        )
+        if status >= 500 or status == 429:
+            raise HTTPException(503, "Could not refresh the background response.")
+        turn.status = turn_status(result) if status == 200 else "failed"
+        if turn.status != "running":
+            turn.duration_ms = await store.job_duration(
+                engine, user["owner"], turn.token_id, response["id"]
+            )
+            turn.http_status = status
+            await store.finish(
+                engine,
+                user["owner"],
+                turn.chat,
+                turn,
+                turn.request_id,
+                result,
+                status=turn.status,
+                http_status=status,
+                duration_ms=turn.duration_ms,
+            )
+        return result
+
+    @api.post(
+        ROOT + "/chats/{chat_id}/turns/{turn_id}/cancel",
+        operation_id="cancelPlaygroundTurn",
+        status_code=204,
+    )
+    async def cancel(
+        chat_id: store.Identifier, turn_id: store.Identifier, user=session
+    ):
+        await store.detail(
+            engine,
+            user["owner"],
+            chat_id,
+            refresh=lambda turn, response: background(user, turn, response, turn_id),
+        )
+
     @api.get(
         ROOT + "/chats/{chat_id}",
         operation_id="getPlaygroundChat",
@@ -555,7 +688,13 @@ def install(api, session, engine, router, require):
         user=session,
     ):
         try:
-            data = await store.detail(engine, user["owner"], chat_id, number)
+            data = await store.detail(
+                engine,
+                user["owner"],
+                chat_id,
+                number,
+                refresh=lambda turn, response: background(user, turn, response),
+            )
         except InvalidToken:
             raise HTTPException(
                 503, "Conversation is unavailable.", headers=PRIVATE

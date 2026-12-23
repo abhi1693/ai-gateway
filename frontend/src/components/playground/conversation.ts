@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
+  cancelPlaygroundTurn,
   getPlaygroundChat,
   useGetPlaygroundChat,
   type ChatDetail,
@@ -58,7 +59,7 @@ export function useConversation(
     mutationFn: async (body: SendChat) => {
       const cancel = new AbortController();
       controller.current = cancel;
-      const messages = toLines(body.request.messages);
+      const messages = toLines(body.request.input ?? body.request.messages);
       const answer = {
         ...line("assistant", ""),
         model: str(body.request.model),
@@ -175,7 +176,25 @@ export function useConversation(
       report("");
       setValidation(null);
     },
-    stop: live ? () => controller.current?.abort() : undefined,
+    stop:
+      watching && value?.request.background && value.number === value.chat.turns
+        ? async () => {
+            try {
+              await cancelPlaygroundTurn(
+                value.chat.id,
+                value.chat.head,
+                ctx.options,
+              );
+              await poll.refetch();
+            } catch {
+              report(
+                "Could not stop the background response. Check its status before retrying.",
+              );
+            }
+          }
+        : live && !execute.variables?.request.background
+          ? () => controller.current?.abort()
+          : undefined,
     rename: (title: string) =>
       setValue((item) =>
         item ? { ...item, chat: { ...item.chat, title } } : null,

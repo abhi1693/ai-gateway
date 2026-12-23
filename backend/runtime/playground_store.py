@@ -113,7 +113,8 @@ def prepare(owner, chat, body):
     cipher = db.cipher()
     ids = []
     blocks = {}
-    for message in body.request["messages"]:
+    field = "input" if "input" in body.request else "messages"
+    for message in body.request[field]:
         raw = render(message)
         identifier = hmac.digest(
             key, binding(owner, chat, "lookup", "") + raw, "sha256"
@@ -133,9 +134,9 @@ def prepare(owner, chat, body):
         chat,
         "request",
         [body.turn_id, body.token_id],
-        {**body.request, "messages": ids},
+        {**body.request, field: ids},
     )
-    title = seal(cipher, owner, chat, "title", "", title_for(body.request["messages"]))
+    title = seal(cipher, owner, chat, "title", "", title_for(body.request[field]))
     return request, list(blocks.values()), title
 
 
@@ -232,13 +233,15 @@ async def start(engine, owner, body, request_id):
 
 
 async def finish(engine, owner, chat, body, request_id, response, **fields):
+    turn_id = body.id if isinstance(body, Turn) else body.turn_id
+
     def encrypt():
         return seal(
             db.cipher(),
             owner,
             chat,
             "response",
-            [body.turn_id, body.token_id],
+            [turn_id, body.token_id],
             response,
         )
 
@@ -249,7 +252,7 @@ async def finish(engine, owner, chat, body, request_id, response, **fields):
         saved = await s.exec(
             update(Turn)
             .where(
-                Turn.id == body.turn_id,
+                Turn.id == turn_id,
                 Turn.chat == chat,
                 Turn.request_id == request_id,
                 Turn.status == "running",
@@ -282,7 +285,22 @@ async def history(engine, owner, offset, limit):
     return await compute(read)
 
 
-async def detail(engine, owner, identifier, number=None):
+async def job_duration(engine, owner, token_id, response_id):
+    """Measure from enqueue through completion, independent of the next browser visit."""
+    job = db.InferenceJob
+    async with AsyncSession(engine) as session:
+        seconds = await session.scalar(
+            select(job.finished - job.created).where(
+                job.id == response_id.removeprefix("resp_bg_"),
+                job.group_id == response_id,
+                job.owner == owner,
+                job.token_id == token_id,
+            )
+        )
+    return round(seconds * 1000) if seconds is not None else None
+
+
+async def detail(engine, owner, identifier, number=None, *, refresh=None):
     async with AsyncSession(engine) as s:
         chat = await get_chat(s, owner, identifier)
         # Return only the cache decision for this turn. Old turns and chats
@@ -307,13 +325,24 @@ async def detail(engine, owner, identifier, number=None):
         request = await compute(
             lambda: unseal(db.cipher(), owner, chat.id, "request", key, turn.request)
         )
+        field = "input" if "input" in request else "messages"
         pieces = (
             await s.exec(
                 select(Message).where(
-                    Message.chat == chat.id, Message.id.in_(request["messages"])
+                    Message.chat == chat.id, Message.id.in_(request[field])
                 )
             )
         ).all()
+
+    response = (
+        await compute(
+            lambda: unseal(db.cipher(), owner, chat.id, "response", key, turn.response)
+        )
+        if turn.response
+        else None
+    )
+    if refresh and turn.status == "running" and request.get("background") and response:
+        response = await refresh(turn, response)
 
     def read():
         cipher = db.cipher()
@@ -321,14 +350,10 @@ async def detail(engine, owner, identifier, number=None):
             item.id: unseal(cipher, owner, chat.id, "message", item.id, item.content)
             for item in pieces
         }
-        if not all(k in messages for k in request["messages"]):
+        if not all(k in messages for k in request[field]):
             raise InvalidToken
-        request["messages"] = [messages[k] for k in request["messages"]]
-        response = (
-            unseal(cipher, owner, chat.id, "response", key, turn.response)
-            if turn.response
-            else None
-        )
+        request[field] = [messages[k] for k in request[field]]
+
         status = turn.status
         if status == "running" and turn.created + STALE <= time.time():
             status = "interrupted"

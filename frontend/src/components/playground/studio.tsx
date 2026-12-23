@@ -211,6 +211,7 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
     ready &&
     hasMessage &&
     !(
+      !opts.responses &&
       opts.output === "auto" &&
       !advanced &&
       suggestedOutput(draft) === "video"
@@ -319,7 +320,9 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
               sending && !chat.streaming
                 ? "Generating…"
                 : value?.status === "running"
-                  ? "Waiting for this turn to finish…"
+                  ? value.request.background
+                    ? "Running in background · Reopen this chat anytime."
+                    : "Waiting for this turn to finish…"
                   : ""
             }
             actions={{
@@ -430,8 +433,17 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
                         Output settings
                       </Button>
                     )}
-                    <SearchControls {...mediaProps} />
-                    <Suggestions {...mediaProps} draft={draft} />
+                    {opts.responses ? (
+                      <Button variant="quiet" onClick={() => open("Settings")}>
+                        Responses{opts.background ? " · Background" : ""}
+                        {opts.schema ? " · JSON schema" : ""}
+                      </Button>
+                    ) : (
+                      <>
+                        <SearchControls {...mediaProps} />
+                        <Suggestions {...mediaProps} draft={draft} />
+                      </>
+                    )}
                     {inputs.error &&
                       (!mediaForm || opts.output !== "image") && (
                         <div className="pg-notice">
@@ -468,7 +480,9 @@ export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
             }
             controls={
               <>
-                {!advanced && <OutputControls {...mediaProps} />}
+                {!advanced && !opts.responses && (
+                  <OutputControls {...mediaProps} />
+                )}
                 <IconButton
                   className="pg-settings-shortcut"
                   variant="quiet"

@@ -434,3 +434,61 @@ async def test_workspace_speech(storage):
             }
         ]
         assert c.get(CHATS).json()["items"] == []
+
+
+@pytest.mark.parametrize("mode", ["foreground", "stream", "background", "cancel"])
+async def test_playground_responses(storage, mode):
+    import asyncio
+
+    from test_native_api import events, output
+    from test_response_streaming import sse
+
+    async def handler(req):
+        if req.method == "GET":
+            return respond(req)
+        if mode == "cancel":
+            await asyncio.sleep(10)
+        assert req.url.path == "/v1/responses"
+        data = json.loads(req.content)
+        assert data["input"][0]["content"] == "hello"
+        assert data["reasoning"] == {"effort": "low"}
+        return (
+            sse(events(False))
+            if mode == "stream"
+            else httpx.Response(200, json=output(False))
+        )
+
+    with signed_in(storage, handler=handler) as (c, token):
+        request = {
+            "model": "first/m",
+            "input": [{"role": "user", "content": "hello"}],
+            "reasoning": {"effort": "low"},
+        }
+        if mode != "foreground":
+            request["stream" if mode == "stream" else "background"] = True
+        body = submission(token, request=request)
+        assert c.post(SEND, json={**body, "validate_only": True}).status_code == 400
+        reply = c.post(SEND, json=body)
+        assert reply.status_code == 200, reply.text
+        url = CHATS + "/" + reply.headers["x-playground-chat"]
+        saved = c.get(url).json()
+        assert saved["request"] == request
+        if mode == "cancel":
+            assert saved["status"] == "running", saved
+            assert (
+                c.post(url + "/turns/" + secrets.token_hex(16) + "/cancel").status_code
+                == 409
+            )
+            cancelled = c.post(url + "/turns/" + body["turn_id"] + "/cancel")
+            assert cancelled.status_code == 204, cancelled.text
+        for _ in range(50):
+            saved = c.get(url).json()
+            if saved["status"] != "running":
+                break
+            await asyncio.sleep(0.1)
+        assert saved["duration_ms"] is not None
+        if mode == "cancel":
+            assert saved["status"] == "cancelled", saved
+        else:
+            assert saved["status"] == "completed", saved
+            assert saved["response"]["output"][0]["content"][0]["text"] == "Hi"

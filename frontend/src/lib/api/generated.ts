@@ -10773,6 +10773,80 @@ export const useRenamePlaygroundChat = <TError = HTTPValidationError,
       return useMutation(getRenamePlaygroundChatMutationOptions(options), queryClient);
     }
 
+export const getCancelPlaygroundTurnUrl = (chatId: string,
+    turnId: string,) => {
+
+
+
+
+  return `/api/workspace/playground/chats/${chatId}/turns/${turnId}/cancel`
+}
+
+/**
+ * @summary Cancel
+ */
+export const cancelPlaygroundTurn = async (chatId: string,
+    turnId: string, options?: Parameters<typeof request>[1]): Promise<void> => {
+
+  return request<void>(getCancelPlaygroundTurnUrl(chatId,turnId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelPlaygroundTurnMutationKey = () => ['cancelPlaygroundTurn'] as const;
+
+export const getCancelPlaygroundTurnMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelPlaygroundTurn>>, TError,CancelPlaygroundTurnMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelPlaygroundTurn>>, TError,CancelPlaygroundTurnMutationVariables, TContext> => {
+
+const mutationKey = getCancelPlaygroundTurnMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelPlaygroundTurn>>, CancelPlaygroundTurnMutationVariables> = (props) => {
+          const {chatId,turnId} = props ?? {};
+
+          return  cancelPlaygroundTurn(chatId,turnId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelPlaygroundTurnMutationResult = NonNullable<Awaited<ReturnType<typeof cancelPlaygroundTurn>>>
+
+    export type CancelPlaygroundTurnMutationError = HTTPValidationError
+    export type CancelPlaygroundTurnMutationVariables = {chatId: string;turnId: string}
+
+    /** @summary Cancel */
+export const useCancelPlaygroundTurn = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelPlaygroundTurn>>, TError,CancelPlaygroundTurnMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelPlaygroundTurn>>,
+        TError,
+        CancelPlaygroundTurnMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelPlaygroundTurnMutationOptions(options), queryClient);
+    }
+
 export const getSendPlaygroundSpeechUrl = () => {
 
 

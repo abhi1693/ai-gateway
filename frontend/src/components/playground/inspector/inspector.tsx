@@ -77,7 +77,9 @@ export function Inspector(props: InspectorProps) {
         {tab === "Messages" && raw === null && <Messages {...props} />}
         {tab === "Request" && (
           <>
-            <h3>POST /v1/chat/completions</h3>
+            <h3>
+              POST /v1/{props.opts.responses ? "responses" : "chat/completions"}
+            </h3>
             <small>
               The selected token’s permissions and limits apply. Copy includes
               inline files.
@@ -103,28 +105,39 @@ export function Inspector(props: InspectorProps) {
               request && <JsonView title="Next request" value={request} />
             )}
             {error && <p role="alert">{error}</p>}
-            <div className="pg-editor-tools">
-              <Button
-                disabled={props.busy}
-                onClick={() =>
-                  setRaw(
-                    raw !== null
-                      ? null
-                      : JSON.stringify(request ?? { messages: [] }, null, 2),
-                  )
-                }
-              >
-                {raw !== null ? "Back to composer" : "Edit JSON"}
-              </Button>
-              <Button disabled={!canValidate || checking} onClick={validate}>
-                <Icon icon={CheckCheck} />
-                {checking ? "Checking…" : "Validate"}
-              </Button>
-            </div>
-            <small>
-              Validate checks request compatibility without running inference.
-              Send from the composer.
-            </small>
+            {!props.opts.responses && (
+              <>
+                <div className="pg-editor-tools">
+                  <Button
+                    disabled={props.busy}
+                    onClick={() =>
+                      setRaw(
+                        raw !== null
+                          ? null
+                          : JSON.stringify(
+                              request ?? { messages: [] },
+                              null,
+                              2,
+                            ),
+                      )
+                    }
+                  >
+                    {raw !== null ? "Back to composer" : "Edit JSON"}
+                  </Button>
+                  <Button
+                    disabled={!canValidate || checking}
+                    onClick={validate}
+                  >
+                    <Icon icon={CheckCheck} />
+                    {checking ? "Checking…" : "Validate"}
+                  </Button>
+                </div>
+                <small>
+                  Validate checks request compatibility without running
+                  inference. Send from the composer.
+                </small>
+              </>
+            )}
             {validation && <JsonView title="Validation" value={validation} />}
           </>
         )}

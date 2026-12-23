@@ -68,6 +68,36 @@ async function run({ origin, workspace, cookies, job }) {
       });
   };
   try {
+    await p.goto(base + "/playground");
+    await choose();
+    await button("Inspect request").click();
+    await button("Settings").click();
+    await pickOption(get("combobox", "API"), "responses");
+    await prompt.fill("Say hello");
+    await waitReady();
+    await button("Send message").click();
+    await p.getByText("Hi", { exact: true }).waitFor();
+    await get("checkbox", "Run in background").check();
+    await pickOption(get("combobox", "Response format"), "schema");
+    await prompt.fill("Answer as JSON");
+    await waitReady();
+    await button("Send message").click();
+    await p
+      .getByText(/Background reply/)
+      .first()
+      .waitFor();
+    await p.reload();
+    await p
+      .getByText(/Background reply/)
+      .first()
+      .waitFor();
+    await prompt.fill("Cancel in background");
+    await waitReady();
+    await button("Send message").click();
+    await button("Stop generating").waitFor();
+    await p.reload();
+    await button("Stop generating").click();
+    await p.getByText("Generation stopped.", { exact: true }).waitFor();
     await p.goto(base + "/playground?target=first%2Fmissing");
     await p.getByText(/This target is unavailable/).waitFor();
     await prompt.fill("Do not send this");

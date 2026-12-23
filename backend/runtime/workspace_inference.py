@@ -13,7 +13,7 @@ from token_policy import Policy
 from transcription import PATH as TRANSCRIPTIONS
 
 
-async def workspace_credential(engine, router, user, token_id, revision):
+async def active_credential(engine, router, user, token_id):
     """Bind a browser request to an active token in the selected workspace."""
     if router is None:
         raise HTTPException(503, "Inference unavailable")
@@ -26,6 +26,11 @@ async def workspace_credential(engine, router, user, token_id, revision):
         or not Policy.model_validate(token.policy).active()
     ):
         raise HTTPException(403, "Choose an active API token from this workspace.")
+    return token, workspace
+
+
+async def workspace_credential(engine, router, user, token_id, revision):
+    token, workspace = await active_credential(engine, router, user, token_id)
     if workspace.revision != revision:
         raise HTTPException(409, "Workspace changed. Refresh before submitting.")
     return token, workspace
@@ -49,11 +54,17 @@ async def authorized_call(
     transcription=False,
     upload=None,
     source=None,
+    background_id=None,
+    cancel=False,
 ):
     """Run target discovery and restarts through the normal gateway without a browser secret."""
-    token, workspace = await workspace_credential(
-        engine, router, user, token_id, revision
-    )
+    if background_id is not None:
+        # An existing job is bound to its original workspace revision by job_store.
+        token, workspace = await active_credential(engine, router, user, token_id)
+    else:
+        token, workspace = await workspace_credential(
+            engine, router, user, token_id, revision
+        )
 
     async def dispatch(scope, receive, send):
         if target is not None and not speech:
@@ -68,6 +79,14 @@ async def authorized_call(
         base_url="http://internal",
         trust_env=False,
     ) as client:
+        if background_id is not None:
+            path = "/v1/responses/" + quote(background_id, safe="")
+            response = (
+                await client.post(path + "/cancel")
+                if cancel
+                else await client.get(path)
+            )
+            return response.status_code, await decode(response.content)
         if speech_body is not None or upload is not None:
             headers = {"Idempotency-Key": "playground-" + idempotency_key}
             if upload is not None:

@@ -36,6 +36,9 @@ export function Settings({ opts, update, targets, busy }: SettingsProps) {
           disabled={busy}
           onClick={() =>
             update({
+              responses: false,
+              background: false,
+              schema: null,
               temperature: "",
               topP: "",
               tokens: "",
@@ -54,20 +57,53 @@ export function Settings({ opts, update, targets, busy }: SettingsProps) {
           Reset
         </Button>
       </div>
-      <Checkbox
-        className="pg-toggle"
-        checked={stream && opts.stream}
-        disabled={busy || !stream}
-        onChange={(e) => update({ stream: e.target.checked })}
-      >
-        Stream response
-      </Checkbox>
-      {!stream && (
-        <small>Streaming is unavailable for this target or format.</small>
+      {(opts.output === "auto" || opts.output === "text") && (
+        <Field label="API">
+          {(props) => (
+            <Select
+              {...props}
+              disabled={busy}
+              value={opts.responses ? "responses" : "chat"}
+              onChange={(e) =>
+                update({ responses: e.target.value === "responses" })
+              }
+            >
+              <option value="chat">Chat Completions</option>
+              <option value="responses">Responses</option>
+            </Select>
+          )}
+        </Field>
+      )}
+      {opts.responses && (
+        <ResponseControls
+          opts={opts}
+          update={update}
+          busy={busy}
+          supportsFormat={supports("response_format")}
+        />
+      )}
+      {!(opts.responses && opts.background) && (
+        <>
+          <Checkbox
+            className="pg-toggle"
+            checked={stream && opts.stream}
+            disabled={busy || !stream}
+            onChange={(e) => update({ stream: e.target.checked })}
+          >
+            Stream response
+          </Checkbox>
+          {!stream && (
+            <small>Streaming is unavailable for this target or format.</small>
+          )}
+        </>
       )}
       <div className="pg-pair">
         {fields
-          .filter(([key, , cap]) => supports(cap) || opts[key])
+          .filter(
+            ([key, , cap]) =>
+              !(opts.responses && key === "seed") &&
+              (supports(cap) || opts[key]),
+          )
           .map(([key, label, cap, min, max, step]) => (
             <Field key={key} label={label}>
               {(props) => (
@@ -125,7 +161,7 @@ export function Settings({ opts, update, targets, busy }: SettingsProps) {
           }
         </Field>
       )}
-      {(targets.isAlias || opts.task || opts.routing) && (
+      {!opts.responses && (targets.isAlias || opts.task || opts.routing) && (
         <>
           <h3>Routing</h3>
           <Field label="Task ID">
@@ -160,27 +196,105 @@ export function Settings({ opts, update, targets, busy }: SettingsProps) {
           )}
         </>
       )}
-      <Disclosure className="pg-advanced" summary="Advanced JSON options">
-        <Field
-          label="Additional fields"
-          hint="Set a response schema, stop sequences, penalties or alias limits. Check the request before sending."
-        >
-          {(props) => (
-            <Textarea
-              {...props}
-              rows={6}
-              className="pg-mono"
-              spellCheck={false}
-              placeholder={
-                '{\n  "response_format": {\n    "type": "json_object"\n  }\n}'
-              }
-              disabled={busy}
-              value={opts.extra}
-              onChange={(e) => update({ extra: e.target.value })}
-            />
-          )}
-        </Field>
-      </Disclosure>
+      {!opts.responses && (
+        <Disclosure className="pg-advanced" summary="Advanced JSON options">
+          <Field
+            label="Additional fields"
+            hint="Set a response schema, stop sequences, penalties or alias limits. Check the request before sending."
+          >
+            {(props) => (
+              <Textarea
+                {...props}
+                rows={6}
+                className="pg-mono"
+                spellCheck={false}
+                placeholder={
+                  '{\n  "response_format": {\n    "type": "json_object"\n  }\n}'
+                }
+                disabled={busy}
+                value={opts.extra}
+                onChange={(e) => update({ extra: e.target.value })}
+              />
+            )}
+          </Field>
+        </Disclosure>
+      )}
     </div>
+  );
+}
+
+const exampleSchema = JSON.stringify(
+  {
+    type: "object",
+    properties: { answer: { type: "string" } },
+    required: ["answer"],
+    additionalProperties: false,
+  },
+  null,
+  2,
+);
+
+function ResponseControls({
+  opts,
+  update,
+  busy,
+  supportsFormat,
+}: Omit<SettingsProps, "targets"> & { supportsFormat: boolean }) {
+  return (
+    <>
+      <Checkbox
+        className="pg-toggle"
+        checked={opts.background}
+        disabled={busy}
+        onChange={(e) => update({ background: e.target.checked })}
+      >
+        Run in background
+      </Checkbox>
+      {opts.background && (
+        <small>
+          You can leave and reopen this chat. The gateway stores the job and its
+          result.
+        </small>
+      )}
+      {(supportsFormat || opts.schema !== null) && (
+        <>
+          <Field label="Response format">
+            {(props) => (
+              <Select
+                {...props}
+                disabled={busy}
+                value={opts.schema !== null ? "schema" : "text"}
+                onChange={(e) =>
+                  update({
+                    schema: e.target.value === "text" ? null : exampleSchema,
+                  })
+                }
+              >
+                <option value="text">Text</option>
+                <option value="schema">JSON schema</option>
+              </Select>
+            )}
+          </Field>
+          {opts.schema !== null && (
+            <Field
+              label="Output schema"
+              hint="Strict JSON schema. Edit the example to match your expected output."
+            >
+              {(props) => (
+                <Textarea
+                  {...props}
+                  className="pg-mono"
+                  rows={8}
+                  disabled={busy}
+                  spellCheck={false}
+                  value={opts.schema ?? ""}
+                  onChange={(e) => update({ schema: e.target.value })}
+                />
+              )}
+            </Field>
+          )}
+        </>
+      )}
+    </>
   );
 }

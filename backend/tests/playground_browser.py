@@ -217,6 +217,20 @@ async def test_playground_browser(storage, monkeypatch):
             return httpx.Response(
                 200, content=wav(), headers={"content-type": "audio/wav"}
             )
+        if req.url.path == "/v1/responses":
+            from test_native_api import events, output
+            from test_response_streaming import sse
+
+            data = json.loads(req.content)
+            if data.get("stream"):
+                return sse(events(False))
+            if data["input"][-1]["content"] == "Cancel in background":
+                await asyncio.sleep(20)
+            assert data["input"][-2]["content"] == "Hi"
+            assert data["text"]["format"]["schema"]["required"] == ["answer"]
+            result = output(False)
+            result["output"][0]["content"][0]["text"] = '{"answer":"Background reply"}'
+            return httpx.Response(200, json=result)
         response = respond(req)
         if req.method != "POST":
             return response
