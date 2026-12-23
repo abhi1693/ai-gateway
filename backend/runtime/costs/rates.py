@@ -13,7 +13,7 @@ COMPLETE = {"reported", "estimated", "free"}
 NON_METERED = {"local", "subscription"}
 
 
-def decimal(value):
+def decimal(value: object) -> Decimal | None:
     if type(value) not in (int, float, str, Decimal) or len(str(value)) > 64:
         return None
     try:
@@ -23,6 +23,14 @@ def decimal(value):
     except (ValueError, InvalidOperation):
         pass
     return None
+
+
+def rate_amount(value: object) -> Decimal:
+    """Arithmetic requires an already validated rate. Never price missing data as zero."""
+    amount = decimal(value)
+    if amount is None:
+        raise ValueError("Invalid rate amount")
+    return amount
 
 
 def usd(value, *, upper=False):

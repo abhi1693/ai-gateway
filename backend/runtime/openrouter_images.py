@@ -1,5 +1,7 @@
 """OpenRouter's dedicated Images API. Catalog entries never supply a request URL."""
 
+from collections.abc import Mapping
+
 import content_files
 import image_inputs
 from models.capabilities import Capabilities, modalities
@@ -8,7 +10,7 @@ from settings import OPENROUTER_BASE
 IMAGES = OPENROUTER_BASE + "/images"
 
 
-def capability(row):
+def capability(row: Mapping[str, object]) -> Capabilities | None:
     """Intersect supported_parameters with the router's inline raster limits."""
     if "text" not in (modalities(row, "input") or ()) or "image" not in (
         modalities(row, "output") or ()
@@ -18,7 +20,7 @@ def capability(row):
     if not isinstance(params, dict):
         return None
 
-    def choices(key):
+    def choices(key: str) -> tuple[str, ...]:
         field = params.get(key)
         if isinstance(field, dict) and field.get("type") == "enum":
             values = field.get("values")
@@ -26,7 +28,7 @@ def capability(row):
                 return tuple(dict.fromkeys(v for v in values if isinstance(v, str)))
         return ()
 
-    formats = ()
+    formats: tuple[str, ...] = ()
     if "output_format" in params:
         allowed = choices("output_format")
         formats = tuple(fmt for fmt in content_files.OUTPUT_IMAGES if fmt in allowed)
@@ -43,15 +45,19 @@ def capability(row):
             or "image" not in (modalities(row, "input") or ())
         ):
             return None
-        low, high = refs.get("min"), refs.get("max")
+        minimum, maximum = refs.get("min"), refs.get("max")
         edge, pixels = refs.get("min_edge", edge), refs.get("max_pixels", pixels)
         if (
-            not all(type(n) is int for n in (low, high, edge, pixels))
-            or not 0 <= low <= min(content_files.MAX_FILES, high)
+            type(minimum) is not int
+            or type(maximum) is not int
+            or type(edge) is not int
+            or type(pixels) is not int
+            or not 0 <= minimum <= min(content_files.MAX_FILES, maximum)
             or edge < 1
             or edge**2 > min(pixels, image_inputs.MAX_PIXELS)
         ):
             return None
+        low, high = minimum, maximum
     return Capabilities(
         protocol="openrouter_images",
         inputs=("text", "image") if high else ("text",),

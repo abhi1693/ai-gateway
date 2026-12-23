@@ -1,7 +1,10 @@
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import ClassVar, Literal
 
+import httpx
 import openrouter_images
 import openrouter_video
 from async_work import compute, decode
@@ -9,11 +12,11 @@ from costs.rates import decimal
 from models import Model
 from models.capabilities import Capabilities, modalities
 from models.openrouter import OpenRouterModel
-from settings import OPENROUTER_BASE
+from settings import OPENROUTER_BASE, Provider
 
 from .base import Definition, image_facts, model_id
 from .billing import ReportedBilling
-from .transport import ERRORS, bounded
+from .transport import ERRORS, CapabilityMap, FactMap, Payload, bounded
 
 
 @dataclass(frozen=True)
@@ -33,18 +36,24 @@ class OpenRouter(Definition, ReportedBilling):
 
     charge_basis: ClassVar[str] = "OpenRouter credits"
 
-    def dedicated_transcriptions(self, provider):
+    def dedicated_transcriptions(self, provider: Provider) -> bool:
         return provider.openrouter_api
 
     dedicated_rerank = dedicated_transcriptions
 
-    async def list_rerank(self, client, provider):
+    async def list_rerank(
+        self, client: httpx.AsyncClient, provider: Provider
+    ) -> dict[str, str]:
         return await self._specialists(client, provider, "/rerank/models")
 
-    async def list_transcriptions(self, client, provider):
+    async def list_transcriptions(
+        self, client: httpx.AsyncClient, provider: Provider
+    ) -> dict[str, str]:
         return await self._specialists(client, provider, "/audio/transcriptions/models")
 
-    async def _specialists(self, client, provider, path):
+    async def _specialists(
+        self, client: httpx.AsyncClient, provider: Provider, path: str
+    ) -> dict[str, str]:
         from .embedding import metadata
 
         page = await metadata(
@@ -58,10 +67,16 @@ class OpenRouter(Definition, ReportedBilling):
             if row.get("active") is not False
         }
 
-    def dedicated_speech(self, provider):
+    def dedicated_speech(self, provider: Provider) -> bool:
         return provider.openrouter_api
 
-    async def list_speech(self, client, provider, capabilities, facts=None):
+    async def list_speech(
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        capabilities: CapabilityMap,
+        facts: FactMap | None = None,
+    ) -> dict[str, str]:
         from .embedding import metadata
 
         page = await metadata(
@@ -85,10 +100,15 @@ class OpenRouter(Definition, ReportedBilling):
         capabilities.update(found)
         return dict.fromkeys(found, "listed")
 
-    def dedicated_embeddings(self, provider):
+    def dedicated_embeddings(self, provider: Provider) -> bool:
         return provider.openrouter_api
 
-    async def list_embeddings(self, client, provider, facts=None):
+    async def list_embeddings(
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        facts: FactMap | None = None,
+    ) -> dict[str, str]:
         async with client.stream(
             "GET", provider.base_url.rstrip("/") + self.embedding_models_path
         ) as response:
@@ -104,19 +124,26 @@ class OpenRouter(Definition, ReportedBilling):
                 facts[name] = self.model_facts(row)
         return found
 
-    def reported_usd(self, usage, options):
+    def reported_usd(self, usage: Payload, options: Payload) -> Decimal | None:
         if usage.get("is_byok") is True:
             options["external_billing"] = True
         return decimal(usage.get("cost"))
 
-    def supports_chat(self, row):
+    def supports_chat(self, row: Payload) -> bool:
         if not super().supports_chat(row):
             return False
         return all(
             "text" in (modalities(row, k) or ("text",)) for k in ("input", "output")
         )
 
-    async def enrich_catalog(self, client, provider, models, discovered, facts):
+    async def enrich_catalog(
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        models: dict[str, str],
+        discovered: CapabilityMap,
+        facts: FactMap | None,
+    ) -> None:
         # Never send credentials to dedicated endpoints for a custom origin.
         if not provider.openrouter_api:
             return
@@ -126,7 +153,7 @@ class OpenRouter(Definition, ReportedBilling):
             except ERRORS:
                 pass
             try:
-                speech = {}
+                speech: CapabilityMap = {}
                 models.update(await self.list_speech(client, provider, speech, facts))
                 for name, caps in speech.items():
                     discovered.setdefault(name, caps)
@@ -137,7 +164,11 @@ class OpenRouter(Definition, ReportedBilling):
             await _videos(client, models, discovered, facts)
 
 
-async def _media_models(client, endpoint, parse):
+async def _media_models[T](
+    client: httpx.AsyncClient,
+    endpoint: str,
+    parse: Callable[[list[Payload]], list[tuple[str, T]]],
+) -> list[tuple[str, T]]:
     # A dedicated catalog failure must not break regular chat or expand grants.
     try:
         async with (
@@ -151,8 +182,13 @@ async def _media_models(client, endpoint, parse):
         return []
 
 
-async def _images(client, models, discovered, facts):
-    def parse(rows):
+async def _images(
+    client: httpx.AsyncClient,
+    models: dict[str, str],
+    discovered: CapabilityMap,
+    facts: FactMap | None,
+) -> None:
+    def parse(rows: list[Payload]) -> list[tuple[str, Capabilities]]:
         return [
             (model_id(row["id"]), caps)
             for row in rows
@@ -181,8 +217,13 @@ async def _images(client, models, discovered, facts):
             image_facts(info, caps)
 
 
-async def _videos(client, models, discovered, facts):
-    def parse(rows):
+async def _videos(
+    client: httpx.AsyncClient,
+    models: dict[str, str],
+    discovered: CapabilityMap,
+    facts: FactMap | None,
+) -> None:
+    def parse(rows: list[Payload]) -> list[tuple[str, openrouter_video.VideoControls]]:
         return [
             (model_id(row["id"]), openrouter_video.controls(row))
             for row in openrouter_video.eligible(rows)

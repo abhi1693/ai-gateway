@@ -2,6 +2,11 @@
 
 from typing import ClassVar
 
+import httpx
+from settings import Provider
+
+from .transport import CatalogError, Payload
+
 
 class TranscriptionAdapter:
     transcription_models: ClassVar[tuple[str, ...]] = ()
@@ -9,7 +14,7 @@ class TranscriptionAdapter:
 
     translation_models: ClassVar[tuple[str, ...]] = ()
 
-    def is_translation(self, row):
+    def is_translation(self, row: Payload) -> bool:
         paths = row.get("supported_endpoints")
         caps = row.get("capabilities")
         return (
@@ -25,13 +30,20 @@ class TranscriptionAdapter:
             or row.get("type") == "audio_translation"
         )
 
-    def dedicated_translations(self, provider):
+    async def list_translations(
+        self, client: httpx.AsyncClient, provider: Provider
+    ) -> dict[str, str]:
+        raise CatalogError("This provider has no dedicated translations catalog.")
+
+    def dedicated_translations(self, provider: Provider) -> bool:
         return False
 
-    def translation_request(self, provider, body):
+    def translation_request(
+        self, provider: Provider, body: Payload
+    ) -> tuple[str, Payload]:
         return provider.base_url.rstrip("/") + "/audio/translations", body
 
-    def is_transcription(self, row):
+    def is_transcription(self, row: Payload) -> bool:
         if row["id"] in self.transcription_models:
             return True
         outputs = row.get("output_modalities")
@@ -64,14 +76,27 @@ class TranscriptionAdapter:
             for k in ("type", "kind", "task", "pipeline_tag")
         )
 
-    def dedicated_transcriptions(self, provider):
+    async def list_transcriptions(
+        self, client: httpx.AsyncClient, provider: Provider
+    ) -> dict[str, str]:
+        raise CatalogError("This provider has no dedicated transcriptions catalog.")
+
+    def dedicated_transcriptions(self, provider: Provider) -> bool:
         return False
 
-    def transcription_options(self, provider, data, file, headers):
+    def transcription_options(
+        self,
+        provider: Provider,
+        data: Payload,
+        file: tuple[str, bytes, str],
+        headers: dict[str, str],
+    ) -> Payload:
         return {"data": data, "files": {"file": file}, "headers": headers}
 
-    def transcript(self, body):
+    def transcript(self, body: Payload) -> object:
         return body.get("text")
 
-    def transcription_request(self, provider, body):
+    def transcription_request(
+        self, provider: Provider, body: Payload
+    ) -> tuple[str, Payload]:
         return provider.base_url.rstrip("/") + self.transcription_path, body

@@ -73,7 +73,7 @@ class Provider(Strict):
     video_generation: bool = False
 
     @property
-    def openai_api(self):
+    def openai_api(self) -> bool:
         return (
             self.provider_id in (None, "openai")
             and self.oauth is None
@@ -89,7 +89,7 @@ class Provider(Strict):
         )
 
     @property
-    def openrouter_api(self):
+    def openrouter_api(self) -> bool:
         return (
             self.provider_id in (None, "openrouter")
             and self.oauth in (None, "openrouter")

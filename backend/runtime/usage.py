@@ -1,12 +1,14 @@
 """Only cumulative integer counters can reach a usage ledger or trace."""
 
+from typing import Any, TypeGuard
 
-def valid_count(value):
+
+def valid_count(value: object) -> TypeGuard[int]:
     return type(value) is int and 0 <= value <= 10**12
 
 
-class Usage(dict):
-    def chat(self):
+class Usage(dict[str, Any]):
+    def chat(self) -> dict[str, Any]:
         counts = dict(self)
         for field, alias in (
             ("prompt_tokens", "input_tokens"),
@@ -16,8 +18,8 @@ class Usage(dict):
                 counts.setdefault(field, counts.pop(alias))
         return counts
 
-    def update(self, values=None, **kwargs):
-        raw = {**(values or {}), **kwargs}
+    def update(self, values: Any = None, /, **kwargs: Any) -> None:
+        raw = dict(values or {}, **kwargs)
         for name in (
             "prompt_tokens",
             "input_tokens",

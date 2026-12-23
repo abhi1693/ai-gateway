@@ -1,8 +1,15 @@
 """Speech discovery and OpenAI-compatible transport defaults."""
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
+import httpx
 from models.capabilities import Capabilities
+from settings import Provider
+
+from .transport import CapabilityMap, CatalogError, Payload
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 
 class SpeechAdapter:
@@ -11,13 +18,18 @@ class SpeechAdapter:
     speech_options: ClassVar[tuple[str, ...]] = ()
     speech_protocols: ClassVar[tuple[str, ...]] = ("speech",)
 
-    def preset_voices(self, model):
+    def preset_voices(self, model: str) -> tuple[str, ...]:
         return ()
 
-    def dedicated_speech(self, provider):
+    async def list_speech(
+        self, client: httpx.AsyncClient, provider: Provider, capabilities: CapabilityMap
+    ) -> dict[str, str]:
+        raise CatalogError("This provider has no dedicated speech catalog.")
+
+    def dedicated_speech(self, provider: Provider) -> bool:
         return False
 
-    def is_speech(self, row):
+    def is_speech(self, row: Payload) -> bool:
         modes = row.get("output_modalities")
         if isinstance(modes, list) and any(
             v == "speech" or (isinstance(v, dict) and v.get("type") == "speech")
@@ -42,14 +54,14 @@ class SpeechAdapter:
             )
         )
 
-    def voice_ids(self, row, mode, params):
+    def voice_ids(self, row: Payload, mode: Payload, params: object) -> tuple[str, ...]:
         voice = params.get("voice") if isinstance(params, dict) else None
         values = (
             voice.get("values", voice.get("enum")) if isinstance(voice, dict) else None
         )
         if not isinstance(values, list):
             values = mode.get("voices", row.get("voices"))
-        voices = {}
+        voices: dict[str, None] = {}
         if isinstance(values, list):
             for value in values:
                 if isinstance(value, dict):
@@ -67,7 +79,7 @@ class SpeechAdapter:
                         break
         return tuple(voices) or self.preset_voices(row["id"])
 
-    def speech_capabilities(self, row):
+    def speech_capabilities(self, row: Payload) -> Capabilities:
         modes = row.get("output_modalities") or ()
         mode = next(
             (m for m in modes if isinstance(m, dict) and m.get("type") == "speech"), {}
@@ -87,8 +99,8 @@ class SpeechAdapter:
             if isinstance(speed, dict):
                 lo, hi = speed.get("min"), speed.get("max")
                 if (
-                    type(lo) in (int, float)
-                    and type(hi) in (int, float)
+                    (type(lo) is int or type(lo) is float)
+                    and (type(hi) is int or type(hi) is float)
                     and 0 < lo <= hi
                 ):
                     speed_range = (max(lo, 0.25), min(hi, 4.0))
@@ -108,10 +120,14 @@ class SpeechAdapter:
             speech_speed=speed_range,
         )
 
-    def speech_headers(self, provider, headers):
+    def speech_headers(
+        self, provider: Provider, headers: dict[str, str]
+    ) -> dict[str, str]:
         return headers
 
-    async def speech_audio(self, raw, mime, fmt, meter):
+    async def speech_audio(
+        self, raw: bytes, mime: str, fmt: str, meter: "Meter | None"
+    ) -> bytes:
         allowed = (
             ("audio/mpeg", "audio/mp3")
             if fmt == "mp3"
@@ -121,5 +137,5 @@ class SpeechAdapter:
             raise ValueError
         return raw
 
-    def speech_request(self, provider, body):
+    def speech_request(self, provider: Provider, body: Payload) -> tuple[str, Payload]:
         return provider.base_url.rstrip("/") + "/audio/speech", body

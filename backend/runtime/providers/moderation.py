@@ -2,11 +2,13 @@
 
 from typing import ClassVar
 
+from .transport import Payload
+
 
 class ModerationAdapter:
     moderation_prefixes: ClassVar[tuple[str, ...]] = ()
 
-    def moderation_inputs(self, row):
+    def moderation_inputs(self, row: Payload) -> tuple[str, ...]:
         if not isinstance(row["id"], str):
             raise TypeError
         paths = row.get("supported_endpoints")

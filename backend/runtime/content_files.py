@@ -8,7 +8,7 @@ import sys
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import image_inputs
 from async_work import complete, compute, decode, limits
@@ -242,14 +242,14 @@ def media_part(ext, encoded):
     return {"type": key, key: {"url": f"data:{OUTPUT_MEDIA[ext]};base64,{encoded}"}}
 
 
-def video_ratio(value):
+def video_ratio(value: object) -> TypeGuard[str]:
     return (
         isinstance(value, str)
         and re.fullmatch(r"[1-9][0-9]{0,3}:[1-9][0-9]{0,3}", value) is not None
     )
 
 
-def video_duration(value):
+def video_duration(value: object) -> TypeGuard[int]:
     return type(value) is int and 0 < value <= 3600
 
 

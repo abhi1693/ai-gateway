@@ -3,14 +3,19 @@ import base64
 import json
 import re
 from dataclasses import dataclass
-from typing import ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 from urllib.parse import quote
 
+import httpx
 from async_work import compute, decode
 from audio_delivery import pcm_wav
+from settings import Provider
 
 from .base import Definition, model_id
-from .transport import ERRORS, CatalogError, bounded
+from .transport import ERRORS, CapabilityMap, CatalogError, FactMap, Payload, bounded
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 
 @dataclass(frozen=True)
@@ -31,7 +36,7 @@ class Gemini(Definition):
     text_inputs_only: ClassVar[bool] = True
     separate_vector_ids: ClassVar[bool] = True
 
-    def preset_voices(self, model):
+    def preset_voices(self, model: str) -> tuple[str, ...]:
         return (
             "Zephyr",
             "Puck",
@@ -65,18 +70,26 @@ class Gemini(Definition):
             "Sulafat",
         )
 
-    def is_transcription(self, row):
+    def is_transcription(self, row: Payload) -> bool:
         return row["id"].removeprefix("models/") in (
             "gemini-transcribe-1",
             "gemini-3.5-transcribe",
         ) or super().is_transcription(row)
 
-    def transcription_request(self, provider, body):
+    def transcription_request(
+        self, provider: Provider, body: Payload
+    ) -> tuple[str, Payload]:
         return provider.base_url.rstrip("/").removesuffix(
             "/openai"
         ) + "/interactions", body
 
-    def transcription_options(self, provider, data, file, headers):
+    def transcription_options(
+        self,
+        provider: Provider,
+        data: Payload,
+        file: tuple[str, bytes, str],
+        headers: dict[str, str],
+    ) -> Payload:
         _, raw, mime = file
         body = {
             "model": data["model"].removeprefix("models/"),
@@ -101,7 +114,7 @@ class Gemini(Definition):
             },
         }
 
-    def transcript(self, body):
+    def transcript(self, body: Payload) -> object:
         if body.get("status") != "completed":
             raise ValueError
         try:
@@ -118,14 +131,16 @@ class Gemini(Definition):
         except (KeyError, TypeError) as exc:
             raise ValueError from exc
 
-    def is_speech(self, row):
+    def is_speech(self, row: Payload) -> bool:
         return bool(
             re.fullmatch(
                 r"(?:models/)?gemini-[a-zA-Z0-9._-]+-tts(?:-preview)?", row["id"]
             )
         ) or super().is_speech(row)
 
-    def speech_headers(self, provider, headers):
+    def speech_headers(
+        self, provider: Provider, headers: dict[str, str]
+    ) -> dict[str, str]:
         if provider.oauth:
             return headers
         headers = dict(headers)
@@ -134,7 +149,9 @@ class Gemini(Definition):
                 headers["x-goog-api-key"] = headers.pop(key).removeprefix("Bearer ")
         return headers
 
-    async def speech_audio(self, raw, mime, fmt, meter):
+    async def speech_audio(
+        self, raw: bytes, mime: str, fmt: str, meter: "Meter | None"
+    ) -> bytes:
         from chat_output import capture_usage
 
         if mime != "application/json":
@@ -168,7 +185,7 @@ class Gemini(Definition):
             raise ValueError from exc
         return await compute(pcm_wav, chunks)
 
-    def speech_request(self, provider, body):
+    def speech_request(self, provider: Provider, body: Payload) -> tuple[str, Payload]:
         model = quote(body["model"].removeprefix("models/"), safe="")
         return provider.base_url.rstrip("/").removesuffix(
             "/openai"
@@ -182,7 +199,7 @@ class Gemini(Definition):
             },
         }
 
-    def is_embedding(self, row):
+    def is_embedding(self, row: Payload) -> bool:
         methods = row.get("supportedGenerationMethods") or ()
         name = str(row.get("id", "")).removeprefix("models/")
         return (
@@ -191,15 +208,19 @@ class Gemini(Definition):
             or super().is_embedding(row)
         )
 
-    def dedicated_embeddings(self, provider):
+    def dedicated_embeddings(self, provider: Provider) -> bool:
         return provider.base_url.rstrip("/") == self.url
 
-    async def supplemental_vectors(self, client, provider, models):
-        found = set()
+    async def supplemental_vectors(
+        self, client: httpx.AsyncClient, provider: Provider, models: dict[str, str]
+    ) -> set[str]:
+        found: set[str] = set()
         await _google_limits(client, provider, models, {}, found)
         return found
 
-    def embedding_request(self, provider, data):
+    def embedding_request(
+        self, provider: Provider, data: Payload
+    ) -> tuple[str, Payload]:
         body = dict(data)
         if self.dedicated_embeddings(provider):
             body["model"] = body["model"].removeprefix("models/")
@@ -207,7 +228,7 @@ class Gemini(Definition):
             body.pop("user", None)
         return super().embedding_request(provider, body)
 
-    async def check_access(self, response):
+    async def check_access(self, response: httpx.Response) -> None:
         if response.status_code not in (400, 401, 403):
             response.raise_for_status()
             return
@@ -232,7 +253,14 @@ class Gemini(Definition):
             )
         response.raise_for_status()
 
-    async def enrich_catalog(self, client, provider, models, discovered, facts):
+    async def enrich_catalog(
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        models: dict[str, str],
+        discovered: CapabilityMap,
+        facts: FactMap | None,
+    ) -> None:
         if facts is None or provider.base_url.rstrip("/") != self.url:
             return
         try:
@@ -242,10 +270,16 @@ class Gemini(Definition):
             pass
 
 
-async def _google_limits(client, provider, models, facts, vectors=None):
+async def _google_limits(
+    client: httpx.AsyncClient,
+    provider: Provider,
+    models: dict[str, str],
+    facts: FactMap,
+    vectors: set[str] | None = None,
+) -> None:
     # The compatibility catalog owns availability. Only enrich its exact resource
     # names on Google's own host, never a user-supplied compatible destination.
-    params = {"pageSize": 1000}
+    params: dict[str, int | str] = {"pageSize": 1000}
     auth = client.headers.get("authorization", "")
     async with asyncio.timeout(5):
         for _ in range(10):

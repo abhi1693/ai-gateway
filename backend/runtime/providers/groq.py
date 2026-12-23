@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from .base import Definition
+from .transport import Payload
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class Groq(Definition):
 
     token_field: str = "max_completion_tokens"
 
-    def preset_voices(self, model):
+    def preset_voices(self, model: str) -> tuple[str, ...]:
         return {
             "canopylabs/orpheus-v1-english": (
                 "autumn",
@@ -41,7 +42,7 @@ class Groq(Definition):
             ),
         }.get(model, ())
 
-    def supports_chat(self, row):
+    def supports_chat(self, row: Payload) -> bool:
         if not super().supports_chat(row):
             return False
         return row.get("active", True) and not row["id"].startswith(

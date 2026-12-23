@@ -420,6 +420,10 @@ class ProviderCall:
                 return await self._video(client, headers, data, video)
             async with asyncio.timeout(310 if image else 120):
                 if protocol == "transcription":
+                    if self.transcription_adapter is None or self.audio_upload is None:
+                        raise ValueError(
+                            "Missing transcription adapter or audio upload"
+                        )
                     options = await compute(
                         self.transcription_adapter.transcription_options,
                         provider,

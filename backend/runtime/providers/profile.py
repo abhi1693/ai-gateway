@@ -19,7 +19,7 @@ class Profile(Strict):
 
     @field_validator("docs", "homepage", "status")
     @classmethod
-    def public_link(cls, value):
+    def public_link(cls, value: str | None) -> str | None:
         if value is not None:
             url = urlsplit(value)
             if (

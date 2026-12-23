@@ -2,6 +2,8 @@
 
 import asyncio
 import re
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import Any, TypedDict, TypeGuard
 
 import content_files
 from async_work import compute
@@ -14,10 +16,10 @@ POLL_SECONDS = 15
 PENDING = {"pending", "in_progress"}
 
 
-def eligible(rows):
+def eligible(rows: Iterable[object]) -> Iterator[dict[str, Any]]:
     """The dedicated catalog also includes edit, upscale and audio-driven models."""
 
-    def modes(items):
+    def modes(items: object) -> list[object]:
         if not isinstance(items, list):
             return []
         return [i.get("type") if isinstance(i, dict) else i for i in items]
@@ -35,10 +37,15 @@ def eligible(rows):
             yield row
 
 
-def controls(row):
+class VideoControls(TypedDict):
+    video_ratios: tuple[str, ...]
+    video_durations: tuple[int, ...]
+
+
+def controls(row: Mapping[str, object]) -> VideoControls:
     """Expose only typed, explicit choices. Drop provider-specific sentinel values."""
 
-    def choices(key, valid):
+    def choices[T](key: str, valid: Callable[[object], TypeGuard[T]]) -> tuple[T, ...]:
         values = row.get(key)
         if not isinstance(values, list) or len(values) > 128:
             return ()

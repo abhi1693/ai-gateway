@@ -4,6 +4,7 @@ from collections.abc import Container
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar, Literal
 
+import httpx
 from async_work import compute, decode
 from models import Model
 from models.capabilities import Capabilities, reasoning_levels
@@ -16,7 +17,7 @@ from .profile import Profile
 from .rerank import RerankAdapter
 from .speech import SpeechAdapter
 from .transcription import TranscriptionAdapter
-from .transport import bounded, collect_pages
+from .transport import CapabilityMap, FactMap, Page, Payload, bounded, collect_pages
 
 Method = Literal["oauth", "api_key", "keyless"]
 
@@ -34,7 +35,7 @@ class ProviderChoice(Strict):
     local: bool = False
 
 
-def model_id(value):
+def model_id(value: object) -> str:
     if (
         not isinstance(value, str)
         or not value.isprintable()
@@ -45,7 +46,7 @@ def model_id(value):
     return value
 
 
-def image_facts(info, caps):
+def image_facts(info: dict[str, object], caps: Capabilities) -> None:
     path = caps.image or caps
     if "image" not in (path.outputs or ()):
         return
@@ -86,8 +87,10 @@ class Definition(
     decision_only: ClassVar[bool] = False
     oauth_description: ClassVar[str | None] = None
 
-    def connection_choice(self, *, oauth_clients, configured):
-        methods = []
+    def connection_choice(
+        self, *, oauth_clients: set[str], configured: bool
+    ) -> ProviderChoice:
+        methods: list[Method] = []
         if self.oauth and (not self.requires_oauth_client or self.id in oauth_clients):
             methods.append("oauth")
         if self.url.startswith("https://") or self.local:
@@ -158,12 +161,19 @@ class Definition(
         listing = self.listing(model, channel)
         return listing is not None and listing.supports_operation(operation, protocols)
 
-    async def list_models(self, client, provider, *, capabilities=None, facts=None):
+    async def list_models(
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        *,
+        capabilities: CapabilityMap | None = None,
+        facts: FactMap | None = None,
+    ) -> dict[str, str]:
         """List models through an authenticated client bound to this connection."""
-        discovered = {}
+        discovered: CapabilityMap = {}
         collect = capabilities is not None or facts is not None
 
-        async def fetch(cursor):
+        async def fetch(cursor: str | None) -> Page:
             async with client.stream(
                 "GET",
                 provider.base_url.rstrip("/") + self.models_path,
@@ -185,7 +195,13 @@ class Definition(
             capabilities.update(discovered)
         return models
 
-    def _index_page(self, data, provider, discovered, facts):
+    def _index_page(
+        self,
+        data: Payload | list[Payload],
+        provider: Provider,
+        discovered: CapabilityMap | None,
+        facts: FactMap | None,
+    ) -> Page:
         page = self.parse_page(data, provider, discovered, facts)
         rows = page["data"]
         models = {model_id(row["id"]): "listed" for row in rows}
@@ -199,12 +215,14 @@ class Definition(
     def model_facts(self, row: dict[str, Any]) -> dict[str, object]:
         return self.model(row.get("id", "")).model_facts(row)
 
-    def capabilities(self, row, *, provider=None):
+    def capabilities(
+        self, row: Payload, *, provider: Provider | None = None
+    ) -> Capabilities:
         return self.model(row.get("id", ""), provider=provider).capabilities(
             row, video_enabled=bool(provider and provider.video_generation)
         )
 
-    def supports_chat(self, row):
+    def supports_chat(self, row: Payload) -> bool:
         # Filter explicit non-chat capabilities. Model IDs remain provider-owned.
         return row.get("type") not in (
             "embedding",
@@ -216,14 +234,29 @@ class Definition(
             "extraction",
         )
 
-    async def check_access(self, response):
+    async def check_access(self, response: httpx.Response) -> None:
         response.raise_for_status()
 
-    async def enrich_catalog(self, client, provider, models, discovered, facts):
+    async def enrich_catalog(
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        models: dict[str, str],
+        discovered: CapabilityMap,
+        facts: FactMap | None,
+    ) -> None:
         """Optionally add metadata or models from dedicated provider endpoints."""
 
-    def parse_page(self, data, provider, discovered, facts):
+    def parse_page(
+        self,
+        data: Payload | list[Payload],
+        provider: Provider,
+        discovered: CapabilityMap | None,
+        facts: FactMap | None,
+    ) -> Payload:
         """Filter one catalog page while retaining the provider's pagination cursor."""
+        if not isinstance(data, dict):
+            raise TypeError
         rows = data["data"]
         if not isinstance(rows, list):
             raise TypeError
@@ -324,7 +357,13 @@ class Definition(
 class ListDefinition(Definition):
     """Some compatible endpoints also return an unwrapped list of models."""
 
-    def parse_page(self, data, provider, discovered, facts):
+    def parse_page(
+        self,
+        data: Payload | list[Payload],
+        provider: Provider,
+        discovered: CapabilityMap | None,
+        facts: FactMap | None,
+    ) -> Payload:
         if isinstance(data, list):
             data = {"data": data}
         return super().parse_page(data, provider, discovered, facts)

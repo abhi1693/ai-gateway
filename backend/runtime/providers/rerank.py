@@ -2,14 +2,24 @@
 
 from typing import ClassVar
 
+import httpx
+from settings import Provider
+
+from .transport import CatalogError, Payload
+
 
 class RerankAdapter:
     rerank_models: ClassVar[tuple[str, ...]] = ()
 
-    def dedicated_rerank(self, provider):
+    async def list_rerank(
+        self, client: httpx.AsyncClient, provider: Provider
+    ) -> dict[str, str]:
+        raise CatalogError("This provider has no dedicated rerank catalog.")
+
+    def dedicated_rerank(self, provider: Provider) -> bool:
         return False
 
-    def is_reranker(self, row):
+    def is_reranker(self, row: Payload) -> bool:
         paths = row.get("supported_endpoints")
         caps = row.get("capabilities")
         return (

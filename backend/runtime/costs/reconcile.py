@@ -18,7 +18,7 @@ from . import budgets, ledger, totals
 from .controls import USD, subjects
 from .corrections import PrivateRates, ProviderEvidence
 from .models import CostAdjustment, CostCall, CostStatement
-from .pricing import ZERO, Receipt, decimal, money
+from .pricing import ZERO, Receipt, money
 
 
 class Evidence(Strict):
@@ -327,7 +327,7 @@ async def statements(engine, who, owner, body=None, key=None):
                 start=body.start,
                 end=body.end,
                 created=now,
-                usd=decimal(body.usd),
+                usd=Decimal(body.usd),
             )
             s.add(item)
             return await compare(s, owner, item, now)

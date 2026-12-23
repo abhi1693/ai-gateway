@@ -8,6 +8,7 @@ from models.claude import Claude
 from settings import ANTHROPIC_BASE
 
 from .base import Definition
+from .transport import Payload
 
 
 @dataclass(frozen=True)
@@ -20,5 +21,5 @@ class Anthropic(Definition):
     cursor_param: ClassVar[str] = "after_id"
     catalog_headers: ClassVar = {"anthropic-version": "2026-10-21"}
 
-    def supports_chat(self, row):
+    def supports_chat(self, row: Payload) -> bool:
         return row.get("lifecycle") != "retired" and super().supports_chat(row)

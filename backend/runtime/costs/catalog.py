@@ -1,6 +1,6 @@
 """Public OpenRouter-style prices from the gateway's active default rate card."""
 
-from .rates import DIVISOR, NON_METERED, decimal, rates_for
+from .rates import DIVISOR, NON_METERED, rate_amount, rates_for
 
 _FIELDS = {
     ("text", "input"): ("prompt", "token"),
@@ -21,7 +21,7 @@ def _prices_at(book, inputs):
             continue
         field, unit = _FIELDS[key]
         if rate["unit"] == unit:
-            value = decimal(rate["usd"]) / DIVISOR.get(unit, 1)
+            value = rate_amount(rate["usd"]) / DIVISOR.get(unit, 1)
             result[field] = format(value.normalize(), "f")
     return result
 

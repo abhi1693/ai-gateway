@@ -1,6 +1,6 @@
 from itertools import product
 
-from ..rates import DIVISOR, ZERO, decimal, token_sides
+from ..rates import DIVISOR, ZERO, rate_amount, token_sides
 from .base import QuoteStrategy, Unavailable
 
 _EXTRA_TOKEN_RATES = {
@@ -45,7 +45,7 @@ class TextQuote(QuoteStrategy):
             fixed = prices["text", "request"]
             if not fixed or fixed["unit"] != "request":
                 raise Unavailable("variable_rate")
-            total += decimal(fixed["usd"])
+            total += rate_amount(fixed["usd"])
         return total
 
     def _max_token_rate(self, prices, direction):
@@ -58,4 +58,4 @@ class TextQuote(QuoteStrategy):
         rates.extend(prices[k] for k in _EXTRA_TOKEN_RATES[direction] if k in prices)
         if any(not rate or rate["unit"] != "token" for rate in rates):
             raise Unavailable("variable_rate")
-        return max(decimal(rate["usd"]) for rate in rates)
+        return max(rate_amount(rate["usd"]) for rate in rates)

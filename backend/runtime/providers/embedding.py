@@ -1,20 +1,28 @@
 """Provider hooks for vector discovery, translation and response normalization."""
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
+import httpx
 from async_work import decode
+from settings import Provider
 
-from .transport import ERRORS, bounded
+from .transport import ERRORS, CapabilityMap, FactMap, Payload, bounded
 
 
-async def metadata(client, method, url, **kwargs):
+async def metadata(
+    client: httpx.AsyncClient, method: str, url: str, **kwargs: Any
+) -> Payload:
     async with client.stream(method, url, **kwargs) as response:
         response.raise_for_status()
-        return await decode(b"".join([chunk async for chunk in bounded(response)]))
+        data = await decode(b"".join([chunk async for chunk in bounded(response)]))
+        if not isinstance(data, dict):
+            raise TypeError("Expected provider metadata object")
+        return data
 
 
-def vector_response(vectors, count):
+def vector_response(vectors: object, count: object) -> Payload:
     if not isinstance(vectors, list):
         raise TypeError
     return {
@@ -30,10 +38,10 @@ def vector_response(vectors, count):
 @dataclass(frozen=True, slots=True, repr=False)
 class EmbeddingExchange:
     adapter: "EmbeddingAdapter"
-    original: dict
+    original: Payload
 
 
-class EmbeddingAdapter:
+class EmbeddingAdapter(ABC):
     """The default wire format is OpenAI-compatible. Subclasses override differences."""
 
     embeddings: ClassVar[bool] = True
@@ -42,11 +50,24 @@ class EmbeddingAdapter:
 
     separate_vector_ids: ClassVar[bool] = False
 
-    def dedicated_embeddings(self, provider):
+    @abstractmethod
+    async def list_models(
+        self,
+        client: httpx.AsyncClient,
+        provider: Provider,
+        *,
+        capabilities: CapabilityMap | None = None,
+        facts: FactMap | None = None,
+    ) -> dict[str, str]:
+        """Read the shared compatibility catalog before selecting vector models."""
+
+    def dedicated_embeddings(self, provider: Provider) -> bool:
         return False
 
-    async def list_embeddings(self, client, provider):
-        caps = {}
+    async def list_embeddings(
+        self, client: httpx.AsyncClient, provider: Provider
+    ) -> dict[str, str]:
+        caps: CapabilityMap = {}
         models = await self.list_models(client, provider, capabilities=caps)
         ids = {m for m, c in caps.items() if c.protocol == "embeddings" or c.embeddings}
         try:
@@ -57,10 +78,12 @@ class EmbeddingAdapter:
             pass
         return dict.fromkeys(ids, "listed")
 
-    async def supplemental_vectors(self, client, provider, models):
+    async def supplemental_vectors(
+        self, client: httpx.AsyncClient, provider: Provider, models: dict[str, str]
+    ) -> set[str]:
         return set()
 
-    def also_chat(self, row):
+    def also_chat(self, row: Payload) -> bool:
         caps = row.get("capabilities")
         return (
             row.get("supports_chat") is True
@@ -73,7 +96,7 @@ class EmbeddingAdapter:
             )
         )
 
-    def is_embedding(self, row):
+    def is_embedding(self, row: Payload) -> bool:
         endpoints = row.get("supported_endpoints")
         if isinstance(endpoints, list) and any(
             isinstance(p, str) and p.rstrip("/").endswith("/embeddings")
@@ -83,8 +106,8 @@ class EmbeddingAdapter:
         caps = row.get("capabilities")
         if isinstance(caps, dict):
             for key in ("embedding", "embeddings", "embed"):
-                if isinstance(caps.get(key), bool):
-                    return caps[key]
+                if isinstance(flag := caps.get(key), bool):
+                    return flag
         architecture = row.get("architecture") or {}
         outputs = (
             architecture.get("output_modalities")
@@ -115,8 +138,10 @@ class EmbeddingAdapter:
             isinstance(row.get("id"), str) and row["id"].startswith("text-embedding-")
         )
 
-    def embedding_request(self, provider, data):
+    def embedding_request(
+        self, provider: Provider, data: Payload
+    ) -> tuple[str, Payload]:
         return provider.base_url.rstrip("/") + "/embeddings", data
 
-    def embedding_response(self, body):
+    def embedding_response(self, body: Payload) -> Payload:
         return body

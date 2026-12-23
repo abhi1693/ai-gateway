@@ -11,7 +11,7 @@ from pydantic_settings import SettingsConfigDict
 from settings import Environment, Provider
 
 from .anthropic import Anthropic
-from .base import Definition
+from .base import Definition, ProviderChoice
 from .deepseek import DeepSeek
 from .fireworks import Fireworks
 from .gemini import Gemini
@@ -64,7 +64,7 @@ def _configured_builtin(url: str, provider_id: str | None) -> Definition | None:
     return _BY_ID.get(provider_id) if provider_id else _BY_URL.get(url.rstrip("/"))
 
 
-def definition(url, provider_id=None):
+def definition(url: str, provider_id: str | None = None) -> Definition:
     item = _configured_builtin(url, provider_id)
     if item is not None:
         return item
@@ -105,15 +105,17 @@ def connection_target(config: Mapping[str, Any], name: str) -> ConnectionTarget:
     return ConnectionTarget(None)
 
 
-def catalog_adapter(provider):
+def catalog_adapter(provider: Provider) -> Definition:
     # Some OAuth connections have a different catalog origin from their API.
-    return _BY_OAUTH.get(provider.oauth) or definition(
+    return _BY_OAUTH.get(provider.oauth or "") or definition(
         provider.base_url, provider.provider_id
     )
 
 
-def catalog(*, google=False):
-    entries = {}
+def catalog(
+    *, google: bool = False
+) -> tuple[dict[str, Definition], list[ProviderChoice]]:
+    entries: dict[str, Definition] = {}
     overrides = LocalEndpoints().local_provider_urls
     for item in BUILTINS:
         if item.local and item.id in overrides:

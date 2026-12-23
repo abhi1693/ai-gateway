@@ -5,6 +5,7 @@ import json
 import time
 import uuid
 from functools import partial
+from typing import TYPE_CHECKING, Any
 
 import console
 import execution
@@ -21,6 +22,9 @@ from providers.transport import bounded
 from sqlalchemy.exc import SQLAlchemyError
 from usage import Usage
 
+if TYPE_CHECKING:
+    from token_policy import Meter
+
 
 def metadata(model):
     return {
@@ -30,7 +34,7 @@ def metadata(model):
     }
 
 
-def capture_usage(body, meter):
+def capture_usage(body: object, meter: "Meter | None") -> dict[str, Any]:
     """Count usable counters even when the answer itself must be rejected."""
     if not isinstance(body, dict):
         return {}

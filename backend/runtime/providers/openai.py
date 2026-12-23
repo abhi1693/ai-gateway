@@ -4,14 +4,16 @@ from typing import ClassVar, Literal
 
 from models import Model
 from models.astra import Astra
+from models.capabilities import Capabilities
 from models.codex import CodexModel
 from models.gpt import GPT
 from models.gpt_image import GPTImage
 from models.gpt_pro import GPT55Pro
 from models.search import SearchGPT
-from settings import OPENAI_BASE
+from settings import OPENAI_BASE, Provider
 
 from .base import Definition
+from .transport import Payload
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,7 @@ class OpenAI(Definition):
         "text-moderation-",
     )
 
-    def moderation_inputs(self, row):
+    def moderation_inputs(self, row: Payload) -> tuple[str, ...]:
         if isinstance(row["id"], str) and row["id"].startswith("omni-moderation-"):
             return ("text", "image")
         return super().moderation_inputs(row)
@@ -55,8 +57,7 @@ class OpenAI(Definition):
     )
     subscription_model: ClassVar[type[Model] | None] = CodexModel
 
-    def is_transcription(self, row):
-
+    def is_transcription(self, row: Payload) -> bool:
         return super().is_transcription(row) or bool(
             re.fullmatch(
                 r"gpt-(?:4o-(?:mini-)?)?transcribe(?:-diarize)?-\d{4}-\d{2}-\d{2}",
@@ -64,12 +65,14 @@ class OpenAI(Definition):
             )
         )
 
-    def transcription_request(self, provider, body):
+    def transcription_request(
+        self, provider: Provider, body: Payload
+    ) -> tuple[str, Payload]:
         if "transcribe-diarize" in body["model"]:
             body = {**body, "chunking_strategy": "auto"}
         return super().transcription_request(provider, body)
 
-    def preset_voices(self, model):
+    def preset_voices(self, model: str) -> tuple[str, ...]:
         base = (
             "alloy",
             "ash",
@@ -87,7 +90,7 @@ class OpenAI(Definition):
             else (*base, "ballad", "verse", "marin", "cedar")
         )
 
-    def speech_capabilities(self, row):
+    def speech_capabilities(self, row: Payload) -> Capabilities:
         caps = super().speech_capabilities(row)
         return (
             replace(caps, speech_options=("speed",))
@@ -95,13 +98,15 @@ class OpenAI(Definition):
             else caps
         )
 
-    def model(self, name, *, provider=None):
+    def model(self, name: str, *, provider: Provider | None = None) -> Model:
         # Never grant official model behavior by name on a compatible endpoint.
         if provider is not None and not provider.openai_api:
             return Model(name)
         return super().model(name, provider=provider)
 
-    def capabilities(self, row, *, provider=None):
+    def capabilities(
+        self, row: Payload, *, provider: Provider | None = None
+    ) -> Capabilities:
         if provider is None:
             return Model(row.get("id", "")).capabilities(row)
         return super().capabilities(row, provider=provider)

@@ -9,8 +9,8 @@ from .rates import (
     MEDIA_COUNTS,
     SECONDS_PER_UNIT,
     ZERO,
-    decimal,
     money,
+    rate_amount,
     rates_for,
     token_sides,
     usd,
@@ -67,7 +67,7 @@ class _UsageCharges:
         if not rate or rate["unit"] != unit:
             self.missing.append("Missing " + label + " rate")
             return
-        charge = Decimal(n) * decimal(rate["usd"]) / DIVISOR.get(unit, 1)
+        charge = Decimal(n) * rate_amount(rate["usd"]) / DIVISOR.get(unit, 1)
         self.total += charge
         self.lines.append(
             {
@@ -171,7 +171,7 @@ class _UsageCharges:
                 self.savings = usd(
                     max(
                         ZERO,
-                        decimal(ordinary["usd"]) - decimal(discounted["usd"]),
+                        rate_amount(ordinary["usd"]) - rate_amount(discounted["usd"]),
                     )
                     * cache
                     / 1_000_000

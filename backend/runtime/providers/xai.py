@@ -5,9 +5,11 @@ from typing import ClassVar, Literal
 from models import Model
 from models.capabilities import Capabilities
 from models.responses import ResponsesModel
+from settings import Provider
 
 from .base import Definition, image_facts, model_id
 from .billing import ReportedBilling
+from .transport import CapabilityMap, FactMap, Payload
 
 GROK_PROXY = "https://cli-chat-proxy.grok.com/v1"
 
@@ -35,7 +37,7 @@ class XAI(Definition, ReportedBilling):
 
     charge_basis: ClassVar[str] = "xAI usage"
 
-    def preset_voices(self, model):
+    def preset_voices(self, model: str) -> tuple[str, ...]:
         return (
             "altair",
             "zenith",
@@ -61,23 +63,31 @@ class XAI(Definition, ReportedBilling):
             "sal",
         )
 
-    def speech_request(self, provider, body):
+    def speech_request(self, provider: Provider, body: Payload) -> tuple[str, Payload]:
         return provider.base_url.rstrip("/") + "/tts", {
             "text": body["input"],
             "voice_id": body["voice"],
             "output_format": {"codec": body["response_format"]},
         }
 
-    def reported_usd(self, usage, options):
+    def reported_usd(self, usage: Payload, options: Payload) -> Decimal | None:
         ticks = usage.get("cost_in_usd_ticks")
         if type(ticks) is not int or not 0 <= ticks <= 10**20:
             return None
         return Decimal(ticks) / 10**10
 
-    def parse_page(self, data, provider, discovered, facts):
+    def parse_page(
+        self,
+        data: Payload | list[Payload],
+        provider: Provider,
+        discovered: CapabilityMap | None,
+        facts: FactMap | None,
+    ) -> Payload:
         if provider.oauth != "xai":
             return super().parse_page(data, provider, discovered, facts)
         rows = data if isinstance(data, list) else data.get("models", data.get("data"))
+        if not isinstance(rows, list):
+            raise TypeError
         supported = []
         for row in rows:
             backend = (

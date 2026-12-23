@@ -531,6 +531,12 @@ async def test_alias_retry_after_waits_for_earliest_recovered_connection(storage
         assert 295 <= int(request.headers["Retry-After"]) <= 300
 
 
+def test_usage_update_accepts_pairs_and_keyword_overrides():
+    usage = Usage()
+    usage.update([("input_tokens", 1), ("output_tokens", 3)], input_tokens=5)
+    assert usage["total_tokens"] == 8
+
+
 def test_monotonic():
     usage = Usage()
     usage.update(

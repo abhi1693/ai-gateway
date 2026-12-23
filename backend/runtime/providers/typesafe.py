@@ -3,8 +3,10 @@ from typing import ClassVar
 
 from models import Model
 from models.decision import DecisionModel
+from settings import Provider
 
 from .base import Definition, model_id
+from .transport import CapabilityMap, FactMap, Payload
 
 
 @dataclass(frozen=True)
@@ -17,7 +19,15 @@ class TypeSafe(Definition):
 
     model_type: ClassVar[type[Model]] = DecisionModel
 
-    def parse_page(self, data, provider, discovered, facts):
+    def parse_page(
+        self,
+        data: Payload | list[Payload],
+        provider: Provider,
+        discovered: CapabilityMap | None,
+        facts: FactMap | None,
+    ) -> Payload:
+        if not isinstance(data, dict):
+            raise TypeError
         rows = data["models"]
         if not isinstance(rows, list):
             raise TypeError

@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from .base import ListDefinition
+from .transport import Payload
 
 
 @dataclass(frozen=True)
@@ -22,16 +23,16 @@ class Fireworks(ListDefinition):
         )
     )
 
-    def is_embedding(self, row):
+    def is_embedding(self, row: Payload) -> bool:
         return (
             row.get("supports_embeddings") is True
             or row.get("supportsEmbeddings") is True
             or super().is_embedding(row)
         )
 
-    def supports_chat(self, row):
+    def supports_chat(self, row: Payload) -> bool:
         if not super().supports_chat(row):
             return False
-        return row.get("supports_chat", row.get("supportsChat", True)) and (
+        return bool(row.get("supports_chat", row.get("supportsChat", True))) and (
             row.get("kind") or ""
         ).lower() not in ("embedding", "image", "audio")

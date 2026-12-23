@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
+from settings import Provider
+
 from .base import Definition
+from .transport import Payload
 
 
 @dataclass(frozen=True)
@@ -21,7 +24,7 @@ class Mistral(Definition):
     )
     speech_prefixes: ClassVar[tuple[str, ...]] = ("voxtral-mini-tts",)
 
-    def preset_voices(self, model):
+    def preset_voices(self, model: str) -> tuple[str, ...]:
         return (
             "en_paul_neutral",
             "en_paul_happy",
@@ -55,18 +58,20 @@ class Mistral(Definition):
             "fr_marie_angry",
         )
 
-    def speech_request(self, provider, body):
+    def speech_request(self, provider: Provider, body: Payload) -> tuple[str, Payload]:
         body["voice_id"] = body.pop("voice")
         return super().speech_request(provider, body)
 
-    def embedding_request(self, provider, data):
+    def embedding_request(
+        self, provider: Provider, data: Payload
+    ) -> tuple[str, Payload]:
         body = dict(data)
         if "dimensions" in body:
             body["output_dimension"] = body.pop("dimensions")
         body.pop("user", None)
         return super().embedding_request(provider, body)
 
-    def supports_chat(self, row):
+    def supports_chat(self, row: Payload) -> bool:
         if not super().supports_chat(row):
             return False
         return (row.get("capabilities") or {}).get("completion_chat") is not False

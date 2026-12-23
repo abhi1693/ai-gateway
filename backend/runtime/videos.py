@@ -36,7 +36,7 @@ def prepare(fields):
     for key in ("model", "prompt"):
         if not isinstance(fields.get(key), str) or not fields[key].strip():
             raise ValueError
-    options = {}
+    options: dict[str, str | int] = {}
     if "seconds" in fields or "duration" in fields:
         if "seconds" in fields and "duration" in fields:
             raise ValueError

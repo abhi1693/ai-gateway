@@ -10,7 +10,7 @@ RATIO = r"^[1-9][0-9]{0,2}(\.[0-9]{1,3})?:[1-9][0-9]{0,2}(\.[0-9]{1,3})?$"
 MAX_PIXELS = 32 * 1024**2
 
 
-def valid_ratio(value):
+def valid_ratio(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(RATIO, value) is not None
 
 

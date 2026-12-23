@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
+from settings import Provider
+
 from .base import ListDefinition
+from .transport import Payload
 
 
 @dataclass(frozen=True)
@@ -22,7 +25,7 @@ class Together(ListDefinition):
         "cartesia/sonic-",
     )
 
-    def preset_voices(self, model) -> tuple[str, ...]:
+    def preset_voices(self, model: str) -> tuple[str, ...]:
         if model == "hexgrad/Kokoro-82M":
             return (
                 "af_heart",
@@ -82,13 +85,15 @@ class Together(ListDefinition):
             )
         return ()
 
-    def embedding_request(self, provider, data):
+    def embedding_request(
+        self, provider: Provider, data: Payload
+    ) -> tuple[str, Payload]:
         # Together returns floating point vectors. Encode them at delivery.
         body = dict(data)
         body.pop("encoding_format", None)
         return super().embedding_request(provider, body)
 
-    def supports_chat(self, row):
+    def supports_chat(self, row: Payload) -> bool:
         if not super().supports_chat(row):
             return False
         return (row.get("type") or "chat").lower() in (
