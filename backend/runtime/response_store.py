@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import content_files
@@ -15,18 +16,25 @@ from async_work import compute
 from chat_protocol import failure
 from cryptography.fernet import InvalidToken
 from database import StoredResponse
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from protocols.base import Payload
 from protocols.history import PREFIXES, generated_items, history
 from router_json import render
-from sqlalchemy import delete, update
+from sqlalchemy import delete, inspect, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.datastructures import QueryParams
 
 if TYPE_CHECKING:
     from conversations import Conversation
     from sqlalchemy import ColumnElement
     from token_policy import Meter
+
+type Handler = Callable[..., Awaitable[Response]]
+type Endpoint = Callable[[Handler], Handler]
+type Inputs = str | list[Payload]
 
 PRIVATE = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
 
@@ -57,6 +65,7 @@ def decrypt(row: StoredResponse) -> bytes:
 def new_row(meter: "Meter", key: str) -> StoredResponse:
     return StoredResponse(
         id=key,
+        payload=b"",
         owner=meter.owner,
         token_id=meter.identifier,
         scope=journal.scope(meter),
@@ -64,10 +73,10 @@ def new_row(meter: "Meter", key: str) -> StoredResponse:
     )
 
 
-def snapshot(inputs, *, response_id=None):
+def snapshot(inputs: Inputs, *, response_id: str | None = None) -> list[Payload]:
     if isinstance(inputs, str):
         inputs = [{"role": "user", "content": inputs}]
-    values = []
+    values: list[Payload] = []
     for value in inputs:
         kind = value.get("type", "message")
         item = {
@@ -84,21 +93,28 @@ def snapshot(inputs, *, response_id=None):
     return values
 
 
-def pack_response(row, body, inputs):
+def pack_response(row: StoredResponse, body: Payload, inputs: Inputs) -> bytes:
     return encrypt(row, [body, snapshot(inputs)])
 
 
-async def commit(meter, body=None, conversation=None, inputs=None):
+async def commit(
+    meter: "Meter",
+    body: Payload | None = None,
+    conversation: "Conversation | None" = None,
+    inputs: Inputs | None = None,
+) -> None:
     if body is not None:
+        if inputs is None:
+            raise ValueError("Stored responses require inputs")
         saved = new_row(meter, body["id"])
         saved.payload = await compute(pack_response, saved, body, inputs)
     if conversation:
         row = conversation.row
         payload = await compute(conversation.pack)
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+    async with AsyncSession(meter.engine) as session, session.begin():
         await job_store.authorize(session, meter, read=False)
         if conversation:
-            if row.payload is None:
+            if inspect(row).transient:
                 row.payload = payload
                 session.add(row)
             else:
@@ -106,13 +122,14 @@ async def commit(meter, body=None, conversation=None, inputs=None):
                 query = (
                     update(StoredResponse)
                     .where(
-                        *visible(meter, row.id), StoredResponse.payload == row.payload
+                        *visible(meter, row.id),
+                        col(StoredResponse.payload) == row.payload,
                     )
                     .values(
                         payload=payload,
                         expires=time.time() + job_store.RETENTION_SECONDS,
                     )
-                    .returning(StoredResponse.id)
+                    .returning(col(StoredResponse.id))
                 )
                 if not await session.scalar(query):
                     raise HTTPException(409, "conversation_changed")
@@ -127,6 +144,8 @@ async def save(
     conversation: "Conversation | None",
     inputs: str | list[dict[str, Any]] | None,
 ) -> JSONResponse | None:
+    if meter is None:
+        return failure(401, "invalid_api_key")
     if stored_id:
         body.update(id=stored_id, store=True)
     try:
@@ -154,13 +173,13 @@ def scope_filters(meter: "Meter") -> "tuple[ColumnElement[bool],...]":
     )
 
 
-async def remove(meter, key, kind):
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+async def remove(meter: "Meter", key: str, kind: str) -> JSONResponse:
+    async with AsyncSession(meter.engine) as session, session.begin():
         await job_store.authorize(session, meter, read=False)
         query = (
             delete(StoredResponse)
             .where(*visible(meter, key))
-            .returning(StoredResponse.id)
+            .returning(col(StoredResponse.id))
         )
         if not await session.scalar(query):
             raise HTTPException(404, kind + "_not_found")
@@ -169,9 +188,9 @@ async def remove(meter, key, kind):
     )
 
 
-async def load(meter, key, kind):
+async def load(meter: "Meter", key: str, kind: str) -> tuple[StoredResponse, bytes]:
     async with (
-        db.AsyncSession(meter.engine, expire_on_commit=False) as session,
+        AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
         await job_store.authorize(session, meter)
@@ -183,7 +202,7 @@ async def load(meter, key, kind):
     except InvalidToken:
         raise HTTPException(503, kind + "_unavailable") from None
     # Permissions, expiry and deletion may have changed during decryption.
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+    async with AsyncSession(meter.engine) as session, session.begin():
         await job_store.authorize(session, meter)
         if not await session.scalar(
             select(StoredResponse.id).where(*visible(meter, key))
@@ -192,10 +211,19 @@ async def load(meter, key, kind):
     return row, data
 
 
-def expand_input(body, saved, *, require_input):
+def expand_input(
+    body: Payload,
+    saved: object,
+    *,
+    require_input: bool,
+) -> int:
     if isinstance(saved, dict):
         raise HTTPException(404, "response_inputs_not_stored")
+    if not isinstance(saved, (list, tuple)) or len(saved) != 2:
+        raise HTTPException(503, "response_unavailable")
     previous, inputs = saved
+    if not isinstance(previous, dict) or not isinstance(inputs, list):
+        raise HTTPException(503, "response_unavailable")
     values = body.get("input")
     if values is None and not require_input:
         values = []
@@ -216,7 +244,9 @@ def expand_input(body, saved, *, require_input):
     return size
 
 
-async def expand_previous(meter, key, body, *, require_input=True):
+async def expand_previous(
+    meter: "Meter", key: object, body: Payload, *, require_input: bool = True
+) -> int:
     if not isinstance(key, str) or "conversation" in body:
         raise ValueError
     if re.fullmatch("resp_bg_[a-f0-9]{32}", key):
@@ -231,7 +261,7 @@ async def expand_previous(meter, key, body, *, require_input=True):
     return await compute(expand_input, body, saved, require_input=require_input)
 
 
-def read_response(data, params):
+def read_response(data: bytes, params: QueryParams | None) -> bytes:
     saved = json.loads(data)
     # Earlier response records contain only the provider envelope.
     if isinstance(saved, dict):
@@ -244,7 +274,7 @@ def read_response(data, params):
     return input_page(items, params)
 
 
-def input_page(items, params):
+def input_page(items: list[Payload], params: QueryParams) -> bytes:
     includes = params.getlist("include") + params.getlist("include[]")
     if any(field != "message.input_image.image_url" for field in includes):
         raise HTTPException(400, "unsupported_response_options")
@@ -262,13 +292,13 @@ def input_page(items, params):
     return render(page)
 
 
-def install(api, endpoint):
+def install(api: FastAPI, endpoint: Endpoint) -> None:
     @api.post("/v1/responses/{response_id}/cancel")
     @api.get("/v1/responses/{response_id}/input_items")
     @api.get("/v1/responses/{response_id}")
     @api.delete("/v1/responses/{response_id}")
     @endpoint
-    async def resource(request: Request, response_id: str):
+    async def resource(request: Request, response_id: str) -> Response:
         if re.fullmatch("resp_bg_[a-f0-9]{32}", response_id):
             import background_responses
 

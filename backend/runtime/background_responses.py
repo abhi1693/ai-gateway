@@ -1,18 +1,30 @@
 """Expose encrypted inference jobs through the Responses lifecycle."""
 
 import json
+from typing import TYPE_CHECKING
 
 import job_store
 import response_store
 from async_work import compute
 from chat_protocol import failure
 from cryptography.fernet import InvalidToken
+from database import InferenceJob
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from protocols.base import Payload
 from router_json import render
+from starlette.datastructures import QueryParams
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 
-def encode(job, view, encrypted, params):
+def encode(
+    job: InferenceJob,
+    view: Payload,
+    encrypted: bytes | None,
+    params: QueryParams | None,
+) -> bytes:
     if params is not None:
         _, raw = job_store.unpack(job)
         items = response_store.snapshot(json.loads(raw)["input"], response_id=job.id)
@@ -49,13 +61,15 @@ def encode(job, view, encrypted, params):
     return render(body)
 
 
-def unpack_previous(job, encrypted):
+def unpack_previous(
+    job: InferenceJob, encrypted: bytes
+) -> tuple[Payload, list[Payload]]:
     _, raw = job_store.unpack(job)
     body = json.loads(job_store.decrypt(job, "response", encrypted))
     return body, response_store.snapshot(json.loads(raw)["input"], response_id=job.id)
 
 
-async def previous(meter, key):
+async def previous(meter: "Meter", key: str) -> tuple[Payload, list[Payload]]:
     identifier = key.removeprefix("resp_bg_")
     view, encrypted, job = await job_store.lookup(
         meter, identifier, background=True, inputs=True, result=True

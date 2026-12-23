@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import content_files
 import queue_pages
@@ -14,11 +15,14 @@ from async_work import compute
 from chat_protocol import is_json_request, read_bounded_body
 from contracts import unique_object
 from database import StoredResponse
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from protocols.base import Payload
 from protocols.history import check, generated_items, history, items
 from router_json import render
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 PATH = "/v1/conversations"
 RESOURCE = PATH + "/{conversation_id}"
@@ -48,10 +52,10 @@ class Conversation:
     doc: Payload
 
     @property
-    def view(self):
+    def view(self) -> Payload:
         return {k: v for k, v in self.doc.items() if k != "items"}
 
-    def pack(self):
+    def pack(self) -> bytes:
         if (
             len(self.doc["items"]) > 1024
             or len(render(self.doc)) > content_files.TEXT_LIMIT
@@ -75,18 +79,18 @@ class Conversation:
         self.doc["items"].extend(generated_items(output))
 
 
-def validate_key(key):
+def validate_key(key: object) -> None:
     if not isinstance(key, str) or not re.fullmatch("conv_[a-f0-9]{32}", key):
         raise HTTPException(404, "conversation_not_found")
 
 
-async def load(meter, key):
+async def load(meter: "Meter", key: str) -> Conversation:
     validate_key(key)
     row, data = await store.load(meter, key, "conversation")
     return Conversation(row, await compute(json.loads, data))
 
 
-async def read(request, *, optional=False):
+async def read(request: Request, *, optional: bool = False) -> Payload:
     try:
         return await read_body(request, optional)
     except OverflowError:
@@ -95,26 +99,27 @@ async def read(request, *, optional=False):
         raise HTTPException(400, "invalid_conversation_request") from None
 
 
-async def read_body(request, optional):
+async def read_body(request: Request, optional: bool) -> Payload:
     async with asyncio.timeout(15):
         raw = await read_bounded_body(request, content_files.TEXT_LIMIT)
     if not raw and optional:
         return {}
     check(is_json_request(request))
     value = await compute(json.loads, raw, object_pairs_hook=unique_object)
-    check(isinstance(value, dict))
+    if not isinstance(value, dict):
+        raise HTTPException(400, "invalid_conversation_request")
     return value
 
 
-def result(body):
+def result(body: Payload) -> JSONResponse:
     return JSONResponse(body, headers=store.PRIVATE)
 
 
-def install(api, endpoint):
+def install(api: FastAPI, endpoint: store.Endpoint) -> None:
     @api.post(PATH, max_body_size=content_files.TEXT_LIMIT)
     @endpoint
-    async def create(request: Request):
-        meter = request.scope["token_meter"]
+    async def create(request: Request) -> JSONResponse:
+        meter: Meter = request.scope["token_meter"]
         data = await read(request, optional=True)
         check(not data.keys() - {"metadata", "items"})
         key = "conv_" + secrets.token_hex(16)
@@ -135,8 +140,8 @@ def install(api, endpoint):
     @api.delete(RESOURCE)
     @api.post(RESOURCE, max_body_size=content_files.TEXT_LIMIT)
     @endpoint
-    async def resource(request: Request, conversation_id: str):
-        meter = request.scope["token_meter"]
+    async def resource(request: Request, conversation_id: str) -> JSONResponse:
+        meter: Meter = request.scope["token_meter"]
         if request.method == "DELETE":
             validate_key(conversation_id)
             return await store.remove(meter, conversation_id, "conversation")
@@ -151,8 +156,8 @@ def install(api, endpoint):
     @api.get(ITEMS)
     @api.post(ITEMS, max_body_size=content_files.TEXT_LIMIT)
     @endpoint
-    async def collection(request: Request, conversation_id: str):
-        meter = request.scope["token_meter"]
+    async def collection(request: Request, conversation_id: str) -> JSONResponse:
+        meter: Meter = request.scope["token_meter"]
         conv = await load(meter, conversation_id)
         if request.method == "GET":
             return result(
@@ -170,8 +175,10 @@ def install(api, endpoint):
     @api.get(ITEMS + "/{item_id}")
     @api.delete(ITEMS + "/{item_id}")
     @endpoint
-    async def single(request: Request, conversation_id: str, item_id: str):
-        meter = request.scope["token_meter"]
+    async def single(
+        request: Request, conversation_id: str, item_id: str
+    ) -> JSONResponse:
+        meter: Meter = request.scope["token_meter"]
         conv = await load(meter, conversation_id)
         values = conv.doc["items"]
         index = queue_pages.position(values, item_id, "conversation")

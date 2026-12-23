@@ -184,6 +184,7 @@ async def test_invalid(storage):
         make(storage, lambda req: pytest.fail("unexpected upstream")), headers=AUTH
     ) as c:
         for body in (
+            ["not an object"],
             {"metadata": {"a": 1}},
             {"items": [{"role": "user", "content": "hi"}] * 21},
             {"items": [{"type": "item_reference", "id": "msg_abc"}]},

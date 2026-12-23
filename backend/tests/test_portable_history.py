@@ -2,6 +2,7 @@ import json
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from response_store import expand_input
 from test_alias_execution import AUTH, make
@@ -109,3 +110,11 @@ async def test_parallel_results(storage):
         reply = run("ba")
         assert reply.status_code == 200, reply.text
         assert [i["call_id"] for i in sent[0]["input"]] == list("abba")
+
+
+@pytest.mark.parametrize("saved", [None, [], [{}, None], ["invalid", []]])
+def test_malformed_stored_history_is_unavailable(saved):
+    with pytest.raises(HTTPException) as exc:
+        expand_input({"input": "continue"}, saved, require_input=True)
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "response_unavailable"
