@@ -6,6 +6,7 @@ import json
 import batch_store as store
 import content_files
 import job_store
+import message_batches
 import uploads
 from async_work import compute
 from chat_protocol import bounded_body, failure, is_json_request, parse
@@ -41,8 +42,10 @@ def upload(form):
     return raw
 
 
-def envelope(raw):
+def envelope(raw, *, messages=False):
     data = json.loads(raw, object_pairs_hook=unique_object)
+    if messages:
+        return message_batches.envelope(data, MAX_ITEMS)
     if (
         not isinstance(data, dict)
         or data.keys() - {"endpoint", "completion_window", "input_file_id", "requests"}
@@ -164,6 +167,9 @@ def install(api, submission, endpoint, result):
             {"id": file_id, "object": "file", "deleted": True}, headers=PRIVATE
         )
 
+    message_batches.install(api, endpoint, result)
+
+    @api.post(message_batches.PATH, max_body_size=content_files.WIRE_LIMIT)
     @api.post("/v1/batches", max_body_size=content_files.WIRE_LIMIT)
     @endpoint
     async def submit(request: Request):
@@ -183,7 +189,8 @@ def install(api, submission, endpoint, result):
                         )
                     ]
                 )
-            data = await compute(envelope, raw)
+            messages = request.url.path.endswith(message_batches.PATH)
+            data = await compute(envelope, raw, messages=messages)
             file_id = data.get("input_file_id")
             rows = (
                 await compute(lines, await store.input_file(meter, file_id))
@@ -198,12 +205,20 @@ def install(api, submission, endpoint, result):
                 dedupe_key(meter, request.headers),
                 queue.settings.jobs_queue_ttl_seconds,
                 file_id,
+                prefix=message_batches.PREFIX if messages else "batch",
             )
         except OverflowError:
             return failure(413, "request_too_large")
         except content_files.FileProblem as exc:
             return failure(400, str(exc))
-        except (ValueError, TypeError, TimeoutError, RecursionError):
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            TimeoutError,
+            RecursionError,
+        ):
             return failure(400, "invalid_batch_request")
         saved, created = await job_store.enqueue_many(
             meter, jobs, queue.settings.jobs_max_pending
@@ -211,6 +226,15 @@ def install(api, submission, endpoint, result):
         queue.record("submitted" if created else "replayed")
         if created:
             queue.wake.set()
+        if messages:
+            view = await compute(message_batches.describe, saved)
+            return JSONResponse(
+                view,
+                headers={
+                    **PRIVATE,
+                    "Location": message_batches.PATH + "/" + view["id"],
+                },
+            )
         view = await compute(store.describe, saved)
         return JSONResponse(
             view, headers={**PRIVATE, "Location": "/v1/batches/" + view["id"]}

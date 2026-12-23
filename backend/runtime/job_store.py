@@ -231,6 +231,7 @@ async def enqueue_many(meter, jobs, limit):
                     old.scope != job.scope
                     or old.token_id != job.token_id
                     or old.owner != job.owner
+                    or (job.group_id is not None and old.group_id is None)
                     or old.restart_of != job.restart_of
                     or old.fingerprint != job.fingerprint
                 ):

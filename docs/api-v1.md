@@ -4,7 +4,7 @@ A client owns a logical job, its idempotency key and application acceptance. The
 
 ## Calling an alias
 
-Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic routes also accept the token in `x-api-key` instead. Use HTTPS outside loopback. Keep the token in the calling service. Use `Content-Type: application/json` for POST. Successful JSON responses and controlled errors have `Cache-Control: no-store`.
+Supply one workspace API token in `Authorization: Bearer …`. Anthropic Messages, token counting and Message Batches also accept the token in `x-api-key` instead. Use HTTPS outside loopback. Keep the token in the calling service. Use `Content-Type: application/json` for POST. Successful JSON responses and controlled errors have `Cache-Control: no-store`.
 
 | Operation | Result |
 | --- | --- |
@@ -18,6 +18,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/audio/translations` | Translate one audio file into English using an authorized model or alias. |
 | `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
+| `POST /v1/messages/batches` | Queue [Message Batches](#message-batches) across authorized chat models and aliases. |
 | `POST /v1/batches` | Queue a group of non-streaming Chat Completions requests. See [bulk inference](#bulk-inference). |
 | `POST /v1/rerank` | Rank text documents against a query and return their original indices and relevance scores. |
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
@@ -680,6 +681,29 @@ Set `"include_input":false` to suppress this projection. SSE streams, job listin
 Send `POST /v1/jobs/{id}/continue` with `{"content":"Shorten the second paragraph."}` under the original authorization and a fresh idempotency key. The router creates a **new job** with the original messages, files and settings, followed by the last assistant text or audio transcript and the new user turn. The original result must still be available. Image-only and video-only answers without text have no assistant turn to continue. All limits and permissions are rechecked. Each child job retains its own encrypted copy of the conversation. Erasing a parent result leaves those copies and the parent's encrypted restart input under their own retention rules.
 
 In the signed-in workspace, **Continue in Playground** copies the visible user and assistant text into a draft. **Reuse prompt** uses just the latest user text. Neither action copies hidden instructions or the original input files. Review the target, token and output format, and reattach any files you need. Sending saves an independent [Playground conversation](../README.md#playground) until deleted. **Restart job** replays the saved request as a background job. Both live and queued requests can incur provider charges.
+
+## Message Batches
+
+Submit up to 100 non-streaming Messages requests in one JSON body (8 MiB maximum). Replace `connection/model` with an authorized chat model or workspace alias. Each item can use a different route. The gateway runs jobs through its own queue at normal provider rates. No provider batch discount applies automatically.
+
+```sh
+curl "$GATEWAY_ORIGIN/v1/messages/batches" \
+  -H "x-api-key: $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"requests":[{"custom_id":"first","params":{"model":"connection/model","max_tokens":64,"messages":[{"role":"user","content":"Hi"}]}}]}'
+```
+
+Give each request a unique `custom_id` of 1–64 ASCII letters, digits, underscores or hyphens. Supply `model`, a positive integer `max_tokens` and user or assistant `messages`. Use text or inline base64 images on compatible models. Optional fields are `system`, `temperature`, `top_p`, `stop_sequences` and `stream: false`. Unsupported fields such as tools or thinking cause the entire submission to fail validation.
+
+Use the same workspace token for all operations. Poll the returned `Location` until `processing_status` is `ended`, then fetch the relative `results_url` from the gateway. Match each JSONL record by `custom_id` and inspect `result.type` for `succeeded`, `errored`, `expired` or `canceled`. Download results promptly because the gateway's job result retention applies.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /v1/messages/batches` | List batches with optional `limit` (1–100, default 20) and either `after_id` or `before_id` |
+| `GET /v1/messages/batches/{id}` | Retrieve status and request counts |
+| `POST /v1/messages/batches/{id}/cancel` | Request cancellation of unfinished jobs and keep completed results |
+| `GET /v1/messages/batches/{id}/results` | Stream JSONL once processing ends, otherwise return 409 |
+| `DELETE /v1/messages/batches/{id}` | Remove an ended batch and its payloads while preserving accounting records, otherwise return 409 for active work |
 
 ## Bulk inference
 

@@ -187,6 +187,7 @@ class Router:
                 allow_api_key=scope["type"] == "http"
                 and (
                     scope["path"] in ("/v1/messages", "/v1/messages/count_tokens")
+                    or (scope["path"] + "/").startswith("/v1/messages/batches/")
                     or scope["path"].startswith("/v1/models/")
                 ),
             )

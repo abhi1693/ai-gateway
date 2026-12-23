@@ -15,7 +15,7 @@ from cryptography.fernet import InvalidToken
 from database import BatchInput
 from database import InferenceJob as Job
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, tuple_
 from sqlalchemy.orm import defer
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -143,12 +143,12 @@ async def input_file(meter, identifier, *, remove=False):
     return plain[len(prefix) :]
 
 
-def prepare(meter, items, key, ttl, file_id):
-    group = "batch_" + secrets.token_hex(16)
+def prepare(meter, items, key, ttl, file_id, *, prefix="batch"):
+    group = prefix + "_" + secrets.token_hex(16)
     jobs = []
     for i, (custom, body, target, headers) in enumerate(items):
         dedupe = (
-            hmac.digest(key.encode(), f"batch:{i}".encode(), "sha256").hex()
+            hmac.digest(key.encode(), f"{prefix}:{i}".encode(), "sha256").hex()
             if key
             else None
         )
@@ -163,15 +163,19 @@ def prepare(meter, items, key, ttl, file_id):
     return jobs
 
 
-async def groups(meter, identifier=None, *, cancel=False):
-    if identifier is not None and not re.fullmatch("batch_[0-9a-f]{32}", identifier):
+async def groups(meter, identifier=None, *, cancel=False, prefix="batch", remove=False):
+    if identifier is not None and not re.fullmatch(
+        prefix + "_[0-9a-f]{32}", identifier
+    ):
         raise HTTPException(404, "batch_not_found")
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
-        await store.authorize(session, meter, read=not cancel)
-        query = store.scoped(meter).where(Job.group_id.is_not(None))
+        await store.authorize(session, meter, read=not (cancel or remove))
+        query = store.scoped(meter).where(
+            Job.group_id.startswith(prefix + "_", autoescape=True)
+        )
         if identifier is None:
             latest = (
                 query.with_only_columns(Job.group_id)
@@ -182,11 +186,17 @@ async def groups(meter, identifier=None, *, cancel=False):
             query = query.where(Job.group_id.in_(latest))
         else:
             query = query.where(Job.group_id == identifier)
-        if cancel:
+        if cancel or remove:
             query = query.with_for_update()
         rows = list(await session.exec(query.order_by(Job.created.desc())))
         if identifier and not rows:
             raise HTTPException(404, "batch_not_found")
+        if remove:
+            if any(store.describe(job)["status"] in store.PENDING for job in rows):
+                raise HTTPException(409, "batch_in_progress")
+            for job in rows:
+                store.cancel_or_erase(job, time.time())
+                job.group_id = job.group_item = job.request = job.response = None
         if cancel:
             for job in rows:
                 if job.status in store.PENDING:
@@ -244,3 +254,34 @@ def describe(rows):
         else None,
         "items": items,
     }
+
+
+async def page(meter, prefix, limit, cursor, before):
+    async with (
+        AsyncSession(meter.engine, expire_on_commit=False) as session,
+        session.begin(),
+    ):
+        await store.authorize(session, meter)
+        query = store.scoped(meter).where(
+            Job.group_id.startswith(prefix + "_", autoescape=True)
+        )
+        stamp = func.max(Job.created)
+        keys = query.with_only_columns(Job.group_id).group_by(Job.group_id)
+        if cursor:
+            point = await session.scalar(
+                query.with_only_columns(stamp).where(Job.group_id == cursor)
+            )
+            if point is None:
+                raise HTTPException(404, "batch_not_found")
+            pair = tuple_(stamp, Job.group_id)
+            keys = keys.having(
+                pair > (point, cursor) if before else pair < (point, cursor)
+            )
+        order = (stamp, Job.group_id) if before else (stamp.desc(), Job.group_id.desc())
+        ids = (await session.exec(keys.order_by(*order).limit(limit + 1))).all()
+        rows = await session.exec(query.where(Job.group_id.in_(ids[:limit])))
+        groups = {key: [] for key in ids[:limit]}
+        for row in rows:
+            groups[row.group_id].append(row)
+        values = [v for v in groups.values() if v]
+        return (values[::-1] if before else values), len(ids) > limit
