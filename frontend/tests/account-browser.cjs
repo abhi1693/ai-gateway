@@ -423,7 +423,29 @@ async function run({ origin, cookies, first }) {
     await automatic();
     assert.equal(await p.locator(".usage-report .cost-strip").count(), 0);
     await p.locator(".activity-metrics").getByText("Known API spend").waitFor();
+    // The rail follows the viewport even when the activity report is taller.
+    const switcher = button("Switch account");
+    const checkSwitcher = async () => {
+      const box = await switcher.boundingBox();
+      assert(box, "Account switcher is visible");
+      const gap = p.viewportSize().height - box.y - box.height;
+      assert(gap >= 0 && gap <= 24, "Account switcher stays at the bottom");
+    };
+    await checkSwitcher();
+    await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await checkSwitcher();
+    await p.evaluate(() => window.scrollTo(0, 0));
+
+    // Match the viewport to the report for the full-page README screenshot.
+    if (process.env.BROWSER_ARTIFACTS) {
+      const height = await p.evaluate(
+        () => document.documentElement.scrollHeight,
+      );
+      await p.setViewportSize({ ...desktop, height });
+      await checkSwitcher();
+    }
     await shot("account-activity");
+    if (process.env.BROWSER_ARTIFACTS) await p.setViewportSize(desktop);
     await checkCharts();
     const activityTable = p.getByRole("table", { name: "model activity" });
     const activitySearch = p.getByRole("searchbox", {
