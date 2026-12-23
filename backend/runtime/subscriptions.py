@@ -14,10 +14,12 @@ from fastapi import FastAPI, HTTPException, params
 from fastapi.responses import JSONResponse
 from pool import Account
 from settings import AccountDefaults, Name, Strict
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 from websockets.asyncio.client import connect
 
 if TYPE_CHECKING:
+    from gateway import Workers
     from workspace import ConnectionChanges
 
 
@@ -158,24 +160,25 @@ async def save(engine, user, name, home_id, preferences=None):
 
 
 class Subscriptions:
-    def __init__(self, engine, workers):
+    def __init__(self, engine: AsyncEngine, workers: "Workers") -> None:
         self.engine = engine
         self.workers = workers
-        self.pending = {}
+        self.pending: dict[str, Pending] = {}
         # Only active sign-ins and workspace mutations need to retain a lock.
         self.locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
-        self.starting = set()
-        self.expirations = set()
+        self.starting: set[str] = set()
+        self.expirations: set[asyncio.Task[None]] = set()
 
     def lock(self, owner: str) -> asyncio.Lock:
         return self.locks.setdefault(owner, asyncio.Lock())
 
-    async def discard(self, pending):
+    async def discard(self, pending: Pending) -> None:
         pending.expiry.cancel()
         pending.login.cancel()
         await asyncio.gather(pending.login, return_exceptions=True)
         await self.workers.stop(pending.account)
-        await file_io(shutil.rmtree, pending.account.home, True)
+        if pending.account.home is not None:
+            await file_io(shutil.rmtree, pending.account.home, True)
 
     def schedule_expiry(self, owner, attempt):
         task = asyncio.create_task(self.expire(owner, attempt))
@@ -188,7 +191,7 @@ class Subscriptions:
             if pending and pending.attempt == attempt:
                 await self.discard(self.pending.pop(owner))
 
-    async def close(self):
+    async def close(self) -> None:
         await asyncio.gather(*self.expirations, return_exceptions=True)
         for item in list(self.pending.values()):
             await self.discard(item)
@@ -236,7 +239,8 @@ class Subscriptions:
                     await asyncio.gather(login, return_exceptions=True)
                 if account:
                     await self.workers.stop(account)
-                    await file_io(shutil.rmtree, account.home, True)
+                    if account.home is not None:
+                        await file_io(shutil.rmtree, account.home, True)
                 if not isinstance(exc, Exception):
                     raise
                 raise HTTPException(
@@ -260,6 +264,7 @@ class Subscriptions:
             if (
                 item.login.cancelled()
                 or item.login.exception() is not None
+                or item.account.home is None
                 or not self.workers.alive(item.account)
             ):
                 await self.discard(self.pending.pop(owner))
@@ -298,8 +303,8 @@ class Subscriptions:
                 raise HTTPException(
                     409, "Finish or cancel the pending device login first."
                 )
-            rename_worker = subscription and name != replacement
-            if rename_worker:
+            account = None
+            if subscription and name != replacement:
                 pool = self.workers.pools.get(owner)
                 account = (
                     next((a for a in pool.accounts if a.name == name), None)
@@ -317,7 +322,7 @@ class Subscriptions:
                 subscription,
                 **changes,
             )
-            if rename_worker:
+            if account is not None:
                 account.name = replacement
                 await self.workers.publish()
             return result

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 WORKERS = Path("/run/codex/workers.json")
 
 
-def worker_url(index):
+def worker_url(index: int) -> str:
     return f"ws://127.0.0.1:{4600 + index}"
 
 

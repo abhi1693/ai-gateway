@@ -19,6 +19,7 @@ import catalog
 
 if TYPE_CHECKING:
     from connection_usage import Quota
+    from database import ResetLedger
     from token_policy import Meter
 
 CONSUME = "account/rateLimitResetCredit/consume"
@@ -221,7 +222,9 @@ def matches(name: str, pin: str | frozenset[str] | None) -> bool:
 
 
 class Pool:
-    def __init__(self, accounts, ledger, auto_reset):
+    def __init__(
+        self, accounts: list[Account], ledger: "ResetLedger", auto_reset: bool
+    ) -> None:
         self.accounts: list[Account] = accounts
         self.reset_lock = asyncio.Lock()
         self.ledger = ledger

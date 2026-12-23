@@ -106,7 +106,7 @@ class LogWriter(QueueListener):
         self.queue.put(self._sentinel)
 
 
-def configure():
+def configure() -> None:
     config = RuntimeSettings()
     handler = logging.StreamHandler()
     buffered = LogQueue(queue.Queue(maxsize=2048))

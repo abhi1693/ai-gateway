@@ -243,7 +243,7 @@ class Connections:
         stack.callback(self.release, key)
         return BorrowedTransport(transport)
 
-    async def close(self):
+    async def close(self) -> None:
         for key in list(self.entries):
             self.expire(key)
         if self.closing:

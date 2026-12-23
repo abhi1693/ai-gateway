@@ -74,6 +74,7 @@ files = [
     "runtime/workspace.py",
     "runtime/codex_chat.py",
     "runtime/codex_images.py",
+    "runtime/gateway.py",
     "runtime/export_openapi.py",
     "runtime/timeline.py",
 ]

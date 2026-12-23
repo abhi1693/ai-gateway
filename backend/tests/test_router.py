@@ -310,3 +310,53 @@ def test_subscription_budget_requires_fresh_matching_windows(monkeypatch):
     assert quota_delay({"45": 79}, report) == 400
     report["windows"][1]["resets_at"] = 999
     assert quota_delay({"45": 95}, report) == 20
+
+
+@pytest.mark.parametrize("binary", [False, True])
+async def test_relay_forwards_worker_json_as_text(binary: bool, ledger) -> None:
+    from fastapi import FastAPI, WebSocket
+    from gateway import relay
+
+    api = FastAPI()
+    account = Account("a", "ws://local")
+    pool = Pool([account], ledger, False)
+    payload = '{"method":"turn/started","params":{"threadId":"t"}}'
+
+    async def frames():
+        yield payload.encode() if binary else payload
+
+    @api.websocket("/")
+    async def socket(ws: WebSocket):
+        await ws.accept()
+        await relay(ws, frames(), pool, account, None)
+        await ws.close()
+
+    with TestClient(api) as client, client.websocket_connect("/") as ws:
+        assert ws.receive_text() == payload
+
+
+async def test_device_login_without_home_discarded(storage, tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from gateway import Workers
+    from subscriptions import Pending, Subscriptions
+
+    workers = Workers(tmp_path, storage)
+    manager = Subscriptions(storage, workers)
+    account = Account("a", "ws://local")
+    monkeypatch.setattr(workers, "alive", lambda account: True)
+    stop = AsyncMock()
+    monkeypatch.setattr(workers, "stop", stop)
+    login = asyncio.create_task(asyncio.sleep(0))
+    await login
+    expiry = asyncio.get_running_loop().call_later(
+        900, manager.schedule_expiry, "owner", "attempt"
+    )
+    manager.pending["owner"] = Pending(
+        "a", "session", "attempt", account, login, expiry
+    )
+    with pytest.raises(HTTPException) as error:
+        await manager.poll({"owner": "owner", "csrf": "session"}, "attempt")
+    assert error.value.status_code == 400
+    assert expiry.cancelled()
+    assert not manager.pending
+    stop.assert_awaited_once_with(account)

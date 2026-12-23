@@ -23,10 +23,12 @@ from fastapi import HTTPException, WebSocket
 from gateway import gateway
 from job_runner import JobRunner
 from model_registry.resolve import bindings
+from pool import Pool
 from provider_oauth import credential
-from sqlalchemy import Row, bindparam, literal_column, text
+from sqlalchemy import Row, Select, bindparam, literal_column, text
 from sqlalchemy import select as select_columns
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
@@ -106,11 +108,18 @@ async def resolve(engine, headers, *, allow_api_key=False):
     )
 
 
-async def resolve_job(engine, job):
+type ResolvedToken = tuple[Row[Any], WorkspaceVersion]
+
+
+async def resolve_job(
+    engine: AsyncEngine, job: db.InferenceJob
+) -> ResolvedToken | None:
     return await resolve_workspace_token(engine, job.owner, job.token_id)
 
 
-async def resolve_workspace_token(engine, owner, token_id):
+async def resolve_workspace_token(
+    engine: AsyncEngine, owner: str, token_id: str
+) -> ResolvedToken | None:
     return await resolve_credential(
         engine,
         BY_TOKEN,
@@ -118,7 +127,9 @@ async def resolve_workspace_token(engine, owner, token_id):
     )
 
 
-async def resolve_credential(engine, query, params):
+async def resolve_credential(
+    engine: AsyncEngine, query: Select[*tuple[Any, ...]], params: dict[str, str]
+) -> ResolvedToken | None:
     async with engine.connect() as connection:
         # A single read has its own PostgreSQL snapshot. Avoid a separate
         # BEGIN/ROLLBACK round trip. Admission still locks and rechecks grants.
@@ -165,22 +176,29 @@ async def deny(
 
 
 class Router:
-    def __init__(self, engine, pools=None, transport=None, *, background_engine=None):
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        pools: dict[str, Pool] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        background_engine: AsyncEngine | None = None,
+    ) -> None:
         self.engine = engine
         self.pools = pools if pools is not None else {}
         self.transport = transport
         self.connections = Connections()
         self.cache = Cache()
-        self.apps = OrderedDict()
-        self.build_locks = WeakValueDictionary()
+        self.apps: OrderedDict[str, CachedGateway] = OrderedDict()
+        self.build_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.jobs = JobRunner(
             background_engine if background_engine is not None else engine,
             self.dispatch,
             resolve_job,
         )
-        self.admissions = {}
-        self.active = {}
-        self.expiry = {}
+        self.admissions: dict[str, Admission] = {}
+        self.active: dict[str, int] = {}
+        self.expiry: dict[str, asyncio.TimerHandle] = {}
 
     def expire(self, owner):
         self.expiry.pop(owner)

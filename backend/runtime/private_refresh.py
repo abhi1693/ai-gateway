@@ -4,13 +4,19 @@ import asyncio
 import logging
 import time
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 import database as db
 import insights
 from connection_usage import read_quota
 from model_facts import SyncSettings
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+if TYPE_CHECKING:
+    from pool import Pool
+    from telemetry import Signals
 
 LOG = logging.getLogger(__name__)
 
@@ -108,7 +114,9 @@ class QuotaRefresh(RefreshJob):
         await read_quota(account)
 
 
-async def background(engine, pools, signals=None):
+async def background(
+    engine: AsyncEngine, pools: "dict[str,Pool]", signals: "Signals | None" = None
+) -> None:
     interval = SyncSettings().metadata_catalog_seconds
     async with asyncio.TaskGroup() as group:
         group.create_task(InventoryRefresh(engine, pools, signals, interval).run())

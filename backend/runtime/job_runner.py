@@ -4,9 +4,9 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import console
 import httpx
@@ -14,10 +14,15 @@ import job_store as store
 import journal
 from async_work import complete, compute
 from settings import JobSettings
+from sqlalchemy import Row
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import Receive, Scope, Send
 from token_policy import Meter, Policy
 
 if TYPE_CHECKING:
+    from database import InferenceJob
+    from service import ResolvedToken, WorkspaceVersion
     from telemetry import Observer
 
 BUSY = frozenset(
@@ -36,16 +41,21 @@ class LostClaim(Exception):
 
 
 class JobRunner:
-    def __init__(self, engine, dispatch, resolve):
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        dispatch: "Callable[[Scope, Receive, Send, Row[Any], WorkspaceVersion], Awaitable[None]]",
+        resolve: "Callable[[AsyncEngine, InferenceJob], Awaitable[ResolvedToken | None]]",
+    ) -> None:
         self.engine = engine
         self.dispatch = dispatch
         self.resolve = resolve
         self.settings = JobSettings()
-        self.observer = None
+        self.observer: Observer | None = None
         self.wake = asyncio.Event()
         self.stopping = False
-        self.active = {}
-        self.batch_active = set()
+        self.active: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
+        self.batch_active: set[str] = set()
 
     def record(self, event):
         if self.observer:
@@ -60,7 +70,7 @@ class JobRunner:
         if current:
             current[1].set()
 
-    def stop(self):
+    def stop(self) -> None:
         self.stopping = True
         self.wake.set()
 
