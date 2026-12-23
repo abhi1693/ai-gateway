@@ -13,6 +13,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/models?purpose=embedding` | List authorized embedding IDs. Use the same query parameter on single-model retrieval. |
 | `POST /v1/images/edits` | Edit a source image with optional references and a mask where supported. |
 | `POST /v1/images/generations` | Generate one inline image from a prompt using a permitted model or alias. |
+| `POST /v1/audio/translations` | Translate one audio file into English using an authorized model or alias. |
 | `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
@@ -42,6 +43,18 @@ Clients can group choices by `is_alias`. Internal aliases are omitted from the l
 Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Direct Claude chat supports client-side function calls. Multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Audio translation
+
+Find permitted models and aliases with `GET /v1/models?purpose=translation`. Use the returned ID as `model`. The gateway accepts one multipart `file` up to 5 MiB. The default response is `{"text":"Good morning"}`. Set `response_format=text` for plain text. Output is English. Omit `language`. Streaming, prompts and timestamps are unsupported.
+
+```sh
+curl "$GATEWAY_ORIGIN/v1/audio/translations" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -F "model=$TRANSLATION_MODEL" -F "file=@speech.wav"
+```
+
+The gateway recognizes [OpenAI Whisper](https://developers.openai.com/api/docs/guides/speech-to-text) (`whisper-1`), [Together AI Whisper](https://docs.together.ai/docs/inference/transcription/translation) (`openai/whisper-large-v3`), and [Groq Whisper](https://console.groq.com/docs/speech-to-text) (`whisper-large-v3`). Compatible servers can list `/v1/audio/translations` in a model’s `supported_endpoints`. Dedicated vLLM servers can advertise it via OpenAPI. Transcription support alone does not qualify a model. Translation uses the existing audio transcription pricing and budget controls.
 
 ## Speech to text
 

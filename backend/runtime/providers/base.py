@@ -201,10 +201,11 @@ class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
             data["last_id"] = rows[-1]["id"]
         supported = []
         for row in rows:
+            translation = not self.decision_only and self.is_translation(row)
             transcription = not self.decision_only and self.is_transcription(row)
             synthesis = not self.decision_only and self.is_speech(row)
             speech = None
-            if transcription or synthesis:
+            if transcription or translation or synthesis:
                 if row.get("active") is False:
                     continue
                 if synthesis:
@@ -212,19 +213,19 @@ class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
                     if not speech.speech_formats:
                         speech = None
                 if not (self.also_chat(row) and self.supports_chat(row)):
-                    if not (speech or transcription):
+                    if not (speech or transcription or translation):
                         continue
                     name = model_id(row["id"])
                     supported.append({"id": name})
                     if discovered is not None:
-                        discovered[name] = (
-                            replace(speech, transcription=transcription)
-                            if speech
-                            else Capabilities.transcriber()
+                        discovered[name] = replace(
+                            speech or Capabilities.transcriber(),
+                            transcription=transcription,
+                            translation=translation,
                         )
                     if facts is not None:
                         info = facts[name] = self.model_facts(row)
-                        if transcription:
+                        if transcription or translation:
                             info.update(input_audio=True, output_text=True)
                         if speech:
                             info.update(input_text=True, output_audio=True)
@@ -249,8 +250,10 @@ class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
                     facts[name] = self.model_facts(row)
                 continue
             caps = self.capabilities(row, provider=provider)
-            if transcription:
-                caps = replace(caps, transcription=True)
+            if transcription or translation:
+                caps = replace(
+                    caps, transcription=transcription, translation=translation
+                )
             if speech:
                 caps = replace(caps, speech=speech)
             if vector:

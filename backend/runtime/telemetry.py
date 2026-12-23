@@ -420,6 +420,7 @@ class Observer:
             "/v1/models": "models",
             "/v1/embeddings": "embedding",
             "/v1/audio/transcriptions": "transcription",
+            "/v1/audio/translations": "translation",
             "/v1/audio/speech": "speech",
             "/v1/images/generations": "image",
             "/v1/images/edits": "image",

@@ -24,7 +24,7 @@ def request_project(cfg, name, scope):
 
 def specialist(data):
     if "_transcription" in data:
-        return "transcription"
+        return "translation" if data.get("_translation") else "transcription"
     if "_speech" in data:
         return "speech"
     if "_embedding" in data:
@@ -36,7 +36,7 @@ def non_chat_compatible(alias, purpose):
     # A non-chat result cannot be used as a generated answer or sent to a text evaluator.
     return not (
         (
-            purpose in ("speech", "transcription")
+            purpose in ("speech", "transcription", "translation")
             and (
                 alias.max_output_tokens
                 or alias.max_tokens_per_call

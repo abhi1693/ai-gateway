@@ -319,6 +319,10 @@ async def _read_payload(request, decision, allow_tools):
             request.scope["audio_upload"], view = await uploads.multipart(
                 request.headers, stream, transcription.fields, max_files=1
             )
+            if request.scope["transcription_request"] == "translation":
+                if "language" in view:
+                    raise content_files.FileProblem("unsupported_translation_options")
+                view["_translation"] = True
             return view
         if is_edit_upload(request):
             body = await uploads.multipart(request.headers, stream, image_edits.fields)

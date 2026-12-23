@@ -8,6 +8,7 @@ class Groq(Definition):
     id: str = "groq"
     name: str = "Groq"
     url: str = "https://api.groq.com/openai/v1"
+    translation_models = ("whisper-large-v3",)
     transcription_models = (
         "whisper-large-v3",
         "whisper-large-v3-turbo",

@@ -178,3 +178,70 @@ def test_duration_receipt():
     assert receipt.state == "estimated"
     assert receipt.amount == Decimal("0.003")
     assert estimate("transcription", {**details, "units": {}}, False).state == "unknown"
+
+
+@pytest.mark.parametrize(
+    "service,model",
+    [
+        ("openai", "whisper-1"),
+        ("groq", "whisper-large-v3"),
+        ("together", "openai/whisper-large-v3"),
+        ("custom", "translator"),
+        ("vllm", "local"),
+    ],
+)
+async def test_translation(storage, service, model):
+    base = await configure(storage, service)
+    await update_alias(
+        storage,
+        strategy="failover",
+        targets=[{"connection": n, "model": model} for n in ("a", "b")],
+    )
+    path = "/v1/audio/translations"
+    target = "a/" + model
+
+    def send(req):
+        if req.method == "GET":
+            if req.url.path == "/openapi.json":
+                return httpx.Response(200, json={"paths": {path: {"post": {}}}})
+            rows = [{"id": model}]
+            if service == "custom":
+                rows[0]["supported_endpoints"] = [path]
+            if service != "vllm":
+                rows.append({"id": "whisper-large-v3-turbo", "type": "transcription"})
+            return httpx.Response(
+                200, json=rows if service == "together" else {"data": rows}
+            )
+        assert str(req.url) == base + "/audio/translations"
+        assert wav() in req.content and b"private.wav" not in req.content
+        assert b'name="language"' not in req.content
+        return httpx.Response(200, json={"text": "Good morning", "secret": "private"})
+
+    with TestClient(make(storage, send), headers=AUTH) as c:
+        detail = c.get("/v1/models/" + target + "?purpose=translation")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["supported_endpoints"] == [path]
+        assert [
+            x["id"] for x in c.get("/v1/models?purpose=translation").json()["data"]
+        ] == [target, "test"]
+        assert (
+            c.post(
+                path, data={"model": target, "language": "fr"}, files=FILES
+            ).status_code
+            == 400
+        )
+        result = c.post(path, data={"model": target}, files=FILES)
+        assert result.json() == {"text": "Good morning"}, result.text
+        assert (
+            c.post(
+                path, data={"model": "test", "response_format": "text"}, files=FILES
+            ).text
+            == "Good morning"
+        )
+        if service != "vllm":
+            assert (
+                c.post(
+                    path, data={"model": "a/whisper-large-v3-turbo"}, files=FILES
+                ).status_code
+                == 404
+            )

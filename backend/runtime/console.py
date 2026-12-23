@@ -20,6 +20,7 @@ _API_PATHS = {
     "/v1/models",
     "/v1/embeddings",
     "/v1/audio/transcriptions",
+    "/v1/audio/translations",
     "/v1/audio/speech",
     "/v1/images/generations",
     "/v1/images/edits",

@@ -8,6 +8,7 @@ class Together(ListDefinition):
     id: str = "together"
     name: str = "Together AI"
     url: str = "https://api.together.ai/v1"
+    translation_models = ("openai/whisper-large-v3",)
     transcription_models = ("openai/whisper-large-v3", "mistralai/Voxtral-Mini-3B-2507")
     speech_prefixes = ("hexgrad/Kokoro-", "canopylabs/orpheus-", "cartesia/sonic-")
 

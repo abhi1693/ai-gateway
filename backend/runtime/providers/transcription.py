@@ -7,6 +7,30 @@ class TranscriptionAdapter:
     transcription_models: ClassVar[tuple[str, ...]] = ()
     transcription_path = "/audio/transcriptions"
 
+    translation_models: ClassVar[tuple[str, ...]] = ()
+
+    def is_translation(self, row):
+        paths = row.get("supported_endpoints")
+        caps = row.get("capabilities")
+        return (
+            row["id"] in self.translation_models
+            or isinstance(paths, list)
+            and any(
+                isinstance(path, str)
+                and path.rstrip("/").endswith("/audio/translations")
+                for path in paths
+            )
+            or isinstance(caps, dict)
+            and caps.get("audio_translation") is True
+            or row.get("type") == "audio_translation"
+        )
+
+    def dedicated_translations(self, provider):
+        return False
+
+    def translation_request(self, provider, body):
+        return provider.base_url.rstrip("/") + "/audio/translations", body
+
     def is_transcription(self, row):
         if row["id"] in self.transcription_models:
             return True

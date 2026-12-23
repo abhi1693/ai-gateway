@@ -246,7 +246,7 @@ def install(
 
     async def lookup(source, *, purpose="chat"):
         if source in cfg.accounts:
-            if purpose in ("speech", "embedding", "transcription"):
+            if purpose in ("speech", "embedding", "transcription", "translation"):
                 return set()
             return await pool.visible_models(source) if pool else None
         return await caches[source].get(purpose=purpose)
@@ -299,6 +299,9 @@ def install(
         caps = capabilities[name].get(model, Capabilities())
         dedicated = caches[name].transcription_catalog
         if dedicated and model in (dedicated.models or ()):
+            caps = replace(caps, transcription=True)
+        translations = caches[name].translation_catalog
+        if caps.translation or (translations and model in (translations.models or ())):
             caps = replace(caps, transcription=True)
         if voice := caches[name].speech_caps.get(model):
             caps = replace(caps, speech=voice)
@@ -569,6 +572,11 @@ def install(
     async def images(request: Request):
         request.scope["image_endpoint"] = request.scope["route"].path
         return await image_generation.response(await inference(request, decision=False))
+
+    @api.post(transcription.TRANSLATIONS, max_body_size=content_files.WIRE_LIMIT)
+    async def translate_audio(request: Request):
+        request.scope["transcription_request"] = "translation"
+        return await inference(request, decision=False)
 
     @api.post(transcription.PATH, max_body_size=content_files.WIRE_LIMIT)
     async def transcribe(request: Request):

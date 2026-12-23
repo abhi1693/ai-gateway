@@ -15,18 +15,26 @@ class VLLM(LocalDefinition):
     def dedicated_transcriptions(self, provider):
         return provider.base_url.rstrip("/").endswith("/v1")
 
+    dedicated_translations = dedicated_transcriptions
+
+    async def list_translations(self, client, provider):
+        return await self._audio_models(client, provider, "translation")
+
     async def list_transcriptions(self, client, provider):
+        return await self._audio_models(client, provider, "transcription")
+
+    async def _audio_models(self, client, provider, operation):
         discovered = {}
         models = await self.list_models(client, provider, capabilities=discovered)
         found = {
             name: models[name]
             for name, caps in discovered.items()
-            if caps.transcription and name in models
+            if getattr(caps, operation) and name in models
         }
         if not found and models:
             base = provider.base_url.rstrip("/").removesuffix("/v1")
             try:
-                if await self.only_endpoint(client, base, "/v1/audio/transcriptions"):
+                if await self.only_endpoint(client, base, f"/v1/audio/{operation}s"):
                     return models
             except ERRORS:
                 pass

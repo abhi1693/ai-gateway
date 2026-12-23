@@ -19,6 +19,7 @@ class OpenAI(Definition):
     id: str = "openai"
     name: str = "OpenAI"
     url: str = OPENAI_BASE
+    translation_models = ("whisper-1",)
     transcription_models = (
         "whisper-1",
         "gpt-transcribe",

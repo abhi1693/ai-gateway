@@ -10,6 +10,7 @@ from providers.transport import bounded
 from starlette.datastructures import UploadFile
 
 PATH = "/v1/audio/transcriptions"
+TRANSLATIONS = "/v1/audio/translations"
 FORMATS = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -95,11 +96,13 @@ async def receive(upstream, mime, call):
     return await json_response({"text": text}, headers=headers, size=len(raw))
 
 
-def profile():
+def profile(translation=False):
     from models.discovery import RequestProfile
 
     return RequestProfile(
-        ("model", "file", "language", "response_format"),
+        ("model", "file", "response_format")
+        if translation
+        else ("model", "file", "language", "response_format"),
         (),
         False,
         False,

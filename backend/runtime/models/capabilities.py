@@ -99,6 +99,7 @@ class Capabilities:
     usage: bool | None = None
 
     transcription: bool = False
+    translation: bool = False
     speech_speed: tuple[float, float] = (0.25, 4.0)
     speech_voices: tuple[str, ...] = ()
     speech_formats: tuple[str, ...] = ()

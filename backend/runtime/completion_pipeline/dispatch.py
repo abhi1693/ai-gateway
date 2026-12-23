@@ -269,7 +269,12 @@ class ProviderDispatch:
                 call.transcription_adapter = adapter
                 call.audio_upload = audio_upload
                 call.transcription_format = original["_transcription"]
-                url, translated = adapter.transcription_request(
+                build_audio = (
+                    adapter.translation_request
+                    if original.get("_translation")
+                    else adapter.transcription_request
+                )
+                url, translated = build_audio(
                     provider,
                     {
                         key: original[key]

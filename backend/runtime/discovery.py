@@ -48,6 +48,7 @@ MODEL_PURPOSES = (
     "embedding",
     "speech",
     "transcription",
+    "translation",
 )
 
 
@@ -169,6 +170,8 @@ def summarize(profiles):
 def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
+    if purpose == "translation":
+        return [transcription.TRANSLATIONS]
     if purpose == "transcription":
         return [transcription.PATH]
     if purpose == "speech":
@@ -221,7 +224,7 @@ def model_metadata(profiles, limit, purpose, provider):
         variant = {
             "context_window": context,
             "max_output_tokens": None
-            if purpose in ("embedding", "speech", "transcription")
+            if purpose in ("embedding", "speech", "transcription", "translation")
             else output,
             "input_modalities": shape.input_modalities,
             "output_modalities": shape.output_modalities,
@@ -245,7 +248,7 @@ def model_metadata(profiles, limit, purpose, provider):
             variant["supported_parameters"] = shape.parameters
             if shape.speech_speed:
                 variant["speed_range"] = shape.speech_speed
-        if purpose == "transcription":
+        if purpose in ("transcription", "translation"):
             variant["supported_parameters"] = shape.parameters
             variant["response_formats"] = ["json", "text"]
             variant["max_file_bytes"] = content_files.BYTES_LIMIT
@@ -700,18 +703,26 @@ def install(
                     if name not in catalogs[model] or (leaf and not leaf.allows(model)):
                         continue
                     info = details.get(name, {}).get("insights", {}).get(model, {})
-                    if purpose in ("embedding", "speech", "transcription"):
+                    if purpose in (
+                        "embedding",
+                        "speech",
+                        "transcription",
+                        "translation",
+                    ):
                         if leaf and not policies.non_chat_compatible(
                             leaf.policy, purpose
                         ):
                             continue
+                        billing = (
+                            "transcription" if purpose == "translation" else purpose
+                        )
                         book = ledger.calculator(
                             registered.get(name),
                             model,
                             info,
-                            "audio" if purpose == "speech" else purpose,
+                            "audio" if purpose == "speech" else billing,
                             {},
-                            "embeddings" if purpose == "embedding" else purpose,
+                            "embeddings" if purpose == "embedding" else billing,
                             at,
                         )
                         binding = registered.get(name)
@@ -723,8 +734,8 @@ def install(
                             shape = speech.profile(
                                 support_for(name, model).for_request({"_speech": {}})
                             )
-                        elif purpose == "transcription":
-                            shape = transcription.profile()
+                        elif purpose in ("transcription", "translation"):
+                            shape = transcription.profile(purpose == "translation")
                         else:
                             shape = embeddings.profile()
                         yield shape, facts, leaf.policy if leaf else None, book
@@ -739,7 +750,7 @@ def install(
 
         def listing():
             def eligible(name, model, alias=None):
-                if purpose in ("speech", "embedding", "transcription"):
+                if purpose in ("speech", "embedding", "transcription", "translation"):
                     return not alias or policies.non_chat_compatible(alias, purpose)
                 if purpose not in ("image", "video"):
                     return True
@@ -791,7 +802,8 @@ def install(
                     "is_alias": False,
                     **(
                         {}
-                        if purpose in ("speech", "embedding", "transcription")
+                        if purpose
+                        in ("speech", "embedding", "transcription", "translation")
                         else advertised_efforts(model, sources[source])
                     ),
                 }
