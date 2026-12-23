@@ -439,6 +439,8 @@ class Observer:
             and scope["path"] != "/v1/responses/input_tokens"
         ):
             operation = "stored_response"
+        elif (scope["path"] + "/").startswith("/v1/conversations/"):
+            operation = "conversation"
         elif scope["path"].startswith("/v1/videos/"):
             operation = "video"
         elif scope["path"].startswith("/v1/traces/"):

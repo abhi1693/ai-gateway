@@ -21,6 +21,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/batches` | Queue a group of non-streaming Chat Completions requests. See [bulk inference](#bulk-inference). |
 | `POST /v1/rerank` | Rank text documents against a query and return their original indices and relevance scores. |
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
+| `POST /v1/conversations` | [Create a conversation](#conversations) and reuse history across compatible Responses models. |
 | `GET /v1/responses/{response_id}`, `DELETE /v1/responses/{response_id}` | [Read or delete a saved response](#stored-responses) using the token that created it. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
@@ -291,7 +292,44 @@ with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
 
 Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
 
-Use a direct Anthropic API connection for Messages. Responses routing is enabled for OpenAI, OpenRouter, xAI, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The selected server and model must support the Responses wire format and the requested options. Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, stored conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+Use a direct Anthropic API connection for Messages. Responses routing is enabled for OpenAI, OpenRouter, xAI, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The selected server and model must support the Responses wire format and the requested options. Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+
+### Conversations
+
+Create a conversation to keep text and function-call history across Responses requests. Each turn uses a direct model ID. You can change providers between turns. **The selected provider receives the conversation history**, including earlier messages and function results. Gateway conversation IDs, item IDs and conversation metadata stay local.
+
+| Route | Behavior |
+| --- | --- |
+| `POST /v1/conversations` | Create an empty conversation or supply initial `items` and `metadata`. |
+| `GET /v1/conversations/{id}` | Read the ID, creation time and metadata. |
+| `POST /v1/conversations/{id}` | Replace metadata. Supply up to 16 string pairs, with keys up to 64 characters and values up to 512. |
+| `DELETE /v1/conversations/{id}` | Delete the conversation and its history. Separately saved responses retain their own lifetime. |
+| `POST /v1/conversations/{id}/items` | Append 1–20 items and return the added items. |
+| `GET /v1/conversations/{id}/items` | List items newest first. Set `order=asc` for chronological order. Use `limit` (1–100, default 20) and `after` (previous page’s `last_id`). |
+| `GET` or `DELETE /v1/conversations/{id}/items/{item_id}` | Retrieve or remove an individual item. |
+
+Using the credentials and origin above, set `SECOND_TARGET` to another authorized Responses model.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    thread = client.conversations.create(metadata={"topic": "travel"})
+    client.responses.create(
+        model=os.environ["OPENAI_TARGET"], conversation=thread.id,
+        input="I am visiting Lisbon for two days."
+    )
+    reply = client.responses.create(
+        model=os.environ["SECOND_TARGET"], conversation=thread.id,
+        input="Suggest one museum in that city."
+    )
+    print(reply.output_text)
+    client.conversations.delete(thread.id)
+```
+
+The `conversation` field accepts an ID or `{"id":"conv_…"}`. Supplying it saves this turn’s inputs and final assistant messages or function calls even with `store: false`. Use `store: true` to save the complete response envelope separately. The gateway commits the turn after a completed or incomplete response, including the terminal event of a stream. Interrupted streams do not append a partial turn.
+
+Conversations support text messages, function calls and string function outputs. Inline media, item references and private reasoning state are excluded. Each request accepts up to 20 new items. The gateway checks the expanded history against the 1 MiB and 1,024-item limits and applies the selected model’s normal limits and budgets.
+
+Encrypted history expires 24 hours after the last write. Access requires the original token, permissions and workspace revision. Send one turn at a time. If another write or deletion wins during inference, the gateway rejects the stale write with HTTP 409 or an in-stream error. Reload the history before deciding whether to retry. The provider may already have charged for inference.
 
 ### Stored responses
 

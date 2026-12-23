@@ -1,4 +1,4 @@
-"""Short-lived encrypted Responses API results, independent of provider storage."""
+"""Short-lived encrypted responses and conversations scoped to gateway credentials."""
 
 import json
 import re
@@ -15,7 +15,7 @@ from database import StoredResponse
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from router_json import render
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 
@@ -45,22 +45,61 @@ def decrypt(row):
     return data[len(tag) :]
 
 
-async def save(meter, body):
-    row = StoredResponse(
-        id=body["id"],
+def new_row(meter, key):
+    return StoredResponse(
+        id=key,
         owner=meter.owner,
         token_id=meter.identifier,
         scope=journal.scope(meter),
         expires=time.time() + job_store.RETENTION_SECONDS,
     )
-    row.payload = await compute(encrypt, row, body)
+
+
+async def commit(meter, body=None, conversation=None):
+    if body is not None:
+        saved = new_row(meter, body["id"])
+        saved.payload = await compute(encrypt, saved, body)
+    if conversation:
+        row = conversation.row
+        payload = await compute(conversation.pack)
+    async with db.AsyncSession(meter.engine) as session, session.begin():
+        await job_store.authorize(session, meter, read=False)
+        if conversation:
+            if row.payload is None:
+                row.payload = payload
+                session.add(row)
+            else:
+                # Compare the encrypted snapshot without locking during inference.
+                query = (
+                    update(StoredResponse)
+                    .where(
+                        *visible(meter, row.id), StoredResponse.payload == row.payload
+                    )
+                    .values(
+                        payload=payload,
+                        expires=time.time() + job_store.RETENTION_SECONDS,
+                    )
+                    .returning(StoredResponse.id)
+                )
+                if not await session.scalar(query):
+                    raise HTTPException(409, "conversation_changed")
+        if body is not None:
+            session.add(saved)
+
+
+async def save(meter, body, stored_id, conversation):
+    if stored_id:
+        body.update(id=stored_id, store=True)
     try:
-        async with db.AsyncSession(meter.engine) as session, session.begin():
-            await job_store.authorize(session, meter, read=False)
-            session.add(row)
-    except (HTTPException, SQLAlchemyError):
-        return False
-    return True
+        if conversation:
+            body["conversation"] = {"id": conversation.row.id}
+            conversation.complete(body["output"])
+        await commit(meter, body if stored_id else None, conversation)
+    except HTTPException as exc:
+        return failure(exc.status_code, exc.detail)
+    except SQLAlchemyError:
+        return failure(503, "response_storage_unavailable")
+    return None
 
 
 def visible(meter, response_id):
@@ -73,6 +112,44 @@ def visible(meter, response_id):
     )
 
 
+async def remove(meter, key, kind):
+    async with db.AsyncSession(meter.engine) as session, session.begin():
+        await job_store.authorize(session, meter, read=False)
+        query = (
+            delete(StoredResponse)
+            .where(*visible(meter, key))
+            .returning(StoredResponse.id)
+        )
+        if not await session.scalar(query):
+            raise HTTPException(404, kind + "_not_found")
+    return JSONResponse(
+        {"id": key, "object": kind + ".deleted", "deleted": True}, headers=PRIVATE
+    )
+
+
+async def load(meter, key, kind):
+    async with (
+        db.AsyncSession(meter.engine, expire_on_commit=False) as session,
+        session.begin(),
+    ):
+        await job_store.authorize(session, meter)
+        row = await session.scalar(select(StoredResponse).where(*visible(meter, key)))
+    if row is None:
+        raise HTTPException(404, kind + "_not_found")
+    try:
+        data = await compute(decrypt, row)
+    except InvalidToken:
+        raise HTTPException(503, kind + "_unavailable") from None
+    # Permissions, expiry and deletion may have changed during decryption.
+    async with db.AsyncSession(meter.engine) as session, session.begin():
+        await job_store.authorize(session, meter)
+        if not await session.scalar(
+            select(StoredResponse.id).where(*visible(meter, key))
+        ):
+            raise HTTPException(404, kind + "_not_found")
+    return row, data
+
+
 def install(api, endpoint):
     @api.get("/v1/responses/{response_id}")
     @api.delete("/v1/responses/{response_id}")
@@ -83,38 +160,7 @@ def install(api, endpoint):
         if request.query_params:
             return failure(400, "unsupported_response_options")
         meter = request.scope["token_meter"]
-        remove = request.method == "DELETE"
-        async with (
-            db.AsyncSession(meter.engine, expire_on_commit=False) as session,
-            session.begin(),
-        ):
-            await job_store.authorize(session, meter, read=not remove)
-            if remove:
-                query = (
-                    delete(StoredResponse)
-                    .where(*visible(meter, response_id))
-                    .returning(StoredResponse.id)
-                )
-                if not await session.scalar(query):
-                    return failure(404, "response_not_found")
-                return JSONResponse(
-                    {"id": response_id, "object": "response.deleted", "deleted": True},
-                    headers=PRIVATE,
-                )
-            row = await session.scalar(
-                select(StoredResponse).where(*visible(meter, response_id))
-            )
-        if row is None:
-            return failure(404, "response_not_found")
-        try:
-            data = await compute(decrypt, row)
-        except InvalidToken:
-            return failure(503, "response_unavailable")
-        # Permissions, expiry and deletion may have changed during decryption.
-        async with db.AsyncSession(meter.engine) as session, session.begin():
-            await job_store.authorize(session, meter)
-            if not await session.scalar(
-                select(StoredResponse.id).where(*visible(meter, response_id))
-            ):
-                return failure(404, "response_not_found")
+        if request.method == "DELETE":
+            return await remove(meter, response_id, "response")
+        _, data = await load(meter, response_id, "response")
         return Response(data, media_type="application/json", headers=PRIVATE)

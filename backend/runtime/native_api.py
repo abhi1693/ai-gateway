@@ -2,7 +2,10 @@
 
 import json
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from conversations import Conversation
 
 from contracts import unique_object
 from providers.anthropic import Anthropic
@@ -73,6 +76,7 @@ class Native:
     body: dict
     version: str | None
     count_only: bool = False
+    conversation: "Conversation | None" = None
 
     @property
     def path(self):
@@ -244,13 +248,17 @@ def _options(body, claude, view):
         )
 
 
-def parse(raw, path, version):
+def parse(raw, path, version, *, conversation=None):
     protocol = path.split("/", 1)[0]
     count_only = path != protocol
     if count_only and path != COUNT_PATHS[protocol]:
         raise ValueError
     allowed = COUNT_FIELDS if count_only else FIELDS
-    body = json.loads(raw, object_pairs_hook=unique_object)
+    body = (
+        raw
+        if isinstance(raw, dict)
+        else json.loads(raw, object_pairs_hook=unique_object)
+    )
     if not isinstance(body, dict) or body.keys() - allowed[protocol]:
         raise ValueError
     claude = protocol == "messages"
@@ -266,4 +274,4 @@ def parse(raw, path, version):
     if not count_only and (claude or "max_output_tokens" in body):
         view["max_tokens"] = body["max_tokens" if claude else "max_output_tokens"]
     _options(body, claude, view)
-    return Native(protocol, body, version, count_only), view
+    return Native(protocol, body, version, count_only, conversation), view

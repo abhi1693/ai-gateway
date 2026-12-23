@@ -347,12 +347,29 @@ async def _read_payload(request, decision, allow_tools):
         return view
     if protocol := request.scope.get("native_protocol"):
         try:
+            size = len(body)
+            conversation = None
+            if protocol == "responses":
+                from conversations import load
+
+                body = await compute(json.loads, body, object_pairs_hook=unique_object)
+                if not isinstance(body, dict):
+                    raise ValueError
+                if "conversation" in body:
+                    key = body.pop("conversation")
+                    if isinstance(key, dict) and set(key) == {"id"}:
+                        key = key["id"]
+                    conversation = await load(request.scope["token_meter"], key)
             native, view = await compute(
                 _native_payload,
                 body,
                 protocol,
                 request.headers.get("anthropic-version"),
+                conversation,
+                size,
             )
+        except HTTPException as exc:
+            return failure(exc.status_code, exc.detail)
         except content_files.FileProblem:
             raise
         except (
@@ -376,9 +393,11 @@ async def _read_payload(request, decision, allow_tools):
     return parse(body, decision, allow_tools)
 
 
-def _native_payload(body, protocol, version):
-    native, view = native_api.parse(body, protocol, version)
-    return native, validate_payload(view, len(body), decision=False, allow_tools=True)
+def _native_payload(body, protocol, version, conversation, size):
+    if conversation:
+        size = conversation.expand(body)
+    native, view = native_api.parse(body, protocol, version, conversation=conversation)
+    return native, validate_payload(view, size, decision=False, allow_tools=True)
 
 
 def parse(body, decision=False, allow_tools=False):
