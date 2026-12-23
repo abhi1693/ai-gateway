@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import database as db
 from failover import TRANSIENT
 from settings import CircuitBreaker, Strict
-from sqlmodel import col
+from sqlmodel import col, select
 
 if TYPE_CHECKING:
     from settings import Settings
@@ -37,7 +37,7 @@ def key(config: CircuitBreaker, model: str) -> str:
     return model if config.scope == "model" else ""
 
 
-def delay(row, config, now):
+def delay(row: db.ProviderCircuit, config: CircuitBreaker, now: float) -> int:
     if not config.enabled or not row.retry_at:
         return 0
     if row.retry_at > now:
@@ -56,7 +56,7 @@ async def describe(
     result: dict[str, list[dict[str, Any]]] = {}
     now = time.time()
     for row in await s.exec(
-        db.select(table)
+        select(table)
         .where(table.owner == owner, table.revision == revision)
         .order_by(col(table.connection), col(table.model))
     ):
@@ -115,9 +115,9 @@ def claim(meter: "Meter", now: float) -> None:
         meter.call["circuit"] = "half_open"
 
 
-def _failure_reason(meter):
+def _failure_reason(meter: "Meter", config: CircuitBreaker) -> str | None:
     obs = meter.observation
-    threshold = meter.breaker.slow_call_ms
+    threshold = config.slow_call_ms
     if obs.failure or not threshold or not obs.finished or not obs.dispatched:
         return obs.failure
     if 1000 * (obs.finished - obs.dispatched) > threshold:
@@ -126,12 +126,12 @@ def _failure_reason(meter):
     return None
 
 
-def _accept_observation(meter, row):
+def _accept_observation(meter: "Meter", row: db.ProviderCircuit | None) -> bool:
     """Only an active recovery probe may change an open circuit."""
     if not row or row.revision != meter.revision or not row.retry_at:
         # Another probe may already have closed or replaced this generation.
         return not meter.probe
-    if not meter.probe:
+    if not meter.probe or meter.run is None:
         # A regular call started before the circuit opened.
         return False
     trace = meter.run.report["trace_id"]
@@ -147,7 +147,7 @@ async def observe(
     """Count upstream availability independently of local validation and cancellation."""
     if not meter.breaker:
         return
-    reason = _failure_reason(meter)
+    reason = _failure_reason(meter, meter.breaker)
     if not _accept_observation(meter, row):
         return
     if not reason:
@@ -156,11 +156,18 @@ async def observe(
         return
     auth = reason in ("authentication", "forbidden")
     if auth or (meter.breaker.enabled and reason in UNHEALTHY):
-        _record_failure(s, meter, row, reason, auth=auth)
+        _record_failure(s, meter, row, reason, meter.breaker, auth=auth)
 
 
-def _record_failure(s, meter, row, reason, *, auth):
-    config = meter.breaker
+def _record_failure(
+    s: "AsyncSession",
+    meter: "Meter",
+    row: db.ProviderCircuit | None,
+    reason: str,
+    config: CircuitBreaker,
+    *,
+    auth: bool,
+) -> None:
     now = time.time()
     if not row:
         owner, connection, model = meter.circuit_key

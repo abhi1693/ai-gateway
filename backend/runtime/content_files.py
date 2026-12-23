@@ -204,7 +204,10 @@ def size_of(value: object) -> int:
     return len(raw)
 
 
-def part_info(part: object) -> tuple[str, str, str, int] | None:
+type FileInfo = tuple[str, str, str, int]
+
+
+def part_info(part: object) -> FileInfo | None:
     if not isinstance(part, dict) or not isinstance(part.get("type"), str):
         raise FileProblem("invalid_attachment")
     kind = part["type"]
@@ -264,7 +267,7 @@ def video_duration(value: object) -> TypeGuard[int]:
     return type(value) is int and 0 < value <= 3600
 
 
-def image_options(data, formats):
+def image_options(data: dict[str, Any], formats: list[str]) -> tuple[int, int]:
     options = data.get("image", {})
     if (
         not isinstance(options, dict)
@@ -547,7 +550,7 @@ async def worker(task: dict[str, Any]) -> dict[str, Any]:
     return response
 
 
-def collect(messages):
+def collect(messages: list[dict[str, Any]]) -> list[FileInfo]:
     return [
         info
         for m in messages
@@ -557,7 +560,9 @@ def collect(messages):
     ]
 
 
-def normalize(messages, files, extracted):
+def normalize(
+    messages: list[dict[str, Any]], files: list[FileInfo], extracted: list[str | None]
+) -> list[dict[str, Any]]:
     """Documents become quoted user data. Media stays in native chat parts."""
     remaining = iter(zip(files, extracted, strict=True))
     normalized = []
@@ -586,6 +591,7 @@ def normalize(messages, files, extracted):
                         + reference,
                     }
                 )
+        value: str | list[dict[str, Any]]
         if all(p["type"] == "text" for p in parts):
             value = "\n\n".join(p["text"] for p in parts)
         else:
@@ -596,10 +602,10 @@ def normalize(messages, files, extracted):
 
 @dataclass(slots=True)
 class Delivery:
-    document: dict | None
+    document: dict[str, Any] | None
     media: str | None
     audio_format: str | None
-    prompt: list | None
+    prompt: list[dict[str, Any]] | None
     # Validated PNG data is kept only for the duration of an opted-in edit.
     preserve: tuple[str, str] | None = None
     opaque: bool = False
@@ -711,7 +717,9 @@ async def checked_picture(
     return await compute(media_part, result["ext"], encoded)
 
 
-def provider_media(choices, delivery):
+def provider_media(
+    choices: list[dict[str, Any]], delivery: Delivery
+) -> list[tuple[str, str]]:
     """Project only inline media data. Do not return provider paths or arbitrary keys."""
     files = []
     for choice in choices:
@@ -737,16 +745,16 @@ def provider_media(choices, delivery):
             item = message["audio"]
             if not isinstance(item, dict):
                 raise FileProblem("invalid_provider_file")
-            ext = item.get("format", delivery.audio_format)
-            if ext not in ("wav", "mp3") or (
-                delivery.audio_format and ext != delivery.audio_format
+            audio_format = item.get("format", delivery.audio_format)
+            if audio_format not in ("wav", "mp3") or (
+                delivery.audio_format and audio_format != delivery.audio_format
             ):
                 raise FileProblem("invalid_provider_file")
             audio_data = item.get("data")
             if not isinstance(audio_data, str):
                 raise FileProblem("invalid_provider_file")
-            files.append((ext, audio_data))
-            audio = {"format": ext, "data": audio_data}
+            files.append((audio_format, audio_data))
+            audio = {"format": audio_format, "data": audio_data}
             if isinstance(item.get("transcript"), str):
                 audio["transcript"] = item["transcript"]
             message["audio"] = audio

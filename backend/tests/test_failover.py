@@ -661,6 +661,15 @@ async def test_shared_circuit_and_recovery(storage, probes):
         ).is_success and calls[-1] == ("b", "m")
 
 
+def test_detached_probe_cannot_change_open_circuit():
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(revision=1, retry_at=100, probes={"trace": 200})
+    meter = SimpleNamespace(revision=1, probe=row, run=None)
+    assert not circuits._accept_observation(meter, row)
+    assert row.probes == {"trace": 200}
+
+
 async def test_late_success_cannot_close_newly_opened_circuit(storage):
     await setup(storage, {"test": ROUTE})
     await configure(storage, {"failure_threshold": 1})

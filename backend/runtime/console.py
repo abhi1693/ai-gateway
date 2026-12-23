@@ -17,7 +17,7 @@ from settings import RuntimeSettings
 from timeline import Timeline
 
 if TYPE_CHECKING:
-    from starlette.types import ASGIApp
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
     from telemetry import Observer
 
 log = logging.getLogger("router")
@@ -49,7 +49,7 @@ _API_PATHS = {
 _APP_LOGGERS = {"router", "metadata", "telemetry", "insights", "database", "pool"}
 
 
-def safe_record(record):
+def safe_record(record: logging.LogRecord) -> bool | logging.LogRecord:
     # Uvicorn includes the raw query in some WebSocket messages, and library
     # exceptions may contain SQL arguments, headers, or upstream responses.
     if record.name in _APP_LOGGERS and not record.exc_info:
@@ -76,7 +76,7 @@ def safe_record(record):
 
 
 class JsonFormatter(logging.Formatter):
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
         event = getattr(record, "fields", None)
         if event is None:
             event = {"message": record.getMessage()}
@@ -93,7 +93,7 @@ class JsonFormatter(logging.Formatter):
 class LogQueue(QueueHandler):
     dropped = 0
 
-    def enqueue(self, record):
+    def enqueue(self, record: logging.LogRecord) -> None:
         try:
             self.queue.put_nowait(record)
         except queue.Full:
@@ -102,9 +102,14 @@ class LogQueue(QueueHandler):
 
 
 class LogWriter(QueueListener):
-    def enqueue_sentinel(self):
+    _sentinel: None = None
+
+    def enqueue_sentinel(self) -> None:
         # Only runs at process exit, after the event loop has stopped.
-        self.queue.put(self._sentinel)
+        if isinstance(self.queue, queue.Queue):
+            self.queue.put(self._sentinel)
+        else:
+            super().enqueue_sentinel()
 
 
 def configure() -> None:
@@ -219,16 +224,16 @@ class RequestLog:
         self.app = app
         self.observer = observer
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: "Scope", receive: "Receive", send: "Send") -> None:
         protocol = scope["type"]
         if protocol not in {"http", "websocket"}:
             return await self.app(scope, receive, send)
         clock = scope["timeline"] = Timeline()
         status = 500
-        fields = {}
+        fields: dict[str, str | int] = {}
         token = _context.set((clock, fields, self.observer))
-        first = None
-        started = None
+        first: int | None = None
+        started: float | None = None
         sent = False
         accepted = False
         stream_done = False
@@ -236,14 +241,14 @@ class RequestLog:
         if self.observer:
             self.observer.signals.active.labels(protocol).inc()
 
-        async def read():
+        async def read() -> "Message":
             nonlocal disconnected
             message = await receive()
             if message["type"] == "http.disconnect" and not sent:
                 disconnected = True
             return message
 
-        async def capture(message):
+        async def capture(message: "Message") -> None:
             nonlocal status, first, started, sent, accepted, stream_done
             kind = message["type"]
             if kind in (
