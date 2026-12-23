@@ -195,7 +195,7 @@ async def test_native_rejects_cross_provider_state_and_ambiguous_keys(storage):
             (OPENAI, RESP, KEY, 401),
             (CLAUDE, MSG, {**KEY, **AUTH}, 401),
             (CLAUDE, {**MSG, "model": "a/m"}, AUTH, 400),
-            (OPENAI, {**RESP, "model": "b/m"}, AUTH, 400),
+            (OPENAI, {**RESP, "model": "b/m", "stream": True}, AUTH, 400),
             (OPENAI, {**RESP, "model": "test"}, AUTH, 400),
             (OPENAI, {**RESP, "previous_response_id": "resp_1"}, AUTH, 400),
             (OPENAI, {**RESP, "store": "true"}, AUTH, 400),
@@ -238,7 +238,11 @@ async def test_native_admission(storage, restricted):
         return upstream(req)
 
     with TestClient(make(storage, send)) as c:
-        for path, body in ((CLAUDE, MSG), (OPENAI, RESP)):
+        for path, body in (
+            (CLAUDE, MSG),
+            (OPENAI, RESP),
+            (OPENAI, {**RESP, "model": "b/m"}),
+        ):
             response = c.post(path, json=body, headers=AUTH)
             assert response.status_code == (403 if restricted else 429), response.text
             assert response.json()["error"]["code"] == (
@@ -560,7 +564,7 @@ async def test_model_detail_native_endpoints(storage):
         assert alias["supported_endpoints"] == chat
         for model, endpoints in [
             ("a/m", [OPENAI, OPENAI_COUNT]),
-            ("b/m", [CLAUDE, ANTHROPIC_COUNT]),
+            ("b/m", [CLAUDE, ANTHROPIC_COUNT, OPENAI]),
         ]:
             item = client.get("/v1/models/" + model).json()
             assert item.keys() == alias.keys()

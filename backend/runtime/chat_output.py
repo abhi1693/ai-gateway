@@ -117,11 +117,11 @@ def _result_metadata(data, model, stream):
     return result
 
 
-def _public_message(part, finish, *, streaming):
+def _public_message(part, finish, *, streaming, allow_calls=False):
     if (
         not isinstance(part, dict)
         or part.get("role", "assistant") != "assistant"
-        or part.get("tool_calls")
+        or (part.get("tool_calls") and not allow_calls)
         or part.get("function_call")
     ):
         raise ValueError
@@ -133,12 +133,18 @@ def _public_message(part, finish, *, streaming):
     }
     if streaming:
         return message
+    if allow_calls and finish == "tool_calls":
+        calls = part.get("tool_calls")
+        if not isinstance(calls, list) or not calls:
+            raise ValueError
+        message["tool_calls"] = calls
     for key in _MEDIA_FIELDS:
         if part.get(key) is not None and part[key] != []:
             message[key] = part[key]
     if (
         part.get("content") is None
         and not any(message.get(key) for key in _MEDIA_FIELDS)
+        and not message.get("tool_calls")
         and not part.get("refusal")
         and finish not in _EMPTY_FINISH_REASONS
     ):
@@ -147,7 +153,7 @@ def _public_message(part, finish, *, streaming):
     return message
 
 
-def _public_choices(choices, *, streaming):
+def _public_choices(choices, *, streaming, translated=False):
     result = []
     indices = set()
     field = "delta" if streaming else "message"
@@ -158,15 +164,18 @@ def _public_choices(choices, *, streaming):
         index = choice.get("index", i)
         if type(index) is not int or index < 0 or index in indices:
             raise ValueError
-        if finish not in _FINISH_REASONS:
+        allow_calls = translated and not streaming and finish == "tool_calls"
+        if not allow_calls and finish not in _FINISH_REASONS:
             raise ValueError
         indices.add(index)
-        message = _public_message(choice.get(field), finish, streaming=streaming)
+        message = _public_message(
+            choice.get(field), finish, streaming=streaming, allow_calls=allow_calls
+        )
         result.append({"index": index, field: message, "finish_reason": finish})
     return result
 
 
-def public_result(data, model, *, stream=None, usage=None):
+def public_result(data, model, *, stream=None, usage=None, translated=False):
     if (
         not isinstance(data, dict)
         or "error" in data
@@ -177,7 +186,9 @@ def public_result(data, model, *, stream=None, usage=None):
     if not data["choices"] and not (streaming and usage):
         raise ValueError
     result = _result_metadata(data, model, stream)
-    result["choices"] = _public_choices(data["choices"], streaming=streaming)
+    result["choices"] = _public_choices(
+        data["choices"], streaming=streaming, translated=translated
+    )
     if usage:
         result["usage"] = usage
     return result

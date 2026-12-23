@@ -35,6 +35,7 @@ class Native:
     count_only: bool = False
     conversation: "Conversation | None" = None
     previous_id: str | None = None
+    translated: bool = False
 
     @property
     def path(self):

@@ -242,7 +242,7 @@ For [OpenAI model retrieval](https://developers.openai.com/api/reference/resourc
 
 Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. The gateway filters capabilities by access policy and omits provider lifecycle data.
 
-Single-model responses for direct models and aliases include `supported_endpoints` and `capabilities`. Direct text models advertise native generation routes based on the connection adapter. Official OpenAI and Anthropic API connections also advertise their token-counting endpoints. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
+Single-model responses for direct models and aliases include `supported_endpoints` and `capabilities`. Direct text models advertise Responses for both native and translated generation. Official OpenAI and Anthropic API connections also advertise their token-counting endpoints. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
 
 The top-level fields `context_length`, `architecture.input_modalities`, `architecture.output_modalities`, `top_provider.max_completion_tokens` and `reasoning_efforts` summarize values shared across all combinations. A summary is `null` when the value is unknown or varies. Check the individual combinations for details.
 
@@ -293,12 +293,18 @@ with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
 
 | Route | Upstream | Behavior |
 | --- | --- | --- |
-| `POST /v1/responses` | OpenAI Responses | Accepts a string or inline input items. The gateway always sends `store: false` upstream. Set `store: true` to retain the result in the gateway and [continue from its ID](#continue-a-response). The project output limit applies when omitted. |
+| `POST /v1/responses` | Native Responses or translated chat | Accepts a string or inline input items. The gateway sends `store: false` to native Responses providers and omits the storage option on other transports. Set `store: true` to retain the result in the gateway and [continue from its ID](#continue-a-response). The project output limit applies when omitted. |
 | `POST /v1/messages` | Anthropic Messages | Requires `messages` and `max_tokens`. Accepts `anthropic-version` values `2023-06-01` and `2026-10-21`, defaulting to the latter. |
 
-Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
+Both native routes support text, inline base64 images, client-side function tools and JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
 
-Use a direct Anthropic API connection for Messages. Responses routing is enabled for OpenAI, OpenRouter, xAI, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The selected server and model must support the Responses wire format and the requested options. Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+Use a direct Anthropic API connection for Messages. For Responses, choose a direct text model from the catalog.
+
+- Native connections use the provider’s Responses endpoint. These include OpenAI, OpenRouter, xAI API keys, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The server must support the requested options. The gateway never retries a rejected native request on a different transport.
+- Other compatible direct connections use non-streaming translation. For example, `client.responses.create(model="anthropic/claude-model", input="hi")` uses Messages when the connection named `anthropic` is an Anthropic API connection. Replace the example ID with one from your catalog. Gemini uses its Chat Completions interface. Subscription connections use their configured adapters.
+- Translated requests support text and model-specific options. Function calls are available over Messages and compatible Chat Completions transports. Codex and Grok subscription adapters do not translate function calls. Use a native Responses connection for streaming, background jobs, reasoning summaries or text verbosity. Input token counting still requires a compatible native counting endpoint.
+
+Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Responses and Messages bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases and gateway-managed search.
 
 ### Stored Chat Completions
 
@@ -450,7 +456,7 @@ Encrypted history expires 24 hours after the last write. Access requires the ori
 
 ### Background responses
 
-Send `background: true` on `POST /v1/responses` with any direct connection that supports Responses. The gateway queues one ordinary provider request. The worker applies current grants, model availability, limits and budgets at execution time. No upstream background API is required. This mode requires non-streaming inline input. Omit `conversation` and either omit `store` or set it to `true`.
+Send `background: true` on `POST /v1/responses` with a direct connection that supports native Responses. The gateway queues one ordinary provider request. The worker applies current grants, model availability, limits and budgets at execution time. No upstream background API is required. This mode requires non-streaming inline input. Omit `conversation` and either omit `store` or set it to `true`.
 
 ```python
 with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:

@@ -177,7 +177,7 @@ def summarize(profiles):
     }
 
 
-def model_endpoints(variants, purpose, provider):
+def model_endpoints(variants, purpose, provider, *, direct):
     if not variants:
         return []
     if purpose == "rerank":
@@ -202,6 +202,8 @@ def model_endpoints(variants, purpose, provider):
         paths.append("/v1/responses/compact")
         if provider:
             paths.extend(f"/v1/{path}" for path in native_paths(provider))
+        if direct and "/v1/responses" not in paths:
+            paths.append("/v1/responses")
     if any(v.get("video_backend") for v in variants):
         paths.append(video_delivery.PATH)
     if any(v.get("image_min_inputs") == 0 for v in variants):
@@ -216,7 +218,7 @@ def model_endpoints(variants, purpose, provider):
     return paths
 
 
-def model_metadata(profiles, limit, purpose, provider):
+def model_metadata(profiles, limit, purpose, provider, *, direct):
     """Only publish request-facing fields. Collapse indistinguishable paths."""
     variants = {}
     for shape, facts, policy, book in profiles:
@@ -299,7 +301,9 @@ def model_metadata(profiles, limit, purpose, provider):
         },
         "top_provider": {"max_completion_tokens": common("max_output_tokens")},
         "reasoning_efforts": common("reasoning_efforts"),
-        "supported_endpoints": model_endpoints(choices, purpose, provider),
+        "supported_endpoints": model_endpoints(
+            choices, purpose, provider, direct=direct
+        ),
         "capabilities": choices,
     }
 
@@ -872,7 +876,13 @@ def install(
             entry = entries[0]
             provider = None if entry["is_alias"] else cfg.providers.get(source)
             entry.update(
-                model_metadata(priced_paths(), project.max_tokens, purpose, provider)
+                model_metadata(
+                    priced_paths(),
+                    project.max_tokens,
+                    purpose,
+                    provider,
+                    direct=not entry["is_alias"],
+                )
             )
             if "x-api-key" in request.headers or "anthropic-version" in request.headers:
                 # The gateway catalog uses epoch zero for unknown creation times.

@@ -333,7 +333,7 @@ class ProviderDispatch:
             project.max_tokens,
             decision=decision,
             delivery=call.delivery,
-            native=call.native,
+            native=call.passthrough,
         )
 
     def reserve_source(self, member, admission, stack):

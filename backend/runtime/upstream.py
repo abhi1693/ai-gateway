@@ -78,6 +78,10 @@ class ProviderCall:
     embedding: EmbeddingExchange | None = None
 
     @property
+    def passthrough(self):
+        return self.native if self.native and not self.native.translated else None
+
+    @property
     def public_model(self):
         return (
             self.run.report["requested"] if self.run and self.run.alias else self.model
@@ -512,7 +516,7 @@ class ProviderCall:
             return await speech.receive(upstream, mime, self)
         if protocol == "embeddings":
             return await embeddings.receive(upstream, mime, data, self)
-        if self.native:
+        if self.passthrough:
             return await native_output.receive(
                 upstream, mime, data, self.native, meter, stack
             )
@@ -649,7 +653,12 @@ class ProviderCall:
             result = (
                 grok_responses.result(body, model, openai=openai, meter=meter)
                 if responses
-                else public_result(body, model, usage=usage)
+                else public_result(
+                    body,
+                    model,
+                    usage=usage,
+                    translated=bool(self.native and self.native.translated),
+                )
             )
         return await self.result(result, len(raw))
 

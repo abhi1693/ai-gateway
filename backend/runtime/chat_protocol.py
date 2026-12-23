@@ -190,6 +190,10 @@ def failure(
     )
     if code == "native_connection_required":
         message = "Use a direct connection for this provider. Prefix the model with the connection name or set X-AI-Provider."
+    if code == "responses_streaming_requires_native":
+        message = "This connection supports non-streaming Responses only. Set stream to false or choose a native Responses connection."
+    if code == "unsupported_responses_options":
+        message = "This connection can translate reasoning effort, text format and basic function choices. Remove other reasoning, text or tool choice options."
     if code == "invalid_token_count_request":
         message = "Supply a direct model and inline input or messages. Omit output token limits, streaming, sampling and storage options when counting tokens."
     if code == "unsupported_compaction_input":

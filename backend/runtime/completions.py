@@ -62,6 +62,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from models.codex import CodexModel
 from pool import matches
+from protocols.responses import Responses
 from providers import Capabilities, definition
 from settings import FeaturePolicy, Settings
 from sqlalchemy.exc import SQLAlchemyError
@@ -1094,12 +1095,24 @@ def install(
         if target is None:
             return failure(400, "provider_or_alias_required")
         native = request.scope.get("native_request")
-        if native and (
-            target not in project.providers
-            or target not in cfg.providers
-            or not native.matches(cfg.providers[target])
-        ):
-            return failure(400, "native_connection_required")
+        if native:
+            if target not in project.providers and not (
+                target in cfg.accounts and "codex" in project.providers
+            ):
+                return failure(400, "native_connection_required")
+            provider = cfg.providers.get(target)
+            passthrough = provider is not None and native.matches(provider)
+            if not passthrough:
+                if (
+                    native.protocol != "responses"
+                    or native.count_only
+                    or (target not in cfg.providers and target not in cfg.accounts)
+                ):
+                    return failure(400, "native_connection_required")
+                if native.body.get("stream"):
+                    return failure(400, "responses_streaming_requires_native")
+                native = replace(native, translated=True)
+                request.scope["native_request"] = native
         model = data["model"]
         before = time.monotonic()
         try:
@@ -1117,6 +1130,14 @@ def install(
             return failure(503, "model_catalog_unavailable")
         if model not in catalog:
             return failure(404, "model_not_found")
+        if native and native.translated:
+            protocol = (
+                "codex"
+                if target in cfg.accounts
+                else support_for(target, model).for_request(data).protocol
+            )
+            if issue := Responses.translation_error(native.body, protocol, data):
+                return failure(400, issue)
         if plan := data.get("_embedding"):
             if plan.token_ids and services[target].text_inputs_only:
                 return failure(400, "unsupported_embedding_input")

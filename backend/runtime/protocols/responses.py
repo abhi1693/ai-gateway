@@ -25,6 +25,33 @@ class Responses(RequestAdapter):
     accepts_string = True
     instruction_key = "instructions"
 
+    @staticmethod
+    def translation_error(body, protocol, data):
+        """Reject semantics the destination adapter would otherwise drop."""
+        if protocol not in ("chat", "messages", "responses", "codex"):
+            return "unsupported_responses_model"
+        if (body.get("reasoning") or {}).keys() - {"effort"} or (
+            body.get("text") or {}
+        ).keys() - {"format"}:
+            return "unsupported_responses_options"
+        if protocol in ("codex", "responses") and (
+            "tools" in data
+            or any(m["role"] == "tool" or "tool_calls" in m for m in data["messages"])
+        ):
+            return "unsupported_tools"
+        if any(
+            tool.keys() - {"name", "type", "parameters", "description", "strict"}
+            for tool in body.get("tools", ())
+        ):
+            return "unsupported_responses_options"
+        choice = body.get("tool_choice", "auto")
+        if isinstance(choice, dict):
+            if choice.get("type") != "function" or choice.keys() - {"type", "name"}:
+                return "unsupported_responses_options"
+        elif choice not in ("auto", "none", "required"):
+            return "unsupported_responses_options"
+        return None
+
     def generation(self, limit):
         return {"max_output_tokens": limit, "store": False}
 
