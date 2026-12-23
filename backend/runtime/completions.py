@@ -672,15 +672,7 @@ def install(
         ):
             raise HTTPException(403, "alias_required")
         native = request.scope.get("native_request")
-        if (
-            native
-            and routed
-            and (
-                native.protocol != "responses"
-                or native.count_only
-                or request.scope.get("background_response")
-            )
-        ):
+        if native and routed and (native.protocol != "responses" or native.count_only):
             raise HTTPException(400, "native_connection_required")
         if not native and "tools" in data:
             try:

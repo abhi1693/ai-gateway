@@ -5,8 +5,11 @@ import job_store
 import pytest
 from service import Router
 from test_alias_execution import AUTH
+from test_aliases import A, B
 from test_embedding_providers import configure
 from test_native_api import OPENAI, RESP, output, setup_native, upstream
+from test_routing import update_alias
+from token_policy import Policy
 
 BODY = {**RESP, "background": True}
 
@@ -14,6 +17,7 @@ BODY = {**RESP, "background": True}
 @pytest.mark.parametrize(
     "service",
     [
+        "gemini",
         "openai",
         "openrouter",
         "xai",
@@ -34,6 +38,27 @@ async def test_worker(storage, service):
     def send(request):
         if request.method == "GET":
             return upstream(request)
+        if service == "gemini":
+            assert str(request.url) == base.rstrip("/") + "/chat/completions"
+            data = json.loads(request.content)
+            assert not {"store", "background", "input"} & data.keys()
+            assert data["messages"][0]["content"] == "hi"
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "Hi"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 3,
+                        "completion_tokens": 2,
+                        "total_tokens": 5,
+                    },
+                },
+            )
         assert str(request.url) == base.rstrip("/") + "/responses"
         data = json.loads(request.content)
         assert data["store"] is False and "background" not in data
@@ -69,7 +94,7 @@ async def test_cancel(storage):
         for bad in [
             {"store": False},
             {"stream": True},
-            {"model": "b/m"},
+            {"conversation": "conv_invalid"},
             {"background": 1},
         ]:
             assert (await c.post(OPENAI, json={**BODY, **bad})).status_code == 400
@@ -81,7 +106,8 @@ async def test_cancel(storage):
         assert await job_store.claim(storage) is None
 
 
-async def test_sdk_cancel_running(storage):
+@pytest.mark.parametrize("model", ["a/m", "b/m", "test"])
+async def test_sdk_cancel_running(storage, model):
     import database as db
     from openai import AsyncOpenAI
 
@@ -104,9 +130,10 @@ async def test_sdk_cancel_running(storage):
             api_key="air_test", base_url="http://test/v1", http_client=c, max_retries=0
         )
         headers = {"Idempotency-Key": "background-test"}
-        response = await client.responses.create(**BODY, extra_headers=headers)
+        body = {**BODY, "model": model}
+        response = await client.responses.create(**body, extra_headers=headers)
         assert (
-            await client.responses.create(**BODY, extra_headers=headers)
+            await client.responses.create(**body, extra_headers=headers)
         ).id == response.id
         job = await job_store.claim(storage, batch=False)
         other = {"Authorization": "Bearer air_other"}
@@ -160,3 +187,55 @@ async def test_continue_background(storage):
         assert len(sent[-1]["input"]) == 3 and "previous_response_id" not in sent[-1]
         third = await c.post(OPENAI, json={**RESP, "previous_response_id": second})
         assert third.status_code == 200 and len(sent[-1]["input"]) == 5
+
+
+@pytest.mark.parametrize("alias", [True, False])
+async def test_translated_background(storage, alias):
+    await setup_native(storage, Policy(aliases=["test"]) if alias else None)
+    await update_alias(storage, strategy="failover", targets=[A, B])
+    paths = []
+
+    def send(req):
+        if req.method == "GET":
+            return upstream(req)
+        paths.append(req.url.path)
+        data = json.loads(req.content)
+        assert "background" not in data and data["model"] == "m"
+        if req.url.path == "/v1/responses":
+            return httpx.Response(503, json={"error": {"message": "temporary"}})
+        assert data["messages"][0]["content"][0]["text"] == "hi"
+        assert "store" not in data and "input" not in data
+        return httpx.Response(200, json=output(True))
+
+    router = Router(storage, transport=httpx.MockTransport(send))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as c:
+        model = "test" if alias else "b/m"
+        if alias:
+            assert (
+                await c.post(OPENAI, json={**BODY, "model": "b/m"})
+            ).status_code == 403
+        made = await c.post(OPENAI, json={**BODY, "model": model})
+        assert made.status_code == 200, made.text
+        assert made.json()["model"] == model and not paths
+        path = made.headers["location"]
+        job = await job_store.claim(storage, batch=False)
+        state = await router.jobs.execute(job)
+        result = (await c.get(path)).json()
+        assert state == "succeeded", result
+        assert paths == (["/v1/responses"] if alias else []) + ["/v1/messages"]
+        assert result["output"][0]["content"][0]["text"] == "Hi"
+        assert result["background"] and result["store"]
+        assert result["id"] == made.json()["id"]
+        if alias:
+            assert result["model"] == model
+        follow = await c.post(
+            OPENAI,
+            json={
+                "model": model,
+                "input": "next",
+                "previous_response_id": result["id"],
+            },
+        )
+        assert follow.status_code == 200, follow.text

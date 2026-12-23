@@ -108,12 +108,7 @@ class JobSubmission:
             ):
                 raise HTTPException(403, "decision_model_not_granted")
             return model, alias
-        target = self.direct_target(project, policy, headers, body)
-        if native := request.scope.get("native_request"):
-            provider = cfg.providers.get(target.split("/", 1)[0])
-            if not provider or not native.matches(provider):
-                raise HTTPException(400, "native_connection_required")
-        return target, None
+        return self.direct_target(project, policy, headers, body), None
 
     def direct_target(self, project, policy, headers, body):
         if policy.aliases is not None:

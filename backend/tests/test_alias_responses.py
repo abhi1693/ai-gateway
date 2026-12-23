@@ -97,12 +97,11 @@ async def test_validate_before_persist(storage):
         ]
 
 
-async def test_reject_unavailable_alias_modes(storage):
+async def test_reject_alias_token_count(storage):
     await setup_native(storage)
     with TestClient(
         make(storage, lambda _: pytest.fail("unexpected dispatch")), headers=AUTH
     ) as client:
-        assert client.post(OPENAI, json={**BODY, "background": True}).status_code == 400
         assert (
             client.post(OPENAI_COUNT, json={"model": "test", "input": "hi"}).status_code
             == 400

@@ -302,7 +302,7 @@ Use a direct Anthropic API connection for Messages. For Responses, choose a dire
 
 - Native connections use the provider’s Responses endpoint. These include OpenAI, OpenRouter, xAI API keys, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The server must support the requested options. The gateway never retries a rejected native request on a different transport.
 - Other compatible connections translate JSON replies and streaming events. For example, `client.responses.create(model="anthropic/claude-model", input="hi")` uses Messages when the connection named `anthropic` is an Anthropic API connection. Replace the example ID with one from your catalog. Gemini uses its Chat Completions interface. Subscription connections use their configured adapters.
-- Translated requests support text and model-specific options. Function calls are available over Messages and compatible Chat Completions transports. Codex and Grok subscription adapters do not translate function calls. Use a native Responses connection for background jobs, reasoning summaries or text verbosity. Input token counting still requires a compatible native counting endpoint.
+- Translated requests support text and model-specific options. Function calls are available over Messages and compatible Chat Completions transports. Codex and Grok subscription adapters do not translate function calls. Use a native Responses connection for reasoning summaries or text verbosity. Input token counting still requires a compatible native counting endpoint.
 
 Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Responses and Messages bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for gateway-managed search and aliases that require it.
 
@@ -324,7 +324,7 @@ with client.responses.stream(model="research", input="hi", store=True) as stream
 
 The gateway holds setup events until the provider starts answering. An eligible failure before that point can trigger failover. After output starts, an interruption ends the stream with an error. The gateway never appends a second provider’s answer. Aliases that require validation, review or final usage checks can buffer the answer and replay it as events after acceptance.
 
-Background jobs and input token counting require a compatible direct connection.
+Aliases support background jobs. Input token counting requires a compatible direct connection.
 
 ### Stored Chat Completions
 
@@ -478,7 +478,7 @@ Encrypted history expires 24 hours after the last write. Access requires the ori
 
 ### Background responses
 
-Send `background: true` on `POST /v1/responses` with a direct connection that supports native Responses. The gateway queues one ordinary provider request. The worker applies current grants, model availability, limits and budgets at execution time. No upstream background API is required. This mode requires non-streaming inline input. Omit `conversation` and either omit `store` or set it to `true`.
+Send `background: true` on `POST /v1/responses` with an authorized direct model or published text alias. The worker uses the same native or translated provider adapters and alias failover rules as a foreground request. One response ID covers all attempts. The worker applies current grants, model availability, limits and budgets at execution time. No upstream background API is required. Use non-streaming inline input. You can supply `previous_response_id` to continue a completed response. Omit `conversation` and either omit `store` or set it to `true`.
 
 ```python
 with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
