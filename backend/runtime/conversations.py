@@ -25,7 +25,9 @@ RESOURCE = PATH + "/{conversation_id}"
 ITEMS = RESOURCE + "/items"
 
 
-def metadata(value, *, error="invalid_conversation_request"):
+def metadata(
+    value: object, *, error: str = "invalid_conversation_request"
+) -> dict[str, str]:
     if value is None:
         return {}
     if not (
@@ -57,7 +59,7 @@ class Conversation:
             raise HTTPException(413, "conversation_too_large")
         return store.encrypt(self.row, self.doc)
 
-    def expand(self, body):
+    def expand(self, body: Payload) -> int:
         values = body.get("input")
         if isinstance(values, str):
             values = [{"role": "user", "content": values}]

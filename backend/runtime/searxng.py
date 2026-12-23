@@ -41,7 +41,7 @@ def requested(data: Mapping[str, object]) -> bool:
     return isinstance(options, dict) and options.get("provider") == "searxng"
 
 
-def valid(options):
+def valid(options: object) -> bool:
     if options == {} or options == OPTION:
         return True
     return (

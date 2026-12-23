@@ -81,6 +81,9 @@ files = [
     "runtime/journal.py",
     "runtime/routing.py",
     "runtime/contracts.py",
+    "runtime/playground.py",
+    "runtime/playground_store.py",
+    "runtime/workspace_inference.py",
     "runtime/export_openapi.py",
     "runtime/timeline.py",
 ]

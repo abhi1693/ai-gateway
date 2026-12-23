@@ -3,7 +3,7 @@
 import asyncio
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import chat_protocol
 import content_files
@@ -11,7 +11,7 @@ import playground_store as store
 from async_work import complete, compute, decode
 from cryptography.fernet import InvalidToken
 from fastapi import FastAPI, HTTPException, Query, Request, Response, params
-from jobs import PRIVATE
+from job_submission import PRIVATE
 from providers import ImageProfile
 from pydantic import Field
 from router_json import render
@@ -20,12 +20,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
-from starlette.types import Message
+from starlette.types import Message, Receive, Scope, Send
 from workspace_inference import authorized_call, workspace_credential
 
 if TYPE_CHECKING:
     from auth import SessionDependency
-    from service import Router
+    from service import ResolvedToken, Router
 
 CHAT = "/v1/chat/completions"
 ROOT = "/api/workspace/playground"
@@ -90,12 +90,12 @@ class SendSpeech(Strict):
 class Completion:
     """Fold the gateway's normalized SSE frames into an inspectable completion."""
 
-    def __init__(self):
-        self.info = {}
-        self.choices = {}
+    def __init__(self) -> None:
+        self.info: dict[str, Any] = {}
+        self.choices: dict[int, dict[str, Any]] = {}
         self.size = 0
         self.done = False
-        self.error = None
+        self.error: dict[str, Any] | None = None
 
     async def event(self, raw: bytes) -> bool:
         if raw == b"data: [DONE]\n\n":
@@ -132,7 +132,7 @@ class Completion:
                 current["finish_reason"] = choice["finish_reason"]
         return token
 
-    def result(self):
+    def result(self) -> dict[str, Any]:
         for choice in self.choices.values():
             for field in ("content", "refusal"):
                 if parts := choice["message"].get(field):
@@ -149,8 +149,8 @@ class ResponseEvents:
     """Keep the terminal Responses envelope and forward text deltas as they arrive."""
 
     done = False
-    error = None
-    response = None
+    error: dict[str, Any] | None = None
+    response: dict[str, Any] | None = None
 
     async def event(self, raw: bytes) -> bool:
         if len(raw) > LIMIT:
@@ -168,20 +168,21 @@ class ResponseEvents:
             )
         return kind in ("response.output_text.delta", "response.refusal.delta")
 
-    def result(self):
+    def result(self) -> dict[str, Any] | None:
         return {"error": self.error} if self.error else self.response
 
 
-def turn_status(response):
-    return {
+def turn_status(response: dict[str, Any]) -> store.Status:
+    statuses: dict[str, store.Status] = {
         "queued": "running",
         "in_progress": "running",
         "cancelled": "cancelled",
         "failed": "failed",
-    }.get(response.get("status"), "completed")
+    }
+    return statuses.get(response.get("status", ""), "completed")
 
 
-def wire_request(data):
+def wire_request(data: dict[str, Any]) -> bytes:
     raw = render(data)
     # Bound and validate before persisting arbitrary JSON or allocating message rows.
     if "input" in data:
@@ -240,13 +241,20 @@ class DeliveryState:
 class GatewayResponse(Response):
     """Forward SSE immediately, preserving disconnects and committing before DONE."""
 
-    def __init__(self, engine, router, credential, body, wire):
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        router: "Router",
+        credential: "ResolvedToken",
+        body: store.SendChat,
+        wire: bytes,
+    ) -> None:
         super().__init__()
         self.engine, self.router, self.credential = engine, router, credential
         self.body_model, self.wire = body, wire
 
-    async def __call__(self, scope, receive, send):
-        child = {}
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        child: Scope = {}
         committed = False
         try:
             committed = await self.deliver(scope, receive, send, child)
@@ -254,7 +262,9 @@ class GatewayResponse(Response):
             if flow := child.get("reuse"):
                 await flow.finish(committed)
 
-    async def deliver(self, scope, receive, send, child):
+    async def deliver(
+        self, scope: Scope, receive: Receive, send: Send, child: Scope
+    ) -> bool:
         body = self.body_model
         token, workspace = self.credential
         owner = workspace.id
@@ -289,7 +299,7 @@ class GatewayResponse(Response):
         )
         sent_request = False
 
-        async def read():
+        async def read() -> Message:
             nonlocal sent_request
             if not sent_request:
                 sent_request = True
@@ -297,7 +307,8 @@ class GatewayResponse(Response):
             return await receive()
 
         if body.validate_only:
-            return await self.router.dispatch(child, read, send, token, workspace)
+            await self.router.dispatch(child, read, send, token, workspace)
+            return False
 
         request_id = scope["timeline"].id
         chat, number = await store.start(self.engine, owner, body, request_id)
@@ -308,7 +319,7 @@ class GatewayResponse(Response):
         recorder = ResponseEvents() if responses else Completion()
         delivery = DeliveryState()
         response = None
-        status = "interrupted"
+        status: store.Status = "interrupted"
         raw = bytearray()
         saved = False
 
@@ -460,8 +471,9 @@ def install(
         speech: bool = False,
         transcription: bool = False,
         source: str | None = Query(None, pattern=r"^[a-zA-Z0-9_-]{1,48}$"),
-        user=session,
-    ):
+        *,
+        user: Annotated[dict[str, Any], session],
+    ) -> list[PlaygroundTarget]:
         response.headers.update(PRIVATE)
         data = await authorized_call(
             engine,
@@ -495,8 +507,9 @@ def install(
         revision: int,
         token_id: str = Query(min_length=1, max_length=80),
         target: str = Query(min_length=1, max_length=512),
-        user=session,
-    ):
+        *,
+        user: Annotated[dict[str, Any], session],
+    ) -> list[dict[str, Any]]:
         response.headers.update(PRIVATE)
         data = await authorized_call(
             engine, router, user, token_id, revision, speech=True, target=target
@@ -535,8 +548,9 @@ def install(
         revision: int,
         turn_id: store.Identifier,
         token_id: str = Query(min_length=1, max_length=80),
-        user=session,
-    ):
+        *,
+        user: Annotated[dict[str, Any], session],
+    ) -> Response:
         return await authorized_call(
             engine,
             router,
@@ -561,7 +575,9 @@ def install(
         },
         max_body_size=content_files.TEXT_LIMIT + 4096,
     )
-    async def synthesize(body: SendSpeech, user=session):
+    async def synthesize(
+        body: SendSpeech, user: Annotated[dict[str, Any], session]
+    ) -> Response:
         return await authorized_call(
             engine,
             router,
@@ -582,8 +598,9 @@ def install(
         revision: int,
         token_id: str = Query(min_length=1, max_length=80),
         target: str = Query(min_length=1, max_length=320),
-        user=session,
-    ):
+        *,
+        user: Annotated[dict[str, Any], session],
+    ) -> TargetCapabilities:
         response.headers.update(PRIVATE)
         data = await authorized_call(
             engine, router, user, token_id, revision, target=target
@@ -620,7 +637,11 @@ def install(
         responses={200: {"content": {"text/event-stream": {}}}},
         max_body_size=content_files.WIRE_LIMIT + 4096,
     )
-    async def submit(body: store.SendChat, user=session):
+    async def submit(
+        body: store.SendChat, user: Annotated[dict[str, Any], session]
+    ) -> Response:
+        if router is None:
+            raise HTTPException(503, "Inference unavailable")
         credential = await workspace_credential(
             engine, router, user, body.token_id, body.revision
         )
@@ -645,10 +666,10 @@ def install(
     )
     async def listing(
         response: Response,
-        user=session,
+        user: Annotated[dict[str, Any], session],
         offset: int = Query(0, ge=0),
         limit: int = Query(40, ge=1, le=100),
-    ):
+    ) -> store.ChatHistory:
         response.headers.update(PRIVATE)
         try:
             return await store.history(engine, user["owner"], offset, limit)
@@ -657,7 +678,12 @@ def install(
                 503, "Chat history is unavailable.", headers=PRIVATE
             ) from None
 
-    async def background(user, turn, response, cancel_turn=None):
+    async def background(
+        user: dict[str, Any],
+        turn: store.Turn,
+        response: dict[str, Any],
+        cancel_turn: str | None = None,
+    ) -> dict[str, Any]:
         if cancel_turn and turn.id != cancel_turn:
             raise HTTPException(409, "This turn is no longer active.")
         status, result = await authorized_call(
@@ -696,8 +722,10 @@ def install(
         status_code=204,
     )
     async def cancel(
-        chat_id: store.Identifier, turn_id: store.Identifier, user=session
-    ):
+        chat_id: store.Identifier,
+        turn_id: store.Identifier,
+        user: Annotated[dict[str, Any], session],
+    ) -> None:
         await store.detail(
             engine,
             user["owner"],
@@ -714,8 +742,9 @@ def install(
         request: Request,
         chat_id: store.Identifier,
         number: int | None = Query(None, ge=1),
-        user=session,
-    ):
+        *,
+        user: Annotated[dict[str, Any], session],
+    ) -> Response:
         try:
             data = await store.detail(
                 engine,
@@ -740,13 +769,19 @@ def install(
         status_code=204,
         max_body_size=2048,
     )
-    async def rename(chat_id: store.Identifier, body: store.RenameChat, user=session):
+    async def rename(
+        chat_id: store.Identifier,
+        body: store.RenameChat,
+        user: Annotated[dict[str, Any], session],
+    ) -> None:
         await store.rename(engine, user["owner"], chat_id, body.title)
 
     @api.delete(
         ROOT + "/chats/{chat_id}", operation_id="deletePlaygroundChat", status_code=204
     )
-    async def erase(chat_id: store.Identifier, user=session):
+    async def erase(
+        chat_id: store.Identifier, user: Annotated[dict[str, Any], session]
+    ) -> None:
         await store.remove(engine, user["owner"], chat_id)
         if router:
             await router.cache.purge(user["owner"], "chat", chat_id)

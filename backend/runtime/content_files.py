@@ -322,7 +322,7 @@ def image_options(data, formats):
     return 0, 0
 
 
-def validate(data, wire_size):
+def validate(data: dict[str, Any], wire_size: int) -> None:
     """Validate shape and limits before storing the original request in the queue."""
     size = encoded_size = 0
     formats = []

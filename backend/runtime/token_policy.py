@@ -43,7 +43,7 @@ class Policy(Strict):
             raise ValueError("Invalid model selection")
         return self
 
-    def active(self):
+    def active(self) -> bool:
         return not self.paused and (self.expires is None or self.expires > time.time())
 
     def restricted(self):

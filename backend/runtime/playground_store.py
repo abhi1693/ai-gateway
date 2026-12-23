@@ -3,26 +3,30 @@
 import hmac
 import json
 import time
-from typing import Annotated, Literal
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, Literal, Required, TypedDict, Unpack
 
 import database as db
 from async_work import compute
-from cryptography.fernet import InvalidToken
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 from router_json import render
 from settings import EncryptionSettings, Strict
 from sqlalchemy import delete, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import SelectOfScalar
 
 Chat = db.PlaygroundChat
 Turn = db.PlaygroundTurn
 Message = db.PlaygroundMessage
 Identifier = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 Status = Literal["running", "completed", "failed", "cancelled", "interrupted"]
+_STATUS = TypeAdapter(Status)
 # A killed process cannot finish its turn. This exceeds the maximum alias deadline.
 STALE = 3660
 
@@ -57,8 +61,8 @@ class ChatDetail(Strict):
     request_id: str | None
     trace_id: str | None
     cache: TurnCache | None = None
-    request: dict
-    response: dict | None
+    request: dict[str, Any]
+    response: dict[str, Any] | None
 
 
 class RenameChat(Strict):
@@ -71,20 +75,28 @@ class SendChat(Strict):
     turn_id: Identifier
     chat_id: Identifier | None = None
     head: Identifier | None = None
-    request: dict
+    request: dict[str, Any]
     validate_only: bool = False
     bypass_response_cache: bool = False
 
 
-def binding(owner, chat, purpose, key):
+type Key = str | list[str]
+type Payload = dict[str, Any]
+
+
+def binding(owner: str, chat: str, purpose: str, key: Key) -> bytes:
     return render(["playground", owner, chat, purpose, key]) + b"\n"
 
 
-def seal(cipher, owner, chat, purpose, key, value):
+def seal(
+    cipher: Fernet, owner: str, chat: str, purpose: str, key: Key, value: object
+) -> bytes:
     return cipher.encrypt(binding(owner, chat, purpose, key) + render(value))
 
 
-def unseal(cipher, owner, chat, purpose, key, value):
+def unseal(
+    cipher: Fernet, owner: str, chat: str, purpose: str, key: Key, value: bytes
+) -> Any:
     raw = cipher.decrypt(value)
     prefix = binding(owner, chat, purpose, key)
     if not hmac.compare_digest(prefix, raw[: len(prefix)]):
@@ -92,7 +104,7 @@ def unseal(cipher, owner, chat, purpose, key, value):
     return json.loads(raw[len(prefix) :])
 
 
-def title_for(messages):
+def title_for(messages: list[Payload]) -> str:
     for message in messages:
         if message["role"] != "user":
             continue
@@ -106,13 +118,19 @@ def title_for(messages):
     return "New chat"
 
 
-def prepare(owner, chat, body):
+def prepare(
+    owner: str, chat: str, body: SendChat
+) -> tuple[bytes, list[Payload], bytes]:
     # Scope equality to this one chat. Re-sending a long thread should not
     # store another copy of all prior uploads with every new answer.
-    key = EncryptionSettings().credential_encryption_key.get_secret_value().encode()
+    key = (
+        EncryptionSettings.from_env()
+        .credential_encryption_key.get_secret_value()
+        .encode()
+    )
     cipher = db.cipher()
     ids = []
-    blocks = {}
+    blocks: dict[str, Payload] = {}
     field = "input" if "input" in body.request else "messages"
     for message in body.request[field]:
         raw = render(message)
@@ -140,7 +158,7 @@ def prepare(owner, chat, body):
     return request, list(blocks.values()), title
 
 
-def summary(cipher, row):
+def summary(cipher: Fernet, row: Chat) -> ChatSummary:
     return ChatSummary(
         id=row.id,
         title=unseal(cipher, row.owner, row.id, "title", "", row.title),
@@ -150,11 +168,13 @@ def summary(cipher, row):
     )
 
 
-def owned(owner, identifier):
-    return select(Chat).where(Chat.id == identifier, Chat.owner == owner)
+def owned(owner: str, identifier: str) -> SelectOfScalar[Chat]:
+    return select(Chat).where(col(Chat.id) == identifier, col(Chat.owner) == owner)
 
 
-async def get_chat(s, owner, identifier, *, lock=False):
+async def get_chat(
+    s: AsyncSession, owner: str, identifier: str, *, lock: bool = False
+) -> Chat:
     query = owned(owner, identifier)
     if lock:
         query = query.with_for_update()
@@ -164,7 +184,9 @@ async def get_chat(s, owner, identifier, *, lock=False):
     return chat
 
 
-async def start(engine, owner, body, request_id):
+async def start(
+    engine: AsyncEngine, owner: str, body: SendChat, request_id: str
+) -> tuple[str, int]:
     # The browser can recover a first turn even if it disconnects before
     # receiving response headers. IDs never confer access to a conversation.
     chat_id = body.chat_id or body.turn_id
@@ -179,14 +201,14 @@ async def start(engine, owner, body, request_id):
                         409,
                         "This chat changed in another tab. Reopen it before sending.",
                     )
-                current = (
+                status, created = (
                     await s.exec(
                         select(Turn.status, Turn.created).where(
-                            Turn.chat == chat_id, Turn.id == chat.head
+                            col(Turn.chat) == chat_id, col(Turn.id) == chat.head
                         )
                     )
                 ).one()
-                if current.status == "running" and current.created + STALE > now:
+                if status == "running" and created + STALE > now:
                     raise HTTPException(
                         409, "This conversation already has a running request."
                     )
@@ -232,10 +254,26 @@ async def start(engine, owner, body, request_id):
     return chat_id, number
 
 
-async def finish(engine, owner, chat, body, request_id, response, **fields):
+class TurnFields(TypedDict, total=False):
+    status: Required[Status]
+    duration_ms: int | None
+    first_token_ms: int | None
+    trace_id: str | None
+    http_status: int | None
+
+
+async def finish(
+    engine: AsyncEngine,
+    owner: str,
+    chat: str,
+    body: SendChat | Turn,
+    request_id: str | None,
+    response: Payload | None,
+    **fields: Unpack[TurnFields],
+) -> bool:
     turn_id = body.id if isinstance(body, Turn) else body.turn_id
 
-    def encrypt():
+    def encrypt() -> bytes:
         return seal(
             db.cipher(),
             owner,
@@ -252,31 +290,33 @@ async def finish(engine, owner, chat, body, request_id, response, **fields):
         saved = await s.exec(
             update(Turn)
             .where(
-                Turn.id == turn_id,
-                Turn.chat == chat,
-                Turn.request_id == request_id,
-                Turn.status == "running",
-                Turn.chat.in_(select(Chat.id).where(Chat.owner == owner)),
+                col(Turn.id) == turn_id,
+                col(Turn.chat) == chat,
+                col(Turn.request_id) == request_id,
+                col(Turn.status) == "running",
+                col(Turn.chat).in_(select(Chat.id).where(col(Chat.owner) == owner)),
             )
             .values(response=encrypted, **fields)
-            .returning(Turn.id)
+            .returning(col(Turn.id))
         )
         return saved.first() is not None
 
 
-async def history(engine, owner, offset, limit):
+async def history(
+    engine: AsyncEngine, owner: str, offset: int, limit: int
+) -> ChatHistory:
     async with AsyncSession(engine) as s:
         rows = (
             await s.exec(
                 select(Chat)
-                .where(Chat.owner == owner)
-                .order_by(Chat.updated.desc(), Chat.id.desc())
+                .where(col(Chat.owner) == owner)
+                .order_by(col(Chat.updated).desc(), col(Chat.id).desc())
                 .offset(offset)
                 .limit(limit + 1)
             )
         ).all()
 
-    def read():
+    def read() -> ChatHistory:
         cipher = db.cipher()
         return ChatHistory(
             items=[summary(cipher, c) for c in rows[:limit]], more=len(rows) > limit
@@ -285,22 +325,31 @@ async def history(engine, owner, offset, limit):
     return await compute(read)
 
 
-async def job_duration(engine, owner, token_id, response_id):
+async def job_duration(
+    engine: AsyncEngine, owner: str, token_id: str, response_id: str
+) -> int | None:
     """Measure from enqueue through completion, independent of the next browser visit."""
     job = db.InferenceJob
     async with AsyncSession(engine) as session:
         seconds = await session.scalar(
-            select(job.finished - job.created).where(
-                job.id == response_id.removeprefix("resp_bg_"),
-                job.group_id == response_id,
-                job.owner == owner,
-                job.token_id == token_id,
+            select(col(job.finished) - col(job.created)).where(
+                col(job.id) == response_id.removeprefix("resp_bg_"),
+                col(job.group_id) == response_id,
+                col(job.owner) == owner,
+                col(job.token_id) == token_id,
             )
         )
     return round(seconds * 1000) if seconds is not None else None
 
 
-async def detail(engine, owner, identifier, number=None, *, refresh=None):
+async def detail(
+    engine: AsyncEngine,
+    owner: str,
+    identifier: str,
+    number: int | None = None,
+    *,
+    refresh: Callable[[Turn, Payload], Awaitable[Payload]] | None = None,
+) -> bytes:
     async with AsyncSession(engine) as s:
         chat = await get_chat(s, owner, identifier)
         # Return only the cache decision for this turn. Old turns and chats
@@ -308,14 +357,17 @@ async def detail(engine, owner, identifier, number=None, *, refresh=None):
         log = db.RequestLog
         row = (
             await s.exec(
-                select(Turn, log.data["cache"])
+                select(Turn, col(log.data)["cache"])
                 .outerjoin(
                     log,
-                    (log.trace_id == Turn.trace_id)
-                    & (log.owner == owner)
-                    & (log.token_id == Turn.token_id),
+                    (col(log.trace_id) == Turn.trace_id)
+                    & (col(log.owner) == owner)
+                    & (col(log.token_id) == Turn.token_id),
                 )
-                .where(Turn.chat == chat.id, Turn.number == (number or chat.turns))
+                .where(
+                    col(Turn.chat) == chat.id,
+                    col(Turn.number) == (number or chat.turns),
+                )
             )
         ).first()
         if not row:
@@ -329,22 +381,23 @@ async def detail(engine, owner, identifier, number=None, *, refresh=None):
         pieces = (
             await s.exec(
                 select(Message).where(
-                    Message.chat == chat.id, Message.id.in_(request[field])
+                    col(Message.chat) == chat.id, col(Message.id).in_(request[field])
                 )
             )
         ).all()
 
+    encrypted = turn.response
     response = (
         await compute(
-            lambda: unseal(db.cipher(), owner, chat.id, "response", key, turn.response)
+            lambda: unseal(db.cipher(), owner, chat.id, "response", key, encrypted)
         )
-        if turn.response
+        if encrypted
         else None
     )
     if refresh and turn.status == "running" and request.get("background") and response:
         response = await refresh(turn, response)
 
-    def read():
+    def read() -> bytes:
         cipher = db.cipher()
         messages = {
             item.id: unseal(cipher, owner, chat.id, "message", item.id, item.content)
@@ -363,7 +416,7 @@ async def detail(engine, owner, identifier, number=None, *, refresh=None):
                 token_id=turn.token_id,
                 number=turn.number,
                 created=turn.created,
-                status=status,
+                status=_STATUS.validate_python(status),
                 duration_ms=turn.duration_ms,
                 first_token_ms=turn.first_token_ms,
                 http_status=turn.http_status,
@@ -378,7 +431,7 @@ async def detail(engine, owner, identifier, number=None, *, refresh=None):
     return await compute(read)
 
 
-async def rename(engine, owner, identifier, title):
+async def rename(engine: AsyncEngine, owner: str, identifier: str, title: str) -> None:
     if not title.strip():
         raise HTTPException(422, "Enter a conversation title.")
     encrypted = await compute(
@@ -389,12 +442,12 @@ async def rename(engine, owner, identifier, title):
         chat.title = encrypted
 
 
-async def remove(engine, owner, identifier):
+async def remove(engine: AsyncEngine, owner: str, identifier: str) -> None:
     async with AsyncSession(engine) as s, s.begin():
         item = await s.exec(
             delete(Chat)
-            .where(Chat.owner == owner, Chat.id == identifier)
-            .returning(Chat.id)
+            .where(col(Chat.owner) == owner, col(Chat.id) == identifier)
+            .returning(col(Chat.id))
         )
         if item.first() is None:
             raise HTTPException(404, "Conversation not found.")

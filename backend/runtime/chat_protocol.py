@@ -32,9 +32,12 @@ from provider_errors import explanation
 from catalog import model_id
 
 if TYPE_CHECKING:
+    from conversations import Conversation
     from fastapi import Request
     from settings import Alias, Settings
     from starlette.datastructures import Headers
+    from starlette.types import Scope
+    from token_policy import Meter
 
 TASK_LIMIT = 2048
 QUESTION_TYPES = {"choice", "score", "noul"}
@@ -464,8 +467,17 @@ async def _read_payload(
     return parse(body, decision, allow_tools, meter=meter, scope=request.scope)
 
 
-def _native_payload(body, protocol, version, conversation, size, previous_id):
+def _native_payload(
+    body: dict[str, Any] | str | bytes | bytearray,
+    protocol: str,
+    version: str | None,
+    conversation: "Conversation|None",
+    size: int,
+    previous_id: str | None,
+) -> tuple[registry.Native, dict[str, Any]]:
     if conversation:
+        if not isinstance(body, dict):
+            raise ValueError
         size = conversation.expand(body)
     native, view = registry.parse(
         body, protocol, version, conversation=conversation, previous_id=previous_id
@@ -484,7 +496,14 @@ def _native_payload(body, protocol, version, conversation, size, previous_id):
     return native, payload
 
 
-def parse(body, decision=False, allow_tools=False, *, meter=None, scope=None):
+def parse(
+    body: bytes | bytearray | str,
+    decision: bool = False,
+    allow_tools: bool = False,
+    *,
+    meter: "Meter|None" = None,
+    scope: "Scope|None" = None,
+) -> dict[str, Any]:
     if len(body) > INPUT_LIMIT and (decision or len(body) > content_files.WIRE_LIMIT):
         raise OverflowError
     data = json.loads(body, object_pairs_hook=unique_object)
@@ -508,25 +527,32 @@ def parse(body, decision=False, allow_tools=False, *, meter=None, scope=None):
         save = data.pop("store", False)
         if type(save) is not bool:
             raise ValueError
-        if save and scope is None:
-            raise ValueError
         if save:
+            if scope is None:
+                raise ValueError
             from stored_chats import capture
 
             scope["chat_snapshot"] = capture(data)
     return validate_payload(data, len(body), decision, allow_tools)
 
 
-def validate_payload(data, size, decision, allow_tools, *, tool_history=False):
+def validate_payload(
+    data: object,
+    size: int,
+    decision: bool,
+    allow_tools: bool,
+    *,
+    tool_history: bool = False,
+) -> dict[str, Any]:
     tools = allow_tools and not decision and isinstance(data, dict) and "tools" in data
-    if tools and (not isinstance(data["tools"], list) or not data["tools"]):
-        raise ValueError
     fields = FIELDS | claude_messages.TOOL_FIELDS if tools else FIELDS
     if (
         not isinstance(data, dict)
         or data.keys() - (DECISION_FIELDS if decision else fields)
         or not isinstance(data.get("model"), str)
     ):
+        raise ValueError
+    if tools and (not isinstance(data["tools"], list) or not data["tools"]):
         raise ValueError
     if decision:
         questions = data.get("questions")

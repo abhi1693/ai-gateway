@@ -1,19 +1,32 @@
 """Authorize signed-in workspace access to token-metered inference."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, overload
 from urllib.parse import quote
 
 import content_files
 import httpx
 from async_work import decode
 from fastapi import HTTPException, Response
-from jobs import PRIVATE
+from job_submission import PRIVATE
 from service import resolve_workspace_token
 from speech import PATH as SPEECH
 from token_policy import Policy
 from transcription import PATH as TRANSCRIPTIONS
 
+if TYPE_CHECKING:
+    from fastapi import Request
+    from service import ResolvedToken, Router
+    from sqlalchemy.ext.asyncio import AsyncEngine
+    from starlette.types import Receive, Scope, Send
 
-async def active_credential(engine, router, user, token_id):
+type Payload = dict[str, Any]
+
+
+async def active_credential(
+    engine: AsyncEngine, router: Router | None, user: Payload, token_id: str
+) -> ResolvedToken:
     """Bind a browser request to an active token in the selected workspace."""
     if router is None:
         raise HTTPException(503, "Inference unavailable")
@@ -29,44 +42,123 @@ async def active_credential(engine, router, user, token_id):
     return token, workspace
 
 
-async def workspace_credential(engine, router, user, token_id, revision):
+async def workspace_credential(
+    engine: AsyncEngine,
+    router: Router | None,
+    user: Payload,
+    token_id: str,
+    revision: int,
+) -> ResolvedToken:
     token, workspace = await active_credential(engine, router, user, token_id)
     if workspace.revision != revision:
         raise HTTPException(409, "Workspace changed. Refresh before submitting.")
     return token, workspace
 
 
+@overload
 async def authorized_call(
-    engine,
-    router,
-    user,
-    token_id,
-    revision,
+    engine: AsyncEngine,
+    router: Router | None,
+    user: Payload,
+    token_id: str,
+    revision: int,
     *,
-    idempotency_key=None,
-    restart_of=None,
-    batch=None,
-    target=None,
-    video=False,
-    image=False,
-    speech=False,
-    speech_body=None,
-    transcription=False,
-    upload=None,
-    source=None,
-    background_id=None,
-    cancel=False,
-):
+    idempotency_key: str,
+    upload: Request,
+) -> Response: ...
+
+
+@overload
+async def authorized_call(
+    engine: AsyncEngine,
+    router: Router | None,
+    user: Payload,
+    token_id: str,
+    revision: int,
+    *,
+    idempotency_key: str,
+    speech_body: Payload,
+) -> Response: ...
+
+
+@overload
+async def authorized_call(
+    engine: AsyncEngine,
+    router: Router | None,
+    user: Payload,
+    token_id: str,
+    revision: None,
+    *,
+    background_id: str,
+    cancel: bool = False,
+) -> tuple[int, Payload]: ...
+
+
+@overload
+async def authorized_call(
+    engine: AsyncEngine,
+    router: Router | None,
+    user: Payload,
+    token_id: str,
+    revision: int,
+    *,
+    idempotency_key: str,
+    restart_of: str,
+    batch: bool | None = None,
+) -> Payload: ...
+
+
+@overload
+async def authorized_call(
+    engine: AsyncEngine,
+    router: Router | None,
+    user: Payload,
+    token_id: str,
+    revision: int,
+    *,
+    target: str | None = None,
+    video: bool = False,
+    image: bool = False,
+    speech: bool = False,
+    transcription: bool = False,
+    source: str | None = None,
+) -> Payload: ...
+
+
+async def authorized_call(
+    engine: AsyncEngine,
+    router: Router | None,
+    user: Payload,
+    token_id: str,
+    revision: int | None,
+    *,
+    idempotency_key: str | None = None,
+    restart_of: str | None = None,
+    batch: bool | None = None,
+    target: str | None = None,
+    video: bool = False,
+    image: bool = False,
+    speech: bool = False,
+    speech_body: Payload | None = None,
+    transcription: bool = False,
+    upload: Request | None = None,
+    source: str | None = None,
+    background_id: str | None = None,
+    cancel: bool = False,
+) -> Response | Payload | tuple[int, Payload]:
     """Run target discovery and restarts through the normal gateway without a browser secret."""
+    if router is None:
+        raise HTTPException(503, "Inference unavailable")
     if background_id is not None:
         # An existing job is bound to its original workspace revision by job_store.
         token, workspace = await active_credential(engine, router, user, token_id)
     else:
+        assert revision is not None
         token, workspace = await workspace_credential(
             engine, router, user, token_id, revision
         )
 
-    async def dispatch(scope, receive, send):
+    async def dispatch(scope: Scope, receive: Receive, send: Send) -> None:
         if target is not None and not speech:
             scope["playground_search"] = True
         if restart_of is not None:
@@ -88,6 +180,7 @@ async def authorized_call(
             )
             return response.status_code, await decode(response.content)
         if speech_body is not None or upload is not None:
+            assert idempotency_key is not None
             headers = {"Idempotency-Key": "playground-" + idempotency_key}
             if upload is not None:
                 headers["Content-Type"] = upload.headers.get("content-type", "")
@@ -139,6 +232,7 @@ async def authorized_call(
                 headers={"X-AI-Provider": source} if source else None,
             )
         else:
+            assert idempotency_key is not None
             response = await client.post(
                 f"/v1/jobs/{restart_of}/restart",
                 headers={
@@ -150,7 +244,7 @@ async def authorized_call(
                     ),
                 },
             )
-    data = await decode(response.content)
+    data: Payload = await decode(response.content)
     if not response.is_success:
         code = data.get("error", {}).get("code")
         detail = {

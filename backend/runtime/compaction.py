@@ -19,6 +19,7 @@ from usage import Usage
 
 if TYPE_CHECKING:
     from fastapi import Request, Response
+    from token_policy import Meter
 
 PATH = "/v1/responses/compact"
 GUIDANCE = (
@@ -29,7 +30,7 @@ GUIDANCE = (
 )
 
 
-def binding(meter, key):
+def binding(meter: "Meter", key: str) -> bytes:
     return (
         render(["compaction", meter.owner, meter.identifier, journal.scope(meter), key])
         + b"\n"
@@ -44,7 +45,7 @@ def decode_input(raw, meter):
     return body
 
 
-def restore(values, meter):
+def restore(values: object, meter: "Meter") -> None:
     """Replace a gateway item before validation, pricing and dispatch."""
     if not isinstance(values, list):
         return

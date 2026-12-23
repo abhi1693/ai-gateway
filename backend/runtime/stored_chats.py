@@ -6,7 +6,7 @@ import secrets
 import time
 from collections import defaultdict
 from copy import deepcopy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import conversations
 import database as db
@@ -26,7 +26,6 @@ from sqlmodel import select
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
-    from typing import Any
 
     from fastapi import FastAPI, Response
 
@@ -35,7 +34,7 @@ RESOURCE = PATH + "/{completion_id}"
 KIND = "chat.completion"
 
 
-def capture(data):
+def capture(data: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, str], str]:
     if not isinstance(data.get("messages"), list) or not isinstance(
         data.get("model"), str
     ):

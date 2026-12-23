@@ -15,9 +15,10 @@ if TYPE_CHECKING:
     from typing import Any
 
     from fastapi import Request
+    from starlette.types import Scope
 
 
-def options(body, scope):
+def options(body: "dict[str,Any]", scope: "Scope") -> None:
     config = body.pop("context_management")
     if (
         not isinstance(config, list)
