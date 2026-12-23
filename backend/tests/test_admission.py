@@ -73,7 +73,44 @@ async def test_independent_request_completes_during_settlement(storage, monkeypa
             async with asyncio.timeout(5):
                 await held.wait()
                 async with AsyncSession(storage) as worker:
-                    # The rollup worker must skip both uncommitted buckets.
+                    # PostgreSQL has already published the full settlement,
+                    # even while the client is paused before session.commit().
+                    token = await worker.get(
+                        db.ApiToken,
+                        db.digest("air_test"),
+                        with_for_update={"nowait": True},
+                    )
+                    usage = await worker.get(
+                        db.ConnectionUsage,
+                        ("local", "a"),
+                        with_for_update={"nowait": True},
+                    )
+                    assert (
+                        token.activity["day"]["tokens"]
+                        == usage.activity["day"]["tokens"]
+                        == 10
+                    )
+                    assert (
+                        await worker.scalar(text("SELECT expires FROM admissionlease"))
+                        == 0
+                    )
+                    assert (
+                        await worker.scalar(
+                            text("SELECT tokens FROM costcall WHERE state != 'pending'")
+                        )
+                        == 10
+                    )
+                    buckets = await worker.exec(
+                        text("SELECT 1 FROM costbucket FOR UPDATE NOWAIT")
+                    )
+                    assert len(buckets.all()) == 2
+
+                # A subsequent uncommitted accounting update must still block rollup.
+                async with (
+                    AsyncSession(storage) as writer,
+                    AsyncSession(storage) as worker,
+                ):
+                    await writer.exec(text("UPDATE costcall SET tokens = tokens"))
                     assert (
                         await worker.scalar(text("SELECT count(*) FROM costbucket"))
                         == 2
@@ -87,7 +124,7 @@ async def test_independent_request_completes_during_settlement(storage, monkeypa
                 second = asyncio.create_task(
                     client.post(CHAT, json={**DIRECT, "model": "b/m"}, headers=SECOND)
                 )
-                # Release the first transaction before draining a blocked peer.
+                # Keep the first client paused until the peer finishes.
                 response = await asyncio.shield(second)
                 assert response.status_code == 200, response.text
         finally:
@@ -358,3 +395,61 @@ async def test_atomic_registration_respects_shared_project_rpm(storage, second):
     async with AsyncSession(storage) as session:
         assert await session.scalar(text("SELECT count(*) FROM admissionlease")) == 1
         assert await session.scalar(text("SELECT count(*) FROM requestlog")) == 1
+
+
+async def test_atomic_settlement_rolls_back_first_use_on_day_change(storage):
+    revision = await seed(storage, Policy())
+    async with storage.connect() as conn:
+        await conn.execution_options(isolation_level="AUTOCOMMIT")
+        assert (
+            await conn.scalar(
+                text("""
+            SELECT atomic_settle_request(
+                'local', 'test', 'owner', 'a', 'm', :revision, 0, '{}', '{}', '{}'
+            )
+        """),
+                {"revision": revision},
+            )
+            is None
+        )
+        assert await conn.scalar(text("SELECT count(*) FROM connectionusage")) == 0
+        assert await conn.scalar(text("SELECT count(*) FROM costcall")) == 0
+
+
+async def test_measurement_failure_rolls_back_settlement(storage, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    await seed(storage, Policy())
+    async with AsyncSession(storage) as session, session.begin():
+        await session.exec(
+            text(
+                "ALTER TABLE modelminute ADD CONSTRAINT reject_sample CHECK (requests = 0)"
+            )
+        )
+
+    settle = journal.settle_request
+    checked = []
+
+    async def inspect_failure(session, meter, bill):
+        try:
+            return await settle(session, meter, bill)
+        except IntegrityError:
+            # Inspect before the outer handler records the delivery failure.
+            async with AsyncSession(storage) as reader:
+                token = await reader.get(db.ApiToken, meter.digest)
+                assert token.activity.get("day", {}).get("tokens", 0) == 0
+                assert await reader.get(db.ConnectionUsage, ("local", "a")) is None
+                assert (
+                    await reader.scalar(text("SELECT state FROM costcall")) == "pending"
+                )
+                assert (
+                    await reader.scalar(text("SELECT expires FROM admissionlease")) > 0
+                )
+                checked.append(True)
+            raise
+
+    monkeypatch.setattr(journal, "settle_request", inspect_failure)
+    with TestClient(make(storage, provider([])), headers=AUTH) as client:
+        reply = client.post(CHAT, json=DIRECT)
+    assert checked == [True]
+    assert reply.status_code == 503

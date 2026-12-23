@@ -160,6 +160,27 @@ The paired comparison against `59ee0c7` alternated versions every four requests 
 
 Authorization improved in all eight cases. Splitting tokens alone had mixed effects. The direct JSON median with four tokens was essentially unchanged. These measurements cover gateway overhead and exclude external inference.
 
+### Settlement and accounting locks
+
+Migration 049 lets eligible successful calls settle the receipt, usage counters, trace, capacity lease and model measurement in one PostgreSQL statement. The database releases locks when the statement completes. If a budget, circuit or UTC day change requires staged settlement, PostgreSQL rolls back any first-use connection row before the gateway starts the staged transaction. A failed measurement rolls back the entire statement.
+
+The Responses profile now includes `settlement_query` and total `settlement` in `phase_p50_ms`. The query time is part of the total. Settlement follows provider output, so first text timings do not measure settlement speed.
+
+This paired comparison against `4335381` used four concurrent callers and 200 uncached `hi` requests per version per case after five warm-ups. Versions alternated in groups of four with order reversed each round. Both used CPUs 2–5, separate PostgreSQL 17 schemas, pool health checks and the same mock provider. Compare values within each row because host load varied between cases. Times are milliseconds.
+
+| Tokens | Target | Mode | Settlement query p50 | Settlement p50 | Response p50 | Response p95 | First text p50 | Requests/s |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Direct | JSON | 8.14 → 6.17 | 14.52 → 11.16 | 50.87 → 48.84 | 83.15 → 72.21 | — | 64.46 → 70.42 |
+| 1 | Direct | Stream | 5.13 → 4.06 | 9.41 → 7.34 | 34.98 → 31.69 | 53.00 → 51.96 | 24.33 → 23.90 | 89.79 → 98.32 |
+| 1 | Alias | JSON | 4.96 → 4.09 | 9.78 → 7.95 | 45.70 → 44.32 | 61.43 → 61.30 | — | 77.08 → 79.38 |
+| 1 | Alias | Stream | 4.68 → 3.79 | 9.22 → 7.51 | 42.07 → 40.39 | 53.50 → 57.12 | 31.74 → 32.56 | 85.04 → 85.17 |
+| 4 | Direct | JSON | 4.54 → 3.40 | 8.17 → 6.56 | 28.85 → 27.52 | 39.72 → 37.35 | — | 115.18 → 123.34 |
+| 4 | Direct | Stream | 4.40 → 3.57 | 8.30 → 6.66 | 29.95 → 28.93 | 45.82 → 38.96 | 20.21 → 21.46 | 104.01 → 111.44 |
+| 4 | Alias | JSON | 4.55 → 3.29 | 8.45 → 6.34 | 37.55 → 35.63 | 50.86 → 45.34 | — | 93.10 → 100.27 |
+| 4 | Alias | Stream | 4.59 → 3.56 | 8.95 → 6.61 | 38.67 → 37.46 | 50.20 → 48.32 | 29.07 → 29.72 | 90.52 → 95.76 |
+
+Median settlement and response times fell in all eight cases. Shared-token alias streaming had a higher response p95 and nearly unchanged throughput. These results exclude external inference.
+
 ### Async request path
 
 Three runs per mode used a fresh PostgreSQL 18 instance per run and 200 timed requests per case. The table shows the median of the three run-level p95 measurements for the validated route. This measures inline requests. Background jobs also wait for queue capacity.

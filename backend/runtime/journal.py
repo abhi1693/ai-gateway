@@ -118,7 +118,7 @@ class SettlementActivity(NamedTuple):
 SETTLE_REQUEST = text(
     """
     WITH settled AS MATERIALIZED (
-        SELECT shared_settle_request(
+        SELECT atomic_settle_request(
             :owner_id, :token_id, :subject, :provider, :circuit_model,
             :revision, :started, :summary, :monitor, :receipt
         ) AS elapsed
@@ -160,6 +160,8 @@ async def settle_request(session, meter, bill):
         return False
     summary = run.snapshot(final=True)
     item = await ledger.preview_settlement(meter, bill, summary)
+    # The receipt, counters, lease release and measurement share one statement.
+    await meter._checkout(session, atomic=True)
     locked = time.monotonic()
     elapsed = await session.scalar(
         SETTLE_REQUEST,
@@ -180,8 +182,7 @@ async def settle_request(session, meter, bill):
         },
     )
     if elapsed is None:
-        # Drop the shared lock before staged settlement requests FOR UPDATE.
-        # Two concurrent lock upgrades could otherwise deadlock.
+        # Return the autocommit connection before staged transactional writes.
         await session.rollback()
         return False
     run.timeline.mark("settlement_query", locked)

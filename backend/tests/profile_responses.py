@@ -29,6 +29,8 @@ async def test_profile_responses(storage, monkeypatch):
         for name in (
             "admission_checkout",
             "settlement_checkout",
+            "settlement_query",
+            "settlement",
             "authorization_query",
             "admission",
             "after_checkout",
