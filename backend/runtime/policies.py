@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import alias_graph
@@ -10,7 +11,7 @@ import image_inputs
 import searxng
 from contracts import Issue, LocalValidator, compile_schema, document
 from fastapi import HTTPException
-from settings import Alias, RequestLimits
+from settings import Alias, Check, RequestLimits
 
 if TYPE_CHECKING:
     from settings import Project, Settings
@@ -238,7 +239,7 @@ def apply(
         raise HTTPException(400, "structured_output_required")
 
 
-def validated_response_format(data):
+def validated_response_format(data: dict[str, Any]) -> dict[str, Any]:
     fmt = data.get("response_format", {"type": "text"})
     if not isinstance(fmt, dict) or fmt.get("type") not in (
         "text",
@@ -370,7 +371,7 @@ def limits(alias: Alias | None) -> dict[str, int | float | bool | None]:
     }
 
 
-def resolve(value, path):
+def resolve(value: object, path: str) -> object:
     for piece in path.split("/")[1:]:
         key = piece.replace("~1", "/").replace("~0", "~")
         if isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]{0,6}", key):
@@ -392,7 +393,7 @@ def canonical(value: object) -> str:
     )
 
 
-def matches(check, output, evidence):
+def matches(check: Check, output: object, evidence: object) -> bool:
     v = resolve(output, check.path)
     op = check.operator
     if op == "exists":
@@ -403,6 +404,8 @@ def matches(check, output, evidence):
         return isinstance(v, list) and any(
             canonical(item) == canonical(check.value) for item in v
         )
+    if check.source is None:
+        return False
     if op == "equals_field":
         return canonical(v) == canonical(resolve(output, check.source))
     source = resolve(evidence, check.source)
@@ -420,7 +423,9 @@ def matches(check, output, evidence):
     return False
 
 
-def check_fields(content, checks, messages):
+def check_fields(
+    content: str, checks: Sequence[Check], messages: Sequence[dict[str, Any]]
+) -> bool:
     try:
         output = document(content)
         evidence = None

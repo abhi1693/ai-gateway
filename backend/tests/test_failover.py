@@ -105,6 +105,8 @@ def test_media_retry_policy(cause, options, expected):
         stats={},
     )
     assert failover.retry(alias, meter, "upstream_error", 0) is expected
+    meter.run = None
+    assert not failover.retry(alias, meter, "upstream_error", 0)
 
 
 async def test_provider_failure_preserves_validation_attempts(storage):

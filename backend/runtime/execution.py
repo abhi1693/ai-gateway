@@ -29,7 +29,7 @@ from starlette.types import Scope
 from timeline import Timeline
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Coroutine
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 
     from caching.runtime import Exchange
     from costs.pricing import Receipt
@@ -63,7 +63,7 @@ class Feedback(Strict):
 
 
 def quality_history(rows: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
-    groups = {}
+    groups: dict[tuple[str, str | None, str], dict[str, Any]] = {}
     for row in rows:
         feedback = row.get("feedback")
         if not feedback or not row["attempts"]:
@@ -98,7 +98,7 @@ class DecisionCache:
 
     def __init__(self) -> None:
         self.items: OrderedDict[bytes, tuple[float, Assessment]] = OrderedDict()
-        self.locks = WeakValueDictionary()
+        self.locks: WeakValueDictionary[bytes, asyncio.Lock] = WeakValueDictionary()
 
     def lookup(self, digest: bytes) -> "Assessment | None":
         entry = self.items.get(digest)
@@ -201,6 +201,8 @@ def timeout_seconds(alias: "Alias | None", *, batch: bool | None) -> float:
 
 
 class Execution:
+    answer_start: float
+
     def __init__(
         self,
         request: "Request",
@@ -452,14 +454,16 @@ class Execution:
             return
         self._apply_branch(cfg, root, choice, data)
 
-    def _apply_branch(self, cfg, root, choice, data):
+    def _apply_branch(
+        self, cfg: "Settings", root: Alias, choice: "Candidate", data: dict[str, Any]
+    ) -> None:
         import alias_graph
 
         self.alias_path = choice.alias_path
         self.alias_limits = {
-            key: cfg.aliases[key].concurrency
+            key: limit
             for key in self.alias_path
-            if cfg.aliases[key].concurrency
+            if (limit := cfg.aliases[key].concurrency)
         }
         self.alias = root
         for name in self.alias_path[1:]:
@@ -494,7 +498,9 @@ class Execution:
             data.pop("stream_options", None)
             data.pop("stream", None)
 
-    def branch_budget_error(self, choice, data):
+    def branch_budget_error(
+        self, choice: "Candidate", data: dict[str, Any]
+    ) -> str | None:
         assert self.alias is not None
         if error := self.budget_error(calls_needed=self.answer_calls):
             return error
@@ -503,7 +509,8 @@ class Execution:
             return "alias_cost_limit"
         return self.search_budget_error(data)
 
-    def retry_provider(self, choice, code):
+    def retry_provider(self, choice: "Candidate", code: str) -> bool:
+        assert self.alias is not None
         attempt = self.report["attempts"][-1]
         attempt.update(success=False, error=code)
         if not failover.retry(self.alias, self.meter, code, self.failover_count):
@@ -515,7 +522,7 @@ class Execution:
         self.failed_targets.add((choice.connection, choice.model))
         return True
 
-    def escalate(self, choice, error):
+    def escalate(self, choice: "Candidate", error: str) -> bool:
         assert self.alias is not None
         self.validation_attempts += 1
         if choice.step is not None:
@@ -527,7 +534,7 @@ class Execution:
             and (self.alias.escalate_on is None or error in self.alias.escalate_on)
         )
 
-    async def validate_answer(self, result):
+    async def validate_answer(self, result: dict[str, Any]) -> str | None:
         assert self.alias is not None
         observation = self.meter.observation
         check_start = time.monotonic()
@@ -671,7 +678,7 @@ class Execution:
                 amounts.append(amount)
         return sum(amounts)
 
-    def search_budget_error(self, data):
+    def search_budget_error(self, data: dict[str, Any]) -> str | None:
         if self.alias is None or "web_search_options" not in data:
             return None
         if self.retrieval is not None and searxng.requested(data):
@@ -766,7 +773,7 @@ class Execution:
             self.meter.observation.success = False
             self.meter.observation.status = self.status
 
-    async def save(self):
+    async def save(self) -> None:
         if not self.registered:
             return
         if not self.settled:
@@ -840,7 +847,9 @@ def policy_id(alias: "Alias", graph: "dict[str, Alias]") -> str:
     return hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()[:16]
 
 
-async def buffered(result, include_usage):
+async def buffered(
+    result: dict[str, Any], include_usage: bool
+) -> "AsyncGenerator[str, None]":
     chunk = {k: v for k, v in result.items() if k not in ("choices", "usage")}
     chunk["object"] = "chat.completion.chunk"
     chunk["choices"] = [
@@ -881,7 +890,7 @@ async def watched[T](
 ) -> T:
     """Watch only after consuming the request body, including time to first byte."""
 
-    async def disconnected():
+    async def disconnected() -> None:
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":

@@ -167,7 +167,7 @@ def annotate(
                 saved.pop("provider_status", None)
 
 
-def recovered():
+def recovered() -> None:
     """A handled provider failure belongs on its attempt, not the final response."""
     context = _context.get()
     if context:

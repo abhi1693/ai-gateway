@@ -21,14 +21,36 @@ from protocols.output import validation_view
 from .dispatch import ProviderDispatch
 
 if TYPE_CHECKING:
-    from typing import Any
+    from collections.abc import Sequence
+    from typing import Any, Protocol
 
     from completions import Admission
     from execution import Execution
     from fastapi import Request
+    from intent import Assessment
     from routing import Candidate
-    from settings import Project
-    from token_policy import Policy
+    from settings import Alias, DecisionModel, Project, Settings
+    from token_policy import Meter, Policy
+
+    type Payload = dict[str, Any]
+    type Dispatch = Callable[[Payload, str, AsyncExitStack], Awaitable[Response]]
+
+    class Choose(Protocol):
+        async def __call__(
+            self,
+            policy: Policy | None,
+            meter: Meter,
+            admission: Admission,
+            data: Payload,
+            assess: Callable[
+                [Settings, DecisionModel, str, Execution], Awaitable[Assessment]
+            ]
+            | None,
+            run: Execution,
+            /,
+            *,
+            dimensions: Sequence[tuple[int, int]],
+        ) -> Candidate | list[Candidate] | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,9 +63,9 @@ class _Retry:
 @dataclass(frozen=True, slots=True, repr=False)
 class CompletionPipeline:
     dispatch: ProviderDispatch
-    choose: Callable
+    choose: "Choose"
     reuse_response: "Callable[[Execution, dict[str, Any], Policy | None, AsyncExitStack, Candidate | None], Awaitable[Response | None]]"
-    cache_destination: Callable
+    cache_destination: "Callable[[Candidate,Payload],tuple[str|None,str]]"
 
     async def start(
         self,
@@ -58,7 +80,9 @@ class CompletionPipeline:
         stack.push_async_callback(run.save)
         return await self.reuse_response(run, data, policy, stack, choice)
 
-    async def record_attempt(self, run, choice, meter, outgoing):
+    async def record_attempt(
+        self, run: "Execution", choice: "Candidate", meter: "Meter", outgoing: "Payload"
+    ) -> None:
         run.attempt(choice, meter)
         if run.reuse:
             await run.reuse.selected(
@@ -122,9 +146,18 @@ class CompletionPipeline:
             return await run.decorate(response)
         return response
 
-    async def prepare_attempt(self, request, run, root, choice, meter, outgoing):
+    async def prepare_attempt(
+        self,
+        request: "Request",
+        run: "Execution",
+        root: "Alias",
+        choice: "Candidate",
+        meter: "Meter",
+        outgoing: "Payload",
+    ) -> str | None:
         await run.apply_branch(self.dispatch.cfg, root, choice, outgoing)
         alias = run.alias
+        assert alias is not None
         execution.select_deadline(request.scope, alias)
         if error := run.branch_budget_error(choice, outgoing):
             return error
@@ -132,7 +165,9 @@ class CompletionPipeline:
         await self.record_attempt(run, choice, meter, outgoing)
         return None
 
-    async def prime_response(self, response, connection, meter):
+    async def prime_response(
+        self, response: Response, connection: str, meter: "Meter"
+    ) -> Response:
         if not isinstance(response, Stream) or connection in self.dispatch.cfg.accounts:
             return response
         if await response.prime(meter):
@@ -144,8 +179,16 @@ class CompletionPipeline:
         )
 
     @staticmethod
-    async def finish_buffered(request, run, data, result, response, stack):
+    async def finish_buffered(
+        request: "Request",
+        run: "Execution",
+        data: "Payload",
+        result: "Payload",
+        response: Response,
+        stack: AsyncExitStack,
+    ) -> Response | None:
         """Return the final response, or None when the evaluator vetoes the answer."""
+        assert run.alias is not None
         if run.alias.evaluator:
             if violation := run.budget_error(calls_needed=1):
                 return failure(429, violation)
@@ -166,8 +209,15 @@ class CompletionPipeline:
         return response
 
     async def select_attempt(
-        self, request, run, root, policy, admission, data, last_failure
-    ):
+        self,
+        request: "Request",
+        run: "Execution",
+        root: "Alias",
+        policy: "Policy|None",
+        admission: "Admission",
+        data: "Payload",
+        last_failure: Response | None,
+    ) -> "tuple[Candidate, Payload] | Response | None":
         """Return a prepared attempt, a terminal response, or None if retries ran out."""
         retry = bool(run.report["attempts"])
         run.alias = root
@@ -188,6 +238,7 @@ class CompletionPipeline:
         )
         if choice is None:
             return None if retry else failure(503, "no_eligible_model")
+        assert not isinstance(choice, list)
         outgoing = {**data, "model": choice.model}
         if error := await self.prepare_attempt(
             request, run, root, choice, meter, outgoing
@@ -243,18 +294,19 @@ class CompletionPipeline:
 
     async def run_attempt(
         self,
-        request,
-        dispatch,
-        data,
-        run,
-        stack,
-        choice,
-        outgoing,
+        request: "Request",
+        dispatch: "Dispatch",
+        data: "Payload",
+        run: "Execution",
+        stack: AsyncExitStack,
+        choice: "Candidate",
+        outgoing: "Payload",
         *,
-        recovering,
+        recovering: bool,
     ) -> Response | _Retry:
         meter = run.meter
         alias = run.alias
+        assert alias is not None
         attempt = run.report["attempts"][-1]
         async with AsyncExitStack() as attempt_stack:
             response = await dispatch(outgoing, choice.connection, attempt_stack)

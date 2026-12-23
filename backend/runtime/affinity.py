@@ -13,12 +13,14 @@ from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col
 from sqlmodel import select as model_select
+from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
 
 if TYPE_CHECKING:
     from execution import Execution
     from routing import Candidate
-    from sqlmodel.ext.asyncio.session import AsyncSession
+    from settings import Alias, Settings
+    from token_policy import Meter
 
 TTL = 6 * 3600
 HEADER = "x-ai-session"
@@ -40,7 +42,13 @@ def session(headers: Headers) -> str | None:
     return value
 
 
-def digest(meter, alias, task, chat_id, session_id):
+def digest(
+    meter: "Meter",
+    alias: str,
+    task: str | None,
+    chat_id: str | None,
+    session_id: str | None,
+) -> str | None:
     if not chat_id and not session_id:
         return None
     payload = [
@@ -64,10 +72,10 @@ def target(choice: "Candidate") -> str:
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
-async def load(run):
+async def load(run: "Execution") -> None:
     if not run.pin_key:
         return
-    async with db.AsyncSession(run.meter.engine) as s:
+    async with AsyncSession(run.meter.engine) as s:
         pin = await s.get(db.SessionPin, run.pin_key)
         if pin and pin.expires > time.time():
             run.pinned = pin.target
@@ -85,7 +93,13 @@ async def select(run: "Execution", rows: "list[Candidate]") -> "Candidate|None":
     return None
 
 
-def record(run, choice, root, cfg, settings):
+def record(
+    run: "Execution",
+    choice: "Candidate",
+    root: "Alias",
+    cfg: "Settings",
+    settings: "Alias",
+) -> None:
     """Do not make a quality escalation or ordinary load balancing sticky."""
     prior = run.report["attempts"]
     nodes = [root, *(cfg.aliases[n] for n in choice.alias_path[1:])]

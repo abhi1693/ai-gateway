@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from settings import RetryCondition, Strict
 
 if TYPE_CHECKING:
+    from settings import Alias
     from token_policy import Meter
 
 TRANSIENT = frozenset(get_args(RetryCondition))
@@ -99,7 +100,7 @@ def _classify(status: int, error: dict[str, Any]) -> str:
     return "rejected"
 
 
-def _event_status(body, item):
+def _event_status(body: dict[str, Any], item: dict[str, Any]) -> int:
     """Prefer explicit status fields over inferred provider error codes."""
     for value in (
         item.get("status"),
@@ -174,7 +175,7 @@ def empty(body: dict[str, Any]) -> bool:
     )
 
 
-def retry(alias, meter, code, count):
+def retry(alias: "Alias", meter: "Meter", code: str, count: int) -> bool:
     """A call may fail over only before committing any part of the answer."""
     obs = meter.observation
     if not alias.failover_enabled:
@@ -182,7 +183,12 @@ def retry(alias, meter, code, count):
     if obs.dispatched is None and code in BUSY:
         # No provider call was made. This is a race with routing eligibility.
         return True
-    if not obs.failure or count + 1 >= alias.failover_attempts or meter.run.batch:
+    if (
+        not obs.failure
+        or count + 1 >= alias.failover_attempts
+        or meter.run is None
+        or meter.run.batch
+    ):
         return False
     if (
         meter.sent
@@ -194,7 +200,7 @@ def retry(alias, meter, code, count):
     return _retry_failure(alias, meter, obs.failure)
 
 
-def _retry_failure(alias, meter, cause):
+def _retry_failure(alias: "Alias", meter: "Meter", cause: str) -> bool:
     """Apply provider-specific retry rules after checking the attempt and token limits."""
     if cause == "rate_limit":
         return alias.retry_rate_limits and not meter.stats
@@ -217,7 +223,7 @@ class FailoverSummary(Strict):
     reasons: list[str]
 
 
-def summary(attempts):
+def summary(attempts: list[dict[str, Any]]) -> dict[str, Any]:
     """Measure actual provider switches separately from validation retries."""
     calls = [c for c in attempts if c.get("dispatched")]
     first = calls[0] if calls else {}
@@ -235,6 +241,6 @@ def summary(attempts):
         session_hit=any(c.get("session_affinity") for c in calls),
         switches=len(failed),
         extra_ms=sum(c.get("retry_delay_ms", c.get("latency_ms", 0)) for c in failed),
-        extra_usd=sum(costs) if None not in costs else None,
+        extra_usd=sum(c for c in costs if c is not None) if None not in costs else None,
         reasons=[r for r in reasons if r],
     ).model_dump()
