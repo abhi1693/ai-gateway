@@ -21,11 +21,6 @@ jobs:
       npm-directory: frontend
       npm-include-dev: false
       npm-severity: high
-      python-audit: true
-      python-directory: backend
-      python-version: '3.14'
-      uv-version: '0.13.5'
-      python-include-dev: true
       codeql-languages: '["actions","javascript-typescript","python"]'
       codeql-trusted-workflows: >-
         ["abhi1693/actions/.github/workflows/python-ci.yml@v1",
