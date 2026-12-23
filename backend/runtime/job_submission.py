@@ -289,15 +289,29 @@ class JobSubmission:
         view = await self.schedule(request, body, headers, target, background=True)
         return await background_responses.resource(request, "resp_bg_" + view["id"])
 
-    async def create(self, request, body, headers, *, restart_of=None):
+    async def create(
+        self,
+        request: Request,
+        body: "dict[str, Any]",
+        headers: Headers,
+        *,
+        restart_of: str | None = None,
+    ) -> "dict[str, Any]":
         requested, saved = self.validate(request, body, headers)
         return await self.schedule(
             request, body, saved, requested, restart_of=restart_of
         )
 
     async def schedule(
-        self, request, body, saved, requested, *, restart_of=None, background=False
-    ):
+        self,
+        request: Request,
+        body: "dict[str, Any]",
+        saved: dict[str, str] | dict[str, str | bool],
+        requested: str,
+        *,
+        restart_of: str | None = None,
+        background: bool = False,
+    ) -> "dict[str, Any]":
         queue = request.scope["job_queue"]
         meter = request.scope["token_meter"]
         job = await compute(

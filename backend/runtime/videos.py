@@ -5,6 +5,7 @@ import base64
 import json
 import math
 import re
+from typing import TYPE_CHECKING, Any, Protocol
 
 import content_files
 import job_store as store
@@ -14,17 +15,28 @@ from async_work import compute
 from chat_protocol import bounded_body, failure, media_type, parse
 from contracts import unique_object
 from database import InferenceJob as Job
-from fastapi import HTTPException, Request
-from fastapi.responses import JSONResponse
-from job_submission import PRIVATE
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+from job_submission import PRIVATE, JobSubmission
 from sqlmodel import col
 from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.datastructures import FormData
 from video_delivery import LIMIT, PATH
+
+if TYPE_CHECKING:
+    from response_store import Endpoint
+
+
+class ReadResult(Protocol):
+    async def __call__(
+        self, request: Request, job_id: str, *, video: bool
+    ) -> Response: ...
+
 
 STATES = {"running": "in_progress", "succeeded": "completed", "interrupted": "failed"}
 
 
-def prepare(fields):
+def prepare(fields: object) -> dict[str, Any]:
     if not isinstance(fields, dict) or fields.keys() - {
         "model",
         "prompt",
@@ -71,24 +83,24 @@ def prepare(fields):
     return parse(json.dumps(body, ensure_ascii=False).encode())
 
 
-def form_body(form):
+def form_body(form: FormData) -> dict[str, Any]:
     return prepare(unique_object(form.multi_items()))
 
 
-def json_body(raw):
+def json_body(raw: bytes) -> dict[str, Any]:
     return prepare(json.loads(raw, object_pairs_hook=unique_object))
 
 
-def identifier(value):
+def identifier(value: str) -> str:
     match = re.fullmatch("video_([a-f0-9]{32})", value)
     if not match:
         raise HTTPException(404, "video_not_found")
     return match[1]
 
 
-def describe(view, job):
+def describe(view: dict[str, Any], job: Job) -> dict[str, Any]:
     status = view["status"]
-    data = {
+    data: dict[str, Any] = {
         "id": "video_" + job.id,
         "object": "video",
         "model": job.target,
@@ -101,14 +113,15 @@ def describe(view, job):
             data[key] = view[key]
     if status == "succeeded":
         data["completed_at"] = view.get("finished_at")
-    if "duration" in job.video_options:
-        data["seconds"] = str(job.video_options["duration"])
-    if "aspect_ratio" in job.video_options:
-        data["aspect_ratio"] = job.video_options["aspect_ratio"]
+    options = job.video_options or {}
+    if "duration" in options:
+        data["seconds"] = str(options["duration"])
+    if "aspect_ratio" in options:
+        data["aspect_ratio"] = options["aspect_ratio"]
     return data
 
 
-def mp4(job, encrypted):
+def mp4(job: Job, encrypted: bytes) -> bytes:
     result = json.loads(store.decrypt(job, "response", encrypted))
     url = result["choices"][0]["message"]["videos"][0]["video_url"]["url"]
     prefix = "data:video/mp4;base64,"
@@ -120,10 +133,15 @@ def mp4(job, encrypted):
     return raw
 
 
-def install(api, submission, endpoint, read_result):
+def install(
+    api: FastAPI,
+    submission: JobSubmission,
+    endpoint: "Endpoint",
+    read_result: ReadResult,
+) -> None:
     @api.post(PATH, max_body_size=content_files.TEXT_LIMIT)
     @endpoint
-    async def create(request: Request):
+    async def create(request: Request) -> JSONResponse:
         if request.scope["job_queue"].stopping:
             return failure(503, "job_queue_stopping")
         stream = bounded_body(request, content_files.TEXT_LIMIT)
@@ -160,7 +178,7 @@ def install(api, submission, endpoint, read_result):
 
     @api.get(PATH)
     @endpoint
-    async def listing(request: Request):
+    async def listing(request: Request) -> JSONResponse:
         meter = request.scope["token_meter"]
         async with AsyncSession(meter.engine) as session, session.begin():
             await store.authorize(session, meter)
@@ -179,7 +197,7 @@ def install(api, submission, endpoint, read_result):
     @api.get(PATH + "/{video_id}")
     @api.delete(PATH + "/{video_id}")
     @endpoint
-    async def status(request: Request, video_id: str):
+    async def status(request: Request, video_id: str) -> JSONResponse:
         key = identifier(video_id)
         cancel = request.method == "DELETE"
         view, _, job = await store.lookup(
@@ -194,7 +212,7 @@ def install(api, submission, endpoint, read_result):
 
     @api.get(PATH + "/{video_id}/content")
     @endpoint
-    async def content(request: Request, video_id: str):
+    async def content(request: Request, video_id: str) -> Response:
         if request.query_params.get("variant", "video") != "video":
             return failure(400, "invalid_video_request")
         return await read_result(request, identifier(video_id), video=True)
