@@ -188,6 +188,8 @@ def failure(
     message = content_files.FILE_ERRORS.get(code) or codex_chat.ERROR_MESSAGES.get(
         code, code.replace("_", " ")
     )
+    if code == "invalid_tool_history":
+        message = "Supply one function_call_output per pending call_id before continuing. Remove duplicate or unmatched results."
     if code == "native_connection_required":
         message = "Use a direct connection for this provider. Prefix the model with the connection name or set X-AI-Provider."
     if code == "unsupported_responses_options":
@@ -445,13 +447,18 @@ def _native_payload(body, protocol, version, conversation, size, previous_id):
     native, view = registry.parse(
         body, protocol, version, conversation=conversation, previous_id=previous_id
     )
-    return native, validate_payload(
+    payload = validate_payload(
         view,
         size,
         decision=False,
         allow_tools=True,
         tool_history=native.protocol == "responses",
     )
+    if conversation or previous_id:
+        from protocols.history import validate_tool_history
+
+        validate_tool_history(view["messages"])
+    return native, payload
 
 
 def parse(body, decision=False, allow_tools=False, *, meter=None, scope=None):

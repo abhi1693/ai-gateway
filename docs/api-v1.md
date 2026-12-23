@@ -470,6 +470,8 @@ with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
 
 The `conversation` field accepts an ID or `{"id":"conv_…"}`. Supplying it saves this turn’s inputs and final assistant messages or function calls even with `store: false`. Use `store: true` to save the complete response envelope separately. The gateway commits the turn after a completed or incomplete response, including the terminal event of a stream. Interrupted streams do not append a partial turn.
 
+When continuing with `conversation` or `previous_response_id`, the gateway omits provider annotations and log probabilities from replayed messages. Assistant refusals remain identifiable in stored items and replay as assistant text. Return exactly one `function_call_output` for each pending `call_id` before sending another message. Parallel results can arrive in any order. Missing, duplicate or unmatched results fail before dispatch with HTTP 400 (`invalid_tool_history`).
+
 Conversations support text messages, function calls and string function outputs. Inline media, item references and private reasoning state are excluded. Each request accepts up to 20 new items. The gateway checks the expanded history against the 1 MiB and 1,024-item limits and applies the selected model’s normal limits and budgets.
 
 Encrypted history expires 24 hours after the last write. Access requires the original token, permissions and workspace revision. Send one turn at a time. If another write or deletion wins during inference, the gateway rejects the stale write with HTTP 409 or an in-stream error. Reload the history before deciding whether to retry. The provider may already have charged for inference.

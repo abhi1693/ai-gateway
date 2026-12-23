@@ -16,6 +16,7 @@ from cryptography.fernet import InvalidToken
 from database import StoredResponse
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from protocols.history import PREFIXES, generated_items, history
 from router_json import render
 from sqlalchemy import delete, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -61,17 +62,12 @@ def snapshot(inputs, *, response_id=None):
     if isinstance(inputs, str):
         inputs = [{"role": "user", "content": inputs}]
     values = []
-    prefixes = {
-        "message": "msg_",
-        "function_call": "fc_",
-        "function_call_output": "fco_",
-    }
     for value in inputs:
         kind = value.get("type", "message")
         item = {
             **value,
             "type": kind,
-            "id": prefixes[kind]
+            "id": PREFIXES[kind]
             + (
                 f"{response_id}_{len(values)}" if response_id else secrets.token_hex(16)
             ),
@@ -185,8 +181,6 @@ async def load(meter, key, kind):
 
 
 def expand_input(body, saved, *, require_input):
-    from conversations import generated_items, history
-
     if isinstance(saved, dict):
         raise HTTPException(404, "response_inputs_not_stored")
     previous, inputs = saved
@@ -198,12 +192,12 @@ def expand_input(body, saved, *, require_input):
     if not isinstance(values, list) or (require_input and not values):
         raise ValueError
     try:
-        outputs = generated_items(previous["output"])
+        outputs = generated_items(previous["output"], replay=True)
     except HTTPException:
         raise HTTPException(400, "unsupported_previous_output") from None
     if not outputs:
         raise HTTPException(400, "unsupported_previous_output")
-    body["input"] = [history(x) for x in inputs + outputs] + values
+    body["input"] = [history(x) for x in inputs] + outputs + values
     size = len(render(body))
     if size > content_files.WIRE_LIMIT:
         raise HTTPException(413, "request_too_large")

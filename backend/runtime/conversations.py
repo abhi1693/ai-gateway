@@ -16,16 +16,12 @@ from contracts import unique_object
 from database import StoredResponse
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
+from protocols.history import check, generated_items, history, items
 from router_json import render
 
 PATH = "/v1/conversations"
 RESOURCE = PATH + "/{conversation_id}"
 ITEMS = RESOURCE + "/items"
-
-
-def check(condition):
-    if not condition:
-        raise HTTPException(400, "invalid_conversation_request")
 
 
 def metadata(value, *, error="invalid_conversation_request"):
@@ -41,74 +37,6 @@ def metadata(value, *, error="invalid_conversation_request"):
     ):
         raise HTTPException(400, error)
     return value
-
-
-def item(data, *, generated=False):
-    check(isinstance(data, dict))
-    kind = data.get("type", "message")
-    if kind == "message":
-        check(generated or not data.keys() - {"role", "content", "type", "status"})
-        role = data.get("role")
-        check(
-            role in ("user", "assistant", "system", "developer")
-            and (not generated or role == "assistant")
-        )
-        content = data.get("content")
-        if isinstance(content, str):
-            content = [{"type": "input_text", "text": content}]
-        check(isinstance(content, list) and content)
-        parts = []
-        for part in content:
-            check(
-                isinstance(part, dict)
-                and part.get("type") in ("input_text", "output_text")
-                and isinstance(part.get("text"), str)
-            )
-            block = {
-                "type": "output_text" if role == "assistant" else "input_text",
-                "text": part["text"],
-            }
-            if role == "assistant":
-                block["annotations"] = []
-            parts.append(block)
-        fields = {"role": role, "content": parts}
-        prefix = "msg_"
-    else:
-        check(
-            kind in ("function_call", "function_call_output")
-            and (not generated or kind == "function_call")
-        )
-        names = (
-            ("call_id", "arguments", "name")
-            if kind == "function_call"
-            else ("call_id", "output")
-        )
-        check(all(isinstance(data.get(k), str) for k in names))
-        fields = {k: data[k] for k in names}
-        prefix = "fc_" if kind == "function_call" else "fco_"
-    return {
-        "id": prefix + secrets.token_hex(16),
-        "type": kind,
-        "status": "completed",
-        **fields,
-    }
-
-
-def items(values):
-    check(isinstance(values, list) and 1 <= len(values) <= 20)
-    return [item(x) for x in values]
-
-
-def history(value):
-    return {k: v for k, v in value.items() if k not in ("id", "status")}
-
-
-def generated_items(output):
-    return [
-        item(x, generated=True)
-        for x in output
-        if x.get("type") in ("message", "function_call")
-    ]
 
 
 @dataclass

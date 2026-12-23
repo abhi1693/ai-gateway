@@ -12,6 +12,7 @@ from chat_protocol import failure, parse
 from contracts import unique_object
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
+from protocols.history import history, item
 from router_json import render
 from usage import Usage
 
@@ -81,8 +82,6 @@ def restore(values, meter):
 
 
 def prepare(body):
-    from conversations import history, item
-
     if body.keys() - {"model", "input", "instructions"}:
         raise ValueError
     source = body.get("input")
@@ -113,7 +112,7 @@ def prepare(body):
 
 
 async def read(request, raw):
-    from conversations import history, load
+    from conversations import load
     from response_store import expand_previous
 
     try:
