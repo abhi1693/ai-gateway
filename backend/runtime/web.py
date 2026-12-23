@@ -9,10 +9,12 @@ from typing import TYPE_CHECKING
 
 from async_work import file_io
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from auth import SessionDependency
 
 # Select the immutable static export once at import, before starting the server.
@@ -56,8 +58,8 @@ def mount_pages(
     if ASSETS is not None:
         api.mount("/_next", StaticFiles(directory=ASSETS, check_dir=False), name="next")
 
-    def page(slug):
-        async def render(request: Request):
+    def page(slug: str) -> "Callable[[Request], Awaitable[Response]]":
+        async def render(request: Request) -> Response:
             if "job_id" in request.path_params and not re.fullmatch(
                 r"[a-f0-9]{32}", request.path_params["job_id"]
             ):
@@ -77,7 +79,7 @@ def mount_pages(
                     )
             return await file_io(read)
 
-        def read():
+        def read() -> HTMLResponse:
             path = ROOT / (slug + ".html")
             if not path.is_file():
                 raise HTTPException(503, "Frontend build unavailable")
@@ -101,7 +103,7 @@ def mount_pages(
         return render
 
     @api.get("/register", include_in_schema=False)
-    async def registration_link():
+    async def registration_link() -> RedirectResponse:
         return RedirectResponse("/", 303)
 
     api.add_api_route("/", page("index"), methods=["GET"], include_in_schema=False)

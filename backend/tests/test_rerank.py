@@ -117,6 +117,7 @@ async def test_rerank(storage, service, model):
         [{"index": True, "relevance_score": 0.5}],
         [{"index": 1, "relevance_score": float("nan")}],
         [{"index": 1, "relevance_score": "high"}],
+        [{"index": 1, "relevance_score": True}],
     ],
 )
 def test_invalid_rankings(rows):

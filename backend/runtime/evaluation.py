@@ -15,6 +15,9 @@ from replay_checks import accepted, compile_checks
 from router_json import render
 from settings import Strict
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.types import Receive, Scope, Send
 from token_policy import Policy
 
 if TYPE_CHECKING:
@@ -25,9 +28,9 @@ class Trial(Strict):
     revision: int
     token_id: str = Field(min_length=1, max_length=64)
     target: str = Field(min_length=1, max_length=320)
-    request: dict
+    request: dict[str, Any]
     contains: list[str] = Field(default_factory=list, max_length=16)
-    expected_json: dict | None = None
+    expected_json: dict[str, Any] | None = None
     require_search: bool = False
     execute: bool = False
     bypass_cache: bool = False
@@ -44,7 +47,7 @@ class Result(Strict):
     retries: int = 0
     usage_estimate_usd: float | None = None
     trace_id: str | None = None
-    preflight: dict | None = None
+    preflight: dict[str, Any] | None = None
     variant: str | None = None
     policy_id: str | None = None
     classifier_tokens: int | None = None
@@ -73,8 +76,8 @@ async def trial(
             400, "Choose this alias or a fully qualified direct baseline"
         )
 
-    async def load():
-        async with db.AsyncSession(engine) as s:
+    async def load() -> tuple[db.Workspace, db.ApiToken]:
+        async with AsyncSession(engine) as s:
             row = await s.get(db.Workspace, user["owner"])
             if not row or row.identity != user["identity"] or not row.registered_at:
                 raise HTTPException(401, "Sign in again")
@@ -85,7 +88,7 @@ async def trial(
                 raise HTTPException(404, "Unknown alias")
             token = (
                 await s.exec(
-                    db.select(db.ApiToken).where(
+                    select(db.ApiToken).where(
                         db.ApiToken.owner == row.id,
                         db.ApiToken.id == case.token_id,
                         db.ApiToken.issued_to == row.identity,
@@ -120,7 +123,7 @@ async def trial(
             preflight={"issue": exc.detail},
         )
 
-    async def direct(scope, receive, send):
+    async def direct(scope: Scope, receive: Receive, send: Send) -> None:
         scope["benchmark"] = True
         await router.dispatch(scope, receive, send, token, row)
 
@@ -150,7 +153,7 @@ async def trial(
             error=body.get("error"),
         )
 
-    def tokens(role):
+    def tokens(role: str) -> int | None:
         counts = [
             a.get("tokens")
             for a in report.get("auxiliary", [])

@@ -3,24 +3,31 @@
 import json
 import math
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, TypeGuard
 
 import content_files
 from contracts import unique_object
 
 if TYPE_CHECKING:
     from models.discovery import RequestProfile
+    from upstream import ProviderCall
 
 PATH = "/v1/rerank"
 PARAMETERS = ("model", "query", "documents", "top_n", "return_documents")
 MAX_DOCUMENTS = 1000
 
 
-def text(value):
+class RankedDocument(TypedDict):
+    index: int
+    relevance_score: float
+    document: NotRequired[dict[str, str]]
+
+
+def text(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())
 
 
-def parse(raw):
+def parse(raw: bytes | bytearray | str) -> dict[str, Any]:
     if len(raw) > content_files.TEXT_LIMIT:
         raise OverflowError
     body = json.loads(raw, object_pairs_hook=unique_object)
@@ -66,14 +73,16 @@ def outbound(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def normalize(body, data, call):
+def normalize(
+    body: dict[str, Any], data: dict[str, Any], call: "ProviderCall"
+) -> dict[str, Any]:
     docs = data["documents"]
     rows = body.get("results", body.get("data"))
     limit = data["top_n"]
     if not isinstance(rows, list) or not limit <= len(rows) <= len(docs):
         raise ValueError
     found = set()
-    results = []
+    results: list[RankedDocument] = []
     for row in rows:
         if not isinstance(row, dict):
             raise TypeError
@@ -82,7 +91,8 @@ def normalize(body, data, call):
             type(index) is not int
             or not 0 <= index < len(docs)
             or index in found
-            or type(score) not in (float, int)
+            or not isinstance(score, (float, int))
+            or isinstance(score, bool)
             or not math.isfinite(score)
         ):
             raise ValueError

@@ -38,7 +38,13 @@ A description, code listing, storyboard or script cannot substitute for the file
 If you cannot create the MP4, report failure briefly. Never invent a file."""
 
 
-def request(model, prompt, container_id, options, limit):
+def request(
+    model: str,
+    prompt: str,
+    container_id: str,
+    options: dict[str, Any],
+    limit: int | None,
+) -> bytes:
     instructions = [INSTRUCTIONS, f"Reasoning and code share a {limit} token limit."]
     if ratio := options.get("aspect_ratio"):
         instructions.append(f"Required frame aspect ratio is {ratio}.")
@@ -65,7 +71,7 @@ def request(model, prompt, container_id, options, limit):
     )
 
 
-async def remove(client, headers, url):
+async def remove(client: httpx.AsyncClient, headers: dict[str, str], url: str) -> None:
     # Cleanup uses the original credential and only the resource we just created.
     # It must still run when the job is cancelled or its grant is revoked.
     try:
@@ -89,7 +95,13 @@ async def remove(client, headers, url):
     )
 
 
-async def download(client, headers, meter, container_id, options):
+async def download(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter|None",
+    container_id: str,
+    options: dict[str, Any],
+) -> dict[str, Any]:
     # Ignore model-supplied URLs, paths, file citations and container IDs.
     files = f"{CONTAINERS}/{container_id}/files"
     listing = await fetch(client, headers, meter, files + "?limit=100")
@@ -175,7 +187,7 @@ def check_response(response: dict[str, Any]) -> None:
         raise VideoError("hosted_video_incomplete")
     # Never retry inference. A truncated final message is immaterial if the
     # last command succeeded and its exact MP4 passes the usual checks.
-    last = next(
+    last: dict[str, Any] = next(
         (
             v
             for v in reversed(outputs)
@@ -248,6 +260,8 @@ async def generate(
         try:
             # Finish a bounded create even on disconnect so we can delete by ID.
             await complete(create())
+            if container_id is None:
+                raise VideoError("invalid_provider_response")
             stage = "responses"
             console.event(
                 logging.INFO, event="hosted_video", stage=stage, max_output_tokens=limit

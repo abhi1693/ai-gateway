@@ -2,13 +2,16 @@
 
 import base64
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import console
 import content_files
 import httpx
 from async_work import compute, decode
 from contracts import unique_object
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 PATH = "/v1/videos"
 LIMIT = 12 * 1024 * 1024
@@ -22,18 +25,45 @@ class VideoError(Exception):
         self.provider_status = provider_status
 
 
+@overload
 async def fetch(
-    client,
-    headers,
-    meter,
-    url,
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter|None",
+    url: str,
     *,
-    payload=None,
-    download=False,
-    container_file=False,
-    expected_size=None,
-    read_timeout=90,
-):
+    payload: bytes | None = None,
+    download: Literal[False] = False,
+    read_timeout: float = 90,
+) -> dict[str, Any]: ...
+
+
+@overload
+async def fetch(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter|None",
+    url: str,
+    *,
+    download: Literal[True],
+    container_file: bool = False,
+    expected_size: int | None = None,
+    read_timeout: float = 90,
+) -> str: ...
+
+
+async def fetch(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter|None",
+    url: str,
+    *,
+    payload: bytes | None = None,
+    download: bool = False,
+    container_file: bool = False,
+    expected_size: int | None = None,
+    read_timeout: float = 90,
+) -> dict[str, Any] | str:
     # Always address the exact HTTPS provider URL. Never follow a redirect to
     # a CDN or send its bearer to a link supplied by a user or another origin.
     if meter and (error := await meter.recheck()):
