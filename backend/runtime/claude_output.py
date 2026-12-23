@@ -1,7 +1,7 @@
 """Convert Claude responses to public chat envelopes. Never relay thinking blocks."""
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 import failover
 import httpx
@@ -9,6 +9,7 @@ import searxng
 from async_work import decode, encode
 from chat_output import capture_usage, event_data, metadata, stream_error
 from contracts import unique_object
+from protocols.base import Payload
 from providers.base import model_id
 from usage import Usage, valid_count
 
@@ -52,11 +53,24 @@ def capture_native_usage(
     return capture_usage({"usage": counts}, meter)
 
 
-def _tool(block, data):
+class _Function(TypedDict):
+    name: str
+    arguments: str
+
+
+class _ToolCall(TypedDict):
+    id: str
+    type: Literal["function"]
+    function: _Function
+    index: NotRequired[int]
+
+
+def _tool(block: Payload, data: Payload) -> _ToolCall:
     choice = data["tool_choice"]
     name = block["name"]
     if (
-        choice["type"] == "none"
+        not isinstance(name, str)
+        or choice["type"] == "none"
         or choice.get("name", name) != name
         or name not in {t["name"] for t in data["tools"]}
         or not isinstance(block["id"], str)
@@ -69,9 +83,9 @@ def _tool(block, data):
     }
 
 
-def _finish(reason, tools):
+def _finish(reason: str, tool_count: int) -> str:
     finish = FINISH[reason]
-    if bool(tools) != (finish == "tool_calls"):
+    if bool(tool_count) != (finish == "tool_calls"):
         raise ValueError
     return finish
 
@@ -82,7 +96,8 @@ def result(
     usage = capture_native_usage(body.get("usage"), meter)
     if body["type"] != "message" or body["role"] != "assistant":
         raise ValueError
-    texts, tools = [], []
+    texts: list[str] = []
+    tools: list[_ToolCall] = []
     for block in body["content"]:
         kind = block["type"]
         if kind == "text":
@@ -95,10 +110,13 @@ def result(
             tools.append(tool)
         elif kind not in PRIVATE:
             raise ValueError
-    finish = _finish(body["stop_reason"], tools)
+    finish = _finish(body["stop_reason"], len(tools))
     if not texts and finish == "stop":
         raise ValueError
-    message = {"role": "assistant", "content": "".join(texts) if texts else None}
+    message: Payload = {
+        "role": "assistant",
+        "content": "".join(texts) if texts else None,
+    }
     if tools:
         message["tool_calls"] = tools
     response = {
@@ -112,25 +130,25 @@ def result(
 
 
 class MessagesStream:
-    def __init__(self, data, model, meter):
+    def __init__(self, data: Payload, model: str, meter: "Meter | None") -> None:
         self.data = data
         self.meta = {**metadata(model), "object": "chat.completion.chunk"}
         self.meter = meter
         self.started = False
-        self.block = None
+        self.block: str | None = None
         self.index = 0
         self.tools = 0
-        self.arguments = []
-        self.finish = None
+        self.arguments: list[str] = []
+        self.finish: str | None = None
         self.usage = Usage()
 
-    def chunk(self, delta, finish=None):
+    def chunk(self, delta: Payload, finish: str | None = None) -> Payload:
         return {
             **self.meta,
             "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
         }
 
-    def text(self, value):
+    def text(self, value: object) -> Payload | None:
         if not isinstance(value, str):
             raise TypeError
         if value and self.meter:
@@ -138,7 +156,7 @@ class MessagesStream:
             self.meter.observation.fragment(value)
         return self.chunk({"content": value}) if value else None
 
-    def start_block(self, block):
+    def start_block(self, block: Payload) -> Payload | None:
         self.block = block["type"]
         if self.block == "text":
             return self.text(block["text"])
@@ -154,7 +172,7 @@ class MessagesStream:
             self.meter.observation.token()
         return self.chunk({"tool_calls": [tool]})
 
-    def delta(self, delta):
+    def delta(self, delta: Payload) -> Payload | None:
         if self.block in PRIVATE:
             return None
         if self.block == "text" and delta["type"] == "text_delta":
@@ -167,12 +185,12 @@ class MessagesStream:
             return self.argument_chunk(part)
         raise ValueError
 
-    def argument_chunk(self, part):
+    def argument_chunk(self, part: str) -> Payload:
         return self.chunk(
             {"tool_calls": [{"index": self.tools - 1, "function": {"arguments": part}}]}
         )
 
-    def end_block(self):
+    def end_block(self) -> Payload | None:
         kind, self.block = self.block, None
         self.index += 1
         if kind == "tool_use":
@@ -185,7 +203,7 @@ class MessagesStream:
                 raise ValueError
         return None
 
-    def accept(self, event):
+    def accept(self, event: Payload) -> Payload | None:
         kind = event["type"]
         if kind == "ping":
             return None
@@ -208,7 +226,7 @@ class MessagesStream:
             self.usage.update(capture_native_usage(event.get("usage"), self.meter))
             self.finish = _finish(event["delta"]["stop_reason"], self.tools)
             return {**self.chunk({}, self.finish), **searxng.evidence(self.meter)}
-        if event["index"] != self.index:
+        if type(event["index"]) is not int or event["index"] != self.index:
             raise ValueError
         if kind == "content_block_start" and self.block is None:
             return self.start_block(event["content_block"])

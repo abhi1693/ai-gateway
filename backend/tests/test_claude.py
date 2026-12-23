@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 from claude_messages import translate
+from claude_output import MessagesStream
 from fastapi.testclient import TestClient
 from settings import Settings
 from test_completions import AUTH, CHAT, gateway
@@ -342,6 +343,17 @@ def test_messages_stream(tool, include, interrupted):
             )
         else:
             assert chunks[1]["choices"][0]["delta"]["content"] == "hello"
+
+
+@pytest.mark.parametrize("index", [False, 0.0, "0", 1])
+def test_stream_rejects_invalid_block_index(index):
+    stream = MessagesStream(REQUEST, MODEL, None)
+    stream.accept({"type": "message_start", "message": {**MESSAGE, "content": []}})
+    with pytest.raises(ValueError):
+        stream.accept(
+            {"type": "content_block_start", "index": index, "content_block": TEXT}
+        )
+    assert stream.block is None
 
 
 def test_discovery_and_preflight_use_native_options():
