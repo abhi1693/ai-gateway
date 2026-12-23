@@ -1251,3 +1251,34 @@ async def test_authorization_skips_activity_and_rechecks_policy(storage, read):
         token.policy = Policy(paused=True).model_dump()
 
     assert await meter.recheck() == "invalid_api_key"
+
+
+def test_shared_root_options_keep_effort_and_grants_local(monkeypatch):
+    cfg = config(
+        strategy="failover",
+        targets=[
+            {"connection": "a", "model": "m"},
+            {"connection": "a", "model": "m", "reasoning_effort": "high"},
+            {"connection": "b", "model": "m"},
+        ],
+        max_output_tokens=32,
+    )
+    applied = []
+    original = routing.policies.apply
+
+    def observe(alias, *args, **kwargs):
+        applied.append(alias.reasoning_effort)
+        return original(alias, *args, **kwargs)
+
+    monkeypatch.setattr(routing.policies, "apply", observe)
+    rows = scores(cfg, project=cfg.projects["app"], disabled={"b": {"m"}})
+    assert applied == [None, "high"]
+    assert [(row.connection, row.reasoning_effort) for row in rows] == [
+        ("a", None),
+        ("a", "high"),
+        ("b", None),
+    ]
+    assert rows[-1].reason == "Model disabled"
+    assert "reasoning_effort" not in DATA and "max_tokens" not in DATA
+    scores(cfg, project=cfg.projects["app"])
+    assert applied == [None, "high", None, "high"]

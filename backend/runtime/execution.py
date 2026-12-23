@@ -379,7 +379,18 @@ class Execution:
         )
         return a
 
-    def apply_branch(self, cfg, root, choice, data):
+    async def apply_branch(self, cfg, root, choice, data):
+        # A flat path reuses the validated root schemas. Nested policy merging,
+        # schema comparison and media inspection stay on the CPU workers.
+        if (
+            len(choice.alias_path) > 1
+            or root.send_schema
+            or "image" in data.get("modalities", ())
+        ):
+            return await compute(self._apply_branch, cfg, root, choice, data)
+        self._apply_branch(cfg, root, choice, data)
+
+    def _apply_branch(self, cfg, root, choice, data):
         import alias_graph
 
         self.alias_path = choice.alias_path

@@ -614,7 +614,12 @@ class _Eligibility:
             or not leaf.allows(replay.model)
         ):
             return set(), ()
-        eligible = set(self.catalogs.get(leaf.connection) or ())
+        catalog = self.catalogs.get(leaf.connection)
+        eligible = (
+            catalog
+            if isinstance(catalog, (set, frozenset, dict))
+            else set(catalog or ())
+        )
         pinned = replay.model if replay else leaf.model
         # Preserve one exclusion row for a missing or empty catalog.
         return eligible, (pinned,) if pinned else sorted(eligible or {""})
@@ -698,6 +703,7 @@ def rank(
         attempted,
         next_step,
     )
+    root_options = None
     for leaf in leaves:
         name = leaf.connection
         eligible, options = eligibility.models_for(leaf, replay)
@@ -706,9 +712,16 @@ def rank(
         effective = leaf.policy
         item = details.get(name, {})
         index = leaf.positions[0]
-        options_data, issue, reserve = request.prepare(
-            effective, data, project, search_provider
-        )
+        # Leaves without child policies or effort overrides share the same
+        # read-only request options. Eligibility and costs remain per model.
+        if effective is alias and root_options is not None:
+            options_data, issue, reserve = root_options
+        else:
+            options_data, issue, reserve = request.prepare(
+                effective, data, project, search_provider
+            )
+            if effective is alias:
+                root_options = options_data, issue, reserve
         if _primary_required(alias, cfg, leaf, next_step):
             issue = "Primary required"
         codex_unsupported = name in cfg.accounts and (

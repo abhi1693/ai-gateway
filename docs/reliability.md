@@ -88,6 +88,21 @@ The baseline was `82639dd`. The change runs small JSON operations inline, keepin
 
 Host load varied. Direct JSON single-caller p50 ranged from 11.75 to 28.40 ms before and 11.78 to 12.92 ms after. Small differences, including the 0.8% decrease in direct streaming throughput at four callers, may be noise. An isolated check of `chat_protocol.payload` plus `protocols.output.deliver` for the same direct JSON fixture took 0.268 → 0.040 ms at p50 over 2,000 iterations after 100 warm-ups. This isolates the three avoided worker handoffs. The full request timings also include database and scheduling costs.
 
+### Alias candidate ranking
+
+The next comparison used `783628e` as the baseline. Ranking now reuses the root request options within a single pass and reads set-backed catalogs without copying them for each target. Applying a flat policy usually runs inline. Nested policies, schema comparison and image processing still use workers. Quotas, circuit state, permissions and candidate costs are checked on each pass.
+
+Separate whole-run comparisons were noisy. Even the unchanged direct JSON path moved by 24% at one caller. To limit drift, a temporary harness ran two copies of the Responses profile on the same CPUs with separate database schemas and alternated the versions every four requests, reversing which version ran first each round. The table reports baseline → updated for 400 timed, uncached `hi` requests per version per case, 3,200 total. Synchronization time was excluded. The synthetic upstream responded immediately.
+
+| Callers | Mode | p50 ms | p95 ms | First text p50 ms | Requests/s |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | JSON | 16.29 → 15.67 | 22.69 → 22.85 | — | 58.84 → 60.97 |
+| 1 | Stream | 17.99 → 17.64 | 26.29 → 26.43 | 12.78 → 12.17 | 52.26 → 53.89 |
+| 4 | JSON | 39.96 → 36.86 | 53.98 → 51.12 | — | 85.25 → 90.50 |
+| 4 | Stream | 44.71 → 41.54 | 61.09 → 60.25 | 33.75 → 31.13 | 79.15 → 82.37 |
+
+Single-caller p95 rose slightly in both modes. An isolated two-target test over 1,000 iterations after 100 warm-ups measured median ranking time of 0.133 → 0.131 ms with one model per catalog and 0.525 → 0.131 ms with 10,000 models per catalog. Both targets pinned one model. Applying the selected flat policy took 0.127 → 0.003 ms including scheduling.
+
 ### Async request path
 
 Three runs per mode used a fresh PostgreSQL 18 instance per run and 200 timed requests per case. The table shows the median of the three run-level p95 measurements for the validated route. This measures inline requests. Background jobs also wait for queue capacity.

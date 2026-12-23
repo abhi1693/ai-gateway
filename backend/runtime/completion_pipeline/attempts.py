@@ -95,7 +95,7 @@ class CompletionPipeline:
         return response
 
     async def prepare_attempt(self, request, run, root, choice, meter, outgoing):
-        await compute(run.apply_branch, self.dispatch.cfg, root, choice, outgoing)
+        await run.apply_branch(self.dispatch.cfg, root, choice, outgoing)
         alias = run.alias
         execution.select_deadline(request.scope, alias)
         if error := run.branch_budget_error(choice, outgoing):

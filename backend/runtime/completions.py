@@ -824,7 +824,7 @@ def install(
         choice = rows[0]
         candidate = copy.copy(run)
         try:
-            await compute(candidate.apply_branch, cfg, run.alias, choice, outgoing)
+            await candidate.apply_branch(cfg, run.alias, choice, outgoing)
         except HTTPException:
             return None
         return choice, candidate
