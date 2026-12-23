@@ -11,6 +11,7 @@ from async_work import complete, compute
 from pydantic import Field, model_validator
 from settings import Name, Project, Settings, Strict
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
@@ -243,6 +244,8 @@ class Meter:
     link: "CallLink"
     intent: "CostCall"
     target: str
+    circuit_key: tuple[str, str, str]
+    persisted_intent: bool
     cost_id: str
     cost_denial: "Blocked | None"
 
@@ -287,7 +290,8 @@ class Meter:
         import journal
 
         row = (
-            await session.exec(
+            await SQLAlchemySession.execute(
+                session,
                 journal.ADMISSION if admission else journal.AUTHORIZATION[read],
                 params={
                     "owner_id": self.owner,
@@ -364,7 +368,7 @@ class Meter:
         )
         return None
 
-    async def _checkout(self, session, *, atomic=False):
+    async def _checkout(self, session: AsyncSession, *, atomic: bool = False) -> None:
         if self.run:
             start = time.monotonic()
             options = {"isolation_level": "AUTOCOMMIT"} if atomic else None
@@ -438,6 +442,7 @@ class Meter:
             )
             self.run.timeline.mark("authorization_query", locked)
             if not error:
+                assert now is not None and controlled is not None
                 intent = ledger.bind_intent(self, prepared, now)
                 error = await journal.finish_reservation(
                     s, self, intent, now, controlled

@@ -4,7 +4,7 @@ import hashlib
 import json
 import time
 from functools import lru_cache
-from typing import TYPE_CHECKING, NamedTuple, overload
+from typing import TYPE_CHECKING, Any, NamedTuple, overload
 
 import database as db
 import measurements
@@ -15,7 +15,11 @@ from costs.settlement import SETTLE_FIELDS
 from fastapi import HTTPException
 from sqlalchemy import (
     JSON,
+    BindParameter,
     Float,
+    Insert,
+    Table,
+    Update,
     bindparam,
     column,
     delete,
@@ -27,43 +31,47 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import load_only
-from sqlmodel import col
+from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
+from sqlalchemy.orm import class_mapper, load_only
+from sqlmodel import SQLModel, col
+from sqlmodel import select as model_select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import Select
 
 if TYPE_CHECKING:
-    from typing import Any
-
-    from execution import Feedback
+    from costs.pricing import Receipt
+    from execution import Execution, Feedback
+    from sqlalchemy.ext.asyncio import AsyncEngine
     from token_policy import Meter
 
 
 # Keep SQL construction outside the workspace lock. These statements store
 # only the shape of the queries. All identity and activity data is bound per call.
-def _authorization(*, read, activity=False):
+def _authorization(*, read: bool, activity: bool = False) -> Select[db.ApiToken, Any]:
     owner = (
-        db.select(db.Workspace.id, db.Workspace.revision)
+        model_select(db.Workspace.id, db.Workspace.revision)
         .where(
-            db.Workspace.id == bindparam("owner_id"),
-            db.Workspace.identity == bindparam("subject"),
-            db.Workspace.registered_at.is_not(None),
+            col(db.Workspace.id) == bindparam("owner_id"),
+            col(db.Workspace.identity) == bindparam("subject"),
+            col(db.Workspace.registered_at).is_not(None),
         )
         .with_for_update(read=read)
         .cte()
     )
     query = (
-        db.select(db.ApiToken, owner.c.revision)
+        model_select(db.ApiToken, owner.c.revision)
         .join(owner, owner.c.id == db.ApiToken.owner)
-        .where(db.ApiToken.digest == bindparam("credential"))
+        .where(col(db.ApiToken.digest) == bindparam("credential"))
         .with_for_update(of=db.ApiToken, read=read)
     )
     if not activity:
         # Only admission updates rolling counters. Lock strength is independent.
         query = query.options(
             load_only(
-                db.ApiToken.id,
-                db.ApiToken.owner,
-                db.ApiToken.issued_to,
-                db.ApiToken.project,
+                db.attribute(db.ApiToken.id),
+                db.attribute(db.ApiToken.owner),
+                db.attribute(db.ApiToken.issued_to),
+                db.attribute(db.ApiToken.project),
                 db.attribute(db.ApiToken.policy),
                 raiseload=True,
             )
@@ -115,8 +123,8 @@ ACTIVITY = select(
 
 
 class SettlementActivity(NamedTuple):
-    token: dict
-    connection: dict | None
+    token: dict[str, Any]
+    connection: dict[str, Any] | None
     controlled: bool
     circuit: db.ProviderCircuit | None
 
@@ -141,9 +149,12 @@ SETTLE_REQUEST = text(
 )
 
 
-async def settle_request(session, meter, bill):
+async def settle_request(
+    session: AsyncSession, meter: "Meter", bill: "Receipt|None"
+) -> bool:
     """Try one round trip for an ordinary, successful, final provider call."""
     run = meter.run
+    assert run is not None
     obs = meter.observation
     if (
         not bill
@@ -200,11 +211,14 @@ async def settle_request(session, meter, bill):
     return True
 
 
-async def locked_activity(s, meter):
+async def locked_activity(
+    s: AsyncSession, meter: "Meter"
+) -> tuple[int, SettlementActivity | None]:
     """Lock the owner before reading the latest counters and circuit state."""
     locked = time.monotonic()
     revision, token, connection, controlled, circuit = (
-        await s.exec(
+        await SQLAlchemySession.execute(
+            s,
             ACTIVITY,
             params={
                 "token_id": meter.identifier,
@@ -222,7 +236,9 @@ async def locked_activity(s, meter):
     return revision, SettlementActivity(token, connection, controlled, circuit)
 
 
-async def observe_circuit(s, meter, revision, activity):
+async def observe_circuit(
+    s: AsyncSession, meter: "Meter", revision: int, activity: SettlementActivity | None
+) -> None:
     import circuits
 
     if revision != meter.revision or not meter.breaker:
@@ -244,35 +260,35 @@ def scope(meter: "Meter") -> str:
     ).hexdigest()
 
 
-async def hold_candidate(meter, requested, fingerprint):
+async def hold_candidate(meter: "Meter", requested: str, fingerprint: str) -> bool:
     from analytics import regression
 
-    async with db.AsyncSession(meter.engine) as s:
+    async with AsyncSession(meter.engine) as s:
         rows = await s.exec(
-            db.select(db.RequestLog.data)
+            model_select(db.RequestLog.data)
             .where(
-                db.RequestLog.token_id == meter.identifier,
-                db.RequestLog.owner == meter.owner,
-                db.RequestLog.scope == scope(meter),
-                db.RequestLog.requested == requested,
-                db.RequestLog.created >= time.time() - 30 * 86400,
+                col(db.RequestLog.token_id) == meter.identifier,
+                col(db.RequestLog.owner) == meter.owner,
+                col(db.RequestLog.scope) == scope(meter),
+                col(db.RequestLog.requested) == requested,
+                col(db.RequestLog.created) >= time.time() - 30 * 86400,
                 # Replays must not crowd live ratings out of the safety sample.
                 # Traces recorded before response caching have no cache field.
                 func.coalesce(
-                    db.RequestLog.data["cache"]["status"].as_string(), ""
+                    col(db.RequestLog.data)["cache"]["status"].as_string(), ""
                 ).not_in(("HIT", "COALESCED")),
             )
-            .order_by(db.RequestLog.created.desc())
+            .order_by(col(db.RequestLog.created).desc())
             .limit(500)
         )
         return regression(r for r in rows if r.get("policy_id") == fingerprint)
 
 
-async def duplicate(session, run, now):
+async def duplicate(session: AsyncSession, run: "Execution", now: float) -> bool:
     """Called under the token lock, before charging any rate or usage budget."""
     previous = (
         await session.exec(
-            db.select(db.RequestLog).where(db.RequestLog.dedupe == run.dedupe)
+            model_select(db.RequestLog).where(col(db.RequestLog.dedupe) == run.dedupe)
         )
     ).first()
     if not previous:
@@ -284,7 +300,13 @@ async def duplicate(session, run, now):
     return False
 
 
-_token = db.ApiToken.__table__
+def _table(model: type[SQLModel]) -> Table:
+    table = class_mapper(model).local_table
+    assert isinstance(table, Table)
+    return table
+
+
+_token = _table(db.ApiToken)
 TOKEN_UPDATE = (
     update(_token)
     .where(
@@ -318,12 +340,20 @@ REGISTER = text("""
 
 
 async def register(
-    session, meter, intent, job_scope, *, now=None, activity=None, atomic=False
-):
+    session: AsyncSession,
+    meter: "Meter",
+    intent: CostCall | None,
+    job_scope: str,
+    *,
+    now: float | None = None,
+    activity: dict[str, Any] | None = None,
+    atomic: bool = False,
+) -> tuple[str | None, bool | None, float | None]:
     """A missing start time asks PostgreSQL to acquire and validate the grant."""
     import circuits
 
     run = meter.run
+    assert run is not None
     request = {
         "owner": meter.owner,
         "subject": meter.identity,
@@ -355,7 +385,9 @@ async def register(
         "started": now,
     }
     error, oldest, controlled, started = (
-        await session.exec(ATOMIC_REGISTER if atomic else REGISTER, params=params)
+        await SQLAlchemySession.execute(
+            session, ATOMIC_REGISTER if atomic else REGISTER, params
+        )
     ).one()
     if error == "check_circuit":
         if now is None:
@@ -364,7 +396,7 @@ async def register(
             return error, None, now
         request["circuit_model"] = None
         error, oldest, controlled, started = (
-            await session.exec(REGISTER, params=params)
+            await SQLAlchemySession.execute(session, REGISTER, params)
         ).one()
     if error == "project_rpm":
         meter.retry_after = max(1, int(oldest + 61 - started))
@@ -372,7 +404,7 @@ async def register(
     return error, controlled, started
 
 
-def token_values(meter, activity):
+def token_values(meter: "Meter", activity: dict[str, Any]) -> dict[str, Any]:
     return {
         "credential_id": meter.identifier,
         "owner_id": meter.owner,
@@ -381,12 +413,20 @@ def token_values(meter, activity):
     }
 
 
-async def reserve(session, meter, now, activity, prepared, job_scope):
+async def reserve(
+    session: AsyncSession,
+    meter: "Meter",
+    now: float,
+    activity: dict[str, Any],
+    prepared: CostCall | None,
+    job_scope: str,
+) -> str | None:
     # Meter.begin holds the workspace and token row locks. No network work
     # occurs inside this transaction. Hold project capacity through delivery.
     import circuits
 
     run = meter.run
+    assert run is not None
     trace = run.report["trace_id"]
     table = db.AdmissionLease
     alias = run.report["requested"]
@@ -394,9 +434,11 @@ async def reserve(session, meter, now, activity, prepared, job_scope):
     # A continuation can change branches, but it never consumes two slots.
     if run.alias_limits:
         counts = await session.exec(
-            db.select(func.jsonb_array_elements_text(table.alias_path), func.count())
+            model_select(func.jsonb_array_elements_text(table.alias_path), func.count())
             .where(
-                table.owner == meter.owner, table.expires > now, table.trace_id != trace
+                col(table.owner) == meter.owner,
+                col(table.expires) > now,
+                col(table.trace_id) != trace,
             )
             .group_by(func.jsonb_array_elements_text(table.alias_path))
         )
@@ -404,38 +446,39 @@ async def reserve(session, meter, now, activity, prepared, job_scope):
             if key in run.alias_limits and occupied >= run.alias_limits[key]:
                 return "alias_busy"
     intent = ledger.bind_intent(meter, prepared, now)
-    controlled = True
     if not run.registered:
         error, controlled, _ = await register(
             session, meter, intent, job_scope, now=now, activity=activity
         )
         if error:
             return error
+        assert controlled is not None
         if meter.claim:
             # The job was locked by authorized() in this same transaction.
             await session.exec(
                 update(db.InferenceJob)
                 .where(
-                    db.InferenceJob.id == meter.claim.id,
-                    db.InferenceJob.owner == meter.owner,
-                    db.InferenceJob.token_id == meter.identifier,
+                    col(db.InferenceJob.id) == meter.claim.id,
+                    col(db.InferenceJob.owner) == meter.owner,
+                    col(db.InferenceJob.token_id) == meter.identifier,
                 )
                 .values(
                     trace_id=trace, target=func.coalesce(db.InferenceJob.target, alias)
                 )
             )
     else:
+        controlled = True
         if error := await circuits.admit(session, meter, now):
             return error
         if meter.capacity is not None:
             busy = await session.scalar(
-                db.select(func.count())
+                model_select(func.count())
                 .select_from(table)
                 .where(
-                    table.owner == meter.owner,
-                    table.expires > now,
-                    table.connection == meter.connection,
-                    table.trace_id != trace,
+                    col(table.owner) == meter.owner,
+                    col(table.expires) > now,
+                    col(table.connection) == meter.connection,
+                    col(table.trace_id) != trace,
                 )
             )
             if busy >= meter.capacity:
@@ -452,7 +495,13 @@ async def reserve(session, meter, now, activity, prepared, job_scope):
     return await finish_reservation(session, meter, intent, now, controlled)
 
 
-async def finish_reservation(session, meter, intent, now, controlled):
+async def finish_reservation(
+    session: AsyncSession,
+    meter: "Meter",
+    intent: CostCall | None,
+    now: float,
+    controlled: bool,
+) -> str | None:
     import circuits
 
     meter.persisted_intent = controlled
@@ -471,10 +520,11 @@ async def finish_reservation(session, meter, intent, now, controlled):
     return None
 
 
-def _connection_writes():
-    table = db.ConnectionUsage.__table__
-    owner, name = bindparam("owner_id"), bindparam("connection_name")
-    activity = bindparam("connection_activity")
+def _connection_writes() -> dict[str, Insert | Update]:
+    table = _table(db.ConnectionUsage)
+    owner: BindParameter[str] = bindparam("owner_id")
+    name: BindParameter[str] = bindparam("connection_name")
+    activity: BindParameter[dict[str, Any]] = bindparam("connection_activity")
     return {
         "insert": insert(table).values(owner=owner, name=name, activity=activity),
         "update": update(table)
@@ -487,12 +537,19 @@ CONNECTION_WRITES = _connection_writes()
 
 
 @lru_cache(maxsize=48)
-def _settlement(*, final, token, connection, sample, receipt=False):
+def _settlement(
+    *,
+    final: bool,
+    token: bool,
+    connection: str | None,
+    sample: bool,
+    receipt: bool = False,
+) -> Update:
     # Only cache the statement shape. All job and counter values are parameters.
     # A deleted token may have cascaded the log, so never join it to the lease.
-    report = db.RequestLog.__table__
-    leases = db.AdmissionLease.__table__
-    trace = bindparam("journal_trace")
+    report = _table(db.RequestLog)
+    leases = _table(db.AdmissionLease)
+    trace: BindParameter[str] = bindparam("journal_trace")
     entry = (
         update(report)
         .where(report.c.trace_id == trace)
@@ -503,7 +560,7 @@ def _settlement(*, final, token, connection, sample, receipt=False):
         release = release.values(expires=0)
     statement = release.add_cte(entry.cte())
     if receipt:
-        ledger_table = CostCall.__table__
+        ledger_table = _table(CostCall)
         charge = (
             update(ledger_table)
             .where(
@@ -532,17 +589,17 @@ def _settlement(*, final, token, connection, sample, receipt=False):
 
 
 async def write(
-    session,
-    run,
-    summary,
+    session: AsyncSession,
+    run: "Execution",
+    summary: dict[str, Any],
     *,
-    final,
-    connection=None,
-    counters=None,
-    sample=None,
-    token=None,
-    receipt=None,
-):
+    final: bool,
+    connection: str | None = None,
+    counters: dict[str, Any] | None = None,
+    sample: dict[str, Any] | None = None,
+    token: dict[str, Any] | None = None,
+    receipt: dict[str, Any] | None = None,
+) -> None:
     statement = _settlement(
         final=final,
         token=bool(token),
@@ -570,50 +627,46 @@ async def write(
         await ledger.finish(session, run)
 
 
-async def close(run):
+async def close(run: "Execution") -> None:
     run.refresh_totals()
-    async with db.AsyncSession(run.meter.engine) as s, s.begin():
+    async with AsyncSession(run.meter.engine) as s, s.begin():
         await write(s, run, run.snapshot(final=True), final=True)
 
 
-async def cleanup(engine, now):
+async def cleanup(engine: "AsyncEngine", now: float) -> int:
     """Retire leases and distinguish interrupted work from calls in progress."""
-    async with db.AsyncSession(engine) as s, s.begin():
-        await s.exec(delete(db.SessionPin).where(db.SessionPin.expires <= now))
+    async with AsyncSession(engine) as s, s.begin():
+        await s.exec(delete(db.SessionPin).where(col(db.SessionPin.expires) <= now))
         await s.exec(
             delete(db.ProviderCircuit).where(
-                db.ProviderCircuit.updated < now - 7 * 86400,
-                db.ProviderCircuit.retry_at < now,
+                col(db.ProviderCircuit.updated) < now - 7 * 86400,
+                col(db.ProviderCircuit.retry_at) < now,
             )
         )
         await s.exec(
             delete(db.OAuthRefresh).where(
-                db.OAuthRefresh.expires <= func.clock_timestamp()
+                col(db.OAuthRefresh.expires) <= func.clock_timestamp()
             )
         )
         await s.exec(
             delete(db.AdmissionLease).where(
-                db.AdmissionLease.expires == 0, db.AdmissionLease.created < now - 60
+                col(db.AdmissionLease.expires) == 0,
+                col(db.AdmissionLease.created) < now - 60,
             )
         )
-        interrupted = (
-            (
-                await s.exec(
-                    delete(db.AdmissionLease)
-                    .where(
-                        db.AdmissionLease.expires > 0,
-                        db.AdmissionLease.expires < now - 60,
-                    )
-                    .returning(db.AdmissionLease.trace_id)
-                )
+        expired = await s.exec(
+            delete(db.AdmissionLease)
+            .where(
+                col(db.AdmissionLease.expires) > 0,
+                col(db.AdmissionLease.expires) < now - 60,
             )
-            .scalars()
-            .all()
+            .returning(col(db.AdmissionLease.trace_id))
         )
+        interrupted = [trace for (trace,) in expired]
         if interrupted:
             for row in await s.exec(
-                db.select(db.RequestLog)
-                .where(db.RequestLog.trace_id.in_(interrupted))
+                model_select(db.RequestLog)
+                .where(col(db.RequestLog.trace_id).in_(interrupted))
                 .with_for_update()
             ):
                 if row.data.get("outcome") == "pending":
@@ -625,7 +678,7 @@ async def cleanup(engine, now):
                         "usage_estimate_usd": None,
                     }
         await s.exec(
-            delete(db.RequestLog).where(db.RequestLog.created < now - 30 * 86400)
+            delete(db.RequestLog).where(col(db.RequestLog.created) < now - 30 * 86400)
         )
     await ledger.recover(engine, now)
     return len(interrupted)
@@ -646,24 +699,24 @@ async def history(meter: "Meter", *, feedback: "Feedback") -> None: ...
 async def history(
     meter: "Meter", *, trace_id: str | None = None, feedback: "Feedback | None" = None
 ) -> "list[dict[str, Any]] | dict[str, Any] | None":
-    async with db.AsyncSession(meter.engine) as s, s.begin():
+    async with AsyncSession(meter.engine) as s, s.begin():
         _, error = await meter.authorized(s, read=True)
         if error:
             raise HTTPException(409 if error == "workspace_changed" else 401, error)
-        q = db.select(db.RequestLog).where(
-            db.RequestLog.token_id == meter.identifier,
-            db.RequestLog.owner == meter.owner,
-            db.RequestLog.scope == scope(meter),
-            db.RequestLog.created >= time.time() - 30 * 86400,
+        q = model_select(db.RequestLog).where(
+            col(db.RequestLog.token_id) == meter.identifier,
+            col(db.RequestLog.owner) == meter.owner,
+            col(db.RequestLog.scope) == scope(meter),
+            col(db.RequestLog.created) >= time.time() - 30 * 86400,
         )
         if feedback:
             trace_id = feedback.trace_id
         if trace_id is None:
-            rows = await s.exec(q.order_by(db.RequestLog.created.desc()).limit(50))
+            rows = await s.exec(q.order_by(col(db.RequestLog.created).desc()).limit(50))
             return [row.data for row in rows]
         if len(trace_id) != 32 or not all(c in "0123456789abcdef" for c in trace_id):
             raise HTTPException(404, "trace_not_found")
-        q = q.where(db.RequestLog.trace_id == trace_id)
+        q = q.where(col(db.RequestLog.trace_id) == trace_id)
         row = (await s.exec(q.with_for_update() if feedback else q)).first()
         if not row:
             raise HTTPException(404, "trace_not_found")
@@ -674,9 +727,9 @@ async def history(
         await s.exec(
             update(CostCall)
             .where(
-                CostCall.owner == meter.owner,
+                col(CostCall.owner) == meter.owner,
                 col(CostCall.trace_id) == feedback.trace_id,
-                CostCall.outcome.is_not(None),
+                col(CostCall.outcome).is_not(None),
             )
             .values(accepted=feedback.accepted)
         )

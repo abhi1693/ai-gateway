@@ -9,12 +9,16 @@ from typing import TYPE_CHECKING
 import database as db
 from async_work import compute
 from fastapi import HTTPException
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
+from sqlmodel import col
+from sqlmodel import select as model_select
 from starlette.datastructures import Headers
 
 if TYPE_CHECKING:
     from execution import Execution
     from routing import Candidate
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
 TTL = 6 * 3600
 HEADER = "x-ai-session"
@@ -105,21 +109,23 @@ def record(run, choice, root, cfg, settings):
         run.skip_reason = None
 
 
-async def save(s, run):
+async def save(s: "AsyncSession", run: "Execution") -> None:
     """Called only on final settlement, after output validation and stream completion."""
     if not run.pin_key or run.report["outcome"] != "completed":
         return
     if run.fallback and run.pin_target:
         # A revoked token must never leave a new orphan pin. The SELECT also
         # covers buffered answers finalized outside the call's transaction.
-        if not await s.scalar(
-            db.select(db.ApiToken.id)
-            .where(
-                db.ApiToken.id == run.meter.identifier,
-                db.ApiToken.digest == run.meter.digest,
+        if not (
+            await s.exec(
+                model_select(db.ApiToken.id)
+                .where(
+                    col(db.ApiToken.id) == run.meter.identifier,
+                    col(db.ApiToken.digest) == run.meter.digest,
+                )
+                .with_for_update(read=True)
             )
-            .with_for_update(read=True)
-        ):
+        ).first():
             return
         values = {"target": run.pin_target, "expires": time.time() + TTL}
         await s.exec(
@@ -129,7 +135,8 @@ async def save(s, run):
         )
     elif run.pinned:
         await s.exec(
-            db.delete(db.SessionPin).where(
-                db.SessionPin.digest == run.pin_key, db.SessionPin.target == run.pinned
+            delete(db.SessionPin).where(
+                col(db.SessionPin.digest) == run.pin_key,
+                col(db.SessionPin.target) == run.pinned,
             )
         )

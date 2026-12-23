@@ -707,7 +707,7 @@ class Execution:
                 return "alias_token_limit"
         return None
 
-    def refresh_totals(self):
+    def refresh_totals(self) -> None:
         """Aggregate request-local attempts before waiting for the workspace lock."""
         calls = [x for x in self.calls() if x.get("dispatched")]
         self.report["total_tokens"] = (
@@ -744,7 +744,7 @@ class Execution:
             0, len([a for a in self.report["attempts"] if a.get("dispatched")]) - 1
         )
 
-    def snapshot(self, *, final=False):
+    def snapshot(self, *, final: bool = False) -> dict[str, Any]:
         """Stamp the prepared report after lock acquisition so elapsed time includes the wait."""
         self.report["elapsed_ms"] = round(1000 * (time.monotonic() - self.start))
         if not final:

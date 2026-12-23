@@ -1,10 +1,14 @@
 """Private, minute-bucketed inference counters. No payloads or IDs from replies."""
 
 import time
+from typing import TYPE_CHECKING, Any
 
 import contracts
 import database as db
 from sqlalchemy import func, select, text
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 WINDOWS = {"5m": 300, "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000}
 
@@ -69,7 +73,7 @@ class Observation:
             self.schema = None
 
 
-def increment_sql(source=""):
+def increment_sql(source: str = "") -> str:
     # PostgreSQL dialect INSERT ... ON CONFLICT statements don't participate
     # in SQLAlchemy's compilation cache. Compile a fixed shape once. Only
     # column names from our own mapped table appear in this SQL.
@@ -87,18 +91,18 @@ def increment_sql(source=""):
 INCREMENT = text(increment_sql())
 
 
-def sample(meter):
+def sample(meter: "Meter") -> dict[str, Any] | None:
     # Batch queue time must not influence live model rankings.
     if getattr(getattr(meter, "run", None), "batch", False):
-        return
+        return None
     obs = meter.observation
     if not obs.model or obs.dispatched is None:
-        return
+        return None
     stats = meter.stats
     inputs = stats.get("prompt_tokens", stats.get("input_tokens"))
     outputs = stats.get("completion_tokens", stats.get("output_tokens"))
     reported = all(type(v) is int and 0 <= v <= 10**10 for v in (inputs, outputs))
-    values = {
+    values: dict[str, Any] = {
         "requests": 1,
         "success": int(obs.success),
         "timeouts": int(obs.status in (408, 504)),

@@ -12,6 +12,7 @@ from sqlmodel import col
 if TYPE_CHECKING:
     from settings import Settings
     from sqlmodel.ext.asyncio.session import AsyncSession
+    from token_policy import Meter
 
 DEFAULT = CircuitBreaker()
 UNHEALTHY = TRANSIENT | {"timeout", "interrupted", "invalid_response", "slow_call"}
@@ -87,7 +88,7 @@ def cooling(
     }
 
 
-async def admit(s, meter, now):
+async def admit(s: "AsyncSession", meter: "Meter", now: float) -> str | None:
     config = meter.breaker
     if not config or not config.enabled:
         return None
@@ -103,8 +104,9 @@ async def admit(s, meter, now):
     return None
 
 
-def claim(meter, now):
+def claim(meter: "Meter", now: float) -> None:
     if row := meter.probe:
+        assert meter.run is not None
         row.updated = now
         row.probes = {
             **{k: v for k, v in row.probes.items() if v > now},
@@ -139,7 +141,9 @@ def _accept_observation(meter, row):
     return True
 
 
-async def observe(s, meter, row):
+async def observe(
+    s: "AsyncSession", meter: "Meter", row: db.ProviderCircuit | None
+) -> None:
     """Count upstream availability independently of local validation and cancellation."""
     if not meter.breaker:
         return

@@ -3,6 +3,8 @@
 import math
 import time
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 import database as db
 from aggregates import Aggregate, Metrics, terminal
@@ -60,9 +62,9 @@ def interval(success: int, n: int) -> tuple[float, float]:
     return ((centre - width) / (1 + z * z / n), (centre + width) / (1 + z * z / n))
 
 
-def regression(rows):
+def regression(rows: Iterable[Mapping[str, Any]]) -> bool:
     """Use only the newest rated first attempts from the same experiment."""
-    samples = {"control": [], "candidate": []}
+    samples: dict[str, list[bool]] = {"control": [], "candidate": []}
     for row in rows:
         variant = row.get("variant")
         if (
