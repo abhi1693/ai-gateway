@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from providers.registry import definition
+from settings import Provider
 
 Protocol = Literal["messages", "responses"]
 
@@ -13,11 +14,11 @@ class ProtocolCapabilities:
     native: Protocol | None
     count: Protocol | None
 
-    def supports(self, protocol, *, count_only=False):
+    def supports(self, protocol: str, *, count_only: bool = False) -> bool:
         return self.native == protocol and (not count_only or self.count == protocol)
 
 
-def count_protocol(provider) -> Protocol | None:
+def count_protocol(provider: Provider) -> Protocol | None:
     if provider.openai_api:
         return "responses"
     if provider.anthropic_api:
@@ -25,7 +26,8 @@ def count_protocol(provider) -> Protocol | None:
     return None
 
 
-def resolve(provider) -> ProtocolCapabilities:
+def resolve(provider: Provider) -> ProtocolCapabilities:
+    native: Protocol | None
     service = definition(provider.base_url, provider.provider_id)
     if provider.oauth in (None, "openrouter") and (
         service.responses_api

@@ -6,7 +6,7 @@ import time
 from collections.abc import Container
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from weakref import WeakValueDictionary
 
 import affinity
@@ -26,6 +26,17 @@ from pydantic import Field
 from settings import ROTATING, SEQUENTIAL, FeaturePolicy, Strict
 from sqlalchemy import bindparam, null
 from sqlalchemy.orm import load_only
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Iterable, Mapping
+
+    from execution import Execution
+    from intent import Assessment
+    from model_registry.resolve import Binding
+    from pool import Account
+    from settings import Alias, Project, Settings
+    from sqlalchemy.ext.asyncio import AsyncEngine
+    from token_policy import Meter, Policy
 
 BALANCED = {
     "quality": 30,
@@ -72,7 +83,7 @@ def requested(data):
     }
 
 
-def grants(cfg, project):
+def grants(cfg: "Settings", project: "Project") -> set[str]:
     return {n for n in project.providers if n != "codex"} | {
         n
         for n in cfg.accounts
@@ -80,7 +91,13 @@ def grants(cfg, project):
     }
 
 
-async def snapshot(engine, owner, revision, names, quotas):
+async def snapshot(
+    engine: "AsyncEngine",
+    owner: str,
+    revision: int,
+    names: "Collection[str]",
+    quotas: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
     async with db.AsyncSession(engine) as session:
         row = await session.get(
             db.Workspace,
@@ -136,12 +153,16 @@ AVAILABILITY = (
 class Snapshots:
     """Small configuration-local cache. Never cache token grants or quota decisions."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         from collections import OrderedDict
 
-        self.cache = OrderedDict()
+        self.cache: OrderedDict[
+            tuple[object, ...], tuple[float, dict[str, dict[str, Any]]]
+        ] = OrderedDict()
         self.locks = WeakValueDictionary()
-        self.pending_reads = {}
+        self.pending_reads: dict[
+            tuple[object, ...], asyncio.Task[tuple[dict[str, Any], dict[str, Any]]]
+        ] = {}
 
     async def _availability(self, engine, key):
         # Only callers already waiting when the statement starts may share its
@@ -198,7 +219,14 @@ class Snapshots:
         rules = await budgets.restrictions(meter) if meter.enforced else []
         return details, rules
 
-    async def get(self, meter, names, quotas, *, prices_only=False):
+    async def get(
+        self,
+        meter: "Meter",
+        names: "Collection[str]",
+        quotas: "dict[str, Any]",
+        *,
+        prices_only: bool = False,
+    ) -> "dict[str, dict[str, Any]]":
         key = (meter.owner, meter.revision, tuple(sorted(names)))
         # Serialize cache fills only. Live availability stays outside this lock.
         async with self.locks.setdefault(key, asyncio.Lock()):
@@ -304,7 +332,14 @@ def skip_reason(rows, selected):
     return None
 
 
-async def select_candidate(run, meter, alias, cfg, rows, details):
+async def select_candidate(
+    run: "Execution",
+    meter: "Meter",
+    alias: "Alias",
+    cfg: "Settings",
+    rows: "list[Candidate]",
+    details: "dict[str, dict[str, Any]]",
+) -> "Candidate":
     """Honor a viable session pin before advancing a shared rotation cursor."""
     selected = await affinity.select(run, rows)
     if selected is None:
@@ -321,7 +356,15 @@ async def select_candidate(run, meter, alias, cfg, rows, details):
     return selected
 
 
-def check_exclusions(rows, cooling, details, accounts, reserve, *, catalogs):
+def check_exclusions(
+    rows: "list[Candidate]",
+    cooling: dict[tuple[str, str], int],
+    details: "dict[str, dict[str, Any]]",
+    accounts: "dict[str, Account]",
+    reserve: float,
+    *,
+    catalogs: "Iterable[set[str] | None]",
+) -> None:
     """Report the highest-priority exclusion before the first dispatch."""
     if all(models is None for models in catalogs):
         raise HTTPException(503, "model_catalog_unavailable")
@@ -353,8 +396,9 @@ def check_exclusions(rows, cooling, details, accounts, reserve, *, catalogs):
                 details[c.connection].get("quota"),
                 c.model,
                 reserve,
-                accounts[c.connection].limits.reset
-                if c.connection in accounts and accounts[c.connection].limits
+                limits.reset
+                if c.connection in accounts
+                and (limits := accounts[c.connection].limits)
                 else None,
             )
             for c in blocked_quota
@@ -636,7 +680,7 @@ class _RequestOptions:
 
 @dataclass
 class _Eligibility:
-    catalogs: dict
+    catalogs: "Mapping[str, set[str] | None]"
     registered: dict
     disabled: dict
     granted_models: set[str] | None
@@ -703,29 +747,29 @@ def _primary_required(alias, cfg, leaf, next_step):
 
 
 def rank(
-    alias,
-    cfg,
-    catalogs,
-    details,
-    data,
-    inputs,
-    outputs,
+    alias: "Alias",
+    cfg: "Settings",
+    catalogs: "Mapping[str, set[str] | None]",
+    details: "dict[str, dict[str, Any]]",
+    data: "dict[str, Any]",
+    inputs: int,
+    outputs: int,
     *,
-    assessment=None,
-    disabled=None,
-    policy=None,
-    next_step=0,
-    capacity=None,
-    capabilities=None,
-    registered=None,
-    financial=None,
-    protocol_for=None,
-    alias_name="",
-    attempted=(),
-    search_provider=None,
-    project=None,
-    replay=None,
-):
+    assessment: "Assessment | None" = None,
+    disabled: dict[str, list[str]] | None = None,
+    policy: "Policy | None" = None,
+    next_step: int = 0,
+    capacity: "Callable[[str], int] | None" = None,
+    capabilities: "Callable[[str, str, dict[str, Any], Alias], str | None] | None" = None,
+    registered: "dict[str, Binding] | None" = None,
+    financial: "Callable[[Candidate, Decimal | None, str | None], str | None] | None" = None,
+    protocol_for: "Callable[[str, str, dict[str, Any]], str] | None" = None,
+    alias_name: str = "",
+    attempted: "Container[tuple[str, str, str | None]]" = (),
+    search_provider: str | None = None,
+    project: "Project | None" = None,
+    replay: "Candidate | None" = None,
+) -> "list[Candidate]":
     rows = []
     leaves = alias_graph.leaves(cfg, alias, alias_name)
     codex_error = _codex_error(leaves, cfg, catalogs, data)
@@ -817,9 +861,16 @@ def rank(
     return ordered
 
 
-def order(alias, cfg, rows, assessment, capacity, depth=0):
+def order(
+    alias: "Alias",
+    cfg: "Settings",
+    rows: list[Candidate],
+    assessment: "Assessment | None",
+    capacity: "Callable[[str], int] | None",
+    depth: int = 0,
+) -> list[Candidate]:
     """A parent orders targets, never individual grandchildren."""
-    branches = {}
+    branches: dict[int, list[Candidate]] = {}
     for c in rows:
         branches.setdefault(c.positions[depth], []).append(c)
     for index, group in branches.items():

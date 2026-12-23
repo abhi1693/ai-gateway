@@ -7,6 +7,7 @@ import json
 from collections.abc import Iterator, Mapping
 from contextvars import Context
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import database
 import httpx
@@ -20,6 +21,15 @@ from providers.registry import catalog_adapter
 from providers.transport import ERRORS, CatalogError, collect_pages
 from settings import DEFAULT_CATALOG_MINUTES
 
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from ssl import SSLContext
+
+    from httpx import AsyncBaseTransport
+    from model_registry.resolve import Binding
+    from providers import Capabilities
+    from settings import Provider
+
 WORKERS = Path("/run/codex/workers.json")
 
 
@@ -27,7 +37,10 @@ def worker_url(index):
     return f"ws://127.0.0.1:{4600 + index}"
 
 
-def connection(provider, key=None):
+def connection(
+    provider: "Provider",
+    key: "str | Callable[[], Awaitable[dict[str, str]]] | None" = None,
+) -> "tuple[dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext]":
     headers = {"Accept-Encoding": "identity"}
     if key is not None and not provider.base_url.startswith("https://"):
         raise ValueError("Provider credentials require HTTPS")
@@ -141,10 +154,16 @@ class Cache:
         self.miss_after = 0
         self.lock = asyncio.Lock()
         self.until = 0
-        self.models = None
+        self.models: set[str] | None = None
         self.pending = None
 
-    async def get(self, lookup, *, model=None, members=None):
+    async def get(
+        self,
+        lookup: "Callable[[], Awaitable[Mapping[str, object]]]",
+        *,
+        model: str | None = None,
+        members: set[str] | None = None,
+    ) -> set[str] | None:
         now = asyncio.get_running_loop().time()
         known = (
             model is not None
@@ -180,7 +199,12 @@ class Cache:
                 }
             )
 
-    async def _refresh(self, lookup, *, miss=False):
+    async def _refresh(
+        self,
+        lookup: "Callable[[], Awaitable[Mapping[str, object]]]",
+        *,
+        miss: bool = False,
+    ) -> set[str] | None:
         async with self.lock:
             loop = asyncio.get_running_loop()
             now = loop.time()
@@ -205,8 +229,14 @@ class OperationCatalog:
     """Partition listings once per refresh. Fetch dedicated catalogs only on demand."""
 
     def __init__(
-        self, provider, transport, credentials, capabilities, binding, minutes
-    ):
+        self,
+        provider: "Provider",
+        transport: "AsyncBaseTransport | None",
+        credentials: "tuple[dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext]",
+        capabilities: "dict[str, Capabilities]",
+        binding: "Binding | None",
+        minutes: int,
+    ) -> None:
         self.provider = provider
         self.transport = transport
         self.credentials = credentials
@@ -214,25 +244,25 @@ class OperationCatalog:
         self.binding = binding
         self.adapter = catalog_adapter(provider)
         self.chat = Cache(minutes)
-        self.rerankers = set()
+        self.rerankers: set[str] = set()
         self.rerank_catalog = (
             Cache(minutes) if self.adapter.dedicated_rerank(provider) else None
         )
-        self.moderators = set()
-        self.translations = set()
+        self.moderators: set[str] = set()
+        self.translations: set[str] = set()
         self.translation_catalog = (
             Cache(minutes) if self.adapter.dedicated_translations(provider) else None
         )
-        self.transcriptions = set()
+        self.transcriptions: set[str] = set()
         self.transcription_catalog = (
             Cache(minutes) if self.adapter.dedicated_transcriptions(provider) else None
         )
-        self.speech_ids = set()
+        self.speech_ids: set[str] = set()
         self.speech_catalog = (
             Cache(minutes) if self.adapter.dedicated_speech(provider) else None
         )
-        self.speech_caps = {}
-        self.vectors = set()
+        self.speech_caps: dict[str, Capabilities] = {}
+        self.vectors: set[str] = set()
         self.embedding_catalog = (
             Cache(minutes) if self.adapter.dedicated_embeddings(provider) else None
         )
@@ -290,7 +320,9 @@ class OperationCatalog:
             purpose="speech",
         )
 
-    async def get(self, *, purpose="chat", model=None):
+    async def get(
+        self, *, purpose: str = "chat", model: str | None = None
+    ) -> set[str] | None:
         if purpose == "rerank" and self.rerank_catalog:
             return await self.rerank_catalog.get(self._rerank_models, model=model)
         if purpose == "translation" and self.translation_catalog:
@@ -319,7 +351,8 @@ class OperationCatalog:
         if chat is None:
             return None
         if group:
-            return getattr(self, group)
+            members: set[str] = getattr(self, group)
+            return members
         # A dedicated single-purpose vLLM schema can be the only operation hint.
         if self.adapter.local:
             for catalog, explicit in (

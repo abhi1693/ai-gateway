@@ -1,6 +1,7 @@
 """Translate Chat Completions for Responses-backed Grok and OpenAI calls."""
 
 import json
+from typing import TYPE_CHECKING, Any
 
 import failover
 import httpx
@@ -12,6 +13,9 @@ from contracts import unique_object
 from protocols.responses import Responses
 
 from catalog import model_id
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 UNSUPPORTED = {"stop", "seed", "frequency_penalty", "presence_penalty"}
 
@@ -50,7 +54,13 @@ def translate(data, token_field):
     return body
 
 
-def result(response, model, *, openai=False, meter=None):
+def result(
+    response: dict[str, Any],
+    model: str,
+    *,
+    openai: bool = False,
+    meter: "Meter | None" = None,
+) -> dict[str, Any]:
     try:
         if response.get("error") or response.get("status") not in (
             "completed",
@@ -107,8 +117,11 @@ async def events(upstream, model, meter, *, openai=False):
                 meter.observation.token()
             yield event["delta"]
         elif kind in ("response.completed", "response.incomplete"):
-            capture_usage(event.get("response"), meter)
-            final = result(event.get("response"), model, openai=openai, meter=meter)
+            response = event.get("response")
+            if not isinstance(response, dict):
+                raise ValueError
+            capture_usage(response, meter)
+            final = result(response, model, openai=openai, meter=meter)
             if meter:
                 meter.observation.failure = None
                 meter.observation.reported_model = final["model"]

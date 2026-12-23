@@ -40,7 +40,7 @@ LIMITS = {
 
 
 def explanation(
-    code: str, reason: str | None = None, reset_at: int | None = None
+    code: str | None, reason: str | None = None, reset_at: int | None = None
 ) -> dict[str, Any]:
     if code == "cost_budget_exhausted":
         reason = reason if reason in LIMITS else "insufficient_budget"

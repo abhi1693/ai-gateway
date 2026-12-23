@@ -2,12 +2,18 @@
 
 import json
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from contracts import document
 from fastapi import HTTPException
 from providers import definition
 from settings import DecisionModel, Evaluator, Settings, Strict, Weights
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from settings import Alias
+    from token_policy import Policy
 
 QUESTIONS = {
     "reasoning": "Does this require difficult multi-step reasoning, design or debugging?",
@@ -35,7 +41,12 @@ class Assessment(Strict):
     weights: Weights
 
 
-def permitted(alias, names, policy, disabled):
+def permitted(
+    alias: "Alias",
+    names: "Collection[str]",
+    policy: "Policy | None",
+    disabled: dict[str, list[str]],
+) -> bool:
     return all(
         d is None
         or (

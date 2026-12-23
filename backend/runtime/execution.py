@@ -29,7 +29,15 @@ from starlette.types import Scope
 from timeline import Timeline
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Coroutine
+
+    from caching.runtime import Exchange
+    from fastapi import Request, Response
+    from intent import Assessment
+    from protocols.registry import Native
     from routing import Candidate
+    from settings import DecisionModel, Project, Settings
+    from starlette.types import Receive
     from token_policy import Meter
 
 
@@ -52,7 +60,7 @@ class Feedback(Strict):
     ) = None
 
 
-def quality_history(rows):
+def quality_history(rows: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
     groups = {}
     for row in rows:
         feedback = row.get("feedback")
@@ -86,19 +94,25 @@ def quality_history(rows):
 class DecisionCache:
     """Each gateway has a single workspace and configuration revision."""
 
-    def __init__(self):
-        self.items = OrderedDict()
+    def __init__(self) -> None:
+        self.items: OrderedDict[bytes, tuple[float, Assessment]] = OrderedDict()
         self.locks = WeakValueDictionary()
 
-    def lookup(self, digest):
+    def lookup(self, digest: bytes) -> "Assessment | None":
         entry = self.items.get(digest)
         if entry and entry[0] > time.monotonic():
             return entry[1]
         return None
 
-    async def get(self, digest, ttl, classify):
+    async def get(
+        self,
+        digest: bytes | None,
+        ttl: int,
+        classify: "Callable[[], Awaitable[Assessment]]",
+    ) -> "tuple[Assessment, str]":
         if not ttl:
             return await classify(), "off"
+        assert digest is not None
         async with self.locks.setdefault(digest, asyncio.Lock()):
             if result := self.lookup(digest):
                 self.items.move_to_end(digest)
@@ -178,7 +192,7 @@ def dedupe_key(meter, headers):
 BATCH_TIMEOUT = 25 * 3600  # Provider window plus upload and result retrieval.
 
 
-def timeout_seconds(alias, *, batch):
+def timeout_seconds(alias: "Alias | None", *, batch: bool | None) -> float:
     if alias and alias.deadline_ms:
         return alias.deadline_ms / 1000
     return BATCH_TIMEOUT if batch else 3600
@@ -186,10 +200,18 @@ def timeout_seconds(alias, *, batch):
 
 class Execution:
     def __init__(
-        self, request, alias, data, task, schema, *, project=None, task_id=None
-    ):
-        self.native = request.scope.get("native_request")
-        self.reuse = request.scope.get("reuse")
+        self,
+        request: "Request",
+        alias: "Alias | None",
+        data: "dict[str, Any]",
+        task: str | None,
+        schema: "dict[str, Any] | None",
+        *,
+        project: "Project | None" = None,
+        task_id: str | None = None,
+    ) -> None:
+        self.native: Native | None = request.scope.get("native_request")
+        self.reuse: Exchange | None = request.scope.get("reuse")
         self.replayed = False
         self.search_provider = request.scope.get("api_search_provider")
         self.batch = bool(request.scope.get("batch_job"))
@@ -204,10 +226,13 @@ class Execution:
         self.meter = request.scope["token_meter"]
         self.registered = False
         self.settled = False
-        self.answer_info = {}
-        self.cost_ids = {}
+        self.input_tokens: int
+        self.answer_info: dict[str, Any] = {}
+        self.cost_ids: dict[str, dict[str, Any]] = {}
         self.chat_id = request.scope.get("playground_chat")
-        self.pin_key = self.pinned = self.pin_target = None
+        self.pin_key: str | None = None
+        self.pinned: str | None = None
+        self.pin_target: str | None = None
         self.pin_hit = self.fallback = False
         self.skip_reason = None
         self.turn_id = request.scope.get("playground_turn")
@@ -250,26 +275,26 @@ class Execution:
             and data["response_format"].get("type") == "json_object"
         )
         self.schema = schema
-        self.alias_limits = {}
+        self.alias_limits: dict[str, int] = {}
         self.alias_path = [data["model"]] if alias else []
-        self.attempted = set()
-        self.failed_targets = set()
+        self.attempted: set[tuple[str, str, str | None]] = set()
+        self.failed_targets: set[tuple[str, str]] = set()
         self.failover_count = 0
         self.validation_attempts = 0
         self.next_step = 0
-        self.assessment = None
+        self.assessment: Assessment | None = None
         self.lease_seconds = 60 + math.ceil(timeout_seconds(alias, batch=self.batch))
         self.status = 0
-        self.abort = None
+        self.abort: str | None = None
         self.operations = 0
         self.search_attempts = 0
-        self.retrieval = None
-        self.report = {
+        self.retrieval: tuple[str, dict[str, Any]] | None = None
+        self.report: dict[str, Any] = {
             "trace_id": secrets.token_hex(16),
             "requested": data["model"],
             "policy_revision": self.meter.revision,
             "created": int(time.time()),
-            "strategy": self.alias.strategy if alias else "direct",
+            "strategy": self.alias.strategy if self.alias else "direct",
             "task_rule": alias is not self.alias,
             "attempts": [],
             "auxiliary": [],
@@ -301,7 +326,10 @@ class Execution:
                 self.meter.digest.encode(), (task_id or self.task).encode(), "sha256"
             ).hex()[:32]
 
-    async def assign(self, data, *, assignment_input=None):
+    async def assign(
+        self, data: "dict[str, Any]", *, assignment_input: object = None
+    ) -> None:
+        assert self.alias is not None
         if self.alias.strategy != "canary":
             await affinity.load(self)
             return
@@ -335,16 +363,17 @@ class Execution:
             await affinity.load(self)
         console.annotate(variant=variant)
 
-    def phase(self, key, start):
+    def phase(self, key: str, start: float) -> None:
         self.timeline.mark(key, start)
         phases = self.report["phases_ms"]
         phases[key] = phases.get(key, 0) + round(1000 * (time.monotonic() - start))
 
-    def plan(self, cache):
+    def plan(self, cache: DecisionCache) -> None:
         """Count mandatory calls, including cache misses, before spending anything."""
+        assert self.alias is not None
         self.answer_calls = 1 + int(self.alias.evaluator is not None)
         self.classifier_required = self.alias.decision is not None
-        self.cache_key = None
+        self.cache_key: bytes | None = None
         if self.cache and self.classifier_required:
             self.cache_key = self.decision_key()
             self.classifier_required = cache.lookup(self.cache_key) is None
@@ -352,7 +381,7 @@ class Execution:
         if self.alias.max_calls and minimum > self.alias.max_calls:
             raise HTTPException(400, "insufficient_call_limit")
 
-    def decision_key(self):
+    def decision_key(self) -> bytes:
         key = (
             self.meter.digest,
             self.meter.policy,
@@ -362,16 +391,26 @@ class Execution:
         )
         return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).digest()
 
-    async def assess(self, cache, fn, cfg, prompt):
+    async def assess(
+        self,
+        cache: DecisionCache,
+        fn: "Callable[[Settings, DecisionModel, str, Execution], Awaitable[Assessment]]",
+        cfg: "Settings",
+        prompt: str | None,
+    ) -> "Assessment":
         if self.assessment:
             return self.assessment
         start = time.monotonic()
 
-        async def classify():
+        async def classify() -> "Assessment":
             # A hit observed at admission can expire while discovering catalogs.
             if error := self.budget_error(calls_needed=self.answer_calls + 1):
                 raise HTTPException(429, error)
-            return await fn(cfg, self.alias.decision, self.task or prompt, self)
+            assert self.alias and self.alias.decision
+            text = self.task or prompt
+            if not text:
+                raise HTTPException(400, "decision_prompt_required")
+            return await fn(cfg, self.alias.decision, text, self)
 
         try:
             self.assessment, status = await cache.get(
@@ -392,7 +431,13 @@ class Execution:
         )
         return a
 
-    async def apply_branch(self, cfg, root, choice, data):
+    async def apply_branch(
+        self,
+        cfg: "Settings",
+        root: "Alias",
+        choice: "Candidate",
+        data: "dict[str, Any]",
+    ) -> None:
         # A flat path reuses the validated root schemas. Nested policy merging,
         # schema comparison and media inspection stay on the CPU workers.
         if (
@@ -400,7 +445,8 @@ class Execution:
             or root.send_schema
             or "image" in data.get("modalities", ())
         ):
-            return await compute(self._apply_branch, cfg, root, choice, data)
+            await compute(self._apply_branch, cfg, root, choice, data)
+            return
         self._apply_branch(cfg, root, choice, data)
 
     def _apply_branch(self, cfg, root, choice, data):
@@ -415,6 +461,7 @@ class Execution:
         self.alias = root
         for name in self.alias_path[1:]:
             self.alias = alias_graph.combine(self.alias, cfg.aliases[name])
+        assert self.project is not None
         policies.apply(
             self.alias,
             data,
@@ -445,6 +492,7 @@ class Execution:
             data.pop("stream", None)
 
     def branch_budget_error(self, choice, data):
+        assert self.alias is not None
         if error := self.budget_error(calls_needed=self.answer_calls):
             return error
         limit = self.alias.max_cost_usd
@@ -465,6 +513,7 @@ class Execution:
         return True
 
     def escalate(self, choice, error):
+        assert self.alias is not None
         self.validation_attempts += 1
         if choice.step is not None:
             self.next_step = choice.step + 1
@@ -476,6 +525,7 @@ class Execution:
         )
 
     async def validate_answer(self, result):
+        assert self.alias is not None
         observation = self.meter.observation
         check_start = time.monotonic()
         error = (
@@ -619,7 +669,7 @@ class Execution:
         return sum(amounts)
 
     def search_budget_error(self, data):
-        if "web_search_options" not in data:
+        if self.alias is None or "web_search_options" not in data:
             return None
         if self.retrieval is not None and searxng.requested(data):
             # The validated request uses the same evidence without a new query.
@@ -734,7 +784,7 @@ class Execution:
             else "unknown",
         )
 
-    async def decorate(self, response):
+    async def decorate(self, response: "Response") -> "Response":
         self.status = response.status_code
         if self.reuse:
             self.reuse.decorate(response)
@@ -768,7 +818,7 @@ class Execution:
         return response
 
 
-def policy_id(alias, graph):
+def policy_id(alias: "Alias", graph: "dict[str, Alias]") -> str:
     """Include reachable policies so a changed child starts a new quality cohort."""
     dependencies = {}
     pending = [alias]
@@ -823,7 +873,9 @@ def select_deadline(scope: Scope, alias: Alias) -> None:
     timer.reschedule(deadline)
 
 
-async def watched(scope, receive, operation):
+async def watched[T](
+    scope: "Scope", receive: "Receive", operation: "Coroutine[Any, Any, T]"
+) -> T:
     """Watch only after consuming the request body, including time to first byte."""
 
     async def disconnected():

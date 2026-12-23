@@ -4,12 +4,17 @@ import hashlib
 import hmac
 import json
 import time
+from typing import TYPE_CHECKING
 
 import database as db
 from async_work import compute
 from fastapi import HTTPException
 from sqlalchemy.dialects.postgresql import insert
 from starlette.datastructures import Headers
+
+if TYPE_CHECKING:
+    from execution import Execution
+    from routing import Candidate
 
 TTL = 6 * 3600
 HEADER = "x-ai-session"
@@ -50,7 +55,7 @@ def digest(meter, alias, task, chat_id, session_id):
     ).hex()
 
 
-def target(choice):
+def target(choice: "Candidate") -> str:
     data = [choice.alias_path, choice.connection, choice.model, choice.reasoning_effort]
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
@@ -64,13 +69,13 @@ async def load(run):
             run.pinned = pin.target
 
 
-def match(rows, pinned):
+def match(rows: "list[Candidate]", pinned: str) -> "Candidate|None":
     return next(
         (c for c in rows if c.status != "excluded" and target(c) == pinned), None
     )
 
 
-async def select(run, rows):
+async def select(run: "Execution", rows: "list[Candidate]") -> "Candidate|None":
     if run.pinned and not run.attempted:
         return await compute(match, rows, run.pinned)
     return None

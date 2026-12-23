@@ -5,6 +5,7 @@ import json
 import re
 import time
 from functools import wraps
+from typing import TYPE_CHECKING
 
 import batches
 import content_files
@@ -19,6 +20,12 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from job_submission import PRIVATE, JobSubmission
 from sqlalchemy.exc import SQLAlchemyError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from fastapi import FastAPI
+    from settings import Project, Settings
 
 
 def endpoint(fn):
@@ -56,7 +63,12 @@ async def changes(meter, view, queue):
             return
 
 
-def install(api, cfg, selection, disabled):
+def install(
+    api: "FastAPI",
+    cfg: "Settings",
+    selection: "Callable[[Project, Sequence[str], bool], dict[str, str]]",
+    disabled: dict[str, list[str]],
+) -> "JobSubmission":
     submission = JobSubmission(cfg, selection, disabled)
 
     @api.options("/v1/jobs")

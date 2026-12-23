@@ -2,12 +2,14 @@
 
 import asyncio
 import socket
+from contextlib import AsyncExitStack
 from ipaddress import ip_address, ip_network
+from ssl import SSLContext
 from urllib.parse import urlsplit
 
 import httpx
 from pydantic import Field, field_validator
-from settings import Environment
+from settings import Environment, Provider
 
 
 class Destinations(Environment):
@@ -146,7 +148,7 @@ async def validate_destination(value):
 
 
 class CheckedTransport(httpx.AsyncHTTPTransport):
-    def __init__(self, base_url, tls):
+    def __init__(self, base_url: str, tls: SSLContext) -> None:
         super().__init__(verify=tls, trust_env=False)
         self.base = base_url
 
@@ -168,7 +170,9 @@ class CheckedTransport(httpx.AsyncHTTPTransport):
         return await super().handle_async_request(pinned)
 
 
-def provider_transport(provider, tls, transport):
+def provider_transport(
+    provider: Provider, tls: SSLContext, transport: httpx.AsyncBaseTransport | None
+) -> httpx.AsyncBaseTransport | None:
     if transport is not None or not provider.provider_id:
         return transport
     return CheckedTransport(provider.base_url, tls)
@@ -177,21 +181,27 @@ def provider_transport(provider, tls, transport):
 class BorrowedTransport(httpx.AsyncBaseTransport):
     """Clients own their headers and cookie jar. Only the verified sockets are reused."""
 
-    def __init__(self, transport):
+    def __init__(self, transport: httpx.AsyncBaseTransport) -> None:
         self.transport = transport
 
     async def handle_async_request(self, request):
         return await self.transport.handle_async_request(request)
 
 
+type ConnectionKey = tuple[str, int, str, str]
+
+
 class Connections:
     """Reuse only within one owner, policy revision, project and connection."""
 
-    def __init__(self):
-        self.entries = {}
-        self.closing = set()
+    def __init__(self) -> None:
+        self.entries: dict[
+            ConnectionKey,
+            tuple[httpx.AsyncBaseTransport, int, asyncio.TimerHandle | None],
+        ] = {}
+        self.closing: set[asyncio.Task[None]] = set()
 
-    def expire(self, key):
+    def expire(self, key: ConnectionKey) -> None:
         socket, _, handle = self.entries.pop(key)
         if handle:
             handle.cancel()
@@ -199,7 +209,7 @@ class Connections:
         self.closing.add(task)
         task.add_done_callback(self.closing.discard)
 
-    def release(self, key):
+    def release(self, key: ConnectionKey) -> None:
         transport, count, _ = self.entries[key]
         count -= 1
         timer = (
@@ -209,7 +219,13 @@ class Connections:
         )
         self.entries[key] = transport, count, timer
 
-    def borrow(self, stack, key, provider, tls):
+    def borrow(
+        self,
+        stack: AsyncExitStack,
+        key: ConnectionKey,
+        provider: Provider,
+        tls: SSLContext,
+    ) -> httpx.AsyncBaseTransport | None:
         if key not in self.entries:
             if len(self.entries) >= 128:
                 idle = next((k for k, (_, n, _) in self.entries.items() if not n), None)

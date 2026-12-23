@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from costs.pricing import Pricing
     from database import ApiToken
     from model_registry.resolve import Binding
+    from timeline import CallLink
 
 
 class Policy(Strict):
@@ -52,7 +53,7 @@ class Policy(Strict):
             or self.budget
         )
 
-    def allows_alias(self, name):
+    def allows_alias(self, name: str) -> bool:
         return self.aliases is None or name in self.aliases
 
     def narrow(self, project, accounts):
@@ -238,7 +239,7 @@ class Meter:
     stream_requested: bool
     provider_input_tokens: int | None
     call: dict[str, Any]
-    link: dict[str, Any]
+    link: "CallLink"
     intent: "CostCall"
     target: str
     cost_id: str
@@ -268,7 +269,7 @@ class Meter:
         self.role = "answer"
         self.operations = {}
         self.searches = set()
-        self.searxng = None
+        self.searxng: dict[str, Any] | None = None
         self.include_search_query = True
         self.retry_after = 1
         self.started = 0
@@ -315,7 +316,7 @@ class Meter:
             return None, "execution_expired"
         return (token, policy, admission and row.has_window), None
 
-    async def recheck(self):
+    async def recheck(self) -> str | None:
         """For adapters with a potentially slow handshake after admission."""
         import database as db
 

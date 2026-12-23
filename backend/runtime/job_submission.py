@@ -5,6 +5,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import affinity
 import alias_graph
@@ -30,6 +31,12 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from settings import Settings
 from starlette.datastructures import Headers
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from fastapi import Response
+    from settings import Alias
 
 PRIVATE = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
 
@@ -88,7 +95,9 @@ class JobSubmission:
     selection: Callable
     disabled: dict
 
-    def target(self, request, headers, body):
+    def target(
+        self, request: "Request", headers: "Headers", body: "dict[str, Any]"
+    ) -> "tuple[str, Alias | None]":
         cfg = self.cfg
         policy = request.scope["token_policy"]
         project = policy.narrow(
@@ -245,7 +254,9 @@ class JobSubmission:
             saved["x-ai-processing"] = "batch"
         return requested, saved
 
-    async def background(self, request, data):
+    async def background(
+        self, request: "Request", data: "dict[str, Any]"
+    ) -> "Response":
         import background_responses
 
         if request.query_params:

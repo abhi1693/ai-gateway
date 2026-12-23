@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import grok_responses
 import httpx
@@ -11,8 +12,15 @@ from protocols.capabilities import count_protocol
 from protocols.registry import ADAPTERS, Native
 from upstream import ProviderCall
 
+if TYPE_CHECKING:
+    from typing import Any
 
-def supported(provider, protocol, data):
+    from settings import Provider
+
+
+def supported(
+    provider: "Provider | None", protocol: str, data: "dict[str, Any]"
+) -> bool:
     if provider is None or data.get("web_search_options") is not None:
         return False
     return count_protocol(provider) == ("responses" if protocol == "chat" else protocol)

@@ -1,17 +1,27 @@
 """Responses SSE delivery for normalized chat streams and verified alias answers."""
 
+from __future__ import annotations
+
 import secrets
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import AsyncExitStack, aclosing
+from typing import TYPE_CHECKING
 
 import response_store
 from async_work import decode
 from chat_output import Stream, mark_stream_error
 from router_json import render
 
+from .base import Payload
 from .completion import FunctionCalls, envelope, finish_reason, response_usage
 
+if TYPE_CHECKING:
+    from token_policy import Meter
 
-def frame(kind, sequence, **fields):
+    from .registry import Native
+
+
+def frame(kind: str, sequence: int, **fields: object) -> bytes:
     data = render({"type": kind, "sequence_number": sequence, **fields})
     return b"event: " + kind.encode() + b"\ndata: " + data + b"\n\n"
 
@@ -20,7 +30,7 @@ class ResponsesStream(Stream):
     """Keep setup events private until an attempt produces an answer."""
 
     @staticmethod
-    async def ready(raw):
+    async def ready(raw: bytes) -> bool | None:
         header, _, data = raw.partition(b"\ndata: ")
         if header == b"event: error":
             return None
@@ -41,32 +51,32 @@ class ResponsesStream(Stream):
         )
 
     @staticmethod
-    def terminal(raw):
+    def terminal(raw: bytes) -> bool:
         return raw.startswith(
             (b"event: response.completed\n", b"event: response.incomplete\n")
         )
 
     @staticmethod
-    def failure(code, status, message):
+    def failure(code: str, status: int, message: str) -> bytes:
         return frame("error", 0, code=code, message=message, param=None)
 
 
 class Builder:
-    def __init__(self, body):
+    def __init__(self, body: Payload) -> None:
         self.body = body
         self.sequence = 0
-        self.parts = {}
-        self.calls = {}
-        self.functions = None
-        self.fragments = {}
-        self.message = None
+        self.parts: dict[str, tuple[Payload, list[str]]] = {}
+        self.calls: dict[int, int] = {}
+        self.functions: FunctionCalls | None = None
+        self.fragments: dict[int, list[str]] = {}
+        self.message: int | None = None
 
-    def event(self, kind, **fields):
+    def event(self, kind: str, **fields: object) -> bytes:
         raw = frame("response." + kind, self.sequence, **fields)
         self.sequence += 1
         return raw
 
-    def error(self):
+    def error(self) -> bytes:
         return frame(
             "error",
             self.sequence,
@@ -75,18 +85,18 @@ class Builder:
             param=None,
         )
 
-    def start(self):
+    def start(self) -> Iterator[bytes]:
         for kind in ("created", "in_progress"):
             yield self.event(kind, response=self.body)
 
-    def add(self, item):
+    def add(self, item: Payload) -> tuple[int, bytes]:
         index = len(self.body["output"])
         self.body["output"].append(item)
         if item["type"] == "function_call":
             self.fragments[index] = []
         return index, self.event("output_item.added", output_index=index, item=item)
 
-    def text(self, value, refusal=False):
+    def text(self, value: str, refusal: bool = False) -> Iterator[bytes]:
         if self.message is None:
             self.message, raw = self.add(
                 {
@@ -129,7 +139,7 @@ class Builder:
             **({} if refusal else {"logprobs": []}),
         )
 
-    def tool(self, delta, request):
+    def tool(self, delta: Payload, request: Payload) -> Iterator[bytes]:
         key = delta["index"]
         if type(key) is not int or key < 0:
             raise ValueError
@@ -161,7 +171,7 @@ class Builder:
                 delta=args,
             )
 
-    def finish(self, finish, usage):
+    def finish(self, finish: str | None, usage: object) -> Iterator[bytes]:
         reason = finish_reason(finish, self.calls)
         if not reason and not self.body["output"]:
             raise ValueError
@@ -196,7 +206,7 @@ class Builder:
         )
 
 
-async def _complete(state, native, meter):
+async def _complete(state: Builder, native: Native, meter: Meter | None) -> bytes:
     body = state.body
     stored = body["id"] if native.body.get("store") else None
     if stored or native.conversation:
@@ -212,7 +222,9 @@ async def _complete(state, native, meter):
     return state.event(body["status"], response=body)
 
 
-async def _translate(source, native, meter, model):
+async def _translate(
+    source: AsyncGenerator[str, None], native: Native, meter: Meter | None, model: str
+) -> AsyncIterator[bytes]:
     body = envelope(native.body, model)
     body["store"] = native.body.get("store", False)
     if native.previous_id:
@@ -257,11 +269,19 @@ async def _translate(source, native, meter, model):
     yield state.error()
 
 
-def translated_stream(source, stack, native, meter, model):
+def translated_stream(
+    source: AsyncGenerator[str, None],
+    stack: AsyncExitStack,
+    native: Native,
+    meter: Meter | None,
+    model: str,
+) -> ResponsesStream:
     return ResponsesStream(_translate(source, native, meter, model), stack)
 
 
-async def verified_events(body, native, meter):
+async def verified_events(
+    body: Payload, native: Native, meter: Meter | None
+) -> AsyncIterator[bytes]:
     """Replay a fully checked answer without exposing rejected attempts."""
     state = Builder(
         {
@@ -291,7 +311,7 @@ async def verified_events(body, native, meter):
                 }
                 kind = part["type"]
                 key = "refusal" if kind == "refusal" else "text"
-                extra = {} if key == "refusal" else {"logprobs": []}
+                extra: Payload = {} if key == "refusal" else {"logprobs": []}
                 yield state.event("content_part.added", part={**part, key: ""}, **where)
                 yield state.event(kind + ".delta", delta=part[key], **extra, **where)
                 yield state.event(kind + ".done", **{key: part[key]}, **extra, **where)

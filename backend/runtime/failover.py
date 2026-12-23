@@ -1,9 +1,12 @@
 """Only classify recognized provider signals. Never persist raw error text."""
 
 import re
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
 from settings import RetryCondition, Strict
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 TRANSIENT = frozenset(get_args(RetryCondition))
 BUSY = {
@@ -129,7 +132,7 @@ def _event_status(body, item):
     return 502
 
 
-def in_band(meter, body):
+def in_band(meter: "Meter | None", body: object) -> None:
     """An error event can carry an HTTP-like status inside an HTTP 200."""
     if not meter:
         return

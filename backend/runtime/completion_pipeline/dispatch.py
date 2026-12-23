@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import TYPE_CHECKING
 
 import claude_messages
 import grok_responses
@@ -35,6 +36,19 @@ from catalog import resolve_headers
 from . import counting
 from .admission import CallAdmission
 
+if TYPE_CHECKING:
+    from contextlib import AsyncExitStack
+    from typing import Any
+
+    from completions import Admission
+    from execution import Execution
+    from fastapi import Request
+    from httpx import AsyncBaseTransport
+    from pool import Pool
+    from settings import Project
+    from starlette.types import Scope
+    from token_policy import Meter, Policy
+
 
 def token_limit(data, maximum) -> int | JSONResponse:
     if "max_tokens" in data and "max_completion_tokens" in data:
@@ -45,7 +59,7 @@ def token_limit(data, maximum) -> int | JSONResponse:
     return limit
 
 
-def responses_error(support, data):
+def responses_error(support: "Capabilities", data: "dict[str, Any]") -> str:
     if support.responses_search and "web_search_options" not in data:
         return "unsupported_openai_responses_request"
     return (
@@ -110,9 +124,11 @@ async def _prepare_provider_payload(
     return url, data
 
 
-async def _retrieve_search(scope, run, meter):
+async def _retrieve_search(
+    scope: "Scope", run: "Execution | None", meter: "Meter | None"
+) -> str | Response:
     # Only reuse evidence from this execution after normal admission.
-    if run and run.retrieval is not None:
+    if run and meter and run.retrieval is not None:
         suffix, meter.searxng = run.retrieval
         return suffix
     try:
@@ -133,7 +149,7 @@ async def _retrieve_search(scope, run, meter):
         if error := await meter.recheck():
             return failure(401 if error == "invalid_api_key" else 409, error)
     suffix = searxng.prompt(rows)
-    if run and meter:
+    if run and meter and meter.searxng is not None:
         run.retrieval = (suffix, meter.searxng)
     return suffix
 
@@ -141,13 +157,13 @@ async def _retrieve_search(scope, run, meter):
 @dataclass(frozen=True, slots=True, repr=False)
 class ProviderDispatch:
     cfg: Settings
-    pool: object
+    pool: "Pool | None"
     bindings: dict
     support_for: Callable
     batch_supported: Callable
     default_policy: FeaturePolicy
     calls: CallAdmission
-    transport: object
+    transport: "AsyncBaseTransport | None"
 
     async def prepare_http(
         self, source_name, original, maximum, *, decision, delivery, native=None
@@ -261,6 +277,8 @@ class ProviderDispatch:
         audio_upload=None,
     ):
         if source_name == "codex":
+            if self.pool is None:
+                return failure(503, "codex_unavailable")
             call.quota_caps = self.cfg.accounts[member].quota_caps
             if call.quota_caps and (
                 delay := await self.pool.budget_delay(member, call.quota_caps)
@@ -351,24 +369,24 @@ class ProviderDispatch:
 
     async def execute(
         self,
-        request,
-        project,
-        policy,
-        admission,
-        data,
-        member,
-        stack,
+        request: "Request",
+        project: "Project",
+        policy: "Policy | None",
+        admission: "Admission",
+        data: "dict[str, Any]",
+        member: str,
+        stack: "AsyncExitStack",
         *,
-        decision=False,
-        run=None,
-    ):
+        decision: bool = False,
+        run: "Execution | None" = None,
+    ) -> "Response":
         model = data["model"]
         routed = bool(run and run.alias)
         flags = self.validate(request, project, policy, data, member, decision, run)
         if isinstance(flags, Response):
             return flags
         image_blocks = image_output_blocks(
-            member, data, flags, decision=decision, alias=run.alias if routed else None
+            member, data, flags, decision=decision, alias=run.alias if run else None
         )
         meter = run.meter if run else request.scope.get("token_meter")
         source_name = self.reserve_source(member, admission, stack)

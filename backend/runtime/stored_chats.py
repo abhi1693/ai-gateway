@@ -6,6 +6,7 @@ import secrets
 import time
 from collections import defaultdict
 from copy import deepcopy
+from typing import TYPE_CHECKING
 
 import conversations
 import database as db
@@ -22,6 +23,12 @@ from fastapi import HTTPException, Request
 from router_json import render
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from typing import Any
+
+    from fastapi import FastAPI, Response
 
 PATH = "/v1/chat/completions"
 RESOURCE = PATH + "/{completion_id}"
@@ -52,7 +59,11 @@ def pack(row, snapshot, body):
     return encrypted, render(body) if buffered else None
 
 
-async def save(request, snapshot, response):
+async def save(
+    request: "Request",
+    snapshot: "tuple[list[dict[str, Any]], dict[str, Any], str]",
+    response: "Response",
+) -> "Response":
     meter = request.scope["token_meter"]
     row = store.new_row(
         meter, f"chatcmpl-{time.time_ns():020d}" + secrets.token_hex(16)
@@ -286,7 +297,10 @@ async def update(request, key):
     return doc[0]
 
 
-def install(api, endpoint):
+def install(
+    api: "FastAPI",
+    endpoint: "Callable[[Callable[..., Awaitable[Response]]], Callable[..., Awaitable[Response]]]",
+) -> None:
     @api.get(PATH)
     @endpoint
     async def recent(request: Request):

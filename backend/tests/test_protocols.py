@@ -232,3 +232,62 @@ async def test_responses_json_scheduling(monkeypatch, length, offloaded):
     assert calls == (
         ["decode_input", "_native_payload", "Document"] if offloaded else []
     )
+
+
+@pytest.mark.parametrize("kind", ["response.completed", "response.incomplete"])
+async def test_protocol_rejects_missing_terminal_response(kind):
+    import json
+
+    import grok_responses
+    import httpx
+
+    event = json.dumps({"type": kind})
+    upstream = httpx.Response(200, content=f"data: {event}\n\n")
+    with pytest.raises(ValueError):
+        await grok_responses.collect(upstream, "m", None)
+
+
+async def test_protocol_empty_routed_response_without_meter():
+    from contextlib import AsyncExitStack
+
+    import httpx
+    from protocols.output import receive
+
+    native = Native("responses", {"model": "m"}, None)
+    body = {"object": "response", "status": "completed", "output": []}
+    async with AsyncExitStack() as stack:
+        with pytest.raises(ValueError):
+            await receive(
+                httpx.Response(200, json=body),
+                "application/json",
+                {},
+                native,
+                None,
+                stack,
+                routed=True,
+            )
+
+
+async def test_protocol_empty_routed_stream_without_meter():
+    import json
+    from contextlib import AsyncExitStack
+
+    import httpx
+    from protocols.output import receive
+
+    native = Native("responses", {"model": "m"}, None)
+    event = json.dumps({"type": "response.completed", "response": {"output": []}})
+    async with AsyncExitStack() as stack:
+        response = await receive(
+            httpx.Response(200, content=f"data: {event}\n\n"),
+            "text/event-stream",
+            {"stream": True},
+            native,
+            None,
+            stack,
+            routed=True,
+        )
+        frames = [frame async for frame in response.body_iterator]
+    assert len(frames) == 1
+    assert frames[0].startswith(b"event: error\n")
+    assert b"provider_stream_interrupted" in frames[0]

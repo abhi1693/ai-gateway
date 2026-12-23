@@ -4,9 +4,12 @@ import asyncio
 import copy
 import time
 from collections import Counter, defaultdict, deque
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from decimal import Decimal
 from functools import partial
+from typing import Any
 
 import auto_compaction
 import circuits
@@ -34,6 +37,7 @@ import transcription
 from async_work import compute, json_response
 from caching import keys as cache_keys
 from caching import runtime as cache_runtime
+from caching.policy import Effective
 from chat_output import Stream
 from chat_protocol import (
     AliasOptions,
@@ -58,32 +62,51 @@ from completion_pipeline.dispatch import (
 )
 from costs import auxiliary, budgets, ledger
 from costs import messages as cost_messages
-from fastapi import FastAPI, HTTPException, Request
+from costs.messages import Blocked
+from costs.models import CostBudget, CostPeriod
+from eligibility import CandidateChecks
+from execution import Execution
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from httpx import AsyncBaseTransport
+from intent import Assessment
+from model_registry.resolve import Binding
 from models.codex import CodexModel
 from pool import Pool, matches
 from protocols.output import finish_alias
 from protocols.responses import Responses
 from providers import Capabilities, definition
-from settings import FeaturePolicy, Settings
+from routing import Candidate
+from settings import Alias, DecisionModel, FeaturePolicy, Project, Settings
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
+from token_policy import Meter, Policy
 
 from catalog import OperationCatalog, connection
+
+type Details = dict[str, dict[str, Any]]
+type Rules = list[tuple[CostBudget, CostPeriod]]
 
 
 class Admission:
     """Event-loop local counts, checked against each request's configured limits."""
 
-    def __init__(self):
-        self.calls = defaultdict(deque)
-        self.previews = defaultdict(deque)
-        self.projects = Counter()
-        self.providers = Counter()
+    def __init__(self) -> None:
+        self.calls: defaultdict[str, deque[float]] = defaultdict(deque)
+        self.previews: defaultdict[str, deque[float]] = defaultdict(deque)
+        self.projects: Counter[str] = Counter()
+        self.providers: Counter[str] = Counter()
         self.websockets = asyncio.Semaphore(64)
 
     def reserve_project(
-        self, stack, name, project, now, *, preview, nested
+        self,
+        stack: AsyncExitStack,
+        name: str,
+        project: Project,
+        now: float,
+        *,
+        preview: bool,
+        nested: bool,
     ) -> int | None:
         """Reserve a project slot or return the retry delay in seconds."""
         recent = (self.previews if preview else self.calls)[name]
@@ -100,7 +123,7 @@ class Admission:
         self.reserve(stack, self.projects, name)
         return None
 
-    def refund_job(self, name, started):
+    def refund_job(self, name: str, started: float) -> None:
         # An internal capacity retry is still the same project request. The
         # original entry may have aged out while we were discovering models.
         window = self.calls[name]
@@ -108,11 +131,11 @@ class Admission:
             window.remove(started)
 
     @staticmethod
-    def reserve(stack, counts, name):
+    def reserve(stack: AsyncExitStack, counts: Counter[str], name: str) -> None:
         # No suspension between capacity check and reservation.
         counts[name] += 1
 
-        def release():
+        def release() -> None:
             counts[name] -= 1
             if not counts[name]:
                 del counts[name]
@@ -120,10 +143,16 @@ class Admission:
         stack.callback(release)
 
 
-async def _rank_candidates(run, rank, refresh, *, classify):
+async def _rank_candidates(
+    run: Execution,
+    rank: Callable[[Details, Rules, Assessment | None], Awaitable[list[Candidate]]],
+    refresh: Callable[[], Awaitable[tuple[Details, Rules]]],
+    *,
+    classify: Callable[[], Awaitable[Assessment]] | None,
+) -> tuple[list[Candidate], Details]:
     """Only classify after a viable first pass. Previews never supply a classifier."""
     details, rules = await refresh()
-    rows = await rank(details, rules)
+    rows = await rank(details, rules, None)
     if classify is None or not rows or rows[0].status != "selected":
         return rows, details
     first_decision = run.assessment is None
@@ -136,7 +165,7 @@ async def _rank_candidates(run, rank, refresh, *, classify):
     return await rank(details, rules, assessment), details
 
 
-async def database_unavailable(request, exc):
+async def database_unavailable(request: Request, exc: Exception) -> JSONResponse:
     console.log.warning("Database unavailable (%s)", type(exc).__name__)
     response = failure(503, "configuration_unavailable")
     job = request.scope.get("execution")
@@ -145,14 +174,17 @@ async def database_unavailable(request, exc):
     return response
 
 
-async def _decorate_failure(request, response):
+async def _decorate_failure(request: Request, response: Response) -> Response:
     # Set the outcome before the exit stack saves a partially completed execution.
-    if job := request.scope.get("execution"):
+    job: Execution | None = request.scope.get("execution")
+    if job:
         return await job.decorate(response)
     return response
 
 
-async def _watch_inference(request, stack, operation):
+async def _watch_inference(
+    request: Request, stack: AsyncExitStack, operation: Coroutine[Any, Any, Response]
+) -> Response:
     try:
         response = await execution.watched(request.scope, request.receive, operation)
     except TimeoutError:
@@ -172,22 +204,22 @@ async def _watch_inference(request, stack, operation):
 def install(
     api: FastAPI,
     cfg: Settings,
-    pool,
-    transport=None,
+    pool: Pool | None,
+    transport: AsyncBaseTransport | None = None,
     *,
-    disabled=None,
-    keys=None,
-    registered=None,
-):
+    disabled: dict[str, list[str]] | None = None,
+    keys: dict[str, str | Callable[[], Awaitable[dict[str, str]]]] | None = None,
+    registered: dict[str, Binding] | None = None,
+) -> None:
     registered = registered or {}
     disabled = disabled or {}
 
     @api.exception_handler(404)
-    async def unknown_endpoint(request, exc):
+    async def unknown_endpoint(request: Request, exc: Exception) -> JSONResponse:
         return failure(404, "endpoint_not_found")
 
     @api.exception_handler(405)
-    async def wrong_method(request, exc):
+    async def wrong_method(request: Request, exc: Exception) -> JSONResponse:
         response = failure(405, "method_not_allowed")
         # The framework's default Allow header only lists the first matching
         # route. Include discovery and the actual operation on the same path.
@@ -195,7 +227,7 @@ def install(
             method
             for route in api.routes
             if route.matches(request.scope)[0] is Match.PARTIAL
-            for method in route.methods
+            for method in getattr(route, "methods", None) or ()
         }
         response.headers["Allow"] = ", ".join(sorted(methods))
         return response
@@ -211,7 +243,9 @@ def install(
     caches = {}
     if isinstance(pool, Pool):
         pool.configure_catalog(cfg.model_catalog_minutes)
-    capabilities = {name: {} for name in cfg.providers}
+    capabilities: dict[str, dict[str, Capabilities]] = {
+        name: {} for name in cfg.providers
+    }
     for provider_name, provider in cfg.providers.items():
         headers, tls = connection(provider, (keys or {}).get(provider_name))
         caches[provider_name] = OperationCatalog(
@@ -238,7 +272,9 @@ def install(
 
     default_policy = FeaturePolicy()
 
-    def selection(project, targets, decision):
+    def selection(
+        project: Project, targets: Sequence[str], decision: bool
+    ) -> dict[str, str]:
         # Intersect grants and pins before looking up catalogs.
         sources = [n for n in project.providers if n != "codex"]
         accounts = [
@@ -256,14 +292,23 @@ def install(
     realtime.install(api, cfg, bindings, services, disabled, registered)
     submission = jobs.install(api, cfg, selection, disabled)
 
-    async def lookup(source, *, purpose="chat", model=None):
+    async def lookup(
+        source: str, *, purpose: str = "chat", model: str | None = None
+    ) -> set[str] | None:
         if source in cfg.accounts:
             if purpose in discovery.SPECIALISTS:
                 return set()
             return await pool.visible_models(source, model=model) if pool else None
         return await caches[source].get(purpose=purpose, model=model)
 
-    async def discover(selected, policy, *, model=None, partial=False, purpose="chat"):
+    async def discover(
+        selected: dict[str, str],
+        policy: Policy | None,
+        *,
+        model: str | None = None,
+        partial: bool = False,
+        purpose: str = "chat",
+    ) -> discovery.Catalogs | None:
         catalogs = await discovery.lookup_catalogs(
             selected, lambda n: lookup(n, purpose=purpose, model=model)
         )
@@ -271,11 +316,12 @@ def install(
         if set(selected.values()) - available and not (partial and available):
             return None
 
-        def collect():
-            aliases = {}
+        def collect() -> discovery.Catalogs:
+            aliases: discovery.Catalogs = {}
             for source, ids in catalogs.items():
                 if not ids:
                     continue
+                candidates: Sequence[str]
                 if model is not None:
                     candidates = (model,) if model in ids else ()
                 else:
@@ -300,7 +346,7 @@ def install(
         # for providers with thousands of models. Full listings run off-loop.
         return collect() if model is not None else await compute(collect)
 
-    def support_for(name, model):
+    def support_for(name: str, model: str) -> Capabilities:
         if name in cfg.accounts:
             account = (
                 next((a for a in pool.accounts if a.name == name), None)
@@ -326,7 +372,7 @@ def install(
             .request_capabilities(caps)
         )
 
-    def batch_supported(name, model, data):
+    def batch_supported(name: str, model: str, data: dict[str, Any]) -> bool:
         if name not in cfg.providers or not cfg.providers[name].openai_api:
             return False
         contract = registered[name].resolve(model) if name in registered else None
@@ -338,7 +384,16 @@ def install(
             and all(isinstance(m["content"], str) for m in data["messages"])
         )
 
-    def quote_for(name, model, data, project, details, *, inputs=None, decision=False):
+    def quote_for(
+        name: str,
+        model: str,
+        data: dict[str, Any],
+        project: Project,
+        details: Details,
+        *,
+        inputs: int | None = None,
+        decision: bool = False,
+    ) -> tuple[Decimal | None, str | None]:
         item = details[name]
         info = item.get("insights", {}).get(model, {})
         proto = (
@@ -364,16 +419,22 @@ def install(
             unbounded=proto == "codex",
         ), price.issue
 
-    def budget_error(denials):
+    def budget_error(denials: list[Blocked]) -> Blocked:
         # Alternatives only need one candidate to become available.
         limited = [b for b in denials if b.reset_at]
         if limited:
-            return min(limited, key=lambda b: b.reset_at)
+            return min(limited, key=lambda b: b.reset_at or 0)
         return cost_messages.Blocked(
             cost_messages.common(b.cost_reason for b in denials)
         )
 
-    async def direct_budget_denial(meter, target, data, project, decision):
+    async def direct_budget_denial(
+        meter: Meter | None,
+        target: str,
+        data: dict[str, Any],
+        project: Project,
+        decision: bool,
+    ) -> Blocked | None:
         if not meter or not meter.enforced:
             return None
         rules = await budgets.restrictions(meter)
@@ -390,16 +451,19 @@ def install(
         )
 
     async def choose(
-        policy,
-        meter,
-        admission,
-        data,
-        assess,
-        run,
+        policy: Policy | None,
+        meter: Meter | None,
+        admission: Admission,
+        data: dict[str, Any],
+        assess: Callable[
+            [Settings, DecisionModel, str, Execution], Awaitable[Assessment]
+        ]
+        | None,
+        run: Execution,
         *,
-        preview=False,
-        dimensions=(),
-    ):
+        preview: bool = False,
+        dimensions: Sequence[tuple[int, int]] = (),
+    ) -> list[Candidate] | Candidate | None:
         if not meter:
             return None
         resolve = partial(lookup, purpose=policies.specialist(data))
@@ -410,6 +474,7 @@ def install(
             return None
         alias = run.alias
         project = run.project
+        assert alias is not None and project is not None
         metadata_names = (
             list(sources.catalogs)
             if alias.max_cost_usd is not None or meter.enforced
@@ -418,10 +483,12 @@ def install(
         refresh = partial(
             snapshots.for_ranking, run, meter, metadata_names, sources.accounts, pool
         )
-        denials = []
-        cooling = {}
+        denials: list[Blocked] = []
+        cooling: dict[tuple[str, str], int] = {}
 
-        async def ranked(details, rules, assessment=None):
+        async def ranked(
+            details: Details, rules: Rules, assessment: Assessment | None = None
+        ) -> list[Candidate]:
             nonlocal cooling
             # Take snapshots on the loop before scoring. Admission still
             # rechecks the winning connection after the asynchronous work.
@@ -453,12 +520,17 @@ def install(
             run.phase("ranking", rank_start)
             return result
 
-        def score(assessment, checks, details, rules):
+        def score(
+            assessment: Assessment | None,
+            checks: CandidateChecks,
+            details: Details,
+            rules: Rules,
+        ) -> list[Candidate]:
             alias, additional = auxiliary.answer_budget(
                 run,
                 cfg=cfg,
                 decision=sources.decision if assessment is None else None,
-                prompt=sources.prompt,
+                prompt=sources.prompt or "",
                 registered=registered,
                 rules=rules,
                 quote_for=partial(quote_for, project=project, details=details),
@@ -513,13 +585,15 @@ def install(
                 disabled=disabled,
             )
 
+        classify = None
+        if alias.decision and not preview:
+            assert assess is not None
+            classify = partial(run.assess, decision_cache, assess, cfg, sources.prompt)
         rows, details = await _rank_candidates(
             run,
             ranked,
             refresh,
-            classify=partial(run.assess, decision_cache, assess, cfg, sources.prompt)
-            if alias.decision and not preview
-            else None,
+            classify=classify,
         )
         if rows and rows[0].status == "selected":
             if preview:
@@ -544,7 +618,7 @@ def install(
 
     @api.get("/v1/traces/{trace_id}")
     @api.get("/v1/traces")
-    async def traces(request: Request):
+    async def traces(request: Request) -> Response:
         meter = request.scope.get("token_meter")
         if not meter:
             return failure(401, "invalid_api_key")
@@ -561,7 +635,7 @@ def install(
         )
 
     @api.post("/v1/feedback")
-    async def feedback(request: Request):
+    async def feedback(request: Request) -> Response:
         meter = request.scope.get("token_meter")
         if not meter:
             return failure(401, "invalid_api_key")
@@ -586,72 +660,72 @@ def install(
     @api.post(image_edits.VARIATIONS, max_body_size=content_files.WIRE_LIMIT)
     @api.post(image_edits.PATH, max_body_size=content_files.WIRE_LIMIT)
     @api.post(image_generation.PATH, max_body_size=content_files.WIRE_LIMIT)
-    async def images(request: Request):
+    async def images(request: Request) -> Response:
         request.scope["image_endpoint"] = request.scope["route"].path
         return await image_generation.response(await inference(request, decision=False))
 
     @api.post(transcription.TRANSLATIONS, max_body_size=content_files.WIRE_LIMIT)
-    async def translate_audio(request: Request):
+    async def translate_audio(request: Request) -> Response:
         request.scope["transcription_request"] = "translation"
         return await inference(request, decision=False)
 
     @api.post(transcription.PATH, max_body_size=content_files.WIRE_LIMIT)
-    async def transcribe(request: Request):
+    async def transcribe(request: Request) -> Response:
         request.scope["transcription_request"] = True
         return await inference(request, decision=False)
 
     @api.post(speech.PATH, max_body_size=content_files.TEXT_LIMIT)
-    async def synthesize(request: Request):
+    async def synthesize(request: Request) -> Response:
         request.scope["speech_request"] = True
         return await inference(request, decision=False)
 
     @api.post(rerank.PATH, max_body_size=content_files.TEXT_LIMIT)
-    async def rank_documents(request: Request):
+    async def rank_documents(request: Request) -> Response:
         request.scope["rerank_request"] = True
         return await inference(request, decision=False)
 
     @api.post(moderation.PATH, max_body_size=content_files.WIRE_LIMIT)
-    async def moderate(request: Request):
+    async def moderate(request: Request) -> Response:
         request.scope["moderation_request"] = True
         return await inference(request, decision=False)
 
     @api.post(embeddings.PATH, max_body_size=content_files.WIRE_LIMIT)
-    async def embed(request: Request):
+    async def embed(request: Request) -> Response:
         request.scope["embedding_request"] = True
         return await inference(request, decision=False)
 
     @api.post("/v1/messages/count_tokens", max_body_size=content_files.WIRE_LIMIT)
-    async def message_tokens(request: Request):
+    async def message_tokens(request: Request) -> Response:
         request.scope["native_protocol"] = "messages/count_tokens"
         return await inference(request, decision=False)
 
     @api.post(compaction.PATH, max_body_size=content_files.TEXT_LIMIT)
-    async def compact(request: Request):
+    async def compact(request: Request) -> Response:
         request.scope["compact_request"] = True
         response = await inference(request, decision=False)
         return await compaction.respond(request, response)
 
     @api.post("/v1/responses/input_tokens", max_body_size=content_files.WIRE_LIMIT)
-    async def response_tokens(request: Request):
+    async def response_tokens(request: Request) -> Response:
         request.scope["native_protocol"] = "responses/input_tokens"
         return await inference(request, decision=False)
 
     @api.post("/v1/messages", max_body_size=content_files.WIRE_LIMIT)
-    async def messages(request: Request):
+    async def messages(request: Request) -> Response:
         request.scope["native_protocol"] = "messages"
         return await inference(request, decision=False)
 
     @api.post("/v1/responses", max_body_size=content_files.WIRE_LIMIT)
-    async def responses(request: Request):
+    async def responses(request: Request) -> Response:
         request.scope["native_protocol"] = "responses"
         return await inference(request, decision=False)
 
     @api.post("/v1/chat/completions", max_body_size=content_files.WIRE_LIMIT)
-    async def complete(request: Request):
+    async def complete(request: Request) -> Response:
         return await inference(request, decision=False)
 
     @api.post("/v1/chat/completions/validate", max_body_size=content_files.WIRE_LIMIT)
-    async def validate_request(request: Request):
+    async def validate_request(request: Request) -> Response:
         return await inference(request, decision=False, preview=True)
 
     import stored_chats
@@ -659,12 +733,19 @@ def install(
     stored_chats.install(api, jobs.endpoint)
 
     @api.post("/v1/systemone")
-    async def systemone(request: Request):
+    async def systemone(request: Request) -> Response:
         return await inference(request, decision=True)
 
     async def prepare_inference(
-        request, data, policy, started, *, nested, decision, preview
-    ):
+        request: Request,
+        data: dict[str, Any],
+        policy: Policy | None,
+        started: float,
+        *,
+        nested: bool,
+        decision: bool,
+        preview: bool,
+    ) -> tuple[bool, Alias | None]:
         model = data["model"]
         routed = not decision and is_alias(cfg, model, request.headers, data)
         if (
@@ -682,7 +763,11 @@ def install(
                 target = None if routed else chat_target(data.copy(), request.headers)
             except ValueError:
                 target = None
-            if target not in services or services[target].id != "anthropic":
+            if (
+                target is None
+                or target not in services
+                or services[target].id != "anthropic"
+            ):
                 raise HTTPException(400, "unsupported_tools")
         scope = request.scope
         if scope.get("compact_threshold"):
@@ -719,7 +804,9 @@ def install(
         scope["execution_deadline"] = started + timeout
         return routed, alias
 
-    async def inference(request, *, decision, preview=False):
+    async def inference(
+        request: Request, *, decision: bool, preview: bool = False
+    ) -> Response:
         if "x-ai-processing" in request.headers:
             return failure(400, "processing_requires_job")
         name = request.scope.get("router_project")
@@ -787,7 +874,9 @@ def install(
                 return await stored_chats.save(request, snapshot, response)
             return response
 
-    def cache_destination(choice, data, *, caps=None):
+    def cache_destination(
+        choice: Candidate, data: dict[str, Any], *, caps: Capabilities | None = None
+    ) -> tuple[str | None, str]:
         name = choice.connection
         binding = registered.get(name)
         if name in cfg.accounts:
@@ -798,8 +887,15 @@ def install(
             protocol = caps.protocol
         return (binding.connection_id if binding else None, protocol)
 
-    async def replay_alias(run, route, data, policy, outgoing):
+    async def replay_alias(
+        run: Execution,
+        route: Candidate,
+        data: dict[str, Any],
+        policy: Policy | None,
+        outgoing: dict[str, Any],
+    ) -> tuple[Candidate, Execution] | None:
         """Check only the stored path without selecting or rotating a route."""
+        assert run.alias is not None and run.project is not None
         name, model = route.connection, route.model
         models = await lookup(name)
         if not models or model not in models:
@@ -832,8 +928,16 @@ def install(
             return None
         return choice, candidate
 
-    async def validate_replay(run, data, policy, direct, route, binding):
+    async def validate_replay(
+        run: Execution,
+        data: dict[str, Any],
+        policy: Policy | None,
+        direct: Candidate | None,
+        route: Candidate,
+        binding: str,
+    ) -> tuple[Candidate, Effective] | None:
         name, model = route.connection, route.model
+        assert run.project is not None
         if name not in routing.grants(cfg, run.project):
             return None
         outgoing = {**data, "model": model}
@@ -847,6 +951,9 @@ def install(
                 return None
             choice, candidate = direct, run
         flow = run.reuse
+        assert flow is not None
+        if flow.key is None:
+            return None
         effective = flow.policy_for(cfg, choice.alias_path)
         caps = support_for(name, model).for_request(outgoing)
         budget = (policy and policy.budget) or (
@@ -886,13 +993,26 @@ def install(
             )
         return choice, effective
 
-    async def reuse_response(run, data, policy, stack, direct=None):
+    async def reuse_response(
+        run: Execution,
+        data: dict[str, Any],
+        policy: Policy | None,
+        stack: AsyncExitStack,
+        direct: Candidate | None = None,
+    ) -> Response | None:
         if not run.reuse:
             return None
         validate = partial(validate_replay, run, data, policy, direct)
         return await run.reuse.lookup(run, data, stack, validate, cfg)
 
-    async def preview_direct(request, project, policy, target, data, decision):
+    async def preview_direct(
+        request: Request,
+        project: Project,
+        policy: Policy | None,
+        target: str,
+        data: dict[str, Any],
+        decision: bool,
+    ) -> JSONResponse:
         limit = token_limit(data, project.max_tokens)
         if isinstance(limit, JSONResponse):
             return limit
@@ -904,7 +1024,7 @@ def install(
         caps = support_for(target, model).for_request(data)
         issue = denied_feature(data, flags) or caps.unsupported(
             data,
-            policy and policy.budget,
+            bool(policy and policy.budget),
             max_tokens=project.max_tokens,
             dimensions=request.scope.get("image_dimensions", ()),
         )
@@ -935,7 +1055,13 @@ def install(
             )
         return discovery.validation(data, None, 1)
 
-    def alias_config(request, data, project, policy, task):
+    def alias_config(
+        request: Request,
+        data: dict[str, Any],
+        project: Project,
+        policy: Policy | None,
+        task: str | None,
+    ) -> Alias | JSONResponse:
         if "x-ai-provider" in request.headers or "provider" in data:
             return failure(400, "invalid_or_conflicting_routing_target")
         config = cfg.published(data["model"])
@@ -952,7 +1078,14 @@ def install(
             return failure(400, "invalid_token_limit")
         return config
 
-    def prepare_alias(request, data, project, config, effective, options):
+    def prepare_alias(
+        request: Request,
+        data: dict[str, Any],
+        project: Project,
+        config: Alias,
+        effective: Alias,
+        options: AliasOptions,
+    ) -> Execution:
         # Compile and size the effective policy once. Fingerprint the published
         # configuration separately from request-specific limits.
         task_id, task, schema = options
@@ -976,16 +1109,27 @@ def install(
         return run
 
     async def process_alias(
-        request, data, project, policy, admission, stack, effective, options, preview
-    ):
+        request: Request,
+        data: dict[str, Any],
+        project: Project,
+        policy: Policy | None,
+        admission: Admission,
+        stack: AsyncExitStack,
+        effective: Alias | None,
+        options: AliasOptions,
+        preview: bool,
+    ) -> Response:
         config = alias_config(request, data, project, policy, options.task)
         if isinstance(config, JSONResponse):
             return config
+        if effective is None:
+            return failure(404, "alias_not_found")
         run = None
         try:
             run = await compute(
                 prepare_alias, request, data, project, config, effective, options
             )
+            assert run.alias is not None
             if "_embedding" in data and run.alias.strategy == "canary":
                 await run.assign(
                     data, assignment_input=request.scope["embedding_body"]["input"]
@@ -1006,6 +1150,7 @@ def install(
                     preview=True,
                     dimensions=request.scope.get("image_dimensions", ()),
                 )
+                assert rows is None or isinstance(rows, list)
                 return discovery.alias_validation(
                     data, options.schema, effective, run, rows=rows
                 )
@@ -1025,21 +1170,23 @@ def install(
         return await run.decorate(response)
 
     async def process(
-        request,
-        decision,
-        preview,
-        project,
-        policy,
-        admission,
-        stack,
-        data,
-        alias,
+        request: Request,
+        decision: bool,
+        preview: bool,
+        project: Project,
+        policy: Policy | None,
+        admission: Admission,
+        stack: AsyncExitStack,
+        data: dict[str, Any],
+        alias: Alias | None,
         *,
-        routed,
-    ):
+        routed: bool,
+    ) -> Response:
         if request.scope.get("compact_threshold"):
-            target, _ = submission.target(request, request.headers, data)
-            if error := await auto_compaction.run(request, data, target, preview):
+            compact_target, _ = submission.target(request, request.headers, data)
+            if error := await auto_compaction.run(
+                request, data, compact_target, preview
+            ):
                 return error
         if not decision:
             if policies.specialist(data) != "chat":
@@ -1092,7 +1239,11 @@ def install(
         )
 
     async def discover_direct(
-        request, data, project, policy, decision
+        request: Request,
+        data: dict[str, Any],
+        project: Project,
+        policy: Policy | None,
+        decision: bool,
     ) -> str | JSONResponse:
         """Resolve the provider and strip its prefix before preview or execution."""
         try:

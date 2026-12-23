@@ -10,14 +10,16 @@ from datetime import UTC, datetime
 import content_files
 import database as db
 import journal
+import sqlalchemy
 from costs import messages as cost_messages
 from cryptography.fernet import InvalidToken
 from database import InferenceJob as Job
 from fastapi import HTTPException
 from router_json import render
 from sqlalchemy import case, delete, func, or_, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.orm import aliased, defer
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 PENDING = ("queued", "running", "cancelling")
@@ -568,16 +570,18 @@ async def finish(
         return row.status
 
 
-async def stats(connection, now, *, owner=None):
-    query = select(
-        func.count().filter(Job.status == "queued"),
-        func.count().filter(Job.status == "running"),
-        func.count().filter(Job.status == "cancelling"),
-        func.min(Job.created).filter(Job.status == "queued"),
-        func.count().filter(Job.lease_until <= now),
-    ).where(Job.finished.is_(None))
+async def stats(
+    connection: AsyncConnection, now: float, *, owner: str | None = None
+) -> dict[str, int]:
+    query = sqlalchemy.select(
+        func.count().filter(col(Job.status) == "queued"),
+        func.count().filter(col(Job.status) == "running"),
+        func.count().filter(col(Job.status) == "cancelling"),
+        func.min(col(Job.created)).filter(col(Job.status) == "queued"),
+        func.count().filter(col(Job.lease_until) <= now),
+    ).where(col(Job.finished).is_(None))
     if owner is not None:
-        query = query.where(Job.owner == owner)
+        query = query.where(col(Job.owner) == owner)
     queued, running, cancelling, oldest, overdue = (
         await connection.execute(query)
     ).one()

@@ -3,7 +3,7 @@
 import asyncio
 import json
 import re
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import claude_messages
 import codex_chat
@@ -30,6 +30,11 @@ from protocols.base import MAX_MESSAGES
 from provider_errors import explanation
 
 from catalog import model_id
+
+if TYPE_CHECKING:
+    from fastapi import Request
+    from settings import Alias, Settings
+    from starlette.datastructures import Headers
 
 TASK_LIMIT = 2048
 QUESTION_TYPES = {"choice", "score", "noul"}
@@ -69,7 +74,12 @@ def qualified_model(connection, model):
     return f"{connection}/{model}"
 
 
-def is_alias(cfg, model, headers, data=None):
+def is_alias(
+    cfg: "Settings",
+    model: str,
+    headers: "Headers",
+    data: "dict[str, Any] | None" = None,
+) -> bool:
     # Reserved names cannot be redirected with a provider override. A qualified
     # provider ID remains unambiguous even if its model matches an alias name.
     return model in cfg.aliases or (
@@ -85,7 +95,7 @@ class AliasOptions(NamedTuple):
     schema: dict | None
 
 
-def normalize_chat_options(data, *, routed):
+def normalize_chat_options(data: "dict[str, Any]", *, routed: bool) -> "AliasOptions":
     """Remove gateway-only fields and validate options before provider selection."""
     task_id = data.pop("task_id", None)
     task = data.pop("routing_task", None)
@@ -113,7 +123,7 @@ def normalize_chat_options(data, *, routed):
     return AliasOptions(task_id, task, schema)
 
 
-def chat_target(data, headers):
+def chat_target(data: "dict[str, Any]", headers: "Headers") -> str | None:
     """Strip gateway-only fields before policy checks and upstream translation."""
     model = data["model"]
     targets = headers.getlist("x-ai-provider")
@@ -224,7 +234,7 @@ def failure(
     return JSONResponse({"error": error}, status_code=status, headers=headers)
 
 
-def rejection(exc):
+def rejection(exc: "HTTPException") -> "JSONResponse":
     wait = (exc.headers or {}).get("Retry-After")
     return failure(
         exc.status_code,
@@ -269,24 +279,29 @@ def decision_result(result, questions):
     return {"model": model_id(result.get("model")), "answers": answers, "usage": counts}
 
 
-def media_type(request):
+def media_type(request: "Request") -> str:
     return request.headers.get("content-type", "").partition(";")[0].strip().lower()
 
 
-def is_json_request(request):
+def is_json_request(request: "Request") -> bool:
     return media_type(request) == "application/json"
 
 
-def is_edit_upload(request):
+def is_edit_upload(request: "Request") -> bool:
     return (
         request.scope.get("image_endpoint") in image_edits.SOURCE_PATHS
         and media_type(request) == "multipart/form-data"
     )
 
 
-async def payload(request, decision=False, *, allow_tools=False) -> dict | JSONResponse:
+async def payload(
+    request: "Request", decision: bool = False, *, allow_tools: bool = False
+) -> "dict[str, Any] | JSONResponse":
     try:
-        return await _read_payload(request, decision, allow_tools)
+        result = await _read_payload(request, decision, allow_tools)
+        if not isinstance(result, (dict, JSONResponse)):
+            raise TypeError("Unexpected request payload")
+        return result
     except OverflowError:
         return failure(413, "request_too_large")
     except content_files.FileProblem as exc:
@@ -318,7 +333,9 @@ def image_payload(body, endpoint):
     return validate_payload(view, size, decision=False, allow_tools=False)
 
 
-async def _read_payload(request, decision, allow_tools):
+async def _read_payload(
+    request: "Request", decision: bool, allow_tools: bool
+) -> object:
     endpoint = request.scope.get("image_endpoint")
     limit = (
         INPUT_LIMIT
@@ -594,7 +611,7 @@ def validate_payload(data, size, decision, allow_tools, *, tool_history=False):
     return data
 
 
-def denied_feature(data, flags):
+def denied_feature(data: "dict[str, Any]", flags: dict[str, bool]) -> str | None:
     return _disabled_feature(routing.requested(data), flags)
 
 
@@ -607,7 +624,9 @@ def image_output_blocks(member, data, flags, *, decision, alias):
     return {member: reason} if reason else {}
 
 
-def _disabled_feature(requested, flags, alias=None):
+def _disabled_feature(
+    requested: dict[str, bool], flags: dict[str, bool], alias: "Alias | None" = None
+) -> str | None:
     return next(
         (
             name + "_disabled"

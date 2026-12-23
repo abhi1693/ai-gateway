@@ -1,17 +1,21 @@
 """Build a non-streaming Responses envelope from a normalized chat completion."""
 
+from __future__ import annotations
+
 import secrets
 import time
+from collections.abc import Iterator, Sized
 
 import response_store
 from usage import Usage
 
+from .base import Payload
 from .responses import allowed_functions
 
 INCOMPLETE = {"length": "max_output_tokens", "content_filter": "content_filter"}
 
 
-def response_usage(raw):
+def response_usage(raw: object) -> Payload | None:
     if not isinstance(raw, dict):
         return None
     counts = Usage()
@@ -39,7 +43,7 @@ def response_usage(raw):
 class FunctionCalls:
     """Validate call identities and tool policy once per response."""
 
-    def __init__(self, request):
+    def __init__(self, request: Payload) -> None:
         self.names = {tool["name"] for tool in request.get("tools", [])}
         choice = request.get("tool_choice", "auto")
         if choice == "none":
@@ -51,9 +55,9 @@ class FunctionCalls:
                 else {choice["name"]}
             )
         self.parallel = request.get("parallel_tool_calls", True)
-        self.seen = set()
+        self.seen: set[str] = set()
 
-    def add(self, call, *, streaming=False):
+    def add(self, call: Payload, *, streaming: bool = False) -> Payload:
         key = call["id"]
         fn = call["function"]
         if (
@@ -77,7 +81,7 @@ class FunctionCalls:
         }
 
 
-def _items(message, status):
+def _items(message: Payload, status: str) -> Iterator[Payload]:
     if message.get("role", "assistant") != "assistant" or any(
         message.get(k)
         for k in ("audio", "images", "videos", "function_call", "annotations")
@@ -106,15 +110,17 @@ def _items(message, status):
         }
 
 
-def finish_reason(finish, calls):
-    if finish not in ("stop", "tool_calls", *INCOMPLETE) or bool(calls) != (
-        finish == "tool_calls"
+def finish_reason(finish: str | None, calls: Sized) -> str | None:
+    if (
+        finish is None
+        or finish not in ("stop", "tool_calls", *INCOMPLETE)
+        or bool(calls) != (finish == "tool_calls")
     ):
         raise ValueError
     return INCOMPLETE.get(finish)
 
 
-def from_chat(body, request, model):
+def from_chat(body: Payload, request: Payload, model: str) -> Payload:
     """Only public output items cross the protocol boundary."""
     if body.get("error") or len(body["choices"]) != 1:
         raise ValueError
@@ -140,7 +146,7 @@ def from_chat(body, request, model):
     }
 
 
-def envelope(request, model):
+def envelope(request: Payload, model: str) -> Payload:
     return {
         "id": response_store.identifier(),
         "object": "response",

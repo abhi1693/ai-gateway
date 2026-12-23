@@ -4,8 +4,10 @@ import asyncio
 import json
 import re
 from collections import Counter
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import claude_output
 import codex_chat
@@ -39,6 +41,7 @@ from connection_usage import header_quota
 from contracts import unique_object
 from endpoints import provider_transport
 from execution import Execution
+from fastapi import Response
 from pool import ModelMissing
 from protocols import output as native_output
 from protocols import registry
@@ -49,6 +52,15 @@ from providers.transcription import TranscriptionAdapter
 from providers.transport import bounded
 from token_policy import Meter
 from video_delivery import VideoError
+
+if TYPE_CHECKING:
+    from ssl import SSLContext
+
+    from endpoints import Connections
+    from pool import Pool
+    from providers import Capabilities
+    from settings import Provider
+    from token_policy import Policy
 
 
 def _completion(meta, message, usage):
@@ -80,7 +92,7 @@ class ProviderCall:
     quota_caps: dict[str, int] | None = None
 
     @property
-    def passthrough(self):
+    def passthrough(self) -> registry.Native | None:
         return self.native if self.native and not self.native.translated else None
 
     @property
@@ -89,8 +101,11 @@ class ProviderCall:
             self.run.report["requested"] if self.run and self.run.alias else self.model
         )
 
-    async def result(self, body, size=0, *, checked_media=False):
+    async def result(
+        self, body: dict[str, Any], size: int = 0, *, checked_media: bool = False
+    ) -> Response:
         if self.run and self.run.alias and failover.empty(body):
+            assert self.meter is not None
             self.meter.observation.failure = "empty_response"
             self.meter.observation.status = 502
             return failure(502, "invalid_provider_response")
@@ -146,7 +161,9 @@ class ProviderCall:
             body, size=size, headers={"Cache-Control": "no-store"}
         )
 
-    def stream(self, source, stack):
+    def stream(
+        self, source: AsyncGenerator[str, None], stack: AsyncExitStack
+    ) -> Response:
         if self.native and self.native.translated:
             return translated_stream(
                 source, stack, self.native, self.meter, self.public_model
@@ -180,7 +197,14 @@ class ProviderCall:
         self.meter.connection = account.name
         return prepared
 
-    async def codex(self, data, pool, pin, prepared, image_blocks):
+    async def codex(
+        self,
+        data: dict[str, Any],
+        pool: "Pool|None",
+        pin: str,
+        prepared: tuple[dict[str, Any], dict[str, Any]] | None,
+        image_blocks: dict[str, str],
+    ) -> Response:
         # Search evidence is added after admission, invalidating the original turn.
         if prepared is None:
             prepared = await compute(codex_chat.translate, data, self.model)
@@ -242,7 +266,7 @@ class ProviderCall:
         except codex_chat.ERRORS:
             return self._codex_failure(502, "codex_turn_failed", "invalid_response")
 
-    def _codex_failure(self, status, code, cause):
+    def _codex_failure(self, status: int, code: str, cause: str) -> Response:
         meter = self.meter
         if meter:
             meter.observation.status = status
@@ -251,13 +275,20 @@ class ProviderCall:
             status, code, meter.retry_after if meter and status == 429 else None
         )
 
-    async def _codex_result(self, first, source, meta, usage, searches):
+    async def _codex_result(
+        self,
+        first: str | dict[str, Any],
+        source: AsyncIterator[str | dict[str, Any]],
+        meta: dict[str, Any],
+        usage: dict[str, Any],
+        searches: set[str],
+    ) -> Response:
         parts = [first]
         async for part in source:
             parts.append(part)
         text = "".join(p for p in parts if isinstance(p, str))
         images = [p for p in parts if isinstance(p, dict)]
-        message = {"role": "assistant", "content": text}
+        message: dict[str, Any] = {"role": "assistant", "content": text}
         if images:
             message["images"] = images
         result = _completion(meta, message, usage)
@@ -269,33 +300,33 @@ class ProviderCall:
 
     async def http(
         self,
-        data,
+        data: dict[str, Any],
         *,
-        url,
-        headers,
-        tls,
-        source_name,
-        provider,
-        support,
-        sockets,
-        transport,
-        decision,
-        include_usage,
-        policy,
-    ):
+        url: str,
+        headers: dict[str, str],
+        tls: "SSLContext",
+        source_name: str | None,
+        provider: "Provider",
+        support: "Capabilities",
+        sockets: "Connections|None",
+        transport: httpx.AsyncBaseTransport | None,
+        decision: bool,
+        include_usage: bool,
+        policy: "Policy|None",
+    ) -> Response:
         meter = self.meter
         hide_usage = False
         if (
             support.protocol not in ("responses", "messages")
             and meter
             and data.get("stream")
-            and (policy.budget or support.usage is True)
+            and ((policy and policy.budget) or support.usage is True)
         ):
             hide_usage = data.get("stream_options") != {"include_usage": True}
             data["stream_options"] = {"include_usage": True}
         try:
             # Request-scoped clients never share cookies or credentials.
-            if sockets and meter and transport is None:
+            if sockets and meter and source_name is not None and transport is None:
                 outbound = sockets.borrow(
                     self.stack,
                     (meter.owner, meter.revision, meter.project, source_name),
@@ -304,6 +335,7 @@ class ProviderCall:
                 )
             else:
                 outbound = provider_transport(provider, tls, transport)
+            response: Response
             response = await self._send_http(
                 data,
                 url=url,
@@ -542,12 +574,12 @@ class ProviderCall:
             return await speech.receive(upstream, mime, self)
         if protocol == "embeddings":
             return await embeddings.receive(upstream, mime, data, self)
-        if self.passthrough:
+        if native := self.passthrough:
             return await native_output.receive(
                 upstream,
                 mime,
                 data,
-                self.native,
+                native,
                 meter,
                 stack,
                 routed=bool(self.run and self.run.alias),

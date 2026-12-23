@@ -8,12 +8,15 @@ import sys
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 import image_inputs
 from async_work import complete, compute, decode, limits
 from fastapi import HTTPException
 from router_json import render
+
+if TYPE_CHECKING:
+    from starlette.types import Scope
 
 WORKER = Path(__file__).resolve().with_name("file_worker.py")
 
@@ -593,7 +596,7 @@ class Delivery:
     single_image: bool = False
 
 
-async def prepare(data, scope):
+async def prepare(data: "dict[str, Any]", scope: "Scope") -> None:
     """Freeze visible turns before the provider-specific input is constructed."""
     # Jobs join the prompt from their encrypted request at result-read time.
     echo = (

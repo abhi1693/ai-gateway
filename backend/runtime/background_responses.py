@@ -7,7 +7,7 @@ import response_store
 from async_work import compute
 from chat_protocol import failure
 from cryptography.fernet import InvalidToken
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from router_json import render
 
@@ -74,7 +74,7 @@ async def previous(meter, key):
     return saved
 
 
-async def resource(request, key):
+async def resource(request: Request, key: str) -> Response:
     meter = request.scope["token_meter"]
     identifier = key.removeprefix("resp_bg_")
     path = request.url.path

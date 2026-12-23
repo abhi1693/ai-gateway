@@ -1,9 +1,14 @@
 """OpenAI Images wire format over the shared image delivery pipeline."""
 
+from typing import TYPE_CHECKING
+
 import content_files
 import image_edits
 import openai_images
 from async_work import compute, json_response, unpack
+
+if TYPE_CHECKING:
+    from fastapi import Response
 
 PATH = "/v1/images/generations"
 FIELDS = {
@@ -78,7 +83,7 @@ def project(body):
     return result
 
 
-async def response(reply):
+async def response(reply: "Response") -> "Response":
     if reply.status_code != 200:
         return reply
     result = await compute(project, await unpack(reply))

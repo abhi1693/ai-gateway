@@ -7,13 +7,15 @@ import json
 import logging
 import secrets
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, Literal, NotRequired, TypedDict
 
 import console
 import database as db
 import httpx
 import job_store
 from async_work import TLS, compute, limits
-from fastapi import Request, Response
+from fastapi import FastAPI, Request, Response
 from model_facts import SyncSettings
 from price_feeds import FEEDS
 from prometheus_client import (
@@ -27,6 +29,9 @@ from prometheus_client import (
 from settings import MonitoringSettings
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import Scope
+from timeline import Step, Timeline
 
 LOG = logging.getLogger("telemetry")
 BUCKETS = (
@@ -72,7 +77,45 @@ PHASES = frozenset(
 ROLES = frozenset({"classifier", "answer", "evaluator"})
 
 
-def error_family(status, error):
+class MetricOptions(TypedDict):
+    registry: CollectorRegistry
+    namespace: str
+
+
+class DeliveryInfo(TypedDict):
+    sent: bool
+    status: int
+    elapsed_ms: int
+    first_ms: int | None
+    outcome: str
+    trailing_steps: list[Step]
+    error: NotRequired[str]
+
+
+class Delivery(TypedDict):
+    owner: str
+    trace_id: str
+    info: DeliveryInfo
+
+
+class SpanAttribute(TypedDict):
+    key: str
+    value: dict[str, str]
+
+
+class Span(TypedDict):
+    traceId: str
+    spanId: str
+    name: str
+    kind: int
+    startTimeUnixNano: str
+    endTimeUnixNano: str
+    status: dict[str, int]
+    parentSpanId: NotRequired[str]
+    attributes: NotRequired[list[SpanAttribute]]
+
+
+def error_family(status: int, error: str | None) -> str:
     if error == "configuration_unavailable":
         return "database"
     if error == "duplicate_request":
@@ -97,9 +140,9 @@ def error_family(status, error):
 class Signals:
     """All label values come from bounded enums, never customer identifiers."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.registry = CollectorRegistry()
-        kw = {"registry": self.registry, "namespace": "ai_gateway"}
+        kw: MetricOptions = {"registry": self.registry, "namespace": "ai_gateway"}
         self.requests = Counter(
             "http_requests",
             "Completed HTTP exchanges",
@@ -272,7 +315,15 @@ class Signals:
         for op in ("chat", "decision"):
             self.requests.labels(op, "5xx")
 
-    def record(self, outcome, elapsed, stream, report, steps, first):
+    def record(
+        self,
+        outcome: str,
+        elapsed: float,
+        stream: bool,
+        report: dict[str, Any],
+        steps: list[Step],
+        first: int | None,
+    ) -> None:
         self.jobs.labels(outcome, "stream" if stream else "json").inc()
         self.duration.labels(outcome).observe(elapsed)
         if first is not None:
@@ -317,19 +368,29 @@ DELIVERIES = text("""
 """)
 
 
-async def save_deliveries(engine, batch):
+async def save_deliveries(engine: AsyncEngine, batch: list[Delivery]) -> None:
     payload = await compute(json.dumps, batch, allow_nan=False)
     async with engine.begin() as conn:
         await conn.execute(DELIVERIES, {"batch": payload})
 
 
-def otlp_spans_v1(timeline, report, elapsed, outcome):
+def otlp_spans_v1(
+    timeline: Timeline, report: dict[str, Any], elapsed: int, outcome: str
+) -> list[Span]:
     """OTLP/HTTP JSON. Serialize only router-generated IDs and known span fields."""
     trace = report["trace_id"]
     root = secrets.token_hex(8)
 
-    def span(name, start, duration, *, client=False, failed=False, parent=True):
-        value = {
+    def span(
+        name: str,
+        start: int,
+        duration: int,
+        *,
+        client: bool = False,
+        failed: bool = False,
+        parent: bool = True,
+    ) -> Span:
+        value: Span = {
             "traceId": trace,
             "spanId": secrets.token_hex(8) if parent else root,
             "name": name,
@@ -393,7 +454,13 @@ def otlp_spans_v1(timeline, report, elapsed, outcome):
 
 
 class Observer:
-    def __init__(self, engine, settings=None, *, background_engine=None):
+    def __init__(
+        self,
+        engine: AsyncEngine | None,
+        settings: MonitoringSettings | None = None,
+        *,
+        background_engine: AsyncEngine | None = None,
+    ) -> None:
         self.background_engine = (
             background_engine if background_engine is not None else engine
         )
@@ -405,11 +472,18 @@ class Observer:
         self.logged_drops = 0
         self._queues()
 
-    def _queues(self):
-        self.deliveries = asyncio.Queue(maxsize=1024)
-        self.traces = asyncio.Queue(maxsize=128)
+    def _queues(self) -> None:
+        self.deliveries: asyncio.Queue[Delivery] = asyncio.Queue(maxsize=1024)
+        self.traces: asyncio.Queue[list[Span]] = asyncio.Queue(maxsize=128)
 
-    def finish(self, scope, status, sent, first, error):
+    def finish(
+        self,
+        scope: Scope,
+        status: int,
+        sent: bool,
+        first: int | None,
+        error: str | None,
+    ) -> None:
         job = scope.get("execution")
         operation = {
             "/v1/messages/count_tokens": "token_count",
@@ -473,7 +547,7 @@ class Observer:
             if status >= 400 and operation in ("chat", "decision", "job_execution"):
                 self.signals.rejected.labels(error_family(status, error)).inc()
             return
-        clock = job.timeline
+        clock: Timeline = job.timeline
         elapsed = clock.offset()
         report = job.report
         outcome = report["outcome"]
@@ -487,7 +561,7 @@ class Observer:
         )
         if not self.running:
             return
-        info = {
+        info: DeliveryInfo = {
             "sent": sent,
             "status": status,
             "elapsed_ms": elapsed,
@@ -513,7 +587,12 @@ class Observer:
             except asyncio.QueueFull:
                 self.signals.dropped.labels("otlp").inc()
 
-    async def _drain(self, queue, sink, send):
+    async def _drain[T](
+        self,
+        queue: asyncio.Queue[T],
+        sink: Literal["delivery", "otlp"],
+        send: Callable[[list[T]], Awaitable[None]],
+    ) -> None:
         last_log = -float("inf")
         while True:
             batch = [await queue.get()]
@@ -538,10 +617,12 @@ class Observer:
                 for _ in batch:
                     queue.task_done()
 
-    async def _save(self, batch):
+    async def _save(self, batch: list[Delivery]) -> None:
+        if self.background_engine is None:
+            raise RuntimeError("Delivery requires a database engine")
         await save_deliveries(self.background_engine, batch)
 
-    async def _export(self, batch):
+    async def _export(self, batch: list[list[Span]]) -> None:
         payload = {
             "resourceSpans": [
                 {
@@ -588,7 +669,7 @@ class Observer:
                     self.signals.rejected_spans.inc(count)
 
     @contextlib.asynccontextmanager
-    async def lifespan(self, app):
+    async def lifespan(self, app: FastAPI) -> AsyncIterator[None]:
         if self.engine is None:
             yield
             return
@@ -621,7 +702,7 @@ class Observer:
             if self.settings.otel_exporter_otlp_traces_endpoint:
                 await self.client.aclose()
 
-    async def _loop_probe(self):
+    async def _loop_probe(self) -> None:
         # No database work on this cadence. Even an unavailable database
         # should leave loop and executor saturation visible to operators.
         loop = asyncio.get_running_loop()
@@ -639,16 +720,22 @@ class Observer:
                 self.signals.dropped.labels("console").inc(total - self.logged_drops)
                 self.logged_drops = total
 
-    async def sample(self, config):
+    async def sample(self, config: SyncSettings) -> None:
+        if self.engine is None or self.background_engine is None:
+            return
         now = time.time()
         signals = self.signals
         pool = self.engine.pool
-        if hasattr(pool, "checkedout"):
+        if hasattr(pool, "checkedout") and hasattr(pool, "checkedin"):
             signals.busy.labels("in_use").set(pool.checkedout())
             signals.busy.labels("idle").set(pool.checkedin())
             signals.busy.labels("limit").set(db.POOL_SIZE + db.POOL_OVERFLOW)
         background = self.background_engine.pool
-        if background is not pool and hasattr(background, "checkedout"):
+        if (
+            background is not pool
+            and hasattr(background, "checkedout")
+            and hasattr(background, "checkedin")
+        ):
             signals.background_db.labels("in_use").set(background.checkedout())
             signals.background_db.labels("idle").set(background.checkedin())
             signals.background_db.labels("limit").set(db.BACKGROUND_CONNECTIONS)
@@ -695,7 +782,7 @@ class Observer:
                     "openrouter": config.metadata_catalog_seconds,
                     **dict.fromkeys(FEEDS, config.metadata_price_seconds),
                 }
-                checked = dict(
+                checked: dict[str, float] = dict(
                     (
                         await conn.execute(
                             text(
@@ -713,7 +800,7 @@ class Observer:
                 signals.feeds.clear()
         signals.database.set(1)
 
-    async def _sample(self):
+    async def _sample(self) -> None:
         config = SyncSettings()
         while True:
             try:
@@ -723,13 +810,13 @@ class Observer:
                 self.signals.background_errors.labels("sampler").inc()
             await asyncio.sleep(15)
 
-    def mount(self, api):
+    def mount(self, api: FastAPI) -> None:
         secret = self.settings.metrics_token.get_secret_value()
         if not secret:
             return
 
         @api.get("/metrics", include_in_schema=False)
-        async def metrics(request: Request):
+        async def metrics(request: Request) -> Response:
             auth = request.headers.getlist("authorization")
             headers = {"Cache-Control": "no-store"}
             if len(auth) != 1 or not hmac.compare_digest(

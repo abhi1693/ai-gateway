@@ -5,6 +5,7 @@ import json
 import time
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urljoin
 from uuid import uuid4
 
@@ -24,6 +25,15 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from catalog import resolve_headers
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from ssl import SSLContext
+
+    from fastapi import FastAPI
+    from model_registry.resolve import Binding
+    from providers.base import Definition
+    from settings import Settings
 
 LIMIT = 1024 * 1024
 EVENTS = {
@@ -255,7 +265,14 @@ async def settle(meter, key, usage, connected, success):
             )
 
 
-def install(api, cfg, bindings, services, disabled, registered):
+def install(
+    api: "FastAPI",
+    cfg: "Settings",
+    bindings: "dict[str, tuple[str, dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext, str]]",
+    services: "dict[str, Definition]",
+    disabled: dict[str, list[str]],
+    registered: "dict[str, Binding]",
+) -> None:
     @api.websocket("/v1/realtime")
     async def realtime(ws: WebSocket):
         scope = ws.scope
@@ -274,6 +291,8 @@ def install(api, cfg, bindings, services, disabled, registered):
         except ValueError:
             return await ws.close(1008)
         model = target["model"]
+        if name is None:
+            return await ws.close(1008)
         binding = registered.get(name)
         contract = binding.resolve(model) if binding else None
         if (

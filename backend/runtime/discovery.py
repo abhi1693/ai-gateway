@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import alias_graph
 import content_files
@@ -43,6 +44,33 @@ from protocols.base import MAX_MESSAGES
 from protocols.registry import paths as native_paths
 from settings import DecisionModel, FeaturePolicy
 
+type Catalogs = dict[str, dict[str, list[str]]]
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Collection, Sequence
+    from typing import Any, Protocol
+
+    from execution import Execution
+    from fastapi import FastAPI
+    from model_registry.resolve import Binding
+    from pool import Pool
+    from providers import Capabilities
+    from routing import Candidate, Snapshots
+    from settings import Alias, Project, Settings
+    from token_policy import Policy
+
+    class Discover(Protocol):
+        async def __call__(
+            self,
+            selected: dict[str, str],
+            policy: Policy | None,
+            /,
+            *,
+            partial: bool = False,
+            purpose: str = "chat",
+        ) -> Catalogs | None: ...
+
+
 SPECIALISTS = (
     "rerank",
     "moderation",
@@ -56,7 +84,9 @@ SPECIALISTS = (
 MODEL_PURPOSES = ("chat", "decision", "image", "video", *SPECIALISTS)
 
 
-async def lookup_catalogs(sources, lookup):
+async def lookup_catalogs(
+    sources: "Collection[str]", lookup: "Callable[[str], Awaitable[set[str] | None]]"
+) -> dict[str, set[str] | None]:
     """Keep unavailable catalogs distinct from successful empty results."""
     results = await asyncio.gather(*(lookup(name) for name in sources))
     return dict(zip(sources, results, strict=True))
@@ -89,10 +119,18 @@ class AliasSources:
     prompt: str | None
 
 
-async def alias_sources(cfg, run, lookup, pool, *, preview):
+async def alias_sources(
+    cfg: "Settings",
+    run: "Execution",
+    lookup: "Callable[[str], Awaitable[set[str] | None]]",
+    pool: "Pool | None",
+    *,
+    preview: bool,
+) -> "AliasSources | None":
     """Discover granted answer providers and any additional models needed for review."""
     before = time.monotonic()
     alias = run.alias
+    assert alias is not None and run.project is not None
     names = sorted(
         {leaf.connection for leaf in alias_graph.leaves(cfg, alias)}
         & routing.grants(cfg, run.project)
@@ -306,7 +344,15 @@ def model_metadata(profiles, limit, purpose, provider):
     }
 
 
-def alias_validation(data, schema, effective, run, *, rows=None, error=None):
+def alias_validation(
+    data: "dict[str, Any]",
+    schema: "dict[str, Any] | None",
+    effective: "Alias",
+    run: "Execution | None",
+    *,
+    rows: "list[Candidate] | None" = None,
+    error: "HTTPException | None" = None,
+) -> "JSONResponse":
     """Validation can fail before an execution or variant has been assigned."""
     return validation(
         data,
@@ -322,17 +368,17 @@ def alias_validation(data, schema, effective, run, *, rows=None, error=None):
 
 
 def validation(
-    data,
-    schema,
-    eligible,
+    data: "dict[str, Any]",
+    schema: "dict[str, Any] | None",
+    eligible: int,
     *,
-    alias=None,
-    issue=None,
-    cost_reason=None,
-    reset_at=None,
-    classifier=False,
-    variant=None,
-):
+    alias: "Alias | None" = None,
+    issue: str | None = None,
+    cost_reason: str | None = None,
+    reset_at: int | None = None,
+    classifier: bool = False,
+    variant: str | None = None,
+) -> "JSONResponse":
     checks = policies.compatibility(alias, data, schema)
     if issue == "unsupported_validation_schema":
         checks["validation"].update(
@@ -361,8 +407,15 @@ def validation(
 
 
 def install(
-    api, cfg, disabled, selection, discover, support_for, snapshots, registered
-):
+    api: "FastAPI",
+    cfg: "Settings",
+    disabled: dict[str, list[str]],
+    selection: "Callable[[Project, Sequence[str], bool], dict[str, str]]",
+    discover: "Discover",
+    support_for: "Callable[[str, str], Capabilities]",
+    snapshots: "Snapshots",
+    registered: "dict[str, Binding]",
+) -> None:
     """Use the same catalogs, metadata cache and allowed members as inference."""
     default_policy = FeaturePolicy()
 
@@ -449,7 +502,7 @@ def install(
         if request.scope.get("router_project") is None:
             return failure(401, "invalid_api_key")
         policy = request.scope.get("token_policy")
-        restricted = policy and policy.aliases is not None
+        restricted = policy if policy and policy.aliases is not None else None
         return describe(
             "GET",
             query={
@@ -501,7 +554,7 @@ def install(
             "include_input_stream": False,
             "mutually_exclusive": [["max_tokens", "max_completion_tokens"]],
         }
-        restricted = policy and policy.aliases is not None
+        restricted = policy if policy and policy.aliases is not None else None
         query = request.query_params
         if len(query.getlist("model")) > 1 or set(query) - {"model"}:
             return failure(400, "invalid_options_query")
@@ -532,7 +585,8 @@ def install(
             )
         model = query["model"]
         if restricted and (
-            not is_alias(cfg, model, request.headers) or not policy.allows_alias(model)
+            not is_alias(cfg, model, request.headers)
+            or not restricted.allows_alias(model)
         ):
             return failure(403, "alias_required")
         alias = None
@@ -562,9 +616,10 @@ def install(
         else:
             data = {"model": model}
             try:
-                target = chat_target(data, request.headers)
-                if not target:
+                direct_target = chat_target(data, request.headers)
+                if not direct_target:
                     return failure(400, "provider_or_alias_required")
+                target = direct_target
                 selected = selection(project, [target], False)
             except ValueError:
                 return failure(404, "model_not_found")
@@ -657,7 +712,7 @@ def install(
         purpose = request.query_params.get("purpose", "chat")
         if purpose not in MODEL_PURPOSES:
             return failure(400, "invalid_model_purpose")
-        restricted = policy and policy.aliases is not None
+        restricted = policy if policy and policy.aliases is not None else None
         if restricted and (purpose == "decision" or "x-ai-provider" in request.headers):
             return failure(403, "alias_required")
         try:
@@ -669,7 +724,7 @@ def install(
                     t.connection
                     for key, r in cfg.aliases.items()
                     if cfg.published(key)
-                    and policy.allows_alias(key)
+                    and restricted.allows_alias(key)
                     and intent.permitted(
                         r, routing.grants(cfg, project), policy, disabled
                     )
@@ -702,7 +757,7 @@ def install(
             )
 
         details = {}
-        alias = cfg.aliases.get(model_id)
+        alias = cfg.aliases.get(model_id) if model_id else None
         source, _, direct_model = (model_id or "").partition("/")
         paths = []
         if alias and accessible(model_id, alias):

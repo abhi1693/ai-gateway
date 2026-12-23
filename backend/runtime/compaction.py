@@ -3,6 +3,7 @@
 import json
 import secrets
 import time
+from typing import TYPE_CHECKING
 
 import content_files
 import database as db
@@ -15,6 +16,9 @@ from fastapi import HTTPException
 from protocols.history import history, item
 from router_json import render
 from usage import Usage
+
+if TYPE_CHECKING:
+    from fastapi import Request, Response
 
 PATH = "/v1/responses/compact"
 GUIDANCE = (
@@ -170,7 +174,7 @@ def compact(result, users, meter):
     }
 
 
-async def respond(request, response):
+async def respond(request: "Request", response: "Response") -> "Response":
     if response.status_code != 200:
         return response
     try:

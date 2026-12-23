@@ -1,6 +1,7 @@
 """Pre-generation text compaction using the same route and grants as the answer."""
 
 import hashlib
+from typing import TYPE_CHECKING
 
 import compaction
 import execution
@@ -9,6 +10,11 @@ from async_work import compute, decode
 from chat_protocol import failure
 from fastapi.responses import Response
 from router_json import render
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from fastapi import Request
 
 
 def options(body, scope):
@@ -77,7 +83,9 @@ def apply(data, native, span, items, meter):
     return True
 
 
-async def run(request, data, target, preview):
+async def run(
+    request: "Request", data: "dict[str, Any]", target: str, preview: bool
+) -> "Response | None":
     scope = request.scope
     native = scope.get("native_request")
     try:

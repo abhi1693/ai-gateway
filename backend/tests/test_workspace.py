@@ -823,6 +823,26 @@ async def test_no_credential_before_verified_ownership(storage):
         assert client.get("/v1/models", headers=headers).status_code == 401
 
 
+async def test_removing_worker_without_a_home(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from gateway import Workers
+    from pool import Account, Pool
+
+    workers = Workers(tmp_path, None)
+    account = Account("local", "ws://localhost")
+    workers.accounts.append(account)
+    workers.pools["owner"] = Pool([account], None, False)
+    monkeypatch.setattr(workers, "publish", AsyncMock())
+    monkeypatch.setattr(workers, "stop", AsyncMock())
+
+    await workers.replace("owner", account.name, None, False)
+
+    workers.stop.assert_awaited_once_with(account)
+    assert not workers.accounts
+    assert "owner" not in workers.pools
+
+
 async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
 
     import gateway

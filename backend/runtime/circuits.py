@@ -2,10 +2,16 @@
 
 import math
 import time
+from typing import TYPE_CHECKING
 
 import database as db
 from failover import TRANSIENT
 from settings import CircuitBreaker, Strict
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from settings import Settings
 
 DEFAULT = CircuitBreaker()
 UNHEALTHY = TRANSIENT | {"timeout", "interrupted", "invalid_response", "slow_call"}
@@ -66,7 +72,9 @@ async def describe(s, owner, revision):
     return result
 
 
-def cooling(cfg, details):
+def cooling(
+    cfg: "Settings", details: "dict[str, dict[str, Any]]"
+) -> dict[tuple[str, str], int]:
     """Ranking snapshot only. Concurrent recovery probes are claimed in admit()."""
     now = time.time()
     return {

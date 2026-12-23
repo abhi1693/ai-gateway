@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import claude_messages
 import content_files
@@ -14,8 +15,13 @@ from providers import Capabilities
 from providers.registry import catalog_adapter
 from settings import Settings
 
+if TYPE_CHECKING:
+    from typing import Any
 
-def can_translate(protocol, data, model, limit):
+
+def can_translate(
+    protocol: str, data: "dict[str, Any]", model: str, limit: int
+) -> bool:
     """Use dispatch's translators for dry runs and alias filtering."""
     if protocol == "messages":
         translate = claude_messages.translate

@@ -1,6 +1,6 @@
 from functools import cached_property
 from ipaddress import ip_address, ip_network
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -12,6 +12,9 @@ from pydantic import (
     model_validator,
 )
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
 
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 
@@ -544,8 +547,8 @@ class Alias(RequestLimits):
             return []
         return list(dict.fromkeys(t.model for t in self.targets))
 
-    def for_task(self, task):
-        if task not in self.task_rules:
+    def for_task(self, task: str | None) -> "Alias":
+        if task is None or task not in self.task_rules:
             return self
         # Exact rules restrict existing entries. They never introduce a new
         # account or bypass a pin imposed by another alias.
@@ -571,7 +574,7 @@ class Alias(RequestLimits):
             }
         )
 
-    def rollout(self, candidate):
+    def rollout(self, candidate: bool) -> "Alias":
         if self.strategy != "canary":
             return self
         stable, alternate, *fallback = self.targets
@@ -598,14 +601,16 @@ class Settings(Strict):
     auto_reset: bool = False
 
     @staticmethod
-    def routing_targets(sources, headers):
+    def routing_targets(
+        sources: "Collection[str]", headers: "Sequence[str] | None"
+    ) -> dict[str, str]:
         if not headers:
             return {n: n for n in sources}
         if len(headers) != 1 or headers[0] not in sources:
             raise ValueError("Unknown provider account")
         return {headers[0]: headers[0]}
 
-    def published(self, name):
+    def published(self, name: str) -> "Alias | None":
         item = self.aliases.get(name)
         return item if item and item.enabled and item.published else None
 

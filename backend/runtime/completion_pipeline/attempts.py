@@ -1,10 +1,11 @@
 """Run direct and routed completions while preserving attempt and delivery lifetimes."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from functools import partial
+from typing import TYPE_CHECKING
 
 import affinity
 import console
@@ -19,6 +20,16 @@ from protocols.output import validation_view
 
 from .dispatch import ProviderDispatch
 
+if TYPE_CHECKING:
+    from typing import Any
+
+    from completions import Admission
+    from execution import Execution
+    from fastapi import Request
+    from routing import Candidate
+    from settings import Project
+    from token_policy import Policy
+
 
 @dataclass(frozen=True, slots=True)
 class _Retry:
@@ -31,10 +42,18 @@ class _Retry:
 class CompletionPipeline:
     dispatch: ProviderDispatch
     choose: Callable
-    reuse_response: Callable
+    reuse_response: "Callable[[Execution, dict[str, Any], Policy | None, AsyncExitStack, Candidate | None], Awaitable[Response | None]]"
     cache_destination: Callable
 
-    async def start(self, request, run, data, policy, stack, choice=None):
+    async def start(
+        self,
+        request: "Request",
+        run: "Execution",
+        data: "dict[str, Any]",
+        policy: "Policy | None",
+        stack: "AsyncExitStack",
+        choice: "Candidate | None" = None,
+    ) -> "Response | None":
         request.scope["execution"] = run
         stack.push_async_callback(run.save)
         return await self.reuse_response(run, data, policy, stack, choice)
@@ -50,8 +69,17 @@ class CompletionPipeline:
             )
 
     async def run_direct(
-        self, request, project, policy, admission, data, target, stack, *, decision
-    ):
+        self,
+        request: "Request",
+        project: "Project",
+        policy: "Policy | None",
+        admission: "Admission",
+        data: "dict[str, Any]",
+        target: str,
+        stack: "AsyncExitStack",
+        *,
+        decision: bool,
+    ) -> "Response":
         model = data["model"]
         run = None
         if request.scope.get("token_meter") and not request.scope.get(
@@ -167,8 +195,18 @@ class CompletionPipeline:
             return failure(429, error)
         return choice, outgoing
 
-    async def run_alias(self, request, project, policy, admission, data, run, stack):
+    async def run_alias(
+        self,
+        request: "Request",
+        project: "Project",
+        policy: "Policy | None",
+        admission: "Admission",
+        data: "dict[str, Any]",
+        run: "Execution",
+        stack: "AsyncExitStack",
+    ) -> "Response":
         root = run.alias
+        assert root is not None
         run.alias_limits = {data["model"]: root.concurrency} if root.concurrency else {}
 
         dispatch = partial(

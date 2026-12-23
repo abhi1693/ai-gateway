@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import alias_graph
 import image_inputs
@@ -12,10 +12,17 @@ from contracts import Issue, LocalValidator, compile_schema, document
 from fastapi import HTTPException
 from settings import Alias, RequestLimits
 
+if TYPE_CHECKING:
+    from settings import Project, Settings
+    from starlette.types import Scope
+    from token_policy import Policy
+
 LIMIT_FIELDS = set(RequestLimits.model_fields)
 
 
-def request_project(cfg, name, scope):
+def request_project(
+    cfg: "Settings", name: str, scope: "Scope"
+) -> "tuple[Project, Policy | None]":
     project = cfg.projects[name]
     policy = scope.get("token_policy")
     if policy:
@@ -23,7 +30,7 @@ def request_project(cfg, name, scope):
     return project, policy
 
 
-def specialist(data):
+def specialist(data: "dict[str, Any]") -> str:
     if "_rerank" in data:
         return "rerank"
     if "_moderation" in data:
@@ -63,7 +70,7 @@ def non_chat_compatible(alias, purpose):
     )
 
 
-def check_specialist(alias, purpose):
+def check_specialist(alias: "Alias | None", purpose: str) -> None:
     if alias and purpose != "chat" and not non_chat_compatible(alias, purpose):
         raise HTTPException(400, f"incompatible_{purpose}_alias")
 
@@ -80,7 +87,7 @@ def requires_text(alias: Alias | None) -> bool:
     )
 
 
-def tighten(alias, data):
+def tighten(alias: "Alias | None", data: "dict[str, Any]") -> "Alias | None":
     keys = data.keys() & LIMIT_FIELDS
     if not keys:
         return alias
@@ -101,7 +108,9 @@ def tighten(alias, data):
     return alias.model_copy(update=updated)
 
 
-def api_search_provider(scope, cfg, alias):
+def api_search_provider(
+    scope: "Scope", cfg: "Settings", alias: "Alias | None"
+) -> str | None:
     # Only authenticated Playground dispatch can set this internal flag.
     if scope.get("playground_search"):
         return None
@@ -109,7 +118,7 @@ def api_search_provider(scope, cfg, alias):
         if alias.search_provider:
             return alias.search_provider
         if any(t.alias for t in alias.targets):
-            pins = {
+            pins: set[str | None] = {
                 leaf.policy.search_provider for leaf in alias_graph.leaves(cfg, alias)
             }
             if len(pins) == 1 and None not in pins:
@@ -117,7 +126,9 @@ def api_search_provider(scope, cfg, alias):
     return os.getenv("API_SEARCH_PROVIDER", "provider").strip().lower()
 
 
-def apply_search(data, alias=None, *, provider=None):
+def apply_search(
+    data: "dict[str, Any]", alias: "Alias | None" = None, *, provider: str | None = None
+) -> None:
     if alias and alias.web_search == "enable":
         data.setdefault("web_search_options", {})
     if "web_search_options" not in data:
@@ -151,7 +162,15 @@ def apply_search(data, alias=None, *, provider=None):
             raise HTTPException(400, "search_query_required")
 
 
-def apply(alias, data, project, *, task=None, supply_limit=True, search_provider=None):
+def apply(
+    alias: "Alias",
+    data: "dict[str, Any]",
+    project: "Project",
+    *,
+    task: str | bool | None = None,
+    supply_limit: bool = True,
+    search_provider: str | None = None,
+) -> None:
     if (purpose := specialist(data)) != "chat":
         check_specialist(alias, purpose)
         return

@@ -145,7 +145,7 @@ def annotate(**fields):
             }:
                 saved[k] = v if type(v) is int else label(v)
         if "error" in fields:
-            clock.error = saved["error"]
+            clock.error = str(saved["error"])
             # Bind the status to this failure only, including nested calls.
             clock.cost_reason = fields.get("cost_reason")
             if clock.cost_reason:

@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 import json
 
 from providers.anthropic import Anthropic
 
-from .base import COMMON, RequestAdapter, text
+from .base import COMMON, Payload, RequestAdapter, text
 
 
 class Messages(RequestAdapter):
@@ -20,10 +22,10 @@ class Messages(RequestAdapter):
     input_key = "messages"
     instruction_key = "system"
 
-    def generation(self, limit):
+    def generation(self, limit: int) -> Payload:
         return {"max_tokens": limit}
 
-    def tool(self, tool):
+    def tool(self, tool: Payload) -> Payload:
         if (
             tool.get("type", "custom") != "custom"
             or "input_schema" not in tool
@@ -32,7 +34,9 @@ class Messages(RequestAdapter):
             raise ValueError
         return tool
 
-    def options(self, body, view, version, count_only):
+    def options(
+        self, body: Payload, view: Payload, version: str | None, count_only: bool
+    ) -> tuple[Payload, str | None]:
         if version not in (
             None,
             "2023-06-01",
@@ -55,7 +59,7 @@ class Messages(RequestAdapter):
             view["stop"] = body["stop_sequences"]
         return options, options.get("effort")
 
-    def part(self, block):
+    def part(self, block: Payload) -> Payload:
         kind = block["type"]
         if kind == "image":
             source = block["source"]

@@ -36,11 +36,11 @@ class Observation:
     def dispatch(self):
         self.dispatched = time.monotonic()
 
-    def token(self):
+    def token(self) -> None:
         if self.first is None:
             self.first = time.monotonic()
 
-    def fragment(self, content):
+    def fragment(self, content: object) -> None:
         if self.structured and isinstance(content, str):
             self.length += len(content)
             if self.length <= contracts.MAX_OUTPUT:
@@ -48,7 +48,7 @@ class Observation:
             else:
                 self.fragments.clear()
 
-    def completed(self, content=None):
+    def completed(self, content: str | None = None) -> None:
         if content is None and self.fragments:
             content = "".join(self.fragments)
         self.fragments.clear()

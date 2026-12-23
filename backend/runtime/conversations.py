@@ -16,6 +16,7 @@ from contracts import unique_object
 from database import StoredResponse
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
+from protocols.base import Payload
 from protocols.history import check, generated_items, history, items
 from router_json import render
 
@@ -42,7 +43,7 @@ def metadata(value, *, error="invalid_conversation_request"):
 @dataclass
 class Conversation:
     row: StoredResponse
-    doc: dict
+    doc: Payload
 
     @property
     def view(self):
@@ -68,7 +69,7 @@ class Conversation:
 
         return size
 
-    def complete(self, output):
+    def complete(self, output: list[Payload]) -> None:
         self.doc["items"].extend(generated_items(output))
 
 

@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, AsyncIterator
 from contextlib import AsyncExitStack
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -203,7 +203,7 @@ def public_result(data, model, *, stream=None, usage=None, translated=False):
     return result
 
 
-async def event_data(response):
+async def event_data(response: httpx.Response) -> AsyncIterator[bytes]:
     """Parse data lines without repeatedly copying the remaining response."""
     pending = bytearray()
     # The alias router may read the first event in a different task from
@@ -234,7 +234,9 @@ async def event_data(response):
             yield line[5:].strip()
 
 
-def mark_stream_error(meter, *, code="upstream_error", status=502):
+def mark_stream_error(
+    meter: "Meter | None", *, code: str = "upstream_error", status: int = 502
+) -> None:
     priming = getattr(meter, "priming", False)
     if not priming:
         console.annotate(error=code)

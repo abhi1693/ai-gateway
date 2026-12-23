@@ -2,23 +2,42 @@
 
 import secrets
 import time
+from collections.abc import Iterator
+from typing import Any, TypedDict
+
+from starlette.types import Scope
+
+
+class Step(TypedDict):
+    name: str
+    start_ms: int
+    duration_ms: int
+
+
+class CallLink(TypedDict):
+    role: str
+    index: int
+    connection: str | None
+    target: str | None
+    alias_path: list[str]
+    start_ms: int
 
 
 class Timeline:
-    def __init__(self):
+    def __init__(self) -> None:
         self.id = secrets.token_hex(8)
         self.started = time.monotonic()
         self.unix_ns = time.time_ns()
-        self.steps = []
+        self.steps: list[Step] = []
         self.saved_steps = 0
-        self.calls = []
-        self.reset_decisions = []
-        self.error = None
-        self.provider_status = None
-        self.provider_error = None
-        self.cost_reason = None
+        self.calls: list[CallLink] = []
+        self.reset_decisions: list[str] = []
+        self.error: str | None = None
+        self.provider_status: int | None = None
+        self.provider_error: dict[str, Any] | None = None
+        self.cost_reason: str | None = None
         self.streaming = False
-        self.queue_wait_ms = None
+        self.queue_wait_ms: int | None = None
 
     def offset(self, at: float | None = None) -> int:
         return max(
@@ -37,9 +56,9 @@ class Timeline:
                 }
             )
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         self.saved_steps = len(self.steps)
-        info = {
+        info: dict[str, Any] = {
             "request_id": self.id,
             "streaming": self.streaming,
             "steps": list(self.steps),
@@ -57,13 +76,15 @@ class Timeline:
         return info
 
 
-def recorded_steps(monitor, delivery):
+def recorded_steps(
+    monitor: dict[str, Any] | None, delivery: dict[str, Any] | None
+) -> Iterator[Step]:
     # The asynchronous observation only stores work performed after the
     # journal snapshot, usually settlement and the final response write.
     yield from (monitor or {}).get("steps", ())
     yield from (delivery or {}).get("trailing_steps", ())
 
 
-def mark(scope, name, start):
+def mark(scope: Scope, name: str, start: float) -> None:
     if timeline := scope.get("timeline"):
         timeline.mark(name, start)

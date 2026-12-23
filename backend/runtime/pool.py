@@ -8,6 +8,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import console
 from async_work import decode, file_io
@@ -15,6 +16,9 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 import catalog
+
+if TYPE_CHECKING:
+    from connection_usage import Quota
 
 CONSUME = "account/rateLimitResetCredit/consume"
 READ = "account/rateLimits/read"
@@ -50,7 +54,7 @@ class Limits:
         )
 
 
-def quota_delay(caps, report):
+def quota_delay(caps: dict[str, int], report: dict[str, Any] | None) -> int | None:
     """Seconds until all capped windows permit a turn. Unknown usage fails closed."""
     if not caps:
         return None
@@ -97,7 +101,7 @@ class Account:
     refresh_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     usage_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     usage_until: float = 0
-    usage_report: object | None = None
+    usage_report: "Quota | None" = None
     cache: catalog.Cache = field(default_factory=catalog.Cache)
 
     efforts: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -121,10 +125,10 @@ class Account:
         }
         return models
 
-    async def visible_models(self, *, model=None):
+    async def visible_models(self, *, model: str | None = None) -> set[str] | None:
         return await self.cache.get(self.load_catalog, model=model)
 
-    async def supports(self, model):
+    async def supports(self, model: str) -> bool | None:
         models = await self.visible_models(model=model)
         return model in models if models is not None else None
 
@@ -164,13 +168,13 @@ class Account:
             await ws.send('{"method":"initialized","params":{}}')
             return await call(2, method, params)
 
-    async def budget_delay(self, caps):
+    async def budget_delay(self, caps: dict[str, int]) -> int | None:
         await self.refresh()
         if not self.limits or not self.usage_report:
             return 20
         return quota_delay(caps, self.usage_report.model_dump())
 
-    async def refresh(self, force=False):
+    async def refresh(self, force: bool = False) -> None:
         async with self.refresh_lock:
             if (
                 not force
@@ -209,7 +213,7 @@ class Account:
         self.checked = time.monotonic()
 
 
-def matches(name, pin):
+def matches(name: str, pin: str | frozenset[str] | None) -> bool:
     if isinstance(pin, frozenset):
         return name in pin
     return pin is None or name == pin
@@ -217,12 +221,12 @@ def matches(name, pin):
 
 class Pool:
     def __init__(self, accounts, ledger, auto_reset):
-        self.accounts = accounts
+        self.accounts: list[Account] = accounts
         self.reset_lock = asyncio.Lock()
         self.ledger = ledger
         self.auto_reset = auto_reset
 
-    def configure_catalog(self, minutes):
+    def configure_catalog(self, minutes: int) -> None:
         # Subscription workers survive workspace router rebuilds.
         for account in self.accounts:
             if account.cache.minutes != minutes:
@@ -260,14 +264,16 @@ class Pool:
             if a.limits.credits >= 2 and identity and identity not in recent
         }
 
-    async def visible_models(self, pin, *, model=None):
+    async def visible_models(
+        self, pin: str | frozenset[str] | None, *, model: str | None = None
+    ) -> set[str] | None:
         catalogs = await asyncio.gather(
             *(a.visible_models(model=model) for a in self._eligible(pin))
         )
         available = [models for models in catalogs if models is not None]
         return set().union(*available) if available else None
 
-    async def budget_delay(self, name, caps):
+    async def budget_delay(self, name: str, caps: dict[str, int]) -> int | None:
         account = next((a for a in self.accounts if a.name == name), None)
         return await account.budget_delay(caps) if account else 20
 

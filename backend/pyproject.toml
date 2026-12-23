@@ -61,4 +61,8 @@ files = [
     "runtime/usage.py",
     "runtime/costs",
     "runtime/caching",
+    "runtime/protocols",
+    "runtime/telemetry.py",
+    "runtime/completions.py",
+    "runtime/timeline.py",
 ]

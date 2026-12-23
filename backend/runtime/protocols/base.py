@@ -1,13 +1,20 @@
 """Shared gateway policy view of native requests."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .capabilities import Protocol
+
+type Payload = dict[str, Any]
 
 MAX_MESSAGES = 1024
 COMMON = frozenset({"model", "stream", "tools", "tool_choice", "metadata"})
 
 
 class RequestAdapter(ABC):
-    name: str
+    name: "Protocol"
     count_path: str
     fields: frozenset[str]
     count_fields: frozenset[str]
@@ -16,22 +23,24 @@ class RequestAdapter(ABC):
     accepts_string = False
 
     @abstractmethod
-    def generation(self, limit): ...
+    def generation(self, limit: int) -> Payload: ...
 
     @abstractmethod
-    def options(self, body, view, version, count_only): ...
+    def options(
+        self, body: Payload, view: Payload, version: str | None, count_only: bool
+    ) -> tuple[Payload, str | None]: ...
 
     @abstractmethod
-    def part(self, block): ...
+    def part(self, block: Payload) -> Payload: ...
 
     @abstractmethod
-    def tool(self, tool): ...
+    def tool(self, tool: Payload) -> Payload: ...
 
-    def messages(self, source):
+    def messages(self, source: list[Payload]) -> Iterator[Payload]:
         for item in source:
             yield self.message(item)
 
-    def message(self, msg):
+    def message(self, msg: Payload) -> Payload:
         if msg.get("type", "message") != "message" or msg.keys() - {
             "type",
             "role",
@@ -52,12 +61,12 @@ class RequestAdapter(ABC):
             )
         return {"role": msg["role"], "content": content}
 
-    def view(self, body, version, count_only):
+    def view(self, body: object, version: str | None, count_only: bool) -> Payload:
         if not isinstance(body, dict) or body.keys() - (
             self.count_fields if count_only else self.fields
         ):
             raise ValueError
-        messages = []
+        messages: list[Payload] = []
         instructions = body.get(self.instruction_key)
         if instructions is not None:
             messages.append(
@@ -74,7 +83,7 @@ class RequestAdapter(ABC):
             ):
                 raise ValueError
             messages.extend(self.messages(source))
-        view = {"model": body["model"], "messages": messages}
+        view: Payload = {"model": body["model"], "messages": messages}
         if "stream" in body:
             view["stream"] = body["stream"]
         tools = body.get("tools", [])
@@ -96,7 +105,7 @@ class RequestAdapter(ABC):
         return view
 
 
-def text(value, types):
+def text(value: object, types: tuple[str, ...]) -> str:
     if isinstance(value, str):
         return value
     if not isinstance(value, list) or not value:
@@ -114,7 +123,7 @@ def text(value, types):
     return "\n".join(parts)
 
 
-def nested_option(item):
+def nested_option(item: Payload) -> Payload:
     """Convert a flat typed option to its Chat Completions envelope."""
     kind = item["type"]
     return {"type": kind, kind: {k: v for k, v in item.items() if k != "type"}}

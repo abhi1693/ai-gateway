@@ -462,7 +462,7 @@ async def api_login(secret, env):
         await terminate(proc)
 
 
-def workspace_root(root, owner):
+def workspace_root(root: Path, owner: str) -> Path:
     if len(owner) != 32 or any(c not in "0123456789abcdef" for c in owner):
         raise ValueError("Invalid workspace ID")
     return root / ".workspaces" / owner
@@ -624,7 +624,11 @@ class Workers:
         await self.publish()
         if old:
             await self.stop(old)
-            if old.home.parent == workspace_root(self.root, owner) / ".subscriptions":
+            if (
+                old.home is not None
+                and old.home.parent
+                == workspace_root(self.root, owner) / ".subscriptions"
+            ):
                 await file_io(shutil.rmtree, old.home, True)
 
     async def stop(self, account):

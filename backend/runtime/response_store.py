@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import time
+from typing import TYPE_CHECKING, Any
 
 import content_files
 import database as db
@@ -22,10 +23,14 @@ from sqlalchemy import delete, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 
+if TYPE_CHECKING:
+    from conversations import Conversation
+    from token_policy import Meter
+
 PRIVATE = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
 
 
-def identifier():
+def identifier() -> str:
     return "resp_" + secrets.token_hex(16)
 
 
@@ -114,7 +119,13 @@ async def commit(meter, body=None, conversation=None, inputs=None):
             session.add(saved)
 
 
-async def save(meter, body, stored_id, conversation, inputs):
+async def save(
+    meter: "Meter | None",
+    body: dict[str, Any],
+    stored_id: str | None,
+    conversation: "Conversation | None",
+    inputs: str | list[dict[str, Any]] | None,
+) -> JSONResponse | None:
     if stored_id:
         body.update(id=stored_id, store=True)
     try:

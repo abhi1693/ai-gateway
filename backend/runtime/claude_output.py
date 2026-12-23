@@ -1,6 +1,7 @@
 """Convert Claude responses to public chat envelopes. Never relay thinking blocks."""
 
 import json
+from typing import TYPE_CHECKING, Any
 
 import failover
 import httpx
@@ -10,6 +11,9 @@ from chat_output import capture_usage, event_data, metadata, stream_error
 from contracts import unique_object
 from providers.base import model_id
 from usage import Usage, valid_count
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 FINISH = {
     "end_turn": "stop",
@@ -22,7 +26,9 @@ FINISH = {
 PRIVATE = {"thinking", "redacted_thinking"}
 
 
-def capture_native_usage(raw, meter):
+def capture_native_usage(
+    raw: dict[str, Any] | None, meter: "Meter | None"
+) -> dict[str, Any]:
     if not raw:
         return {}
     counts = {}

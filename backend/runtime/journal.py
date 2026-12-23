@@ -4,7 +4,7 @@ import hashlib
 import json
 import time
 from functools import lru_cache
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, overload
 
 import database as db
 import measurements
@@ -28,6 +28,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import load_only
+from sqlmodel import col
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from execution import Feedback
+    from token_policy import Meter
 
 
 # Keep SQL construction outside the workspace lock. These statements store
@@ -624,7 +631,21 @@ async def cleanup(engine, now):
     return len(interrupted)
 
 
-async def history(meter, *, trace_id=None, feedback=None):
+@overload
+async def history(meter: "Meter") -> "list[dict[str, Any]]": ...
+
+
+@overload
+async def history(meter: "Meter", *, trace_id: str) -> "dict[str, Any]": ...
+
+
+@overload
+async def history(meter: "Meter", *, feedback: "Feedback") -> None: ...
+
+
+async def history(
+    meter: "Meter", *, trace_id: str | None = None, feedback: "Feedback | None" = None
+) -> "list[dict[str, Any]] | dict[str, Any] | None":
     async with db.AsyncSession(meter.engine) as s, s.begin():
         _, error = await meter.authorized(s, read=True)
         if error:
@@ -654,9 +675,10 @@ async def history(meter, *, trace_id=None, feedback=None):
             update(CostCall)
             .where(
                 CostCall.owner == meter.owner,
-                CostCall.trace_id == feedback.trace_id,
+                col(CostCall.trace_id) == feedback.trace_id,
                 CostCall.outcome.is_not(None),
             )
             .values(accepted=feedback.accepted)
         )
         row.data = {**row.data, "feedback": feedback.model_dump(exclude={"trace_id"})}
+        return None

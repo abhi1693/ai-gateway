@@ -1,13 +1,16 @@
 """Normalize Responses input for gateway policy and provider adapters."""
 
+from __future__ import annotations
+
 import re
+from collections.abc import Iterator
 
 from fastapi import HTTPException
 
-from .base import COMMON, RequestAdapter, nested_option, text
+from .base import COMMON, Payload, RequestAdapter, nested_option, text
 
 
-def allowed_functions(choice):
+def allowed_functions(choice: Payload) -> set[str]:
     """Resolve a Responses function subset without modifying the native request."""
     tools = choice["tools"]
     if (
@@ -31,7 +34,7 @@ def allowed_functions(choice):
     return names
 
 
-def select_tools(body, view):
+def select_tools(body: Payload, view: Payload) -> None:
     choice = body.get("tool_choice", "auto")
     names = {tool["name"] for tool in body.get("tools", [])}
     if len(names) != len(body.get("tools", [])):
@@ -58,7 +61,7 @@ def select_tools(body, view):
     view["tool_choice"] = choice["mode"]
 
 
-def text_options(options):
+def text_options(options: object) -> Payload:
     if not isinstance(options, dict):
         raise TypeError
     if "format" not in options:
@@ -104,7 +107,7 @@ class Responses(RequestAdapter):
     instruction_key = "instructions"
 
     @staticmethod
-    def apply_options(body, data):
+    def apply_options(body: Payload, data: Payload) -> None:
         """Overlay policy-selected chat controls without losing native options."""
         if effort := data.get("reasoning_effort"):
             body["reasoning"] = {**body.get("reasoning", {}), "effort": effort}
@@ -115,7 +118,7 @@ class Responses(RequestAdapter):
             body["text"] = {**body.get("text", {}), "format": fmt}
 
     @staticmethod
-    def translation_error(body, protocol, data):
+    def translation_error(body: Payload, protocol: str, data: Payload) -> str | None:
         """Reject semantics the destination adapter would otherwise drop."""
         if protocol not in ("chat", "messages", "responses", "codex"):
             return "unsupported_responses_model"
@@ -143,10 +146,10 @@ class Responses(RequestAdapter):
             return "unsupported_responses_options"
         return None
 
-    def generation(self, limit):
+    def generation(self, limit: int) -> Payload:
         return {"max_output_tokens": limit, "store": False}
 
-    def tool(self, tool):
+    def tool(self, tool: Payload) -> Payload:
         if (
             tool.get("type") != "function"
             or not isinstance(tool.get("name"), str)
@@ -155,7 +158,9 @@ class Responses(RequestAdapter):
             raise ValueError
         return nested_option(tool)
 
-    def options(self, body, view, version, count_only):
+    def options(
+        self, body: Payload, view: Payload, version: str | None, count_only: bool
+    ) -> tuple[Payload, str | None]:
         select_tools(body, view)
         if "parallel_tool_calls" in body:
             if type(body["parallel_tool_calls"]) is not bool:
@@ -172,7 +177,7 @@ class Responses(RequestAdapter):
                 view[name] = body[name]
         return options, body.get("reasoning", {}).get("effort")
 
-    def part(self, block):
+    def part(self, block: Payload) -> Payload:
         if block["type"] == "input_image":
             if block.keys() - {"type", "image_url", "detail"}:
                 raise ValueError
@@ -185,7 +190,7 @@ class Responses(RequestAdapter):
             }
         return {"type": "text", "text": text([block], ("input_text", "output_text"))}
 
-    def messages(self, source):
+    def messages(self, source: list[Payload]) -> Iterator[Payload]:
         """Consecutive calls belong to one assistant turn, even with reversed results."""
         calls = []
         for item in source:
@@ -210,14 +215,14 @@ class Responses(RequestAdapter):
             yield {"role": "assistant", "content": "", "tool_calls": calls}
 
 
-def _call_id(item):
+def _call_id(item: Payload) -> str:
     value = item["call_id"]
     if not isinstance(value, str) or not value:
         raise ValueError
     return value
 
 
-def _call(item):
+def _call(item: Payload) -> Payload:
     name = item["name"]
     arguments = item["arguments"]
     if not isinstance(name, str) or not name or not isinstance(arguments, str):

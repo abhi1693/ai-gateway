@@ -1,8 +1,13 @@
 """Deliver official SDK envelopes without exposing upstream HTTP headers or errors."""
 
+from __future__ import annotations
+
 import json
 import re
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
+from typing import TYPE_CHECKING
 
 import failover
 import grok_responses
@@ -14,10 +19,18 @@ from claude_output import capture_native_usage
 from contracts import unique_object
 from providers.transport import bounded
 from router_json import render
+from starlette.responses import Response
 from usage import valid_count
 
+from .base import Payload
 from .completion import from_chat, response_usage
 from .streaming import ResponsesStream, verified_events
+
+if TYPE_CHECKING:
+    from execution import Execution
+    from token_policy import Meter
+
+    from .registry import Native
 
 
 class ResponseAdapter(ABC):
@@ -26,20 +39,18 @@ class ResponseAdapter(ABC):
     count_object: str | None = None
 
     @abstractmethod
-    def parts(self, body, meter): ...
+    def parts(self, body: Payload, meter: Meter | None) -> list[Payload]: ...
 
     @abstractmethod
-    def event(self, event, meter): ...
+    def event(self, event: Payload, meter: Meter | None) -> bool: ...
 
     @abstractmethod
-    def interrupted(self): ...
+    def interrupted(self) -> Payload: ...
 
-    def observe(self, body, meter):
+    def observe(self, body: object, meter: Meter | None) -> None:
         if not isinstance(body, dict):
             raise TypeError
         parts = self.parts(body, meter)
-        if not isinstance(parts, list):
-            raise TypeError
         if meter:
             meter.observation.reported_model = body.get("model")
             meter.observation.completed(
@@ -48,7 +59,7 @@ class ResponseAdapter(ABC):
                 )
             )
 
-    def count(self, body):
+    def count(self, body: object) -> Payload:
         if (
             not isinstance(body, dict)
             or body.get("error")
@@ -66,15 +77,18 @@ class ResponseAdapter(ABC):
 class MessagesOutput(ResponseAdapter):
     started = False
 
-    def parts(self, body, meter):
+    def parts(self, body: Payload, meter: Meter | None) -> list[Payload]:
         capture_native_usage(body.get("usage"), meter)
         if body.get("error"):
             raise ValueError
         if body.get("type") != "message" or body.get("role") != "assistant":
             raise ValueError
-        return body["content"]
+        content = body["content"]
+        if not isinstance(content, list):
+            raise TypeError
+        return content
 
-    def event(self, event, meter):
+    def event(self, event: Payload, meter: Meter | None) -> bool:
         kind = event["type"]
         obs = meter.observation if meter else None
         if kind == "message_start":
@@ -96,7 +110,7 @@ class MessagesOutput(ResponseAdapter):
             return True
         return False
 
-    def interrupted(self):
+    def interrupted(self) -> Payload:
         return {
             "type": "error",
             "error": {"type": "api_error", "message": "Provider stream interrupted."},
@@ -106,7 +120,7 @@ class MessagesOutput(ResponseAdapter):
 class ResponsesOutput(ResponseAdapter):
     count_object = "response.input_tokens"
 
-    def parts(self, body, meter):
+    def parts(self, body: Payload, meter: Meter | None) -> list[Payload]:
         capture_usage(body, meter)
         if (
             body.get("error")
@@ -125,7 +139,7 @@ class ResponsesOutput(ResponseAdapter):
             for part in item["content"]
         ]
 
-    def event(self, event, meter):
+    def event(self, event: Payload, meter: Meter | None) -> bool:
         kind = event["type"]
         obs = meter.observation if meter else None
         nested = event.get("response") or {}
@@ -141,7 +155,7 @@ class ResponsesOutput(ResponseAdapter):
             obs.token()
         return False
 
-    def interrupted(self):
+    def interrupted(self) -> Payload:
         return {
             "type": "error",
             "code": "provider_stream_interrupted",
@@ -151,10 +165,22 @@ class ResponsesOutput(ResponseAdapter):
         }
 
 
-OUTPUTS = {"messages": MessagesOutput, "responses": ResponsesOutput}
+OUTPUTS: dict[str, type[ResponseAdapter]] = {
+    "messages": MessagesOutput,
+    "responses": ResponsesOutput,
+}
 
 
-async def receive(response, mime, data, native, meter, stack, *, routed=False):
+async def receive(
+    response: httpx.Response,
+    mime: str,
+    data: Payload,
+    native: Native,
+    meter: Meter | None,
+    stack: AsyncExitStack,
+    *,
+    routed: bool = False,
+) -> Response:
     adapter = OUTPUTS[native.protocol]()
     stored_id = response_store.identifier() if native.body.get("store") else None
     if data.get("stream"):
@@ -179,7 +205,8 @@ async def receive(response, mime, data, native, meter, stack, *, routed=False):
             failover.in_band(meter, body)
         elif body.get("status") == "completed" and body.get("output") == []:
             capture_usage(body, meter)
-            meter.observation.failure = "empty_response"
+            if meter:
+                meter.observation.failure = "empty_response"
             raise ValueError
     try:
         adapter.observe(body, meter)
@@ -188,7 +215,7 @@ async def receive(response, mime, data, native, meter, stack, *, routed=False):
     return await deliver(body, len(raw), native, meter, stored_id=stored_id)
 
 
-def translate(completion, native, model):
+def translate(completion: Payload, native: Native, model: str) -> Payload:
     if native.protocol != "responses" or native.count_only or native.body.get("stream"):
         raise ValueError
     try:
@@ -197,7 +224,7 @@ def translate(completion, native, model):
         raise ValueError from exc
 
 
-def validation_view(body, model):
+def validation_view(body: Payload, model: str) -> Payload:
     """Alias checks and evaluators inspect chat choices before publishing output."""
     if (
         isinstance(body.get("incomplete_details"), dict)
@@ -210,11 +237,14 @@ def validation_view(body, model):
         return {}
 
 
-async def finish_alias(response, run, stack):
+async def finish_alias(
+    response: Response, run: Execution, stack: AsyncExitStack
+) -> Response:
     """Publish the requested alias and persist only after validation and review."""
     if isinstance(response, Stream):
         return response
     native = run.native
+    assert native is not None
     body = await unpack(response)
     key = response_store.identifier()
     body.update(model=run.report["requested"], id=key, store=False)
@@ -233,7 +263,14 @@ async def finish_alias(response, run, stack):
     )
 
 
-async def deliver(body, size, native, meter, *, stored_id):
+async def deliver(
+    body: Payload,
+    size: int,
+    native: Native,
+    meter: Meter | None,
+    *,
+    stored_id: str | None,
+) -> Response:
     inputs = native.body["input"] if stored_id else None
     if native.previous_id:
         body["previous_response_id"] = native.previous_id
@@ -250,7 +287,7 @@ async def deliver(body, size, native, meter, *, stored_id):
     return await json_response(body, size=size, headers=headers)
 
 
-def alias_fields(body, native):
+def alias_fields(body: Payload, native: Native) -> None:
     for name, default in (
         ("tools", []),
         ("tool_choice", "auto"),
@@ -260,7 +297,15 @@ def alias_fields(body, native):
     body["usage"] = response_usage(body.get("usage"))
 
 
-async def _events(response, native, meter, stored_id, inputs, adapter, routed):
+async def _events(
+    response: httpx.Response,
+    native: Native,
+    meter: Meter | None,
+    stored_id: str | None,
+    inputs: str | list[Payload] | None,
+    adapter: ResponseAdapter,
+    routed: bool,
+) -> AsyncIterator[bytes]:
     public_id = stored_id or (response_store.identifier() if routed else None)
 
     conversation = native.conversation
@@ -284,7 +329,8 @@ async def _events(response, native, meter, stored_id, inputs, adapter, routed):
                 and event["response"].get("output") == []
             ):
                 capture_usage(event["response"], meter)
-                obs.failure = "empty_response"
+                if obs:
+                    obs.failure = "empty_response"
                 raise ValueError
             done = adapter.event(event, meter)
             if (public_id or conversation or native.previous_id) and (
