@@ -383,7 +383,7 @@ async def test_versioned_http_errors_do_not_echo_paths_or_enable_retry(storage):
     calls = []
     with TestClient(make(storage, provider(calls)), headers=AUTH) as c:
         for response, status, code in [
-            (c.get(CHAT), 405, "method_not_allowed"),
+            (c.put(CHAT), 405, "method_not_allowed"),
             (c.post("/v1/secret-workload"), 404, "endpoint_not_found"),
         ]:
             assert response.status_code == status
