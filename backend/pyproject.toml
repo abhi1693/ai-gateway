@@ -99,6 +99,8 @@ files = [
     "runtime/activity.py",
     "runtime/metadata_worker.py",
     "runtime/subscriptions.py",
+    "runtime/private_refresh.py",
+    "runtime/connection_usage.py",
     "runtime/stored_chats.py",
     "runtime/insights.py",
     "runtime/chat_output.py",

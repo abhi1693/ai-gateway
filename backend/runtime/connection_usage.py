@@ -11,10 +11,11 @@ from pool import READ
 from providers.transport import ERRORS
 from settings import Strict
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel.ext.asyncio.session import AsyncSession
 from token_policy import update_usage, usage
 
 if TYPE_CHECKING:
-    from pool import Pool
+    from pool import Account, Pool
     from token_policy import Meter
 
 _SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
@@ -62,7 +63,7 @@ class UsageWindow(Strict):
         )
 
     @classmethod
-    def from_subscription(cls, label, item):
+    def from_subscription(cls, label: str, item: Mapping[str, object]) -> "UsageWindow":
         return cls(
             label=label,
             minutes=number(item.get("windowDurationMins")),
@@ -95,11 +96,11 @@ class ProviderUsage(Strict):
     quota: Quota | None
 
 
-def number(value):
+def number(value: object) -> int | None:
     return value if type(value) is int and 0 <= value < 2**53 else None
 
 
-def subscription_quota(result):
+def subscription_quota(result: Mapping[str, Any]) -> Quota:
     main = result.get("rateLimits") or {}
     buckets = dict(result.get("rateLimitsByLimitId") or {})
     if main:
@@ -121,12 +122,12 @@ def subscription_quota(result):
     )
 
 
-def cache_quota(account, report):
+def cache_quota(account: "Account", report: Quota | None) -> None:
     account.usage_report = report
     account.usage_until = time.monotonic() + (15 if report else 5)
 
 
-async def read_quota(account):
+async def read_quota(account: "Account") -> Quota | None:
     # Separate from routing observations and the reset-credit ledger.
     async with account.usage_lock:
         if time.monotonic() >= account.usage_until:
@@ -170,8 +171,8 @@ def activity_update(
 async def get_usage(
     engine: AsyncEngine, pools: "dict[str, Pool] | None", owner: str, name: str
 ) -> ProviderUsage:
-    async def load():
-        async with db.AsyncSession(engine) as s:
+    async def load() -> tuple[bool, dict[str, Any]]:
+        async with AsyncSession(engine) as s:
             row = await db.require_workspace(s, owner)
             subscription = (
                 row.config["accounts"].get(name, {}).get("auth", "chatgpt") == "chatgpt"
@@ -195,7 +196,7 @@ async def get_usage(
         quota = await read_quota(account) if account and not account.api else None
     now = time.time()
 
-    def totals(period):
+    def totals(period: str) -> Totals:
         current = usage(activity, period, now)
         return Totals(**{k: current.get(k, 0) for k in Totals.model_fields})
 

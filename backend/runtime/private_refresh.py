@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 import database as db
@@ -11,42 +12,44 @@ import insights
 from connection_usage import read_quota
 from model_facts import SyncSettings
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
-    from pool import Pool
+    from pool import Account, Pool
     from telemetry import Signals
 
 LOG = logging.getLogger(__name__)
 
 
-class RefreshJob(ABC):
+class RefreshJob[Target](ABC):
     label: str
     workers: int
 
-    def __init__(self, pools, signals, interval):
+    def __init__(
+        self, pools: Mapping[str, "Pool"], signals: "Signals | None", interval: int
+    ) -> None:
         self.pools = pools
         self.signals = signals
         self.interval = interval
 
     @abstractmethod
-    async def targets(self):
+    async def targets(self) -> Sequence[Target]:
         """Snapshot the targets before any workers start."""
 
     @abstractmethod
-    async def refresh(self, target):
+    async def refresh(self, target: Target) -> None:
         """Refresh one independent target."""
 
-    def failed(self, exc):
+    def failed(self, exc: Exception) -> None:
         if self.signals:
             self.signals.background_errors.labels(self.label).inc()
         LOG.warning("Private %s refresh failed (%s)", self.label, type(exc).__name__)
 
-    async def cycle(self):
+    async def cycle(self) -> None:
         pending = iter(await self.targets())
 
-        async def consume():
+        async def consume() -> None:
             for target in pending:
                 try:
                     await self.refresh(target)
@@ -59,10 +62,10 @@ class RefreshJob(ABC):
                 group.create_task(consume())
 
     @abstractmethod
-    def delay(self, elapsed):
+    def delay(self, elapsed: float) -> float:
         """Seconds to wait after the cycle completes."""
 
-    async def run(self):
+    async def run(self) -> None:
         while True:
             start = time.monotonic()
             try:
@@ -72,22 +75,28 @@ class RefreshJob(ABC):
             await asyncio.sleep(self.delay(time.monotonic() - start))
 
 
-class InventoryRefresh(RefreshJob):
+class InventoryRefresh(RefreshJob[str]):
     label = "inventory"
     workers = 2
 
-    def __init__(self, engine, pools, signals, interval):
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        pools: Mapping[str, "Pool"],
+        signals: "Signals | None",
+        interval: int,
+    ) -> None:
         super().__init__(pools, signals, interval)
         self.engine = engine
 
-    async def targets(self):
+    async def targets(self) -> Sequence[str]:
         async with AsyncSession(self.engine) as s:
             query = select(db.Workspace.id).where(
-                db.Workspace.registered_at.is_not(None)
+                col(db.Workspace.registered_at).is_not(None)
             )
             return (await s.exec(query)).all()
 
-    async def refresh(self, owner):
+    async def refresh(self, owner: str) -> None:
         async with AsyncSession(self.engine) as s:
             row = await s.get(db.Workspace, owner)
         if row and row.registered_at:
@@ -96,21 +105,21 @@ class InventoryRefresh(RefreshJob):
                 self.engine, row, list(pool.accounts) if pool else [], interactive=False
             )
 
-    def delay(self, elapsed):
+    def delay(self, elapsed: float) -> float:
         return max(5, self.interval - elapsed)
 
 
-class QuotaRefresh(RefreshJob):
+class QuotaRefresh(RefreshJob["Account"]):
     label = "quota"
     workers = 8
 
-    def delay(self, elapsed):
+    def delay(self, elapsed: float) -> float:
         return min(300, self.interval)
 
-    async def targets(self):
+    async def targets(self) -> list["Account"]:
         return [a for pool in self.pools.values() for a in pool.accounts if not a.api]
 
-    async def refresh(self, account):
+    async def refresh(self, account: "Account") -> None:
         await read_quota(account)
 
 
