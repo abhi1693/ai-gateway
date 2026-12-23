@@ -245,10 +245,38 @@ class JobSubmission:
             saved["x-ai-processing"] = "batch"
         return requested, saved
 
+    async def background(self, request, data):
+        import background_responses
+
+        if request.query_params:
+            return failure(400, "unsupported_response_options")
+
+        queue = request.scope.get("job_queue")
+        if not queue or queue.stopping:
+            return failure(503, "job_queue_stopping")
+        target, _ = self.target(request, request.headers, data)
+        native = request.scope["native_request"]
+        provider = self.cfg.providers.get(target.split("/", 1)[0])
+        if not provider or not native.matches(provider):
+            return failure(400, "native_connection_required")
+        headers = forwarded(request.headers)
+        headers["__responses"] = True
+        view = await self.schedule(
+            request, {**native.body, "store": False}, headers, target, background=True
+        )
+        return await background_responses.resource(request, "resp_bg_" + view["id"])
+
     async def create(self, request, body, headers, *, restart_of=None):
+        requested, saved = self.validate(request, body, headers)
+        return await self.schedule(
+            request, body, saved, requested, restart_of=restart_of
+        )
+
+    async def schedule(
+        self, request, body, saved, requested, *, restart_of=None, background=False
+    ):
         queue = request.scope["job_queue"]
         meter = request.scope["token_meter"]
-        requested, saved = self.validate(request, body, headers)
         job = await compute(
             store.prepare,
             meter,
@@ -259,6 +287,8 @@ class JobSubmission:
             requested,
             restart_of,
         )
+        if background:
+            job.group_id = "resp_bg_" + job.id
         try:
             view, created = await store.enqueue(
                 meter, job, queue.settings.jobs_max_pending

@@ -56,7 +56,7 @@ def new_row(meter, key):
     )
 
 
-def snapshot(inputs):
+def snapshot(inputs, *, response_id=None):
     if isinstance(inputs, str):
         inputs = [{"role": "user", "content": inputs}]
     values = []
@@ -67,7 +67,14 @@ def snapshot(inputs):
     }
     for value in inputs:
         kind = value.get("type", "message")
-        item = {**value, "type": kind, "id": prefixes[kind] + secrets.token_hex(16)}
+        item = {
+            **value,
+            "type": kind,
+            "id": prefixes[kind]
+            + (
+                f"{response_id}_{len(values)}" if response_id else secrets.token_hex(16)
+            ),
+        }
         if kind == "message" and isinstance(item["content"], str):
             item["content"] = [{"type": "input_text", "text": item["content"]}]
         values.append(item)
@@ -183,6 +190,10 @@ def read_response(data, params):
     body, items = saved
     if params is None:
         return render(body)
+    return input_page(items, params)
+
+
+def input_page(items, params):
     includes = params.getlist("include") + params.getlist("include[]")
     if any(field != "message.input_image.image_url" for field in includes):
         raise HTTPException(400, "unsupported_response_options")
@@ -201,17 +212,24 @@ def read_response(data, params):
 
 
 def install(api, endpoint):
+    @api.post("/v1/responses/{response_id}/cancel")
     @api.get("/v1/responses/{response_id}/input_items")
     @api.get("/v1/responses/{response_id}")
     @api.delete("/v1/responses/{response_id}")
     @endpoint
     async def resource(request: Request, response_id: str):
+        if re.fullmatch("resp_bg_[a-f0-9]{32}", response_id):
+            import background_responses
+
+            return await background_responses.resource(request, response_id)
         if not re.fullmatch("resp_[a-f0-9]{32}", response_id):
             return failure(404, "response_not_found")
         inputs = request.url.path.endswith("/input_items")
         if not inputs and request.query_params:
             return failure(400, "unsupported_response_options")
         meter = request.scope["token_meter"]
+        if request.method == "POST":
+            return failure(400, "response_not_background")
         if request.method == "DELETE":
             return await remove(meter, response_id, "response")
         _, data = await load(meter, response_id, "response")

@@ -25,6 +25,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Anthropic Message
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
 | `POST /v1/responses/compact` | [Compact conversation history](#compact-conversation-history) for reuse with a text model or alias. |
 | `POST /v1/conversations` | [Create a conversation](#conversations) and reuse history across compatible Responses models. |
+| `POST /v1/responses/{response_id}/cancel` | Cancel a [background response](#background-responses). |
 | `GET /v1/responses/{response_id}/input_items` | List [saved response inputs](#stored-responses) with cursor pagination. |
 | `GET /v1/responses/{response_id}`, `DELETE /v1/responses/{response_id}` | [Read or delete a saved response](#stored-responses) using the token that created it. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
@@ -366,9 +367,28 @@ Conversations support text messages, function calls and string function outputs.
 
 Encrypted history expires 24 hours after the last write. Access requires the original token, permissions and workspace revision. Send one turn at a time. If another write or deletion wins during inference, the gateway rejects the stale write with HTTP 409 or an in-stream error. Reload the history before deciding whether to retry. The provider may already have charged for inference.
 
+### Background responses
+
+Send `background: true` on `POST /v1/responses` with any direct connection that supports Responses. The gateway queues one ordinary provider request. The worker applies current grants, model availability, limits and budgets at execution time. No upstream background API is required. This mode requires non-streaming inline input. Omit `conversation` and either omit `store` or set it to `true`.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    response = client.responses.create(
+        model=os.environ["OPENAI_TARGET"], input="Say hello", background=True
+    )
+    response = client.responses.retrieve(response.id)
+    if response.status in ("queued", "in_progress"):
+        response = client.responses.cancel(response.id)
+    print(response.id, response.status)
+```
+
+Poll `GET /v1/responses/{response_id}` with the original token while the status is `queued` or `in_progress`. To stop work, send `POST /v1/responses/{response_id}/cancel`. A queued request becomes `cancelled` immediately. Running requests can remain `in_progress` until the worker stops. A late worker result cannot replace a cancellation. Repeating cancellation preserves an already finished result. Upstream usage may still be billed.
+
+Background requests opt into [job storage](#background-inference). Successful results expire after one hour by default. Encrypted inputs and job metadata are retained for up to 24 hours after completion. Use the same response ID for `/input_items`. Delete a finished response to remove both encrypted payloads early. Deleting active work returns 409. Cancel it first.
+
 ### Stored responses
 
-Storage is off by default. Send the JSON boolean `store: true` on `POST /v1/responses` to save the input items and final response envelope, including any metadata or instructions it contains. The gateway assigns a new `resp_…` ID and encrypts the result for 24 hours. For streaming requests, use the ID from the terminal `response.completed` or `response.incomplete` event. An interrupted stream leaves no retrievable partial response.
+For foreground requests, storage is off by default. Send the JSON boolean `store: true` on `POST /v1/responses` to save the input items and final response envelope, including any metadata or instructions it contains. The gateway assigns a new `resp_…` ID and encrypts the result for 24 hours. For streaming requests, use the ID from the terminal `response.completed` or `response.incomplete` event. An interrupted stream leaves no retrievable partial response.
 
 ```python
 with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
@@ -382,7 +402,7 @@ with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
 
 `GET /v1/responses/{response_id}/input_items` lists the inputs as they were at generation time, including expanded conversation history. Later conversation edits do not change this snapshot. A string input becomes one user message. Results are newest first by default. Use `order=asc` for chronological order, `limit` (1–100, default 20) and `after` with the previous page’s `last_id`. Inline image URLs are saved but omitted from the list unless you request `include[]=message.input_image.image_url`. Other include options are unsupported. Responses saved before input capture return 404 on this route.
 
-Use the same gateway token and unchanged project, permissions and workspace revision. Retrieval and deletion are local operations. Neither contacts the provider or repeats inference. Unknown, expired, deleted and inaccessible IDs return 404. Deletion removes the saved inputs and envelope and leaves usage accounting intact. The gateway does not accept upstream IDs for lookup, replay SSE events, or implement `previous_response_id` or background cancellation.
+Use the same gateway token and unchanged project, permissions and workspace revision. Retrieval and deletion are local operations. Neither contacts the provider or repeats inference. Unknown, expired, deleted and inaccessible IDs return 404. Deletion removes the saved inputs and envelope and leaves usage accounting intact. The gateway does not accept upstream IDs for lookup, replay SSE events, or implement `previous_response_id`.
 
 ### Count input tokens
 

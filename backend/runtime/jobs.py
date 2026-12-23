@@ -190,3 +190,5 @@ def install(api, cfg, selection, disabled):
             media_type="text/event-stream",
             headers={**PRIVATE, "X-Accel-Buffering": "no"},
         )
+
+    return submission

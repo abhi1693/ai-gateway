@@ -248,7 +248,7 @@ def install(
     import realtime
 
     realtime.install(api, cfg, bindings, services, disabled, registered)
-    jobs.install(api, cfg, selection, disabled)
+    submission = jobs.install(api, cfg, selection, disabled)
 
     async def lookup(source, *, purpose="chat"):
         if source in cfg.accounts:
@@ -736,6 +736,9 @@ def install(
                     decision=decision,
                     preview=preview,
                 )
+                if request.scope.get("background_response"):
+                    admission.refund_job(name, now)
+                    return await submission.background(request, data)
             except HTTPException as exc:
                 return failure(exc.status_code, exc.detail)
             operation = process(

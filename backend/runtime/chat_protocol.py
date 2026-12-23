@@ -192,6 +192,8 @@ def failure(
         message = "Use a direct connection for this provider. Prefix the model with the connection name or set X-AI-Provider."
     if code == "invalid_token_count_request":
         message = "Supply a direct model and inline input or messages. Omit output token limits, streaming, sampling and storage options when counting tokens."
+    if code == "invalid_background_request":
+        message = "Background responses require non-streaming inline input. Omit conversation and set store to true or omit it."
     if code == "invalid_native_request":
         message = "Check the native request fields. Use inline inputs and client-side tools. Previous response references and hosted tools are unavailable."
     if code == "forced_tool_choice_not_supported":
@@ -361,6 +363,18 @@ async def _read_payload(request, decision, allow_tools):
                 body = await compute(
                     decode_input, body, request.scope.get("token_meter")
                 )
+                if protocol == "responses":
+                    background = body.pop("background", False)
+                    if type(background) is not bool:
+                        raise ValueError
+                    if background:
+                        if (
+                            body.get("stream")
+                            or "conversation" in body
+                            or body.get("store", True) is not True
+                        ):
+                            return failure(400, "invalid_background_request")
+                        request.scope["background_response"] = True
                 if "conversation" in body:
                     key = body.pop("conversation")
                     if isinstance(key, dict) and set(key) == {"id"}:

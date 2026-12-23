@@ -237,6 +237,9 @@ class JobRunner:
                 self.engine, job, status="failed", error="workspace_changed", code=409
             )
         headers, body = await compute(store.unpack, job)
+        background = headers.pop("__responses", False)
+        if background != store.is_response(job):
+            raise LostClaim
         # Never downgrade a Batch request if the queue metadata disagrees.
         if (headers.pop("x-ai-processing", None) == "batch") != job.batch:
             raise LostClaim
@@ -314,7 +317,7 @@ class JobRunner:
             transport=transport, base_url="http://internal"
         ) as client:
             await client.post(
-                "/v1/chat/completions",
+                "/v1/responses" if background else "/v1/chat/completions",
                 content=body,
                 headers={**headers, "content-type": "application/json"},
             )

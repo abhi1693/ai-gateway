@@ -60,10 +60,14 @@ def unpack(job):
     return headers, json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
 
 
+def is_response(job):
+    return job.group_id == "resp_bg_" + job.id
+
+
 def result_bytes(job, encrypted):
     """Join the visible transcript at read time without duplicating sensitive input."""
     raw = decrypt(job, "response", encrypted)
-    if not job.request:
+    if not job.request or is_response(job):
         return raw
     try:
         _, body = json.loads(decrypt(job, "request", job.request))
@@ -84,6 +88,8 @@ def result_bytes(job, encrypted):
 
 def follow_up(job, encrypted, content, search_query=None):
     """Rebuild context only under the same active token and current grants."""
+    if is_response(job):
+        raise HTTPException(400, "unsupported_job_operation")
     if not job.request:
         raise HTTPException(410, "job_input_unavailable")
     headers, body = json.loads(decrypt(job, "request", job.request))
@@ -283,6 +289,8 @@ async def restart_source(meter, identifier, *, workspace=False):
             raise HTTPException(404, "job_not_found")
         if describe(job)["status"] in PENDING:
             raise HTTPException(409, "job_active")
+        if is_response(job):
+            raise HTTPException(400, "unsupported_job_operation")
         if job.request is None:
             raise HTTPException(410, "job_input_unavailable")
         return job
@@ -297,22 +305,43 @@ async def recent(meter):
         return [describe(job) for job in rows]
 
 
-async def lookup(meter, identifier, *, result=False, cancel=False, video=False):
+async def lookup(
+    meter,
+    identifier,
+    *,
+    result=False,
+    cancel=False,
+    video=False,
+    background=False,
+    inputs=False,
+    remove=False,
+):
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
         await authorize(session, meter)
-        query = scoped(meter, include_input=result).where(Job.id == identifier)
+        query = scoped(
+            meter, include_input=inputs or (result and not background)
+        ).where(Job.id == identifier)
         if video:
             query = query.where(Job.video_options.is_not(None))
-        if cancel:
+        if background:
+            query = query.where(Job.group_id == "resp_bg_" + identifier)
+        if cancel or remove:
             query = query.with_for_update()
         job = (await session.exec(query)).first()
         if job is None:
+            if background:
+                raise HTTPException(404, "response_not_found")
             raise HTTPException(404, "video_not_found" if video else "job_not_found")
         now = time.time()
-        if cancel:
+        if remove:
+            if describe(job)["status"] in PENDING:
+                raise HTTPException(409, "response_in_progress")
+            job.group_id = job.request = job.response = None
+            end(job, "expired", now)
+        elif cancel and (not background or job.status in PENDING):
             cancel_or_erase(job, now)
         if result and job.status == "succeeded" and job.expires > now:
             value = await session.scalar(select(Job.response).where(Job.id == job.id))
