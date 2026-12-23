@@ -39,8 +39,8 @@ from costs.catalog import catalog_pricing
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from models.discovery import discover_profile
-from native_api import COUNT_PATHS, native_protocol, supports_count
 from pool import Account
+from protocols.registry import paths as native_paths
 from settings import DecisionModel, FeaturePolicy
 
 SPECIALISTS = (
@@ -200,10 +200,8 @@ def model_endpoints(variants, purpose, provider):
         for v in variants
     ):
         paths.append("/v1/responses/compact")
-        if provider and (protocol := native_protocol(provider)):
-            paths.append(f"/v1/{protocol}")
-            if supports_count(provider):
-                paths.append(f"/v1/{COUNT_PATHS[protocol]}")
+        if provider:
+            paths.extend(f"/v1/{path}" for path in native_paths(provider))
     if any(v.get("video_backend") for v in variants):
         paths.append(video_delivery.PATH)
     if any(v.get("image_min_inputs") == 0 for v in variants):

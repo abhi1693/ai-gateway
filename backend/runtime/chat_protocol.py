@@ -13,7 +13,6 @@ import image_edits
 import image_generation
 import image_inputs
 import moderation
-import native_api
 import policies
 import rerank
 import routing
@@ -26,6 +25,7 @@ from contracts import unique_object
 from costs import messages as cost_messages
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from protocols import registry
 from provider_errors import explanation
 
 from catalog import model_id
@@ -418,7 +418,7 @@ async def _read_payload(request, decision, allow_tools):
         ):
             code = (
                 "invalid_token_count_request"
-                if protocol in native_api.COUNT_PATHS.values()
+                if protocol in registry.COUNT_PATHS.values()
                 else "invalid_native_request"
             )
             return failure(400, code)
@@ -440,7 +440,7 @@ async def _read_payload(request, decision, allow_tools):
 def _native_payload(body, protocol, version, conversation, size, previous_id):
     if conversation:
         size = conversation.expand(body)
-    native, view = native_api.parse(
+    native, view = registry.parse(
         body, protocol, version, conversation=conversation, previous_id=previous_id
     )
     return native, validate_payload(view, size, decision=False, allow_tools=True)

@@ -7,16 +7,15 @@ from dataclasses import replace
 import grok_responses
 import httpx
 from async_work import compute, unpack
-from native_api import COUNT_FIELDS, Native
+from protocols.capabilities import count_protocol
+from protocols.registry import ADAPTERS, Native
 from upstream import ProviderCall
 
 
 def supported(provider, protocol, data):
     if provider is None or data.get("web_search_options") is not None:
         return False
-    if protocol in ("chat", "responses"):
-        return provider.openai_api
-    return protocol == "messages" and provider.anthropic_api
+    return count_protocol(provider) == ("responses" if protocol == "chat" else protocol)
 
 
 def count_request(http, data):
@@ -32,7 +31,7 @@ def count_request(http, data):
             http.token_field,
         )
         protocol = "responses"
-    fields = COUNT_FIELDS[protocol]
+    fields = ADAPTERS[protocol].count_fields
     return Native(
         protocol, {k: v for k, v in body.items() if k in fields}, None, count_only=True
     )

@@ -16,8 +16,6 @@ import grok_responses
 import httpx
 import image_generation
 import moderation
-import native_api
-import native_output
 import openai_batch
 import openai_video
 import openrouter_audio
@@ -42,6 +40,8 @@ from contracts import unique_object
 from endpoints import provider_transport
 from execution import Execution
 from pool import ModelMissing
+from protocols import output as native_output
+from protocols import registry
 from providers.embedding import EmbeddingExchange
 from providers.speech import SpeechAdapter
 from providers.transcription import TranscriptionAdapter
@@ -69,7 +69,7 @@ class ProviderCall:
     stack: AsyncExitStack
     delivery: content_files.Delivery | None = None
     blocked_image: str | None = None
-    native: native_api.Native | None = None
+    native: registry.Native | None = None
     transcription_adapter: TranscriptionAdapter | None = None
     audio_upload: tuple[str, bytes, str] | None = None
     return_documents: bool = False

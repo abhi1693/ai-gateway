@@ -6,12 +6,12 @@ from datetime import UTC, datetime
 
 import batch_store as store
 import job_store
-import native_api
 from async_work import compute
 from chat_protocol import failure
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from job_submission import PRIVATE
+from protocols import registry
 from router_json import render
 
 PATH = "/v1/messages/batches"
@@ -54,7 +54,7 @@ def translate(params):
         ):
             raise ValueError
     base = {k: v for k, v in params.items() if k not in ("temperature", "top_p")}
-    _, body = native_api.parse(base, "messages", None)
+    _, body = registry.parse(base, "messages", None)
     for name in ("temperature", "top_p"):
         if name in params:
             if type(params[name]) not in (int, float) or not 0 <= params[name] <= 1:
