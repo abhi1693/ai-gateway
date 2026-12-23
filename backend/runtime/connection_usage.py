@@ -2,7 +2,8 @@
 
 import re
 import time
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal
 
 import database as db
 from fastapi import HTTPException
@@ -20,7 +21,7 @@ _SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
 _DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ms|[dhms])")
 
 
-def reset_time(value, now):
+def reset_time(value: str, now: float) -> int | None:
     if not value or len(value) > 48:
         return None
     parts = []
@@ -35,7 +36,7 @@ def reset_time(value, now):
     return int(now + seconds) if seconds <= 366 * 86400 else None
 
 
-def _header_count(value):
+def _header_count(value: str) -> int | None:
     return int(value) if re.fullmatch("[0-9]{1,15}", value) else None
 
 
@@ -48,7 +49,9 @@ class UsageWindow(Strict):
     remaining: int | None = None
 
     @classmethod
-    def from_headers(cls, headers, unit, now):
+    def from_headers(
+        cls, headers: Mapping[str, str], unit: str, now: float
+    ) -> "UsageWindow|None":
         limit = _header_count(headers.get(f"x-ratelimit-limit-{unit}", ""))
         remaining = _header_count(headers.get(f"x-ratelimit-remaining-{unit}", ""))
         reset = reset_time(headers.get(f"x-ratelimit-reset-{unit}", ""), now)
@@ -135,7 +138,7 @@ async def read_quota(account):
         return account.usage_report
 
 
-def header_quota(headers, model):
+def header_quota(headers: Mapping[str, str], model: str) -> dict[str, Any] | None:
     now = time.time()
     windows = [
         window

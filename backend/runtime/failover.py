@@ -153,7 +153,7 @@ _NON_TEXT_OUTPUT = (
 )
 
 
-def _empty_choice(choice):
+def _empty_choice(choice: object) -> bool:
     if not isinstance(choice, dict) or choice.get("finish_reason") not in (
         None,
         "stop",
@@ -166,7 +166,7 @@ def _empty_choice(choice):
     return text is None or (isinstance(text, str) and not text.strip())
 
 
-def empty(body):
+def empty(body: dict[str, Any]) -> bool:
     """Do not mistake refusal, token exhaustion or media output for an outage."""
     choices = body.get("choices")
     return isinstance(choices, list) and all(

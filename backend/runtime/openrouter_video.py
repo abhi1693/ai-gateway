@@ -3,13 +3,17 @@
 import asyncio
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from typing import Any, TypedDict, TypeGuard
+from typing import TYPE_CHECKING, Any, TypedDict, TypeGuard
 
 import content_files
+import httpx
 from async_work import compute
 from router_json import render
 from settings import OPENROUTER_BASE as BASE
 from video_delivery import VideoError, checked_clip, fetch
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 VIDEOS = BASE + "/videos"
 POLL_SECONDS = 15
@@ -59,7 +63,14 @@ def controls(row: Mapping[str, object]) -> VideoControls:
     }
 
 
-async def generate(client, headers, meter, model, prompt, options=None):
+async def generate(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter|None",
+    model: str,
+    prompt: str,
+    options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Submit once. Only poll the provider-issued job and its authenticated content."""
     async with asyncio.timeout(900):
         body = {"model": model, "prompt": prompt}

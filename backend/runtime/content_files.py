@@ -237,7 +237,7 @@ def part_info(part: object) -> tuple[str, str, str, int] | None:
     return name, ext, encoded, size
 
 
-def media_part(ext, encoded):
+def media_part(ext: str, encoded: str) -> dict[str, Any]:
     mode = OUTPUT_MEDIA[ext].split("/")[0]
     if mode == "audio":
         return {"type": "input_audio", "input_audio": {"format": ext, "data": encoded}}
@@ -666,7 +666,14 @@ async def prepare(data: "dict[str, Any]", scope: "Scope") -> None:
     )
 
 
-async def checked_picture(encoded, *, expected, size="auto", ratio=None, preserve=None):
+async def checked_picture(
+    encoded: object,
+    *,
+    expected: str | None,
+    size: str = "auto",
+    ratio: str | None = None,
+    preserve: tuple[str, str] | None = None,
+) -> dict[str, Any]:
     """Verify inline provider output in the same sandbox as input files."""
     if not isinstance(encoded, str) or not encoded:
         raise FileProblem("image_output_missing")
@@ -743,7 +750,9 @@ def provider_media(choices, delivery):
     return files
 
 
-async def finish(body, delivery, *, checked_media):
+async def finish(
+    body: dict[str, Any], delivery: Delivery | None, *, checked_media: bool
+) -> int:
     choices = body.get("choices")
     if not choices or delivery is None:
         return 0
@@ -778,7 +787,9 @@ async def finish(body, delivery, *, checked_media):
     return size
 
 
-async def export_document(doc, text, message):
+async def export_document(
+    doc: dict[str, Any], text: str, message: dict[str, Any]
+) -> int:
     ext = doc["format"]
     exported = await worker({"op": "export", "format": ext, "text": text})
     url = f"data:{DOCUMENTS[ext]};base64," + exported["data"]

@@ -281,7 +281,9 @@ class Pool:
         account = next((a for a in self.accounts if a.name == name), None)
         return await account.budget_delay(caps) if account else 20
 
-    async def acquire_direct(self, pin, model):
+    async def acquire_direct(
+        self, pin: str | frozenset[str] | None, model: str
+    ) -> Account | None:
         # One named subscription has no alternatives to rank. Codex enforces
         # its own quota. Keep API identity checks and reset decisions intact.
         if self.auto_reset or not isinstance(pin, str):

@@ -142,6 +142,12 @@ async def test_transcription_alias(storage):
             ).status_code
             == 400
         )
+        invalid_language = c.post(
+            PATH,
+            data={"model": "test"},
+            files={**FILES, "language": ("language.txt", b"en")},
+        )
+        assert invalid_language.status_code == 400
         assert not calls
         sdk = OpenAI(
             api_key=AUTH["Authorization"].split()[1],

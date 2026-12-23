@@ -1,17 +1,19 @@
 """Bounded speech-to-text uploads. Audio never enters chat messages or trace data."""
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import content_files
+import httpx
 from async_work import decode, json_response
 from contracts import unique_object
 from fastapi.responses import Response
 from providers.transport import bounded
-from starlette.datastructures import UploadFile
+from starlette.datastructures import FormData, UploadFile
 
 if TYPE_CHECKING:
     from models.discovery import RequestProfile
+    from upstream import ProviderCall
 
 PATH = "/v1/audio/transcriptions"
 TRANSLATIONS = "/v1/audio/translations"
@@ -35,7 +37,7 @@ MIME_EXTENSIONS = {v: k for k, v in reversed(FORMATS.items())} | {
 }
 
 
-def fields(form):
+def fields(form: FormData) -> tuple[tuple[str, bytes, str], dict[str, Any]]:
     data = dict(form)
     if len(data) != len(form.multi_items()) or data.keys() - {
         "file",
@@ -52,7 +54,7 @@ def fields(form):
         raise OverflowError
     ext = (file.filename or "").lower().rpartition(".")[2]
     if ext not in FORMATS:
-        ext = MIME_EXTENSIONS.get((file.content_type or "").lower())
+        ext = MIME_EXTENSIONS.get((file.content_type or "").lower(), "")
     if ext not in FORMATS:
         raise content_files.FileProblem("unsupported_audio_file")
     model = data.get("model")
@@ -63,7 +65,10 @@ def fields(form):
         or not model.isprintable()
     ):
         raise ValueError
-    if "language" in data and not re.fullmatch("[a-z]{2,3}", data["language"]):
+    if "language" in data and (
+        not isinstance(data["language"], str)
+        or not re.fullmatch("[a-z]{2,3}", data["language"])
+    ):
         raise content_files.FileProblem("invalid_audio_language")
     fmt = data.pop("response_format", "json")
     if fmt not in ("json", "text") or data.pop("stream", "false") != "false":
@@ -79,7 +84,9 @@ def fields(form):
     )
 
 
-async def receive(upstream, mime, call):
+async def receive(
+    upstream: httpx.Response, mime: str, call: "ProviderCall"
+) -> Response:
     from chat_output import capture_usage
 
     if mime != "application/json":
@@ -87,6 +94,8 @@ async def receive(upstream, mime, call):
     raw = b"".join([part async for part in bounded(upstream)])
     body = await decode(raw, object_pairs_hook=unique_object)
     if not isinstance(body, dict) or body.get("error"):
+        raise ValueError
+    if call.transcription_adapter is None:
         raise ValueError
     text = call.transcription_adapter.transcript(body)
     if not isinstance(text, str):

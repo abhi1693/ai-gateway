@@ -1,22 +1,29 @@
 """Collect OpenRouter's streaming PCM16 chat audio into one downloadable WAV."""
 
 import base64
+from typing import TYPE_CHECKING, Any
 
+import httpx
 from async_work import compute, decode
 from audio_delivery import pcm_wav
 from chat_output import capture_usage, event_data, metadata
 from contracts import unique_object
 
+if TYPE_CHECKING:
+    from token_policy import Meter
 
-def wrap(parts):
+
+def wrap(parts: list[str]) -> str:
     return base64.b64encode(pcm_wav(parts)).decode("ascii")
 
 
-async def collect(upstream, model, meter):
-    chunks = []
-    transcript = []
-    texts = []
-    usage = {}
+async def collect(
+    upstream: httpx.Response, model: str, meter: "Meter|None"
+) -> dict[str, Any]:
+    chunks: list[str] = []
+    transcript: list[str] = []
+    texts: list[str] = []
+    usage: dict[str, Any] = {}
     stopped = False
     async for raw in event_data(upstream):
         if raw == b"[DONE]":
@@ -63,7 +70,7 @@ async def collect(upstream, model, meter):
         raise ValueError
     if not stopped:
         raise ValueError
-    message = {"role": "assistant", "content": "".join(texts) or None}
+    message: dict[str, Any] = {"role": "assistant", "content": "".join(texts) or None}
     if chunks:
         message["audio"] = {
             "format": "wav",

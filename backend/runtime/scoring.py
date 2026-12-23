@@ -1,20 +1,39 @@
 """Shared bounded response handling for score-based endpoints."""
 
 import json
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
+import httpx
 from async_work import compute, json_response
 from contracts import unique_object
+from fastapi import Response
 from providers.transport import bounded
 
+type Payload = dict[str, Any]
 
-def normalize(raw, data, call, convert):
+if TYPE_CHECKING:
+    from upstream import ProviderCall
+
+    Convert = Callable[[Payload, Payload, ProviderCall], Payload]
+
+
+def normalize(
+    raw: bytes, data: Payload, call: "ProviderCall", convert: "Convert"
+) -> tuple[Payload, object]:
     body = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(body, dict) or body.get("error"):
         raise ValueError
     return convert(body, data, call), body.get("usage")
 
 
-async def receive(upstream, mime, data, call, convert):
+async def receive(
+    upstream: httpx.Response,
+    mime: str,
+    data: Payload,
+    call: "ProviderCall",
+    convert: "Convert",
+) -> Response:
     from chat_output import capture_usage
 
     if mime != "application/json":

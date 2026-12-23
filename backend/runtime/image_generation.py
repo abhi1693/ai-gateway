@@ -1,6 +1,6 @@
 """OpenAI Images wire format over the shared image delivery pipeline."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import content_files
 import image_edits
@@ -94,7 +94,13 @@ async def response(reply: "Response") -> "Response":
     )
 
 
-async def checked_result(body, options, *, via_tool, preserve):
+async def checked_result(
+    body: object,
+    options: dict[str, Any],
+    *,
+    via_tool: bool,
+    preserve: tuple[str, str] | None,
+) -> dict[str, Any]:
     """Accept exactly one inline result. Never follow URLs or expose provider metadata."""
     if not isinstance(body, dict) or body.get("error"):
         raise content_files.FileProblem("invalid_provider_response")
@@ -112,7 +118,7 @@ async def checked_result(body, options, *, via_tool, preserve):
             raise content_files.FileProblem("image_output_missing")
         item = items[0]
         encoded = item.get("b64_json")
-    expected = content_files.OUTPUT_IMAGES.get(options.get("output_format"))
+    expected = content_files.OUTPUT_IMAGES.get(options.get("output_format", ""))
     if "media_type" in item:
         declared = next(
             (

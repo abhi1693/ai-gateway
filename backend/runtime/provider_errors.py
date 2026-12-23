@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Mapping
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from failover import error_fields
 from pydantic import Field
@@ -245,7 +245,9 @@ def _parameter(field, text):
     return None
 
 
-def diagnostic(headers, body, status, *, openai):
+def diagnostic(
+    headers: Mapping[str, str], body: object, status: int, *, openai: bool
+) -> dict[str, Any] | None:
     """Map untrusted fields to fixed labels. Never forward free-form text."""
     error = error_fields(body)
     field, message = _validation(error)

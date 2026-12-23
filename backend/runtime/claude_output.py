@@ -13,6 +13,8 @@ from providers.base import model_id
 from usage import Usage, valid_count
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from token_policy import Meter
 
 FINISH = {
@@ -74,7 +76,9 @@ def _finish(reason, tools):
     return finish
 
 
-def result(body, data, meter):
+def result(
+    body: dict[str, Any], data: dict[str, Any], meter: "Meter|None"
+) -> dict[str, Any]:
     usage = capture_native_usage(body.get("usage"), meter)
     if body["type"] != "message" or body["role"] != "assistant":
         raise ValueError
@@ -216,7 +220,13 @@ class MessagesStream:
         raise ValueError
 
 
-async def stream(response, data, model, meter, include_usage):
+async def stream(
+    response: httpx.Response,
+    data: dict[str, Any],
+    model: str,
+    meter: "Meter|None",
+    include_usage: bool,
+) -> "AsyncGenerator[str,None]":
     state = MessagesStream(data, model, meter)
     try:
         async for raw in event_data(response):

@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 from contextlib import suppress
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from async_work import compute, decode
@@ -12,6 +13,9 @@ from contracts import unique_object
 from execution import BATCH_TIMEOUT
 from providers.transport import bounded
 from settings import OPENAI_BASE
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 ENDPOINT = "/v1/chat/completions"
 POLL_SECONDS = 15
@@ -21,7 +25,7 @@ class BatchError(Exception):
     pass
 
 
-def identifier(value, prefix):
+def identifier(value: object, prefix: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(
         prefix + r"[-_][a-zA-Z0-9_-]{1,160}", value
     ):
@@ -29,8 +33,13 @@ def identifier(value, prefix):
     return value
 
 
-async def generate(client, headers, meter, data):
-    async def request(method, path, **kwargs):
+async def generate(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter",
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    async def request(method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         async with client.stream(
             method, OPENAI_BASE + path, headers=headers, **kwargs
         ) as response:
@@ -41,7 +50,7 @@ async def generate(client, headers, meter, data):
                 raise BatchError("invalid_batch_response")
             return obj
 
-    async def read(path):
+    async def read(path: str) -> dict[str, Any]:
         # Retry only idempotent reads, bounded by the execution deadline.
         delay = POLL_SECONDS
         while True:
@@ -127,16 +136,17 @@ async def generate(client, headers, meter, data):
         # A single JSON value also rejects additional output lines.
         result = await read("/files/" + batch["output_file_id"] + "/content")
         response = result.get("response")
+        body = response.get("body") if isinstance(response, dict) else None
         if (
             result.get("custom_id") != custom
             or result.get("error")
             or not isinstance(response, dict)
             or response.get("status_code") != 200
-            or not isinstance(response.get("body"), dict)
+            or not isinstance(body, dict)
         ):
             raise BatchError("invalid_batch_response")
         meter.observation.provider_status = 200
-        return response["body"]
+        return body
     finally:
         # Never replay creation or remove input while acceptance is uncertain.
         cleanup_errors = (

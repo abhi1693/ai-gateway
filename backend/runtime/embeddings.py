@@ -4,15 +4,18 @@ import base64
 import json
 import math
 import struct
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+import httpx
 from async_work import compute, decode, json_response
 from contracts import unique_object
+from fastapi import Response
 from providers.transport import bounded
 from usage import valid_count
 
 if TYPE_CHECKING:
     from models.discovery import RequestProfile
+    from upstream import ProviderCall
 
 PATH = "/v1/embeddings"
 FIELDS = {"model", "input", "dimensions", "encoding_format", "user"}
@@ -160,7 +163,9 @@ def validate(body, data, model):
     }
 
 
-async def receive(upstream, mime, data, call):
+async def receive(
+    upstream: httpx.Response, mime: str, data: dict[str, Any], call: "ProviderCall"
+) -> Response:
     if mime != "application/json":
         raise ValueError
     raw = b"".join([part async for part in bounded(upstream, limit=64 * 1024**2)])

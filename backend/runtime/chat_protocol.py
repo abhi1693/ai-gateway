@@ -263,7 +263,7 @@ def rejection(exc: "HTTPException") -> "JSONResponse":
 DECISION_FIELDS = {"model", "provider", "state", "questions"}
 
 
-def decision_result(result, questions):
+def decision_result(result: object, questions: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(result, dict) or not result.get("model"):
         raise ValueError
     answers = result.get("answers")

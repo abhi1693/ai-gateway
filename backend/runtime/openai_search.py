@@ -1,11 +1,17 @@
 """Map OpenAI Responses search events to gateway evidence and chat citations."""
 
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+if TYPE_CHECKING:
+    from token_policy import Meter
 
-def annotate(response, result, meter):
+
+def annotate(
+    response: dict[str, Any], result: dict[str, Any], meter: "Meter|None"
+) -> None:
     calls = {}
-    queries = []
+    queries: list[str] = []
     sources = {}
     annotations = []
     offset = 0

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from async_work import TLS
 from chat_output import Stream, public_result
 from completions import Admission
 from fastapi.testclient import TestClient
@@ -1815,6 +1816,25 @@ async def test_video_failure_records_gateway_status_and_preserves_provider_statu
     error = json.loads(response.body)["error"]
     assert error["code"] == code
     assert error["provider_status"] == 403
+
+
+@pytest.mark.parametrize("protocol", ["speech", "transcription"])
+async def test_missing_audio_adapter_returns_gateway_error(protocol):
+    async with AsyncExitStack() as stack:
+        call = ProviderCall(DATA["model"], None, None, stack)
+        response = await call._send_http(
+            DATA,
+            url="https://audio.example/generate",
+            headers={},
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})),
+            tls=TLS,
+            decision=False,
+            protocol=protocol,
+            include_usage=False,
+            hide_usage=False,
+        )
+    assert response.status_code == 502
+    assert json.loads(response.body)["error"]["code"] == "invalid_provider_response"
 
 
 @pytest.mark.parametrize("provider", ["openai_hosted", "openrouter"])

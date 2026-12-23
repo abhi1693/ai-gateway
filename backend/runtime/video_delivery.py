@@ -2,6 +2,7 @@
 
 import base64
 import logging
+from typing import Any
 
 import console
 import content_files
@@ -16,7 +17,7 @@ CONTAINER_TYPES = VIDEO_TYPES | {"", "application/binary", "binary/octet-stream"
 
 
 class VideoError(Exception):
-    def __init__(self, code, provider_status=None):
+    def __init__(self, code: str, provider_status: int | None = None) -> None:
         self.code = code
         self.provider_status = provider_status
 
@@ -109,7 +110,9 @@ async def fetch(
         return data
 
 
-async def checked_clip(encoded, *, hosted=False, options=None):
+async def checked_clip(
+    encoded: str, *, hosted: bool = False, options: dict[str, Any] | None = None
+) -> dict[str, Any]:
     try:
         await content_files.worker(
             {"op": "check_video", "data": encoded, "options": options or {}}

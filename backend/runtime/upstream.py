@@ -52,6 +52,9 @@ from providers.transcription import TranscriptionAdapter
 from providers.transport import bounded
 from token_policy import Meter
 from video_delivery import VideoError
+from websockets.exceptions import WebSocketException
+
+type Payload = dict[str, Any]
 
 if TYPE_CHECKING:
     from ssl import SSLContext
@@ -63,7 +66,7 @@ if TYPE_CHECKING:
     from token_policy import Policy
 
 
-def _completion(meta, message, usage):
+def _completion(meta: Payload, message: Payload, usage: Payload) -> Payload:
     answer = {
         **meta,
         "object": "chat.completion",
@@ -96,7 +99,7 @@ class ProviderCall:
         return self.native if self.native and not self.native.translated else None
 
     @property
-    def public_model(self):
+    def public_model(self) -> str:
         return (
             self.run.report["requested"] if self.run and self.run.alias else self.model
         )
@@ -170,7 +173,9 @@ class ProviderCall:
             )
         return Stream(source, stack)
 
-    async def prepare_codex(self, data, pool, pin):
+    async def prepare_codex(
+        self, data: Payload, pool: "Pool", pin: str | frozenset[str] | None
+    ) -> Response | tuple[Payload, Payload]:
         try:
             prepared = await compute(codex_chat.translate, data, self.model)
         except (TypeError, ValueError, RecursionError):
@@ -189,7 +194,7 @@ class ProviderCall:
         if account is None:
             return failure(503, "codex_unavailable")
 
-        def release_account():
+        def release_account() -> None:
             account.active -= 1
 
         self.stack.callback(release_account)
@@ -256,7 +261,7 @@ class ProviderCall:
             return self._codex_failure(exc.status, exc.code, exc.cause)
         except StopAsyncIteration:
             return self._codex_failure(502, "codex_turn_failed", "empty_response")
-        except (OSError, codex_chat.WebSocketException):
+        except (OSError, WebSocketException):
             dispatched = meter and meter.observation.dispatched
             return self._codex_failure(
                 502,
@@ -358,7 +363,7 @@ class ProviderCall:
         except (httpx.HTTPError, OSError, ValueError):
             return failure(503, "provider_unavailable")
 
-    def _job_failure(self, code, provider_status=None):
+    def _job_failure(self, code: str, provider_status: int | None = None) -> Response:
         status = {
             "workspace_changed": 409,
             "execution_expired": 409,
@@ -368,8 +373,11 @@ class ProviderCall:
             self.meter.observation.status = status
         return failure(status, code, provider_status=provider_status)
 
-    async def _batch(self, client, headers, data):
+    async def _batch(
+        self, client: httpx.AsyncClient, headers: dict[str, str], data: Payload
+    ) -> Response:
         meter = self.meter
+        assert meter is not None
         try:
             body = await openai_batch.generate(client, headers, meter, data)
         except openai_batch.BatchError as exc:
@@ -378,9 +386,15 @@ class ProviderCall:
         answer = public_result(body, self.model, usage=usage)
         return await self.result(answer, len(await compute(json.dumps, body)))
 
-    async def _video(self, client, headers, data, video):
+    async def _video(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        data: Payload,
+        video: str,
+    ) -> Response:
         meter = self.meter
-        usage = {}
+        usage: Payload = {}
         try:
             prompt = data["messages"][0]["content"]
             options = data.get("video", {})
@@ -404,28 +418,30 @@ class ProviderCall:
             "videos", clip, usage, len(clip["video_url"]["url"])
         )
 
-    async def _media_result(self, field, item, usage, size):
+    async def _media_result(
+        self, field: str, item: Payload, usage: Payload, size: int
+    ) -> Response:
         message = {"role": "assistant", "content": None, field: [item]}
         answer = _completion(metadata(self.model), message, usage)
         return await self.result(answer, size, checked_media=True)
 
     async def _send_http(
         self,
-        data,
+        data: Payload,
         *,
-        url,
-        headers,
-        transport,
-        tls,
-        decision,
-        protocol,
-        include_usage,
-        hide_usage,
-        provider=None,
-        video=None,
-        image=None,
-        openai=False,
-    ):
+        url: str,
+        headers: dict[str, str],
+        transport: httpx.AsyncBaseTransport | None,
+        tls: "SSLContext",
+        decision: bool,
+        protocol: str,
+        include_usage: bool,
+        hide_usage: bool,
+        provider: "Provider|None" = None,
+        video: str | None = None,
+        image: str | None = None,
+        openai: bool = False,
+    ) -> Response:
         meter, stack = self.meter, self.stack
         try:
             client = await stack.enter_async_context(
@@ -452,7 +468,11 @@ class ProviderCall:
                 return await self._video(client, headers, data, video)
             async with asyncio.timeout(310 if image else 120):
                 if protocol == "transcription":
-                    if self.transcription_adapter is None or self.audio_upload is None:
+                    if (
+                        provider is None
+                        or self.transcription_adapter is None
+                        or self.audio_upload is None
+                    ):
                         raise ValueError(
                             "Missing transcription adapter or audio upload"
                         )
@@ -527,15 +547,15 @@ class ProviderCall:
 
     async def receive(
         self,
-        upstream,
-        data,
-        decision,
-        protocol,
-        include_usage,
-        hide_usage,
-        image,
-        openai,
-    ):
+        upstream: httpx.Response,
+        data: Payload,
+        decision: bool,
+        protocol: str,
+        include_usage: bool,
+        hide_usage: bool,
+        image: str | None,
+        openai: bool,
+    ) -> Response:
         model, meter, stack = self.model, self.meter, self.stack
         status = upstream.status_code
         if not 100 <= status <= 599:
@@ -646,7 +666,7 @@ class ProviderCall:
             upstream, data, decision, protocol, image, openai
         )
 
-    async def _http_error(self, upstream, openai):
+    async def _http_error(self, upstream: httpx.Response, openai: bool) -> Response:
         meter, status = self.meter, upstream.status_code
         detail = await error_details(upstream, meter, openai=openai)
         if (
@@ -675,7 +695,15 @@ class ProviderCall:
             provider_error=detail,
         )
 
-    async def _receive_json(self, upstream, data, decision, protocol, image, openai):
+    async def _receive_json(
+        self,
+        upstream: httpx.Response,
+        data: Payload,
+        decision: bool,
+        protocol: str,
+        image: str | None,
+        openai: bool,
+    ) -> Response:
         responses = protocol == "responses"
         model, meter = self.model, self.meter
         raw = b"".join([part async for part in bounded(upstream)])
@@ -727,7 +755,9 @@ class ProviderCall:
             )
         return await self.result(result, len(raw))
 
-    async def _image_result(self, image, body, data, usage, size):
+    async def _image_result(
+        self, image: str, body: object, data: Payload, usage: Payload, size: int
+    ) -> Response:
         meter = self.meter
         try:
             picture = await image_generation.checked_result(

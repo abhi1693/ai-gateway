@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from costs.pricing import Pricing
     from database import ApiToken
     from model_registry.resolve import Binding
+    from pool import Account
     from timeline import CallLink
 
 
@@ -243,6 +244,7 @@ class Meter:
     call: dict[str, Any]
     link: "CallLink"
     intent: "CostCall"
+    selected_account: "Account"
     target: str
     circuit_key: tuple[str, str, str]
     persisted_intent: bool

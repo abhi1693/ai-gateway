@@ -2,9 +2,10 @@
 
 import base64
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import content_files
+import httpx
 from async_work import compute
 from audio_delivery import finalize_wav
 from contracts import unique_object
@@ -14,11 +15,12 @@ from providers.transport import bounded
 if TYPE_CHECKING:
     from models.capabilities import Capabilities
     from models.discovery import RequestProfile
+    from upstream import ProviderCall
 
 PATH = "/v1/audio/speech"
 
 
-def parse(raw):
+def parse(raw: bytes | bytearray) -> dict[str, Any]:
     data = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(data, dict) or data.keys() - {
         "model",
@@ -58,7 +60,7 @@ def parse(raw):
     }
 
 
-def outbound(original):
+def outbound(original: dict[str, Any]) -> dict[str, Any]:
     return {
         "model": original["model"],
         "input": original["messages"][0]["content"],
@@ -68,7 +70,11 @@ def outbound(original):
     }
 
 
-async def receive(upstream, mime, call):
+async def receive(
+    upstream: httpx.Response, mime: str, call: "ProviderCall"
+) -> Response:
+    if not call.delivery or not call.delivery.audio_format or not call.speech_adapter:
+        raise ValueError
     fmt = call.delivery.audio_format
     raw = b"".join([part async for part in bounded(upstream)])
     raw = await call.speech_adapter.speech_audio(raw, mime, fmt, call.meter)

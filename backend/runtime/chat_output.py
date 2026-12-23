@@ -25,6 +25,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from usage import Usage
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from stored_chats import Recording
     from token_policy import Meter
 
@@ -66,7 +68,9 @@ def _unbilled_rejection(status, body):
     )
 
 
-async def error_details(response, meter, *, openai):
+async def error_details(
+    response: httpx.Response, meter: "Meter|None", *, openai: bool
+) -> dict[str, Any] | None:
     """Read a bounded error once for usage and allowlisted diagnostics."""
     body = None
     mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -102,9 +106,11 @@ _EMPTY_FINISH_REASONS = ("length", "content_filter")
 _FINISH_REASONS = (None, "stop", *_EMPTY_FINISH_REASONS)
 
 
-def _result_metadata(data, model, stream):
+def _result_metadata(
+    data: dict[str, Any], model: str, stream: dict[str, Any] | None
+) -> dict[str, Any]:
     streaming = stream is not None
-    result = dict(stream) if streaming else metadata(model)
+    result = dict(stream) if stream is not None else metadata(model)
     result["object"] = "chat.completion.chunk" if streaming else "chat.completion"
     result["model"] = model_id(data.get("model", result["model"]))
     if "created" in data:
@@ -184,7 +190,14 @@ def _public_choices(choices, *, streaming, translated=False):
     return result
 
 
-def public_result(data, model, *, stream=None, usage=None, translated=False):
+def public_result(
+    data: object,
+    model: str,
+    *,
+    stream: dict[str, Any] | None = None,
+    usage: dict[str, Any] | None = None,
+    translated: bool = False,
+) -> dict[str, Any]:
     if (
         not isinstance(data, dict)
         or "error" in data
@@ -337,8 +350,14 @@ class _ChatStream:
 
 
 async def events(
-    response, model, meter=None, hide_usage=False, *, alias=None, translated=False
-):
+    response: httpx.Response,
+    model: str,
+    meter: "Meter|None" = None,
+    hide_usage: bool = False,
+    *,
+    alias: str | None = None,
+    translated: bool = False,
+) -> "AsyncGenerator[str,None]":
     stream = _ChatStream(model, meter, alias, translated)
     try:
         async for raw in event_data(response):

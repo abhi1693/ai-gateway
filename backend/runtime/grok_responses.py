@@ -11,16 +11,17 @@ from async_work import decode, encode
 from chat_output import capture_usage, event_data, metadata, stream_error
 from contracts import unique_object
 from protocols.responses import Responses
-
-from catalog import model_id
+from providers.base import model_id
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from token_policy import Meter
 
 UNSUPPORTED = {"stop", "seed", "frequency_penalty", "presence_penalty"}
 
 
-def translate(data, token_field):
+def translate(data: dict[str, Any], token_field: str) -> dict[str, Any]:
     if data.keys() & UNSUPPORTED:
         raise ValueError
     items = []
@@ -44,7 +45,7 @@ def translate(data, token_field):
                     raise ValueError
             value = parts
         items.append({"role": msg["role"], "content": value})
-    body = {
+    body: dict[str, Any] = {
         k: data[k] for k in ("model", "stream", "temperature", "top_p") if k in data
     }
     body.update(input=items, store=False, max_output_tokens=data[token_field])
@@ -99,7 +100,9 @@ def result(
         raise ValueError from exc
 
 
-async def events(upstream, model, meter, *, openai=False):
+async def events(
+    upstream: httpx.Response, model: str, meter: "Meter|None", *, openai: bool = False
+) -> "AsyncGenerator[str|dict[str,Any],None]":
     async for raw in event_data(upstream):
         event = await decode(raw, object_pairs_hook=unique_object)
         if not isinstance(event, dict) or not event.get("type"):
@@ -142,7 +145,9 @@ async def events(upstream, model, meter, *, openai=False):
     raise ValueError
 
 
-async def collect(upstream, model, meter, *, openai=False):
+async def collect(
+    upstream: httpx.Response, model: str, meter: "Meter|None", *, openai: bool = False
+) -> dict[str, Any]:
     async for value in events(upstream, model, meter, openai=openai):
         if isinstance(value, dict):
             return value
@@ -150,11 +155,21 @@ async def collect(upstream, model, meter, *, openai=False):
 
 
 async def stream(
-    upstream, model, meter, include_usage, *, public_model=None, openai=False
-):
+    upstream: httpx.Response,
+    model: str,
+    meter: "Meter|None",
+    include_usage: bool,
+    *,
+    public_model: str | None = None,
+    openai: bool = False,
+) -> "AsyncGenerator[str,None]":
     meta = {**metadata(public_model or model), "object": "chat.completion.chunk"}
 
-    async def chunk(delta, finish=None, evidence=None):
+    async def chunk(
+        delta: dict[str, Any],
+        finish: str | None = None,
+        evidence: dict[str, Any] | None = None,
+    ) -> str:
         return (
             "data: "
             + await encode(

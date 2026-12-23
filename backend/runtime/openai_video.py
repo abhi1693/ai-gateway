@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import secrets
+from typing import TYPE_CHECKING, Any
 
 import console
 import httpx
@@ -12,6 +13,9 @@ from chat_output import capture_usage
 from router_json import render
 from settings import OPENAI_BASE
 from video_delivery import LIMIT, VideoError, checked_clip, fetch
+
+if TYPE_CHECKING:
+    from token_policy import Meter
 
 CONTAINERS = OPENAI_BASE + "/containers"
 OUTPUT = "/mnt/data/video.mp4"
@@ -146,7 +150,7 @@ async def download(client, headers, meter, container_id, options):
     return await checked_clip(encoded, hosted=True, options=options)
 
 
-def check_response(response):
+def check_response(response: dict[str, Any]) -> None:
     """Only a token cutoff after a successful shell run may leave a finished file."""
     status = response.get("status")
     outputs = response.get("output")
@@ -194,11 +198,19 @@ def check_response(response):
     console.event(logging.INFO, event="hosted_video", stage="check_after_token_limit")
 
 
-async def generate(client, headers, meter, model, prompt, options, limit):
+async def generate(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter|None",
+    model: str,
+    prompt: str,
+    options: dict[str, Any],
+    limit: int | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Create, run and collect once. Never replay a paid operation on failure."""
     container_id = None
 
-    async def create():
+    async def create() -> None:
         nonlocal container_id
         name = "animation-" + secrets.token_hex(12)
         body = render(
