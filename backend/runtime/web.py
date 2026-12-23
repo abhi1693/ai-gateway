@@ -57,7 +57,11 @@ def mount_pages(
                 "'sha256-"
                 + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
                 + "'"
-                for body in re.findall(r"<script[^>]*>(.*?)</script>", html, re.DOTALL)
+                for body in re.findall(
+                    r"<script\b[^>]*>(.*?)</script\s*>",
+                    html,
+                    re.DOTALL | re.IGNORECASE,
+                )
                 if body
             )
             return HTMLResponse(

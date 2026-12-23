@@ -16,13 +16,15 @@ import { JobDraft } from "./job-draft";
 
 export function LoadPlayground({ ctx }: { ctx: Context }) {
   const [params] = useState(() => new URLSearchParams(location.search));
-  const id = params.get("chat") || "";
-  const jobId =
+  const rawId = params.get("chat") || "";
+  const rawJobId =
     params.get("job") || params.get("restart") || params.get("from") || "";
   const number = Number(params.get("turn") ?? "0");
   const index = Number(params.get("image") ?? "0");
   const valid = /^[0-9a-f]{32}$/;
-  const fromJob = !id && valid.test(jobId);
+  const id = valid.test(rawId) ? rawId : "";
+  const jobId = valid.test(rawJobId) ? rawJobId : "";
+  const fromJob = !rawId && !!jobId;
   const withResult = fromJob && !params.has("restart");
   const query = {
     refetchOnWindowFocus: false,
@@ -33,7 +35,7 @@ export function LoadPlayground({ ctx }: { ctx: Context }) {
   const chat = useGetPlaygroundChat(
     id,
     Number.isSafeInteger(number) && number > 0 ? { number } : undefined,
-    { query: { ...query, enabled: valid.test(id) } },
+    { query: { ...query, enabled: !!id } },
   );
   const job = useGetWorkspaceJob(jobId, {
     query: { ...query, enabled: fromJob },
@@ -41,7 +43,7 @@ export function LoadPlayground({ ctx }: { ctx: Context }) {
   const result = useGetWorkspaceJobResult(jobId, {
     query: { ...query, enabled: withResult },
   });
-  if ((id && !valid.test(id)) || (jobId && !valid.test(jobId)))
+  if ((rawId && !id) || (rawJobId && !jobId))
     return (
       <>
         <p role="alert">Invalid workspace link.</p>

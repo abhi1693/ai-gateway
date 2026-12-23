@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   backend:
-    uses: abhi1693/actions/.github/workflows/python-ci.yml@v1
+    uses: abhi1693/actions/.github/workflows/python-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     with:
       enable-cache: true
       python-version: '3.14'
@@ -34,7 +34,7 @@ jobs:
       test-results-name: backend-${{ github.run_attempt }}
 
   typing:
-    uses: abhi1693/actions/.github/workflows/python-ci.yml@v1
+    uses: abhi1693/actions/.github/workflows/python-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     with:
       enable-cache: true
       python-version: '3.14'
@@ -53,7 +53,7 @@ jobs:
         uv run --locked --no-build python ../.github/scripts/check_typing.py "${BASE_SHA:-HEAD^}"
 
   frontend:
-    uses: abhi1693/actions/.github/workflows/node-ci.yml@v1
+    uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     with:
       enable-cache: true
       node-version: '26.12.1'
@@ -71,7 +71,7 @@ jobs:
       browser-results-path: frontend/diagnostics
 
   codex:
-    uses: abhi1693/actions/.github/workflows/node-ci.yml@v1
+    uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     with:
       runs-on: ubuntu-24.04-arm
       enable-cache: true
@@ -184,7 +184,7 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
       - name: Authenticate to SonarQube Cloud
-        uses: SonarSource/sonarqube-auth-action@v1.2
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
       - name: Analyze with SonarQube Cloud
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
 

@@ -145,7 +145,20 @@ async def _retrieve_search(
         started = time.monotonic()
         rows = await searxng.search(scope["search_query"])
     except searxng.SearchError as exc:
-        return failure(502, str(exc))
+        code = next(
+            (
+                known
+                for known in (
+                    "searxng_unavailable",
+                    "searxng_no_results",
+                    "searxng_unconfigured",
+                    "search_query_required",
+                )
+                if exc.args == (known,)
+            ),
+            "searxng_unavailable",
+        )
+        return failure(502, code)
     if meter:
         meter.searxng = {
             "duration_ms": round((time.monotonic() - started) * 1000),

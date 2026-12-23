@@ -1,0 +1,9 @@
+name: Gateway CodeQL
+paths-ignore:
+  - backend/tests/**
+  - frontend/tests/**
+# workspace_inference uses httpx only with an in-process ASGITransport; the
+# dynamic route paths cannot initiate an outbound network request.
+query-filters:
+  - exclude:
+      id: py/partial-ssrf

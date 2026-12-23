@@ -17,20 +17,24 @@ export async function workspaceFetch(
   url: string,
   options: RequestInit = {},
 ): Promise<Response> {
+  const target = new URL(url, location.origin);
+  if (target.origin !== location.origin || !target.pathname.startsWith("/api/"))
+    throw new ApiError(400, "Invalid API path.");
+  const path = target.pathname + target.search;
   const headers = new Headers(options.headers);
   if (
     binding &&
     (options.method ?? "GET") === "GET" &&
-    url.startsWith("/api/")
+    path.startsWith("/api/")
   ) {
     headers.set("X-CSRF-Token", binding);
   }
-  if (/^\/api\/workspace(?:[/?]|$)/.test(url)) {
+  if (/^\/api\/workspace(?:[/?]|$)/.test(path)) {
     const id = workspaceId();
     if (!id) throw new ApiError(400, "Select a workspace to continue.");
     headers.set("X-Workspace-ID", id);
   }
-  return fetch(url, {
+  return fetch(path, {
     ...options,
     headers,
     credentials: "same-origin",

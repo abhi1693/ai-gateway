@@ -152,6 +152,14 @@ class FileProblem(ValueError):
     """Only fixed codes are safe for returning parser errors to callers."""
 
 
+def problem_code(exc: FileProblem) -> str:
+    """Return only a known public error code, never exception text."""
+    for code in FILE_ERRORS:
+        if exc.args == (code,):
+            return code
+    return "invalid_request"
+
+
 def filename(name: object, format: str | None = None) -> str:
     if (
         not isinstance(name, str)

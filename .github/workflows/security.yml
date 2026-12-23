@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   security:
-    uses: abhi1693/actions/.github/workflows/security.yml@v1
+    uses: abhi1693/actions/.github/workflows/security.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     permissions:
       actions: read
       contents: read
@@ -22,14 +22,10 @@ jobs:
       npm-include-dev: false
       npm-severity: high
       codeql-languages: '["actions","javascript-typescript","python"]'
-      codeql-trusted-workflows: >-
-        ["abhi1693/actions/.github/workflows/python-ci.yml@v1",
-         "abhi1693/actions/.github/workflows/node-ci.yml@v1",
-         "abhi1693/actions/.github/workflows/security.yml@v1",
-         "abhi1693/actions/.github/workflows/container-images.yml@v1"]
+      codeql-config: .github/codeql.yml
 
   codex:
-    uses: abhi1693/actions/.github/workflows/security.yml@v1
+    uses: abhi1693/actions/.github/workflows/security.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0
     with:
       enable-cache: true
       artifact-prefix: codex

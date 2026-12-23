@@ -316,7 +316,7 @@ async def payload(
     except OverflowError:
         return failure(413, "request_too_large")
     except content_files.FileProblem as exc:
-        return failure(400, str(exc))
+        return failure(400, content_files.problem_code(exc))
     except (TypeError, ValueError, RecursionError, TimeoutError):
         return failure(400, "invalid_request")
 
