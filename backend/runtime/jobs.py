@@ -9,6 +9,7 @@ from functools import wraps
 import batches
 import content_files
 import job_store as store
+import videos
 from async_work import compute
 from chat_protocol import failure
 from cryptography.fernet import InvalidToken
@@ -128,20 +129,33 @@ def install(api, cfg, selection, disabled):
     @api.get("/v1/jobs/{job_id}/result")
     @endpoint
     async def result(request: Request, job_id: str):
+        return await read_result(request, job_id)
+
+    async def read_result(request, job_id, *, video=False):
         meter = request.scope["token_meter"]
-        view, encrypted, job = await store.lookup(meter, job_id, result=True)
+        view, encrypted, job = await store.lookup(
+            meter, job_id, result=True, video=video
+        )
         if encrypted is not None:
             try:
-                data = await compute(store.result_bytes, job, encrypted)
-            except InvalidToken:
+                data = await compute(
+                    videos.mp4 if video else store.result_bytes, job, encrypted
+                )
+            except (InvalidToken, ValueError, KeyError, TypeError, IndexError):
                 return failure(503, "job_result_unavailable")
             if time.time() >= job.expires:
                 return failure(410, "job_expired")
             # Recheck after potentially expensive decryption, including deletion.
-            current, _, _ = await store.lookup(meter, job_id)
+            current, _, _ = await store.lookup(meter, job_id, video=video)
             if current["status"] != "succeeded":
                 return failure(410, "job_expired")
-            response = Response(data, media_type="application/json", headers=PRIVATE)
+            response = Response(
+                data,
+                media_type="video/mp4" if video else "application/json",
+                headers=PRIVATE,
+            )
+            if video:
+                response.headers["X-Content-Type-Options"] = "nosniff"
         elif view["status"] in store.PENDING:
             response = failure(409, "job_pending", 1)
         elif view.get("error"):
@@ -160,6 +174,7 @@ def install(api, cfg, selection, disabled):
         return response
 
     batches.install(api, submission, endpoint, result)
+    videos.install(api, submission, endpoint, read_result)
 
     @api.get("/v1/jobs/{job_id}/events")
     @endpoint

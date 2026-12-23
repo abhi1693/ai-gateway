@@ -27,6 +27,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `GET /v1/traces` | The latest 50 admitted requests for this credential under the current grants and workspace revision. `data` contains summaries, `quality` aggregates caller feedback. |
 | `GET /v1/traces/{trace_id}` | Retrieve one summary by `X-AI-Trace-ID` under the same permissions as the list, including records outside the latest 50. Returns the summary directly. Unknown, inaccessible and expired IDs return 404. Retention is 30 days. |
 | `POST /v1/feedback` | Replace a rating on a completed trace belonging to this credential. Send `trace_id` and boolean `accepted`. Optional `score` is between zero and one. See [feedback reasons](../README.md#traces-and-application-feedback). |
+| `POST /v1/videos`, `GET /v1/videos` | [Generate and list videos](#video-generation). Poll or delete by ID and download MP4 content. |
 | `GET /v1/models?purpose=image` or `GET /v1/models?purpose=video` | Only permitted targets with the requested output capability. The response can be empty. Check model-specific options before dispatch. |
 | `GET /v1/models?purpose=decision` and `POST /v1/systemone` | Standalone decisions on permitted decision connections. Use `OPTIONS /v1/systemone` for fields and question types. Alias-only tokens cannot call these directly. |
 
@@ -460,7 +461,28 @@ Use `POST /v1/chat/completions/validate` to check the image request with its fil
 
 ### Video generation
 
-Choose a target from `GET /v1/models?purpose=video`. Use one user prompt. Omit prior turns, web search, streaming, sampling and reasoning options. Require `"modalities":["video"]` explicitly. The API never starts a hosted container based on prompt wording. The Jobs form can suggest video or ask you to choose an output.
+Choose a model or alias from `GET /v1/models?purpose=video`. Check its detail endpoint with the same purpose for `supported_endpoints`, `video_backend`, `video_aspect_ratios` and `video_durations`. Choose settings supported together by one variant.
+
+#### Asynchronous video API
+
+Send JSON or multipart text fields with the same gateway token throughout. Replace the model below with a permitted target. OpenRouter uses its video models and direct OpenAI accounts use hosted animation.
+
+```sh
+curl -i "$BASE_URL/v1/videos" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"studio/gpt-6.3-astra","prompt":"Animate a bouncing ball","seconds":"4","aspect_ratio":"16:9"}'
+```
+
+Only `model` and `prompt` are required. Use `seconds` or `duration` for whole seconds. Use `aspect_ratio` or `size` for framing. **Size only selects an aspect ratio.** For example, `1280x720` selects `16:9` and the backend determines the resolution. Reference uploads and thumbnail variants are unsupported.
+
+- A queued request returns HTTP 202. Poll the `Location` URL (`GET /v1/videos/{video_id}`) until the status changes from `queued` or `in_progress`. Check `error` on failure. Progress is 100 on completion and 0 otherwise.
+- For `completed`, download `GET /v1/videos/{video_id}/content` before `expires_at`. The response is binary MP4. Pending downloads return 409 and expired results return 410 while retained.
+- `GET /v1/videos` lists this token’s explicit video jobs created since migration 045, including those submitted through Jobs. Use `limit` (1–100, default 50), `order` (`desc` by default or `asc`) and `after` (previous page’s `last_id`).
+- `DELETE /v1/videos/{video_id}` requests cancellation or erases a completed result from the shared job. A running cancellation can return 202. Provider charges may still apply.
+
+#### Chat Completions and Jobs
+
+Use one user prompt. Omit prior turns, web search, streaming, sampling and reasoning options. Require `"modalities":["video"]` explicitly. The API never starts a hosted container based on prompt wording. The Jobs form can suggest video or ask you to choose an output.
 
 New direct OpenAI API key and OpenRouter accounts enable video by default. Existing accounts keep their settings. For a direct OpenAI API key, check **Enable OpenAI-hosted video** on the account and refresh after changes. A supported model can offer several variants on the same ID. Look for `video_backend: "openai_hosted"` and `video` in that variant’s `output_modalities`. Ordinary chat still uses the chat endpoint. The example assumes a connection named `studio`. Substitute an ID returned for your token.
 

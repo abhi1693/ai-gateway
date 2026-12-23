@@ -110,6 +110,7 @@ FILE_ERRORS = {
     "hosted_video_refused": "OpenAI declined to create this video.",
     "video_format_mismatch": "The MP4 did not match the requested aspect ratio or duration. Try a simpler clip.",
     "video_too_large": "The provider returned a video over 12 MiB. Request a shorter clip.",
+    "invalid_video_request": "Send a model and one text prompt. Use seconds or duration, and aspect_ratio or size. Reference uploads are unsupported.",
     "unsupported_video_options": "Choose an aspect ratio and duration supported together by this video model, or use the model defaults.",
     "video_model_required": 'Video requires a video generation model. Reuse the prompt with Video (.mp4) or send modalities ["video"] to an eligible model.',
     "video_request_required": "Select Video (.mp4) as the output format for this model.",

@@ -9,6 +9,7 @@ import httpx
 from async_work import compute, decode
 from contracts import unique_object
 
+PATH = "/v1/videos"
 LIMIT = 12 * 1024 * 1024
 VIDEO_TYPES = {"video/mp4", "application/mp4", "application/octet-stream"}
 CONTAINER_TYPES = VIDEO_TYPES | {"", "application/binary", "binary/octet-stream"}

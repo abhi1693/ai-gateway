@@ -427,12 +427,15 @@ class Observer:
             "/v1/images/generations": "image",
             "/v1/images/edits": "image",
             "/v1/images/variations": "image",
+            "/v1/videos": "video",
             "/v1/systemone": "decision",
             "/v1/feedback": "feedback",
             "/v1/traces": "traces",
         }.get(scope["path"], "workspace")
         if scope.get("job_claim"):
             operation = "job_execution"
+        elif scope["path"].startswith("/v1/videos/"):
+            operation = "video"
         elif scope["path"].startswith("/v1/traces/"):
             operation = "traces"
         elif scope["path"].startswith("/v1/models/"):

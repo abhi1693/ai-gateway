@@ -245,7 +245,7 @@ class JobSubmission:
             saved["x-ai-processing"] = "batch"
         return requested, saved
 
-    async def enqueue(self, request, body, headers, *, restart_of=None):
+    async def create(self, request, body, headers, *, restart_of=None):
         queue = request.scope["job_queue"]
         meter = request.scope["token_meter"]
         requested, saved = self.validate(request, body, headers)
@@ -270,6 +270,10 @@ class JobSubmission:
         queue.record("submitted" if created else "replayed")
         if created:
             queue.wake.set()
+        return view
+
+    async def enqueue(self, request, body, headers, *, restart_of=None):
+        view = await self.create(request, body, headers, restart_of=restart_of)
         return JSONResponse(
             view,
             status_code=202 if view["status"] in store.PENDING else 200,

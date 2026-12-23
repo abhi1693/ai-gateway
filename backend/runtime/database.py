@@ -1132,6 +1132,9 @@ class InferenceJob(SQLModel, table=True):
     batch: bool = False
     group_id: str | None = None
     group_item: bytes | None = None
+    video_options: dict | None = Field(
+        default=None, sa_column=Column(JSONB(none_as_null=True))
+    )
     # The original can age out of history before an explicitly restarted job.
     restart_of: str | None = None
     scope: str

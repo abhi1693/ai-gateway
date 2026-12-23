@@ -27,6 +27,7 @@ _API_PATHS = {
     "/v1/images/generations",
     "/v1/images/edits",
     "/v1/images/variations",
+    "/v1/videos",
     "/v1/messages/count_tokens",
     "/v1/responses/input_tokens",
     "/v1/messages",

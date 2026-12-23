@@ -126,6 +126,9 @@ def prepare(meter, body, headers, dedupe, ttl, target, restart_of=None):
         owner=meter.owner,
         token_id=meter.identifier,
         target=target,
+        video_options=body.get("video", {})
+        if "video" in body.get("modalities", ())
+        else None,
         batch=headers.get("x-ai-processing") == "batch",
         restart_of=restart_of,
         scope=journal.scope(meter),
@@ -293,18 +296,20 @@ async def recent(meter):
         return [describe(job) for job in rows]
 
 
-async def lookup(meter, identifier, *, result=False, cancel=False):
+async def lookup(meter, identifier, *, result=False, cancel=False, video=False):
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
         await authorize(session, meter)
         query = scoped(meter, include_input=result).where(Job.id == identifier)
+        if video:
+            query = query.where(Job.video_options.is_not(None))
         if cancel:
             query = query.with_for_update()
         job = (await session.exec(query)).first()
         if job is None:
-            raise HTTPException(404, "job_not_found")
+            raise HTTPException(404, "video_not_found" if video else "job_not_found")
         now = time.time()
         if cancel:
             cancel_or_erase(job, now)

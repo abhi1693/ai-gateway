@@ -18,6 +18,7 @@ import rerank
 import routing
 import speech
 import transcription
+import video_delivery
 from async_work import compute
 from chat_protocol import (
     DECISION_FIELDS,
@@ -126,6 +127,15 @@ def describe(method, **fields):
     )
 
 
+def video_metadata(profile):
+    backend = profile.video_backend
+    return {
+        "video_aspect_ratios": profile.video_ratios,
+        "video_durations": profile.video_durations,
+        "video_backend": "openrouter" if backend == "video" else backend,
+    }
+
+
 def summarize(profiles):
     """Keep combinations together. Union alone can suggest impossible requests."""
     common = None
@@ -134,7 +144,6 @@ def summarize(profiles):
     for profile, count in profiles.items():
         params = profile.parameters
         efforts = profile.reasoning_efforts
-        backend = profile.video_backend
         common = set(params) if common is None else common.intersection(params)
         levels = (
             set(efforts or ()) if levels is None else levels.intersection(efforts or ())
@@ -157,9 +166,7 @@ def summarize(profiles):
                 "input_modalities": profile.input_modalities,
                 "output_modalities": profile.output_modalities,
                 **dict(profile.image_fields),
-                "video_aspect_ratios": profile.video_ratios,
-                "video_durations": profile.video_durations,
-                "video_backend": "openrouter" if backend == "video" else backend,
+                **video_metadata(profile),
                 "audio_formats": profile.audio_formats if "audio" in params else (),
             }
         )
@@ -198,6 +205,8 @@ def model_endpoints(variants, purpose, provider):
         and (protocol := native_protocol(provider))
     ):
         paths.extend([f"/v1/{protocol}", f"/v1/{COUNT_PATHS[protocol]}"])
+    if any(v.get("video_backend") for v in variants):
+        paths.append(video_delivery.PATH)
     if any(v.get("image_min_inputs") == 0 for v in variants):
         paths.append(image_generation.PATH)
     if any(v.get("image_editing") for v in variants):
@@ -241,6 +250,8 @@ def model_metadata(profiles, limit, purpose, provider):
             "reasoning_efforts": shape.reasoning_efforts,
             **flags,
         }
+        if shape.video_backend:
+            variant.update(video_metadata(shape))
         if "image" in (shape.output_modalities or ()):
             image = dict(shape.image_fields)
             for key in (
