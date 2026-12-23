@@ -346,3 +346,32 @@ async def test_storage_does_not_delay_first_chunk(storage):
     ) as c:
         res = await c.post(CHAT, json={**DIRECT, "store": True, "stream": True})
         assert first.is_set() and res.text.endswith("data: [DONE]\n\n")
+
+
+async def test_malformed_stored_chat_is_unavailable(storage):
+    import response_store
+
+    await seed(storage, Policy())
+    router = Router(storage, transport=httpx.MockTransport(provider([], "Hello")))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as client:
+        made = await client.post(CHAT, json={**DIRECT, "store": True})
+        key = made.json()["id"]
+        path = CHAT + "/" + key
+        async with db.AsyncSession(storage) as session, session.begin():
+            row = await session.get(db.StoredResponse, key)
+            row.payload = response_store.encrypt(
+                row, [made.json(), ["private malformed message"], DIRECT["model"]]
+            )
+
+        for response in (
+            await client.get(CHAT),
+            await client.get(path),
+            await client.get(path + "/messages"),
+            await client.post(path, json={"metadata": {}}),
+        ):
+            assert response.status_code == 503
+            assert "chat_storage_unavailable" in response.text
+            assert "private malformed message" not in response.text
+        assert (await client.delete(path)).status_code == 200

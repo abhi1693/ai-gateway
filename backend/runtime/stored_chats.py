@@ -5,11 +5,11 @@ import re
 import secrets
 import time
 from collections import defaultdict
+from collections.abc import Mapping
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import conversations
-import database as db
 import job_store
 import queue_pages
 import response_store as store
@@ -20,21 +20,25 @@ from content_files import WIRE_LIMIT
 from cryptography.fernet import InvalidToken
 from database import StoredResponse as Record
 from fastapi import HTTPException, Request
+from protocols.base import Payload
 from router_json import render
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import select
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
     from fastapi import FastAPI, Response
+    from token_policy import Meter
+
+type Snapshot = tuple[list[Payload], dict[str, str], str]
+type StoredChat = tuple[Payload, list[Payload], str]
 
 PATH = "/v1/chat/completions"
 RESOURCE = PATH + "/{completion_id}"
 KIND = "chat.completion"
 
 
-def capture(data: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, str], str]:
+def capture(data: Payload) -> Snapshot:
     if not isinstance(data.get("messages"), list) or not isinstance(
         data.get("model"), str
     ):
@@ -46,24 +50,24 @@ def capture(data: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, str],
     return deepcopy(data["messages"]), metadata, data["model"]
 
 
-def pack(row, snapshot, body):
+def pack(
+    row: Record, snapshot: Snapshot, body: bytes | Payload
+) -> tuple[bytes, bytes | None]:
     messages, metadata, model = snapshot
-    buffered = isinstance(body, bytes)
-    if buffered:
-        body = json.loads(body)
-    body.update(id=row.id, metadata=metadata, object=KIND)
-    body.setdefault("created", int(time.time()))
-    body.setdefault("model", model)
-    encrypted = store.encrypt(row, [body, messages, model])
-    return encrypted, render(body) if buffered else None
+    document: Payload = json.loads(body) if isinstance(body, bytes) else body
+    document.update(id=row.id, metadata=metadata, object=KIND)
+    document.setdefault("created", int(time.time()))
+    document.setdefault("model", model)
+    encrypted = store.encrypt(row, [document, messages, model])
+    return encrypted, render(document) if isinstance(body, bytes) else None
 
 
 async def save(
     request: "Request",
-    snapshot: "tuple[list[dict[str, Any]], dict[str, Any], str]",
+    snapshot: Snapshot,
     response: "Response",
 ) -> "Response":
-    meter = request.scope["token_meter"]
+    meter: Meter = request.scope["token_meter"]
     row = store.new_row(
         meter, f"chatcmpl-{time.time_ns():020d}" + secrets.token_hex(16)
     )
@@ -71,7 +75,8 @@ async def save(
         response.recording = Recording(meter, row, snapshot)
         return response
     try:
-        body = await persist(meter, row, snapshot, response.body)
+        body = await persist(meter, row, snapshot, bytes(response.body))
+        assert body is not None
     except HTTPException as exc:
         return failure(exc.status_code, exc.detail)
     except SQLAlchemyError:
@@ -82,9 +87,11 @@ async def save(
     return response
 
 
-async def persist(meter, row, snapshot, body):
+async def persist(
+    meter: "Meter", row: Record, snapshot: Snapshot, body: bytes | Payload
+) -> bytes | None:
     row.payload, raw = await compute(pack, row, snapshot, body)
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+    async with AsyncSession(meter.engine) as session, session.begin():
         await job_store.authorize(session, meter, read=False)
         session.add(row)
     return raw
@@ -93,12 +100,12 @@ async def persist(meter, row, snapshot, body):
 class Choice:
     """Join interleaved text and function arguments without repeated string copies."""
 
-    def __init__(self):
-        self.message = {"role": "assistant"}
-        self.tools = {}
-        self.finish = None
+    def __init__(self) -> None:
+        self.message: Payload = {"role": "assistant"}
+        self.tools: dict[int, Payload] = {}
+        self.finish: str | None = None
 
-    def add(self, choice):
+    def add(self, choice: Payload) -> None:
         self.finish = choice["finish_reason"]
         delta = choice["delta"]
         for field, value in delta.items():
@@ -123,7 +130,7 @@ class Choice:
             else:
                 self.message[field] = value
 
-    def result(self, index):
+    def result(self, index: int) -> Payload:
         if not self.finish:
             raise ValueError
         for field in ("content", "refusal"):
@@ -141,12 +148,12 @@ class Choice:
 class Recording:
     """Observe only public SSE frames, including alias and cache replays."""
 
-    def __init__(self, meter, row, snapshot):
+    def __init__(self, meter: "Meter", row: Record, snapshot: Snapshot) -> None:
         self.meter = meter
         self.row = row
         self.snapshot = snapshot
-        self.body = {}
-        self.choices = defaultdict(Choice)
+        self.body: Payload = {}
+        self.choices: defaultdict[int, Choice] = defaultdict(Choice)
         self.size = 0
 
     def append(self, raw: bytes) -> bytes:
@@ -163,7 +170,7 @@ class Recording:
             )
         return b"data: " + render(chunk) + b"\n\n"
 
-    def result(self):
+    def result(self) -> Payload:
         if not self.choices:
             raise ValueError
         self.body["choices"] = [self.choices[i].result(i) for i in sorted(self.choices)]
@@ -192,19 +199,37 @@ class Recording:
         return raw
 
 
-def check(key):
+def check(key: str) -> None:
     if not re.fullmatch("chatcmpl-[0-9]{20}[0-9a-f]{32}", key):
         raise HTTPException(404, "chat_completion_not_found")
 
 
-def decode(row):
+def unpack(raw: bytes) -> StoredChat:
     try:
-        return json.loads(store.decrypt(row))
+        body, values, model = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        raise HTTPException(503, "chat_storage_unavailable") from None
+    if not (
+        isinstance(body, dict)
+        and isinstance(body.get("metadata"), dict)
+        and isinstance(body.get("id"), str)
+        and isinstance(body.get("model"), str)
+        and isinstance(values, list)
+        and all(isinstance(message, dict) for message in values)
+        and isinstance(model, str)
+    ):
+        raise HTTPException(503, "chat_storage_unavailable")
+    return body, values, model
+
+
+def decode(row: Record) -> StoredChat:
+    try:
+        return unpack(store.decrypt(row))
     except InvalidToken:
         raise HTTPException(503, "chat_storage_unavailable") from None
 
 
-def page_options(params):
+def page_options(params: Mapping[str, str]) -> tuple[str, int, dict[str, str]]:
     order = params.get("order", "asc")
     limit = params.get("limit", "20")
     if order not in ("asc", "desc") or not re.fullmatch("[1-9][0-9]?|100", limit):
@@ -220,27 +245,27 @@ def page_options(params):
     return order, int(limit), conversations.metadata(tags, error="invalid_request")
 
 
-async def listing(meter, params):
+async def listing(meter: "Meter", params: Mapping[str, str]) -> Payload:
     order, limit, tags = page_options(params)
     model = params.get("model")
     query = select(Record).where(
-        *store.scope_filters(meter), Record.id.startswith("chatcmpl-")
+        *store.scope_filters(meter), col(Record.id).startswith("chatcmpl-")
     )
     asc = order == "asc"
-    rows = []
+    rows: list[Payload] = []
     total = 0
     more = False
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+    async with AsyncSession(meter.engine) as session, session.begin():
         await job_store.authorize(session, meter)
         if "after" in params:
             key = params["after"]
             check(key)
             if not await session.scalar(
-                select(Record.id).where(*store.visible(meter, key))
+                select(col(Record.id)).where(*store.visible(meter, key))
             ):
                 raise HTTPException(404, "chat_completion_not_found")
-            query = query.where(Record.id > key if asc else Record.id < key)
-        query = query.order_by(Record.id if asc else Record.id.desc())
+            query = query.where(col(Record.id) > key if asc else col(Record.id) < key)
+        query = query.order_by(col(Record.id) if asc else col(Record.id).desc())
         stream = await session.stream_scalars(query.execution_options(yield_per=1))
         try:
             async for row in stream:
@@ -256,14 +281,14 @@ async def listing(meter, params):
         finally:
             await stream.close()
     if rows:
-        async with db.AsyncSession(meter.engine) as session, session.begin():
+        async with AsyncSession(meter.engine) as session, session.begin():
             await job_store.authorize(session, meter)
             ids = [entry["id"] for entry in rows]
             visible = set(
                 (
                     await session.exec(
-                        select(Record.id).where(
-                            *store.scope_filters(meter), Record.id.in_(ids)
+                        select(col(Record.id)).where(
+                            *store.scope_filters(meter), col(Record.id).in_(ids)
                         )
                     )
                 ).all()
@@ -272,18 +297,18 @@ async def listing(meter, params):
     return queue_pages.listing(rows, more)
 
 
-def messages(key, values, params):
+def messages(key: str, values: list[Payload], params: Mapping[str, str]) -> Payload:
     items = [{**message, "id": f"{key}-{i}"} for i, message in enumerate(values)]
     return queue_pages.item_page(items, {"order": "asc", **params}, "chat_completion")
 
 
-async def update(request, key):
+async def update(request: Request, key: str) -> Payload:
     data = await conversations.read(request)
     if data.keys() != {"metadata"}:
         raise HTTPException(400, "invalid_request")
     metadata = conversations.metadata(data["metadata"], error="invalid_request")
-    meter = request.scope["token_meter"]
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+    meter: Meter = request.scope["token_meter"]
+    async with AsyncSession(meter.engine) as session, session.begin():
         await job_store.authorize(session, meter, read=False)
         row = await session.scalar(
             select(Record).where(*store.visible(meter, key)).with_for_update()
@@ -298,11 +323,11 @@ async def update(request, key):
 
 def install(
     api: "FastAPI",
-    endpoint: "Callable[[Callable[..., Awaitable[Response]]], Callable[..., Awaitable[Response]]]",
+    endpoint: store.Endpoint,
 ) -> None:
     @api.get(PATH)
     @endpoint
-    async def recent(request: Request):
+    async def recent(request: Request) -> "Response":
         data = await listing(request.scope["token_meter"], request.query_params)
         return await json_response(data, headers=store.PRIVATE)
 
@@ -311,9 +336,9 @@ def install(
     @api.post(RESOURCE)
     @api.delete(RESOURCE)
     @endpoint
-    async def resource(request: Request, completion_id: str):
+    async def resource(request: Request, completion_id: str) -> "Response":
         check(completion_id)
-        meter = request.scope["token_meter"]
+        meter: Meter = request.scope["token_meter"]
         history = request.url.path.endswith("/messages")
         if not history and request.query_params:
             return failure(400, "invalid_request")
@@ -323,7 +348,7 @@ def install(
             body = await update(request, completion_id)
         else:
             _, raw = await store.load(meter, completion_id, KIND)
-            body, values, _ = await compute(json.loads, raw)
+            body, values, _ = await compute(unpack, raw)
             if history:
                 body = await compute(
                     messages, completion_id, values, request.query_params
