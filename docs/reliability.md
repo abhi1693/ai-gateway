@@ -103,6 +103,21 @@ Separate whole-run comparisons were noisy. Even the unchanged direct JSON path m
 
 Single-caller p95 rose slightly in both modes. An isolated two-target test over 1,000 iterations after 100 warm-ups measured median ranking time of 0.133 → 0.131 ms with one model per catalog and 0.525 → 0.131 ms with 10,000 models per catalog. Both targets pinned one model. Applying the selected flat policy took 0.127 → 0.003 ms including scheduling.
 
+### Live availability reads for aliases
+
+Requests on the same event loop and database engine can share a pending quota and circuit read when their workspace, revision and connection set match. Sharing ends before SQL execution. A retry arriving after dispatch starts a new read. Each caller still applies its own account quota reports.
+
+Compared with `bc54b17`, the pooled PostgreSQL 17 profile alternated versions every four requests. Each case used five warm-ups and 400 timed uncached Responses requests per version with input `hi` and alias `test`. Every request reached the mock provider. Times exclude external inference and network latency.
+
+| Callers | Mode | Availability queries | p50 ms | p95 ms | First text p50 ms | Requests/s |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | JSON | 400 → 400 | 19.07 → 18.85 | 26.74 → 27.26 | — | 50.92 → 51.49 |
+| 1 | Stream | 400 → 400 | 19.14 → 19.89 | 27.29 → 28.16 | 13.24 → 14.03 | 50.40 → 48.39 |
+| 4 | JSON | 400 → 237 | 36.10 → 36.41 | 48.98 → 48.27 | — | 92.68 → 93.96 |
+| 4 | Stream | 400 → 209 | 37.85 → 36.76 | 48.95 → 49.73 | 27.77 → 27.16 | 93.55 → 94.71 |
+
+Four concurrent callers issued 44.25% fewer availability statements across both modes. Latency changes were mixed in this run, including slower single-caller streaming.
+
 ### Async request path
 
 Three runs per mode used a fresh PostgreSQL 18 instance per run and 200 timed requests per case. The table shows the median of the three run-level p95 measurements for the validated route. This measures inline requests. Background jobs also wait for queue capacity.

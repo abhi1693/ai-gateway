@@ -140,24 +140,46 @@ class Snapshots:
 
         self.cache = OrderedDict()
         self.locks = WeakValueDictionary()
+        self.pending_reads = {}
 
-    @staticmethod
-    async def _availability(meter, names):
-        async with meter.engine.connect() as connection:
-            # Fetch quota and revision together in one read-only statement.
+    async def _availability(self, engine, key):
+        # Only callers already waiting when the statement starts may share its
+        # snapshot. A later retry must see any new quota or circuit writes.
+        loop = asyncio.get_running_loop()
+        pending = (loop, engine, key)
+        task = self.pending_reads.get(pending)
+        if task is None:
+            task = loop.create_task(self._read_availability(pending))
+            self.pending_reads[pending] = task
+
+            def finished(done):
+                # Checkout may fail before the statement starts. Never remove
+                # a subsequent read, even if every original waiter disconnected.
+                if self.pending_reads.get(pending) is done:
+                    del self.pending_reads[pending]
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(finished)
+        return await asyncio.shield(task)
+
+    async def _read_availability(self, pending):
+        _, engine, (owner, revision, names) = pending
+        async with engine.connect() as connection:
             await connection.execution_options(isolation_level="AUTOCOMMIT")
+            self.pending_reads.pop(pending, None)
             rows = (
                 await connection.execute(
                     AVAILABILITY,
                     {
-                        "owner_id": meter.owner,
+                        "owner_id": owner,
                         "names": names,
-                        "revision": meter.revision,
+                        "revision": revision,
                     },
                 )
             ).all()
         quotas, circuits = {}, {}
-        if not rows or any(row.revision != meter.revision for row in rows):
+        if not rows or any(row.revision != revision for row in rows):
             raise HTTPException(409, "workspace_changed")
         for row in rows:
             if row.model is not None:
@@ -177,8 +199,7 @@ class Snapshots:
 
     async def get(self, meter, names, quotas, *, prices_only=False):
         key = (meter.owner, meter.revision, tuple(sorted(names)))
-        # Only serialize cache fills for the same key. Warm requests still
-        # check the revision and quotas, independently and outside the lock.
+        # Serialize cache fills only. Live availability stays outside this lock.
         async with self.locks.setdefault(key, asyncio.Lock()):
             item = self.cache.get(key)
             now = time.time()
@@ -207,7 +228,7 @@ class Snapshots:
         # cost. Authorization still happens in the admission transaction.
         if prices_only:
             return details
-        fresh, circuits = await self._availability(meter, names)
+        fresh, circuits = await self._availability(meter.engine, key)
         return {
             n: {
                 **v,

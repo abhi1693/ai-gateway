@@ -9,6 +9,8 @@ from time import perf_counter
 
 import database as db
 import httpx
+import routing
+from sqlalchemy import event
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_alias_execution import AUTH, make
 from test_aliases import A, B
@@ -35,6 +37,13 @@ async def test_profile_responses(storage):
             )
         row.config = cfg
     calls = 0
+    reads = 0
+
+    @event.listens_for(storage.sync_engine, "before_execute")
+    def count_reads(conn, clause, multiparams, params, options):
+        nonlocal reads
+        if clause is routing.AVAILABILITY:
+            reads += 1
 
     def provider(req):
         nonlocal calls
@@ -86,7 +95,7 @@ async def test_profile_responses(storage):
                     for _ in range(5):
                         await one(body)
                     samples = []
-                    calls = 0
+                    calls = reads = 0
                     start = perf_counter()
                     for offset in range(0, count, concurrency):
                         samples.extend(
@@ -99,6 +108,8 @@ async def test_profile_responses(storage):
                         )
                     elapsed = perf_counter() - start
                     assert calls == count
+                    if model == "test":
+                        assert 0 < reads <= count
                     times, first = map(sorted, zip(*samples, strict=True))
 
                     def percentile(values, p):
@@ -111,6 +122,7 @@ async def test_profile_responses(storage):
                                 "stream": stream,
                                 "concurrency": concurrency,
                                 "requests": count,
+                                "availability_queries": reads,
                                 "p50": percentile(times, 0.5),
                                 "p95": percentile(times, 0.95),
                                 "ttft": percentile(first, 0.5) if stream else None,

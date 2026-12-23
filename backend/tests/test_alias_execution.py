@@ -1059,6 +1059,73 @@ async def test_alias_only_token_permits_internal_classifier_and_evaluator(storag
         assert len(answers) == 2
 
 
+async def test_availability_shares_only_before_dispatch(storage, monkeypatch):
+    import routing
+    from sqlalchemy.ext.asyncio import AsyncConnection
+
+    rev = await seed(storage, Policy())
+    cache = routing.Snapshots()
+    key = ("local", rev, ("a",))
+    started = asyncio.Event()
+    release = asyncio.Event()
+    execute = AsyncConnection.execute
+    reads = 0
+
+    async def hold_first(connection, statement, *args, **kwargs):
+        nonlocal reads
+        result = await execute(connection, statement, *args, **kwargs)
+        if statement is routing.AVAILABILITY:
+            reads += 1
+            if reads == 1:
+                started.set()
+                await release.wait()
+        return result
+
+    monkeypatch.setattr(AsyncConnection, "execute", hold_first)
+    first, second = [
+        asyncio.create_task(cache._availability(storage, key)) for _ in range(2)
+    ]
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        async with AsyncSession(storage) as session, session.begin():
+            session.add(
+                db.ConnectionUsage(
+                    owner="local", name="a", activity={"quota": {"model": "new"}}
+                )
+            )
+        fresh, _ = await asyncio.wait_for(cache._availability(storage, key), 5)
+        assert fresh["a"]["model"] == "new"
+    finally:
+        release.set()
+    original, _ = await second
+    assert not original.get("a")
+    assert reads == 2
+    assert not cache.pending_reads
+
+
+async def test_availability_retries_failed_checkout():
+    import routing
+
+    class Offline:
+        attempts = 0
+
+        def connect(self):
+            self.attempts += 1
+            raise ConnectionError
+
+    cache = routing.Snapshots()
+    engine = Offline()
+    key = ("local", 1, ("a",))
+    for _ in range(2):
+        with pytest.raises(ConnectionError):
+            await cache._availability(engine, key)
+    assert engine.attempts == 2
+    assert not cache.pending_reads
+
+
 async def test_concurrent_snapshot_refresh_coalesces_and_reads_current_quota(
     storage, monkeypatch
 ):
