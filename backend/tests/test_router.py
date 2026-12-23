@@ -241,3 +241,46 @@ async def test_acquire_prefers_reset_eligible_account_before_load(ledger):
     assert await pool.acquire(None) is eligible
     assert not spends(eligible)
     assert await pool.acquire("a") is exhausted
+
+
+@pytest.mark.parametrize("case", ["reset", "api", "exhausted"])
+async def test_direct_account_keeps_required_checks(case):
+    a = worker("a", quota())
+    a.supports = AsyncMock(return_value=True)
+    if case == "api":
+        a.api = True
+        a.rpc = AsyncMock(return_value={"account": {"type": "apiKey"}})
+    if case == "exhausted":
+        a.limits = Limits(True)
+    pool = Pool([a], None, case == "reset")
+    if case == "reset":
+        a.rpc = AsyncMock(return_value=quota(10))
+    assert await pool.acquire_direct("a", "model") is a
+    assert a.active == 1
+    assert a.limits.exhausted == (case == "exhausted")
+    if case == "api":
+        a.rpc.assert_awaited_once_with("account/read", {"refreshToken": False})
+    else:
+        a.rpc.assert_awaited_once_with(READ)
+
+
+async def test_direct_account_must_still_list_model_and_remain_available():
+    from pool import ModelMissing
+
+    a = worker("a", quota())
+    pool = Pool([a], None, False)
+    assert await pool.acquire_direct("missing", "model") is None
+    a.supports = AsyncMock(return_value=False)
+    with pytest.raises(ModelMissing):
+        await pool.acquire_direct("a", "model")
+    a.supports = AsyncMock(return_value=None)
+    assert await pool.acquire_direct("a", "model") is None
+
+    async def removed(model):
+        pool.accounts.clear()
+        return True
+
+    a.supports = removed
+    assert await pool.acquire_direct("a", "model") is None
+    a.rpc.assert_not_awaited()
+    assert a.active == 0

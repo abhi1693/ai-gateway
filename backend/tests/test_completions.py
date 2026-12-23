@@ -1876,3 +1876,46 @@ async def test_codex_turn_failure_classification(
     assert response.status_code == observation.status == status
     assert observation.failure == cause
     assert b"partial answer" not in response.body
+
+
+async def test_named_subscription_skips_quota_without_reset(storage, monkeypatch):
+    import time
+    from unittest.mock import MagicMock
+
+    import codex_chat
+    from pool import Account, Pool
+    from test_codex_events import event, started
+
+    account = Account("a", "ws://test")
+    account.cache.models = {"private-model"}
+    account.cache.until = time.monotonic() + 60
+    account.rpc = AsyncMock(side_effect=AssertionError("unexpected account lookup"))
+    pool = Pool([account], None, False)
+    pool.acquire = AsyncMock(side_effect=AssertionError("unexpected pool selection"))
+    cfg = Settings(accounts={"a": {}}, projects={"app": {"providers": ["codex"]}})
+    socket = MagicMock()
+    ws = socket.__aenter__.return_value
+    ws.send = AsyncMock()
+    ws.recv = AsyncMock(
+        side_effect=[
+            started(),
+            event("account/rateLimits/updated"),
+            event(
+                "item/completed",
+                item={"type": "agentMessage", "id": "answer", "text": "hello"},
+            ),
+            event("turn/completed", turn={"id": "u", "status": "completed"}),
+        ]
+        * 2
+    )
+    monkeypatch.setattr(codex_chat, "connect", lambda *args, **kwargs: socket)
+    monkeypatch.setattr(codex_chat, "_start_thread", AsyncMock(return_value="t"))
+    with await metered(storage, cfg, pool=pool) as client:
+        for _ in range(2):
+            response = client.post(CHAT, json={**DATA, "model": "a/private-model"})
+            assert response.status_code == 200, response.text
+            assert response.json()["choices"][0]["message"]["content"] == "hello"
+            assert account.active == 0
+    assert ws.send.await_count == 2
+    account.rpc.assert_not_awaited()
+    assert account.limits is None

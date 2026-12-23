@@ -415,13 +415,23 @@ async def _start_thread(ws, thread):
 
 async def _admit_turn(pool, account, pin, meter):
     # A scorer-selected pin must never implicitly spend reset credits.
-    if not getattr(meter, "routed", False):
+    routed = getattr(meter, "routed", False)
+    direct = (
+        meter
+        and not routed
+        and not pool.auto_reset
+        and not account.api
+        and account.name == pin
+    )
+    if not routed and not direct:
         if meter:
             await confirm(meter)
         await pool.before_turn(account, pin, meter=meter)
     if meter:
         await confirm(meter)
     if not account.limits:
+        if direct:
+            return
         raise Unavailable
     if account.limits.exhausted:
         if meter:

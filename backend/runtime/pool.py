@@ -225,6 +225,23 @@ class Pool:
         available = [models for models in catalogs if models is not None]
         return set().union(*available) if available else None
 
+    async def acquire_direct(self, pin, model):
+        # One named subscription has no alternatives to rank. Codex enforces
+        # its own quota. Keep API identity checks and reset decisions intact.
+        if self.auto_reset or not isinstance(pin, str):
+            return await self.acquire(pin, model)
+        account = next((a for a in self.accounts if a.name == pin), None)
+        if account is None:
+            return None
+        if account.api or (account.limits and account.limits.exhausted):
+            return await self.acquire(pin, model)
+        supported = await account.supports(model)
+        if supported is False:
+            raise ModelMissing
+        if not supported or account not in self.accounts:
+            return None
+        return self._reserve(account)
+
     async def acquire(self, pin, model=None):
         with console.phase("pool_selection"):
             return await self._acquire(pin, model)
@@ -255,6 +272,10 @@ class Pool:
         )
         if account is None:
             return None
+        return self._reserve(account)
+
+    @staticmethod
+    def _reserve(account):
         account.active += 1
         account.last = time.monotonic()
         return account

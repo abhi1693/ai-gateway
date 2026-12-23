@@ -162,7 +162,10 @@ class ProviderCall:
         if not self.meter:
             return prepared
         try:
-            account = await pool.acquire(pin, self.model)
+            if self.run and not self.run.alias:
+                account = await pool.acquire_direct(pin, self.model)
+            else:
+                account = await pool.acquire(pin, self.model)
         except ModelMissing:
             return failure(503, "codex_model_not_listed")
         if account is None:
