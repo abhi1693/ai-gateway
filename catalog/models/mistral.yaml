@@ -74,3 +74,10 @@ models:
     outputs: [audio]
     protocols: [speech]
     description: Turn written text into spoken audio.
+  - model: mistral/mistral-moderation-2603
+    name: Mistral Moderation 2603
+    description: Classify text against Mistral safety categories.
+    source: https://docs.mistral.ai/studio/safety-moderation
+    operation: moderation
+    protocols: [moderations]
+    outputs: [scores]

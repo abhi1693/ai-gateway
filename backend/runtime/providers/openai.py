@@ -19,6 +19,13 @@ class OpenAI(Definition):
     id: str = "openai"
     name: str = "OpenAI"
     url: str = OPENAI_BASE
+    moderation_prefixes = ("omni-moderation-", "text-moderation-")
+
+    def moderation_inputs(self, row):
+        if isinstance(row["id"], str) and row["id"].startswith("omni-moderation-"):
+            return ("text", "image")
+        return super().moderation_inputs(row)
+
     translation_models = ("whisper-1",)
     transcription_models = (
         "whisper-1",

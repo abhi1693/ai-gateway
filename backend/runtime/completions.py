@@ -21,6 +21,7 @@ import image_generation
 import intent
 import jobs
 import journal
+import moderation
 import policies
 import routing
 import searxng
@@ -246,7 +247,7 @@ def install(
 
     async def lookup(source, *, purpose="chat"):
         if source in cfg.accounts:
-            if purpose in ("speech", "embedding", "transcription", "translation"):
+            if purpose in discovery.SPECIALISTS:
                 return set()
             return await pool.visible_models(source) if pool else None
         return await caches[source].get(purpose=purpose)
@@ -456,7 +457,7 @@ def install(
                 data,
                 run.input_tokens,
                 0
-                if "_embedding" in data
+                if "_embedding" in data or "_moderation" in data
                 else data.get(
                     "max_tokens", data.get("max_completion_tokens", project.max_tokens)
                 ),
@@ -588,6 +589,11 @@ def install(
         request.scope["speech_request"] = True
         return await inference(request, decision=False)
 
+    @api.post(moderation.PATH, max_body_size=content_files.WIRE_LIMIT)
+    async def moderate(request: Request):
+        request.scope["moderation_request"] = True
+        return await inference(request, decision=False)
+
     @api.post(embeddings.PATH, max_body_size=content_files.WIRE_LIMIT)
     async def embed(request: Request):
         request.scope["embedding_request"] = True
@@ -656,6 +662,7 @@ def install(
             or decision
             or preview
             or native
+            or scope.get("moderation_request")
             or scope.get("embedding_request")
             or scope.get("speech_request")
             or scope.get("transcription_request")
@@ -973,7 +980,7 @@ def install(
     ):
         if not decision:
             if policies.specialist(data) != "chat":
-                if "_speech" in data:
+                if "_speech" in data or "_moderation" in data:
                     data["include_input"] = False
                     await content_files.prepare(data, request.scope)
                 request.scope["api_search_provider"] = None

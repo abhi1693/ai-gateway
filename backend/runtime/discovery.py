@@ -12,6 +12,7 @@ import image_edits
 import image_generation
 import image_inputs
 import intent
+import moderation
 import policies
 import routing
 import speech
@@ -40,16 +41,16 @@ from native_api import COUNT_PATHS, native_protocol
 from pool import Account
 from settings import DecisionModel, FeaturePolicy
 
-MODEL_PURPOSES = (
-    "chat",
-    "decision",
-    "image",
-    "video",
+SPECIALISTS = (
+    "moderation",
     "embedding",
     "speech",
     "transcription",
     "translation",
 )
+
+
+MODEL_PURPOSES = ("chat", "decision", "image", "video", *SPECIALISTS)
 
 
 async def lookup_catalogs(sources, lookup):
@@ -170,6 +171,8 @@ def summarize(profiles):
 def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
+    if purpose == "moderation":
+        return [moderation.PATH]
     if purpose == "translation":
         return [transcription.TRANSLATIONS]
     if purpose == "transcription":
@@ -223,9 +226,7 @@ def model_metadata(profiles, limit, purpose, provider):
         }
         variant = {
             "context_window": context,
-            "max_output_tokens": None
-            if purpose in ("embedding", "speech", "transcription", "translation")
-            else output,
+            "max_output_tokens": None if purpose in SPECIALISTS else output,
             "input_modalities": shape.input_modalities,
             "output_modalities": shape.output_modalities,
             "reasoning_efforts": shape.reasoning_efforts,
@@ -252,6 +253,8 @@ def model_metadata(profiles, limit, purpose, provider):
             variant["supported_parameters"] = shape.parameters
             variant["response_formats"] = ["json", "text"]
             variant["max_file_bytes"] = content_files.BYTES_LIMIT
+        if purpose == "moderation":
+            variant["supported_parameters"] = shape.parameters
         if purpose == "embedding":
             variant["dimensions"] = facts.get("dimensions")
         variant["pricing"] = catalog_pricing(
@@ -703,12 +706,7 @@ def install(
                     if name not in catalogs[model] or (leaf and not leaf.allows(model)):
                         continue
                     info = details.get(name, {}).get("insights", {}).get(model, {})
-                    if purpose in (
-                        "embedding",
-                        "speech",
-                        "transcription",
-                        "translation",
-                    ):
+                    if purpose in SPECIALISTS:
                         if leaf and not policies.non_chat_compatible(
                             leaf.policy, purpose
                         ):
@@ -730,7 +728,11 @@ def install(
                         facts = routing.current_values(info)
                         if contract and contract.dimensions:
                             facts["dimensions"] = contract.dimensions
-                        if purpose == "speech":
+                        if purpose == "moderation":
+                            shape = moderation.profile(
+                                support_for(name, model).moderation
+                            )
+                        elif purpose == "speech":
                             shape = speech.profile(
                                 support_for(name, model).for_request({"_speech": {}})
                             )
@@ -750,7 +752,7 @@ def install(
 
         def listing():
             def eligible(name, model, alias=None):
-                if purpose in ("speech", "embedding", "transcription", "translation"):
+                if purpose in SPECIALISTS:
                     return not alias or policies.non_chat_compatible(alias, purpose)
                 if purpose not in ("image", "video"):
                     return True
@@ -802,8 +804,7 @@ def install(
                     "is_alias": False,
                     **(
                         {}
-                        if purpose
-                        in ("speech", "embedding", "transcription", "translation")
+                        if purpose in SPECIALISTS
                         else advertised_efforts(model, sources[source])
                     ),
                 }

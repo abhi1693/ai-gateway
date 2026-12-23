@@ -10,6 +10,7 @@ from pydantic import Field
 from settings import FEATURE_DEFAULTS, Strict
 
 from .embedding import EmbeddingAdapter
+from .moderation import ModerationAdapter
 from .profile import Profile
 from .speech import SpeechAdapter
 from .transcription import TranscriptionAdapter
@@ -56,7 +57,9 @@ def image_facts(info, caps):
 
 
 @dataclass(frozen=True)
-class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
+class Definition(
+    EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter, ModerationAdapter
+):
     id: str
     name: str
     url: str
@@ -105,6 +108,12 @@ class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
         return self.model(name)
 
     def supports_operation(self, channel, model, operation, protocols):
+        if operation == "moderation":
+            return (
+                channel != "subscription"
+                and not self.decision_only
+                and "moderations" in protocols
+            )
         if operation == "transcription":
             return (
                 channel != "subscription"
@@ -201,6 +210,18 @@ class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
             data["last_id"] = rows[-1]["id"]
         supported = []
         for row in rows:
+            moderation = () if self.decision_only else self.moderation_inputs(row)
+            if moderation:
+                if row.get("active") is False:
+                    continue
+                if not (self.also_chat(row) and self.supports_chat(row)):
+                    name = model_id(row["id"])
+                    supported.append({"id": name})
+                    if discovered is not None:
+                        discovered[name] = Capabilities.moderator(moderation)
+                    if facts is not None:
+                        facts[name] = self.model_facts(row)
+                    continue
             translation = not self.decision_only and self.is_translation(row)
             transcription = not self.decision_only and self.is_transcription(row)
             synthesis = not self.decision_only and self.is_speech(row)
@@ -254,6 +275,8 @@ class Definition(EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter):
                 caps = replace(
                     caps, transcription=transcription, translation=translation
                 )
+            if moderation:
+                caps = replace(caps, moderation=moderation)
             if speech:
                 caps = replace(caps, speech=speech)
             if vector:

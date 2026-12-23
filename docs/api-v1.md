@@ -16,6 +16,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/audio/translations` | Translate one audio file into English using an authorized model or alias. |
 | `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
+| `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
 | `POST /v1/chat/completions/validate` | Check the exact intended chat payload. No inference, classifier call, evaluation or answer reservation. Can refresh catalogs and quota. Check the HTTP status **and** `valid`. |
@@ -43,6 +44,21 @@ Clients can group choices by `is_alias`. Internal aliases are omitted from the l
 Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Direct Claude chat supports client-side function calls. Multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Moderation
+
+List permitted targets with `GET /v1/models?purpose=moderation`. Check `GET /v1/models/{model_id}?purpose=moderation` for input modalities. Send a returned model or alias ID with one string or a batch of up to 128 nonempty strings. Each string receives one result in input order.
+
+```sh
+curl "$GATEWAY_ORIGIN/v1/moderations" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"safety","input":["Hello","Good morning"]}'
+```
+
+Replace `safety` with a permitted alias or direct ID. [OpenAI Omni Moderation](https://developers.openai.com/api/docs/guides/moderation) also accepts a single multimodal input containing text and inline `image_url` parts. Use data URLs under the gateway's [file limits](#files-and-conversation-history). Remote URLs are rejected. [Mistral Moderation](https://docs.mistral.ai/studio/safety-moderation) accepts text. Compatible servers can advertise `/v1/moderations` in `supported_endpoints` or mark a model with `type: moderation`.
+
+Results retain provider-specific `categories` and `category_scores`. If a provider omits `flagged`, the gateway sets it when any category is true. This endpoint only classifies the supplied content. Clients decide what to do with the result. Calls are non-streaming and require a target compatible with the token's usage-reporting policy.
 
 ## Audio translation
 

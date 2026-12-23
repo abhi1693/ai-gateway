@@ -61,6 +61,8 @@ async def prepare(meter, model, info, data, protocol, project):
         meter.output_bound = data.get(
             "max_tokens", data.get("max_completion_tokens", project.max_tokens)
         )
+    if protocol == "moderation":
+        meter.output_bound = 0
     meter.unbounded = protocol == "codex"
     meter.stream_requested = bool(data.get("stream"))
     meter.call["subscription"] = meter.pricing.channel == "subscription"
@@ -148,6 +150,8 @@ def check_rules(
 
 
 def operation(data):
+    if "_moderation" in data:
+        return "moderation"
     if "_transcription" in data:
         return "transcription"
     if "_embedding" in data:

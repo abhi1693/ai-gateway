@@ -145,7 +145,8 @@ class CallAdmission:
                 source_name != "codex"
                 and not decision
                 and not scope.get("native_request")
-                and protocol not in ("embeddings", "speech", "transcription")
+                and protocol
+                not in ("embeddings", "speech", "transcription", "moderation")
             ):
                 data, headers, priced = await prompt_cache.prepare(
                     self.cfg.providers[meter.connection],

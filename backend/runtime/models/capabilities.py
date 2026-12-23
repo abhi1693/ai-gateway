@@ -85,7 +85,13 @@ class Capabilities:
     efforts: tuple[str, ...] | None = None
     protocol: (
         Literal[
-            "chat", "responses", "messages", "embeddings", "speech", "transcription"
+            "chat",
+            "responses",
+            "messages",
+            "embeddings",
+            "speech",
+            "transcription",
+            "moderation",
         ]
         | ImageProtocol
         | VideoProtocol
@@ -98,6 +104,7 @@ class Capabilities:
     structured: bool | None = None
     usage: bool | None = None
 
+    moderation: tuple[str, ...] = ()
     transcription: bool = False
     translation: bool = False
     speech_speed: tuple[float, float] = (0.25, 4.0)
@@ -168,7 +175,23 @@ class Capabilities:
             outputs=("text",),
         )
 
+    @classmethod
+    def moderator(cls, inputs):
+        return cls(
+            protocol="moderation",
+            moderation=inputs,
+            inputs=inputs,
+            outputs=("scores",),
+            usage=False,
+        )
+
     def for_request(self, request):
+        if (
+            "_moderation" in request
+            and self.moderation
+            and self.protocol != "moderation"
+        ):
+            return self.moderator(self.moderation)
         if (
             "_transcription" in request
             and self.protocol != "transcription"
@@ -195,6 +218,16 @@ class Capabilities:
             return variant.unsupported(
                 request, budget, max_tokens=max_tokens, dimensions=dimensions
             )
+        if "_moderation" in request:
+            if self.protocol != "moderation":
+                return "unsupported_moderation"
+            if "image" not in self.moderation and any(
+                isinstance(m["content"], list) for m in request["messages"]
+            ):
+                return "moderation_text_required"
+            return "usage_reporting_unavailable" if budget else None
+        if self.protocol == "moderation":
+            return "moderation_request_required"
         if "_transcription" in request:
             if self.protocol != "transcription":
                 return "unsupported_transcription"

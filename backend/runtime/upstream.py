@@ -15,6 +15,7 @@ import failover
 import grok_responses
 import httpx
 import image_generation
+import moderation
 import native_api
 import native_output
 import openai_batch
@@ -486,6 +487,8 @@ class ProviderCall:
                 else "empty_response"
             )
             raise ValueError
+        if protocol == "moderation":
+            return await moderation.receive(upstream, mime, data, self)
         if protocol == "transcription":
             return await transcription.receive(upstream, mime, self)
         if protocol == "speech":

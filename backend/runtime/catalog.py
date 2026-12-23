@@ -156,6 +156,7 @@ class OperationCatalog:
         self.binding = binding
         self.adapter = catalog_adapter(provider)
         self.chat = Cache()
+        self.moderators = set()
         self.translations = set()
         self.translation_catalog = (
             Cache() if self.adapter.dedicated_translations(provider) else None
@@ -188,6 +189,11 @@ class OperationCatalog:
                     ids.add(name)
         self.dual = {m for m, caps in self.capabilities.items() if caps.embeddings}
         self.vectors = ids | self.dual
+        self.moderators = {
+            name
+            for name, caps in self.capabilities.items()
+            if caps.moderation and is_visible(models, name)
+        }
         self.translations = {
             name
             for name, caps in self.capabilities.items()
@@ -200,7 +206,7 @@ class OperationCatalog:
         }
         self.speech_ids = set()
         for name, caps in self.capabilities.items():
-            if caps.protocol in ("speech", "transcription"):
+            if caps.protocol in ("speech", "transcription", "moderation"):
                 ids.add(name)
             if (caps.protocol == "speech" or caps.speech) and is_visible(models, name):
                 self.speech_ids.add(name)
@@ -231,6 +237,8 @@ class OperationCatalog:
             return None
         if purpose == "speech":
             return self.speech_ids
+        if purpose == "moderation":
+            return self.moderators
         if purpose == "transcription":
             return self.transcriptions
         if purpose == "translation":

@@ -87,6 +87,8 @@ FILE_ERRORS = {
     "missing_audio_file": "Upload one non-empty audio file.",
     "invalid_audio_language": "Use a lowercase two- or three-letter language code.",
     "unsupported_audio_file": "Use a supported audio filename or media type.",
+    "invalid_moderation": "Send model and input. Use text, a list of up to 128 strings, or inline text and image parts.",
+    "moderation_text_required": "This moderation model accepts plain text or a list of strings.",
     "unsupported_translation_options": "Audio translation outputs English. Omit language.",
     "unsupported_transcription_options": "Send model, file, optional language and response_format (json or text). Streaming is unavailable.",
     "unsupported_speech_format": "Choose an advertised speech format (mp3 or wav).",

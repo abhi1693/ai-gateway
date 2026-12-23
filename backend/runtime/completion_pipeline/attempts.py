@@ -236,7 +236,7 @@ class CompletionPipeline:
             if violation := run.budget_error():
                 meter.observation.success = False
                 return failure(429, violation)
-            if "_speech" in data or "_transcription" in data:
+            if "_speech" in data or "_transcription" in data or "_moderation" in data:
                 return response
             result = await unpack(response)
             error = await run.validate_answer(result)

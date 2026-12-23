@@ -9,6 +9,7 @@ class Mistral(Definition):
     name: str = "Mistral AI"
     url: str = "https://api.mistral.ai/v1"
     text_inputs_only = True
+    moderation_prefixes = ("mistral-moderation-",)
     transcription_models = (
         "voxtral-mini-latest",
         "voxtral-mini-2507",

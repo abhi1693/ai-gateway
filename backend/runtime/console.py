@@ -18,6 +18,7 @@ log = logging.getLogger("router")
 _context = ContextVar("request_log", default=None)
 _API_PATHS = {
     "/v1/models",
+    "/v1/moderations",
     "/v1/embeddings",
     "/v1/audio/transcriptions",
     "/v1/audio/translations",

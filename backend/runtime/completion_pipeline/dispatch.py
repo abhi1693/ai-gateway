@@ -10,6 +10,7 @@ import claude_messages
 import grok_responses
 import httpx
 import image_inputs
+import moderation
 import openai_images
 import openrouter_images
 import searxng
@@ -260,7 +261,12 @@ class ProviderDispatch:
     ):
         if source_name == "codex":
             return await call.prepare_codex(original, self.pool, member)
-        if embedding is not None or "_speech" in original or audio_upload is not None:
+        if (
+            embedding is not None
+            or "_speech" in original
+            or "_moderation" in original
+            or audio_upload is not None
+        ):
             _, headers, tls, _ = self.bindings[source_name]
             provider = self.cfg.providers[source_name]
             adapter = catalog_adapter(provider)
@@ -282,6 +288,10 @@ class ProviderDispatch:
                         if key in original
                     },
                 )
+            elif "_moderation" in original:
+                protocol = "moderation"
+                url = provider.base_url.rstrip("/") + "/moderations"
+                translated = moderation.outbound(original)
             elif embedding is not None:
                 protocol = "embeddings"
                 body = {**embedding, "model": original["model"]}
