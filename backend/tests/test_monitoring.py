@@ -367,6 +367,16 @@ async def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storag
     assert (
         await monitoring.overview(storage, "local", mode="evaluation", now=now)
     ).current.requests == 1
+    # A partially populated summary must fall back to the original requests.
+    async with AsyncSession(storage) as s, s.begin():
+        summary = await s.get(db.MonitorHour, ("local", bucket))
+        summary.refreshed = None
+    fallback = await read()
+    assert fallback.summarized_hours == 0
+    assert fallback.current == before.current
+    async with AsyncSession(storage) as s, s.begin():
+        summary = await s.get(db.MonitorHour, ("local", bucket))
+        summary.refreshed = after.last_rollup
     first = await monitoring.requests(storage, "local", monitoring.QueryFields(limit=2))
     second = await monitoring.requests(
         storage, "local", monitoring.QueryFields(limit=2, cursor=first.next_cursor)

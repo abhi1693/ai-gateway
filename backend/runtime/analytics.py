@@ -50,7 +50,7 @@ class Report(Strict):
     recommendations: list[str]
 
 
-def interval(success, n):
+def interval(success: int, n: int) -> tuple[float, float]:
     # Wilson interval for a binary acceptance rate. Used only for review hints.
     z = 1.96
     mean = success / n

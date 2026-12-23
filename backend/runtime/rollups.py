@@ -5,8 +5,9 @@ from collections import defaultdict
 import database as db
 from aggregates import Aggregate, Breakdown, last_connection
 from model_registry.measurements import Calls, consolidate
-from sqlalchemy import and_, delete, or_, select, text
+from sqlalchemy import and_, delete, literal, or_, select, text
 from sqlmodel import col
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 HOUR = 3600
 RETENTION = 30 * 86400
@@ -14,7 +15,7 @@ STEPS = {"1h": 300, "24h": HOUR, "7d": 86400, "30d": 86400}
 WINDOWS = {"1h": HOUR, "24h": 24 * HOUR, "7d": 7 * 86400, "30d": RETENTION}
 
 
-def group_name(requested):
+def group_name(requested: str) -> str:
     account, slash, _ = requested.partition("/")
     return account + slash
 
@@ -127,7 +128,9 @@ async def refresh(engine, now, interrupted=0, *, limit=120):
     await consolidate(engine, now, cutoff, limit)
 
 
-async def window(session, owner, start, end, mode, step):
+async def window(
+    session: AsyncSession, owner: str, start: float, end: float, mode: str, step: int
+) -> tuple[Groups, dict[int, Aggregate], int | None, int]:
     # The caller uses a repeatable-read snapshot. Each instant belongs to
     # exactly one source, even if feedback invalidates a bucket mid-read.
     table = db.MonitorHour
@@ -138,21 +141,23 @@ async def window(session, owner, start, end, mode, step):
     async for bucket, data, refreshed in await session.stream(
         select(col(table.bucket), col(table.data), col(table.refreshed))
         .where(
-            step >= HOUR,
-            table.owner == owner,
-            table.bucket >= start,
-            table.bucket + HOUR <= end,
+            literal(step >= HOUR),
+            col(table.owner) == owner,
+            col(table.bucket) >= start,
+            col(table.bucket) + HOUR <= end,
             col(table.data).is_not(None),
         )
         .execution_options(yield_per=32)
     ):
+        if data is None or refreshed is None:
+            continue
         full_hours.append(bucket)
         latest = max(latest or 0, refreshed)
         totals.merge(data[mode])
         series[bucket // step * step].merge(data[mode]["total"])
     # Restrict the index scan to the raw gaps. Avoid applying a function to
     # every retained timestamp when just the two boundary hours are missing.
-    gaps = []
+    gaps: list[tuple[float, float]] = []
     since = start
     for hour in sorted(full_hours):
         if since < hour:
@@ -164,9 +169,9 @@ async def window(session, owner, start, end, mode, step):
         return totals, series, latest, len(full_hours)
     query = activity(owner, gaps[0][0], gaps[-1][1])
     if len(gaps) > 1:
-        created = db.RequestLog.created
+        created_at = col(db.RequestLog.created)
         query = query.where(
-            or_(*(and_(created >= lo, created < hi) for lo, hi in gaps))
+            or_(*(and_(created_at >= lo, created_at < hi) for lo, hi in gaps))
         )
     async for created, requested, data, monitor, delivery, _ in await session.stream(
         query

@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from math import ceil
+from typing import Any
 
 from settings import Strict
 from timeline import recorded_steps
@@ -94,7 +95,7 @@ def quantile(bins, fraction):
     return None
 
 
-def last_connection(monitor):
+def last_connection(monitor: dict[str, Any] | None) -> str | None:
     return next(
         (
             x.get("connection")
@@ -105,12 +106,13 @@ def last_connection(monitor):
     )
 
 
-def terminal(data, delivery):
+def terminal(data: dict[str, Any], delivery: dict[str, Any] | None) -> str:
     # A final ASGI write can fail after successful settlement. Delivery
     # observations can never settle a pending lease or replace worker recovery.
-    if data["outcome"] == "completed":
-        return (delivery or {}).get("outcome") or "completed"
-    return data["outcome"]
+    outcome: str = data["outcome"]
+    if outcome == "completed" and delivery:
+        outcome = delivery.get("outcome") or outcome
+    return outcome
 
 
 class Aggregate:
@@ -238,7 +240,7 @@ class Aggregate:
             "bins": {name: dict(v) for name, v in self.bins.items()},
         }
 
-    def latencies(self):
+    def latencies(self) -> dict[str, Latencies]:
         result = {}
         for key, counts in self.bins.items():
             if counts and key.startswith(("outcome.", "phase.", "first_")):
@@ -250,7 +252,7 @@ class Aggregate:
                 )
         return result
 
-    def totals(self):
+    def totals(self) -> MonitoringTotals:
         c = self.counts
         price = (
             c["cost"]

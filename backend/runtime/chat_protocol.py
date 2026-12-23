@@ -157,7 +157,7 @@ class ProviderRejection(HTTPException):
         self.provider_error = provider_error
 
 
-def provider_hint(status, detail=None):
+def provider_hint(status: int, detail: dict[str, Any] | None = None) -> str:
     """Only router-authored explanations may reach an API client or the UI."""
     if hint := explanation(detail):
         return hint
@@ -186,7 +186,7 @@ def failure(
     retry_after: int | None = None,
     *,
     provider_status: int | None = None,
-    provider_error: str | None = None,
+    provider_error: dict[str, Any] | None = None,
     cost_reason: str | None = None,
     reset_at: int | None = None,
 ) -> JSONResponse:

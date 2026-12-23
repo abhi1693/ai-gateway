@@ -1,6 +1,7 @@
 """An allowlist for diagnostics. No provider-defined messages reach users or logs."""
 
 import re
+from collections.abc import Mapping
 from typing import Literal, get_args
 
 from failover import error_fields
@@ -278,11 +279,16 @@ def diagnostic(headers, body, status, *, openai):
     )
 
 
-def explanation(detail):
+def explanation(detail: Mapping[str, object] | None) -> str | None:
     if not detail:
         return None
     code = detail.get("code")
-    if hint := HINTS.get(detail.get("reason")) or HINTS.get(code):
+    reason = detail.get("reason")
+    if not isinstance(code, str):
+        code = ""
+    if hint := (HINTS.get(reason) if isinstance(reason, str) else None) or HINTS.get(
+        code
+    ):
         return hint
     if code in ("insufficient_quota", "billing_hard_limit_reached"):
         return "Check the API project’s remaining credits and billing limits."
@@ -291,7 +297,7 @@ def explanation(detail):
             "The provider declined this content. Review the prompt before resubmitting."
         )
     param = detail.get("param")
-    if param in get_args(Param):
+    if isinstance(param, str) and param in get_args(Param):
         if code in ("unknown_parameter", "unsupported_parameter"):
             return f"This model does not support {param}. Remove it or choose a compatible model."
         if code == "missing_required_parameter":

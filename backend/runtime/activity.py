@@ -10,6 +10,7 @@ from aggregates import Breakdown
 from fastapi import HTTPException
 from settings import Strict
 from sqlalchemy import BigInteger, func, select
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import col
 
 Measure = Literal["tokens", "requests", "estimated_usd"]
@@ -204,8 +205,13 @@ async def collect(session, owners, start, end, mode, result):
 
 
 async def report(
-    engine, identity, workspace_id, period, mode, measure: Measure = "tokens"
-):
+    engine: AsyncEngine,
+    identity: str,
+    workspace_id: str | None,
+    period: str,
+    mode: str,
+    measure: Measure = "tokens",
+) -> ActivityReport:
     now = time.time()
     duration = rollups.WINDOWS[period]
     start = now - duration
