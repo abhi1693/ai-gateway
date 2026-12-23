@@ -14,6 +14,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/images/variations` | Create one variation from one source image without supplying a prompt. |
 | `POST /v1/images/edits` | Edit a source image with optional references and a mask where supported. |
 | `POST /v1/images/generations` | Generate one inline image from a prompt using a permitted model or alias. |
+| `WS /v1/realtime` | [Realtime voice or streaming transcription](#realtime-websocket) on a direct connection. |
 | `POST /v1/audio/translations` | Translate one audio file into English using an authorized model or alias. |
 | `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
@@ -84,6 +85,49 @@ curl "$GATEWAY_ORIGIN/v1/moderations" \
 Replace `safety` with a permitted alias or direct ID. [OpenAI Omni Moderation](https://developers.openai.com/api/docs/guides/moderation) also accepts a single multimodal input containing text and inline `image_url` parts. Use data URLs under the gateway's [file limits](#files-and-conversation-history). Remote URLs are rejected. [Mistral Moderation](https://docs.mistral.ai/studio/safety-moderation) accepts text. Compatible servers can advertise `/v1/moderations` in `supported_endpoints` or mark a model with `type: moderation`.
 
 Results retain provider-specific `categories` and `category_scores`. If a provider omits `flagged`, the gateway sets it when any category is true. This endpoint only classifies the supplied content. Clients decide what to do with the result. Calls are non-streaming and require a target compatible with the token's usage-reporting policy.
+
+## Realtime WebSocket
+
+Open a server-side WebSocket to `/v1/realtime?model=<connection>/<upstream-model>` with the gateway bearer token in the upgrade request. Use a direct account with permission to run that model. For a bare model name you can also send `X-AI-Provider`. A session stays on one provider and model. Reconnect to change either one.
+
+This example uses Python with `websockets>=15` and an OpenAI API connection named `studio`.
+
+```python
+import asyncio
+import json
+import os
+from websockets.asyncio.client import connect
+
+async def main():
+    url = os.environ["GATEWAY_WS_URL"].rstrip("/") + "/v1/realtime?model=studio/gpt-realtime-2.1-mini"
+    headers = {"Authorization": "Bearer " + os.environ["GATEWAY_TOKEN"]}
+    async with connect(url, additional_headers=headers) as socket:
+        print(json.loads(await socket.recv())["type"])
+        await socket.send(json.dumps({
+            "type": "response.create",
+            "response": {"instructions": "Say hello.", "output_modalities": ["text"]},
+        }))
+        async for raw in socket:
+            event = json.loads(raw)
+            if event["type"] == "response.output_text.delta":
+                print(event["delta"], end="")
+            if event["type"] in {"response.done", "error"}:
+                break
+
+asyncio.run(main())
+```
+
+Set `GATEWAY_WS_URL` to the gateway origin, for example `wss://gateway.example.com`. Keep credentials out of URLs. This route does not issue browser credentials or negotiate WebRTC.
+
+| Connection | Session |
+| --- | --- |
+| OpenAI API, xAI API, OpenRouter, custom OpenAI-compatible server | Use a model that accepts Realtime events. OpenRouter uses its alpha Realtime route. |
+| Mistral | Streaming transcription through the audio transcription WebSocket. |
+| vLLM | Streaming transcription. The gateway sends the initial model selection. |
+
+Send JSON text frames using the provider's event format and audio encoding. Audio chunks use `input_audio_buffer.append` with base64 audio. Providers differ in turn detection, commit behavior, and output events. The gateway supports client function tools. Hosted tools, secondary transcription models, stored prompts, subscription connections and aliases are unsupported. Gemini Live and OpenAI Live use separate protocols.
+
+Each session uses one project request and holds project, account and WebSocket capacity until it closes. The gateway limits frames to 1 MiB and sessions to one hour. Token policies with per-token RPM or token budgets are rejected. An enforced cost budget that requires a bounded API quote also blocks the session. The gateway aggregates usage from `response.done` events and records unknown cost when pricing or usage is insufficient. Authorization is checked again after connecting and every five seconds. Invalid events or revoked permissions close the stream with code 1008.
 
 ## Audio translation
 

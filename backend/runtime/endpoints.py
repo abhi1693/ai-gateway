@@ -124,6 +124,12 @@ async def _checked_address(url, hosts):
     return addresses[0]
 
 
+async def pinned_address(base):
+    config = Destinations()
+    url = validate_url(base, config)
+    return url, await _checked_address(url, approved_hosts(base, config))
+
+
 async def validate_destination(value):
     config = Destinations()
     url = validate_url(value, config)
@@ -146,10 +152,7 @@ class CheckedTransport(httpx.AsyncHTTPTransport):
 
     async def handle_async_request(self, request):
         try:
-            config = Destinations()
-            url = validate_url(self.base, config)
-            hosts = approved_hosts(self.base, config)
-            address = await _checked_address(url, hosts)
+            url, address = await pinned_address(self.base)
         except (OSError, ValueError, httpx.InvalidURL) as exc:
             raise httpx.ConnectError(
                 "Provider destination unavailable", request=request

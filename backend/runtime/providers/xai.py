@@ -13,6 +13,7 @@ GROK_PROXY = "https://cli-chat-proxy.grok.com/v1"
 
 @dataclass(frozen=True)
 class XAI(Definition, ReportedBilling):
+    realtime_path = "/realtime"
     id: str = "xai"
     name: str = "xAI (Grok)"
     url: str = "https://api.x.ai/v1"

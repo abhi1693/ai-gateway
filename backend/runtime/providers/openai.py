@@ -16,6 +16,7 @@ from .base import Definition
 
 @dataclass(frozen=True)
 class OpenAI(Definition):
+    realtime_path = "/realtime"
     id: str = "openai"
     name: str = "OpenAI"
     url: str = OPENAI_BASE

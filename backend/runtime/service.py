@@ -316,7 +316,11 @@ class Router:
             project = token.project
             if not policy.active():
                 return await deny(scope, receive, send, 401, "invalid_api_key")
-            if scope["type"] == "websocket" and policy.restricted():
+            if (
+                scope["type"] == "websocket"
+                and policy.restricted()
+                and scope["path"] != "/v1/realtime"
+            ):
                 return await deny(scope, receive, send, 403, "restricted_token")
             scope["token_policy"] = policy
             scope["job_queue"] = self.jobs

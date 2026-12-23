@@ -73,6 +73,7 @@ class Definition(
     local: bool = False
     models_path: str = "/models"
 
+    realtime_path: ClassVar[str | None] = None
     cursor_param: ClassVar[str] = "after"
     catalog_headers: ClassVar[dict[str, str] | None] = None
     oauth_url: ClassVar[str | None] = None
@@ -113,6 +114,12 @@ class Definition(
         return self.model(name)
 
     def supports_operation(self, channel, model, operation, protocols):
+        if operation == "realtime":
+            return (
+                channel == "api"
+                and self.realtime_path is not None
+                and "realtime" in protocols
+            )
         if operation == "reranking":
             return (
                 channel != "subscription"

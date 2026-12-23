@@ -5,6 +5,7 @@ from .base import Definition
 
 @dataclass(frozen=True)
 class Mistral(Definition):
+    realtime_path = "/audio/transcriptions/realtime"
     id: str = "mistral"
     name: str = "Mistral AI"
     url: str = "https://api.mistral.ai/v1"

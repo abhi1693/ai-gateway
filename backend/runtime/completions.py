@@ -244,6 +244,9 @@ def install(
             [n for n in sources if (n in decisions) == decision], targets
         )
 
+    import realtime
+
+    realtime.install(api, cfg, bindings, services, disabled, registered)
     jobs.install(api, cfg, selection, disabled)
 
     async def lookup(source, *, purpose="chat"):
