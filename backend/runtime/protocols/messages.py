@@ -23,12 +23,14 @@ class Messages(RequestAdapter):
     def generation(self, limit):
         return {"max_tokens": limit}
 
-    def valid_tool(self, tool):
-        return (
-            tool.get("type", "custom") == "custom"
-            and "input_schema" in tool
-            and "cache_control" not in tool
-        )
+    def tool(self, tool):
+        if (
+            tool.get("type", "custom") != "custom"
+            or "input_schema" not in tool
+            or "cache_control" in tool
+        ):
+            raise ValueError
+        return tool
 
     def options(self, body, view, version, count_only):
         if version not in (

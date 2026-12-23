@@ -24,7 +24,6 @@ from chat_protocol import (
     DECISION_FIELDS,
     FIELDS,
     INPUT_LIMIT,
-    MAX_MESSAGES,
     QUESTION_TYPES,
     ROLES,
     TASK_LIMIT,
@@ -40,6 +39,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from models.discovery import discover_profile
 from pool import Account
+from protocols.base import MAX_MESSAGES
 from protocols.registry import paths as native_paths
 from settings import DecisionModel, FeaturePolicy
 

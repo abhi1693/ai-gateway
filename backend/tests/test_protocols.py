@@ -69,3 +69,125 @@ def test_interleaved_streams_have_independent_state():
 def test_rejects_options_outside_protocol(path, body):
     with pytest.raises(ValueError):
         parse({"model": "m", **body}, path, None)
+
+
+def test_responses_normalizes_parallel_tools_for_another_adapter():
+    from copy import deepcopy
+
+    import claude_messages
+    from chat_protocol import _native_payload
+
+    schema = {"type": "object", "properties": {}}
+    tool = {"type": "function", "name": "lookup", "strict": True, "parameters": schema}
+    calls = [
+        {"type": "function_call", "call_id": key, "arguments": "{}", "name": "lookup"}
+        for key in ("one", "two")
+    ]
+    results = [
+        {"type": "function_call_output", "call_id": key, "output": key}
+        for key in ("two", "one")
+    ]
+    body = {
+        "model": "m",
+        "instructions": "help",
+        "input": [{"role": "user", "content": "hi"}, *calls, *results],
+        "tools": [tool],
+        "tool_choice": {"type": "function", "name": "lookup"},
+        "parallel_tool_calls": False,
+        "max_output_tokens": 80,
+        "text": {"format": {"type": "json_schema", "name": "answer", "schema": schema}},
+    }
+    original = deepcopy(body)
+    native, view = _native_payload(body, "responses", None, None, 1000, None)
+    assert view["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "answer", "schema": schema},
+    }
+    translated = claude_messages.translate(view, "max_tokens")
+    assert translated["system"] == [{"type": "text", "text": "help"}]
+    assert translated["tools"] == [
+        {"name": "lookup", "input_schema": schema, "strict": True}
+    ]
+    assert translated["tool_choice"] == {
+        "type": "tool",
+        "name": "lookup",
+        "disable_parallel_tool_use": True,
+    }
+    assert [c["id"] for c in translated["messages"][1]["content"]] == ["one", "two"]
+    assert [r["tool_use_id"] for r in translated["messages"][2]["content"]] == [
+        "two",
+        "one",
+    ]
+    assert native.outbound("m", 80) == {**original, "store": False}
+    assert body == original
+
+
+def test_responses_history_without_new_tools():
+    from chat_protocol import _native_payload, validate_payload
+
+    body = {
+        "model": "m",
+        "input": [
+            {
+                "type": "function_call",
+                "call_id": "c",
+                "name": "test",
+                "arguments": "{}",
+            },
+            {"type": "function_call_output", "call_id": "c", "output": "done"},
+        ],
+    }
+    _, view = _native_payload(body, "responses", None, None, 200, None)
+    assert view["messages"][0]["tool_calls"] == [
+        {"type": "function", "id": "c", "function": {"name": "test", "arguments": "{}"}}
+    ]
+    assert view["messages"][1] == {
+        "role": "tool",
+        "tool_call_id": "c",
+        "content": "done",
+    }
+    with pytest.raises(ValueError):
+        validate_payload(view, 200, False, True)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"input": [{"type": "function_call_output", "call_id": "", "output": "hi"}]},
+        {
+            "input": [
+                {"type": "function_call", "call_id": "x", "name": "", "arguments": "{}"}
+            ]
+        },
+        {"tools": [{"type": "function", "name": False}]},
+        {"parallel_tool_calls": 1},
+    ],
+)
+def test_responses_invalid_tools(invalid):
+    with pytest.raises((ValueError, TypeError)):
+        parse({"model": "m", "input": "hi", **invalid}, "responses", None)
+
+
+def test_count_request_preserves_flat_tools_and_no_generation_controls():
+    tool = {"type": "function", "name": "lookup"}
+    body = {"model": "m", "input": "hi", "tools": [tool], "tool_choice": tool}
+    native, view = parse(body, "responses/input_tokens", None)
+    assert (
+        view["tool_choice"]
+        == view["tools"][0]
+        == {"type": "function", "function": {"name": "lookup"}}
+    )
+    assert native.outbound("target", 100) == {**body, "model": "target"}
+
+
+def test_parallel_calls_cannot_bypass_message_limit():
+    from protocols.base import MAX_MESSAGES
+
+    call = {
+        "type": "function_call",
+        "name": "lookup",
+        "call_id": "x",
+        "arguments": "{}",
+    }
+    with pytest.raises(ValueError):
+        parse({"model": "m", "input": [call] * (MAX_MESSAGES + 1)}, "responses", None)

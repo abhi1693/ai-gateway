@@ -26,11 +26,11 @@ from costs import messages as cost_messages
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from protocols import registry
+from protocols.base import MAX_MESSAGES
 from provider_errors import explanation
 
 from catalog import model_id
 
-MAX_MESSAGES = 1024
 TASK_LIMIT = 2048
 QUESTION_TYPES = {"choice", "score", "noul"}
 ROLES = ("user", "assistant", "developer", "system")
@@ -443,7 +443,13 @@ def _native_payload(body, protocol, version, conversation, size, previous_id):
     native, view = registry.parse(
         body, protocol, version, conversation=conversation, previous_id=previous_id
     )
-    return native, validate_payload(view, size, decision=False, allow_tools=True)
+    return native, validate_payload(
+        view,
+        size,
+        decision=False,
+        allow_tools=True,
+        tool_history=native.protocol == "responses",
+    )
 
 
 def parse(body, decision=False, allow_tools=False, *, meter=None, scope=None):
@@ -479,7 +485,7 @@ def parse(body, decision=False, allow_tools=False, *, meter=None, scope=None):
     return validate_payload(data, len(body), decision, allow_tools)
 
 
-def validate_payload(data, size, decision, allow_tools):
+def validate_payload(data, size, decision, allow_tools, *, tool_history=False):
     tools = allow_tools and not decision and isinstance(data, dict) and "tools" in data
     if tools and (not isinstance(data["tools"], list) or not data["tools"]):
         raise ValueError
@@ -537,7 +543,7 @@ def validate_payload(data, size, decision, allow_tools):
     if not isinstance(messages, list) or not messages or len(messages) > MAX_MESSAGES:
         raise ValueError
     for message in messages:
-        if tools and isinstance(message, dict):
+        if (tools or tool_history) and isinstance(message, dict):
             if message.get("role") == "tool":
                 if set(message) != {"role", "content", "tool_call_id"} or not all(
                     isinstance(v, str) for v in message.values()

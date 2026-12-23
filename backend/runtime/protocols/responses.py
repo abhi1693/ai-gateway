@@ -1,6 +1,6 @@
-import json
+"""Normalize Responses input for gateway policy and provider adapters."""
 
-from .base import COMMON, RequestAdapter, text
+from .base import COMMON, RequestAdapter, nested_option, text
 
 
 class Responses(RequestAdapter):
@@ -28,10 +28,24 @@ class Responses(RequestAdapter):
     def generation(self, limit):
         return {"max_output_tokens": limit, "store": False}
 
-    def valid_tool(self, tool):
-        return tool.get("type") == "function"
+    def tool(self, tool):
+        if (
+            tool.get("type") != "function"
+            or not isinstance(tool.get("name"), str)
+            or not tool["name"]
+        ):
+            raise ValueError
+        return nested_option(tool)
 
     def options(self, body, view, version, count_only):
+        choice = body.get("tool_choice")
+        if isinstance(choice, dict) and choice.get("type") == "function":
+            view["tool_choice"] = self.tool(choice)
+        if "parallel_tool_calls" in body:
+            if type(body["parallel_tool_calls"]) is not bool:
+                raise TypeError
+            if "tools" in view:
+                view["parallel_tool_calls"] = body["parallel_tool_calls"]
         if "max_output_tokens" in body:
             view["max_tokens"] = body["max_output_tokens"]
         if not isinstance(body.get("store", False), bool):
@@ -55,15 +69,45 @@ class Responses(RequestAdapter):
             }
         return {"type": "text", "text": text([block], ("input_text", "output_text"))}
 
-    def message(self, msg):
-        kind = msg.get("type", "message")
-        if kind in ("function_call", "function_call_output"):
-            if not isinstance(
-                msg.get("arguments" if kind == "function_call" else "output"), str
-            ):
-                raise ValueError
-            return {
-                "role": "assistant" if kind == "function_call" else "user",
-                "content": json.dumps(msg),
-            }
-        return super().message(msg)
+    def messages(self, source):
+        """Consecutive calls belong to one assistant turn, even with reversed results."""
+        calls = []
+        for item in source:
+            kind = item.get("type", "message")
+            if kind == "function_call":
+                calls.append(_call(item))
+                continue
+            if calls:
+                yield {"role": "assistant", "content": "", "tool_calls": calls}
+                calls = []
+            if kind == "function_call_output":
+                if not isinstance(item["output"], str):
+                    raise ValueError
+                yield {
+                    "role": "tool",
+                    "tool_call_id": _call_id(item),
+                    "content": item["output"],
+                }
+            else:
+                yield self.message(item)
+        if calls:
+            yield {"role": "assistant", "content": "", "tool_calls": calls}
+
+
+def _call_id(item):
+    value = item["call_id"]
+    if not isinstance(value, str) or not value:
+        raise ValueError
+    return value
+
+
+def _call(item):
+    name = item["name"]
+    arguments = item["arguments"]
+    if not isinstance(name, str) or not name or not isinstance(arguments, str):
+        raise ValueError
+    return {
+        "id": _call_id(item),
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
