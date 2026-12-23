@@ -1677,7 +1677,11 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
             assert all(result.json()[k] == v for k, v in entry.items())
             if entry["is_alias"]:
                 body = result.json()
-                assert body["supported_endpoints"] == [CHAT, PREVIEW]
+                assert body["supported_endpoints"] == [
+                    CHAT,
+                    PREVIEW,
+                    "/v1/responses/compact",
+                ]
                 assert body["pricing"] is None
                 assert [v["pricing"] for v in body["capabilities"]] == [
                     {"prompt": "0.000001", "completion": "0.000001"},
@@ -1692,7 +1696,12 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
             else:
                 body = result.json()
                 assert "pricing" not in entry
-                assert body["supported_endpoints"] == [CHAT, PREVIEW]
+                assert body["supported_endpoints"] == [
+                    CHAT,
+                    PREVIEW,
+                    "/v1/responses/compact",
+                    "/v1/responses",
+                ]
                 assert "pricing" not in body["capabilities"][0]
                 if entry["id"] == "a/m":
                     assert body["pricing"] == {

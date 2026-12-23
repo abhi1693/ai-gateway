@@ -10,6 +10,7 @@ from functools import partial
 
 import circuits
 import codex_chat
+import compaction
 import console
 import content_files
 import discovery
@@ -617,6 +618,12 @@ def install(
         request.scope["native_protocol"] = "messages/count_tokens"
         return await inference(request, decision=False)
 
+    @api.post(compaction.PATH, max_body_size=content_files.TEXT_LIMIT)
+    async def compact(request: Request):
+        request.scope["compact_request"] = True
+        response = await inference(request, decision=False)
+        return await compaction.respond(request, response)
+
     @api.post("/v1/responses/input_tokens", max_body_size=content_files.WIRE_LIMIT)
     async def response_tokens(request: Request):
         request.scope["native_protocol"] = "responses/input_tokens"
@@ -675,6 +682,7 @@ def install(
             or decision
             or preview
             or native
+            or scope.get("compact_request")
             or scope.get("rerank_request")
             or scope.get("moderation_request")
             or scope.get("embedding_request")

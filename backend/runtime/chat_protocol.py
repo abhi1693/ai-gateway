@@ -311,6 +311,7 @@ async def _read_payload(request, decision, allow_tools):
     limit = (
         INPUT_LIMIT
         if decision
+        or request.scope.get("compact_request")
         or request.scope.get("speech_request")
         or endpoint == image_generation.PATH
         else content_files.WIRE_LIMIT
@@ -332,6 +333,10 @@ async def _read_payload(request, decision, allow_tools):
             body = bytearray()
             async for chunk in stream:
                 body.extend(chunk)
+    if request.scope.get("compact_request"):
+        import compaction
+
+        return await compaction.read(request, body)
     if request.scope.get("rerank_request"):
         return await compute(rerank.parse, body)
     if request.scope.get("moderation_request"):
@@ -349,12 +354,13 @@ async def _read_payload(request, decision, allow_tools):
         try:
             size = len(body)
             conversation = None
-            if protocol == "responses":
+            if protocol in ("responses", "responses/input_tokens"):
+                from compaction import decode_input
                 from conversations import load
 
-                body = await compute(json.loads, body, object_pairs_hook=unique_object)
-                if not isinstance(body, dict):
-                    raise ValueError
+                body = await compute(
+                    decode_input, body, request.scope.get("token_meter")
+                )
                 if "conversation" in body:
                     key = body.pop("conversation")
                     if isinstance(key, dict) and set(key) == {"id"}:
@@ -388,9 +394,15 @@ async def _read_payload(request, decision, allow_tools):
             return failure(400, code)
         request.scope["native_request"] = native
         return view
+    meter = (
+        request.scope.get("token_meter")
+        if request.scope.get("path")
+        in ("/v1/chat/completions", "/v1/chat/completions/validate")
+        else None
+    )
     if len(body) >= LARGE:
-        return await compute(parse, body, decision, allow_tools)
-    return parse(body, decision, allow_tools)
+        return await compute(parse, body, decision, allow_tools, meter=meter)
+    return parse(body, decision, allow_tools, meter=meter)
 
 
 def _native_payload(body, protocol, version, conversation, size):
@@ -400,7 +412,7 @@ def _native_payload(body, protocol, version, conversation, size):
     return native, validate_payload(view, size, decision=False, allow_tools=True)
 
 
-def parse(body, decision=False, allow_tools=False):
+def parse(body, decision=False, allow_tools=False, *, meter=None):
     if len(body) > INPUT_LIMIT and (decision or len(body) > content_files.WIRE_LIMIT):
         raise OverflowError
     data = json.loads(body, object_pairs_hook=unique_object)
@@ -413,6 +425,10 @@ def parse(body, decision=False, allow_tools=False):
         )
     ):
         raise OverflowError
+    if meter and isinstance(data, dict):
+        from compaction import restore
+
+        restore(data.get("messages"), meter)
     return validate_payload(data, len(body), decision, allow_tools)
 
 

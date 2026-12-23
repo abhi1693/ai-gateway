@@ -195,18 +195,15 @@ def model_endpoints(variants, purpose, provider):
     if purpose == "decision":
         return ["/v1/systemone"]
     paths = ["/v1/chat/completions", "/v1/chat/completions/validate"]
-    if (
-        provider
-        and purpose == "chat"
-        and any(
-            v["output_modalities"] is None or "text" in v["output_modalities"]
-            for v in variants
-        )
-        and (protocol := native_protocol(provider))
+    if purpose == "chat" and any(
+        v["output_modalities"] is None or "text" in v["output_modalities"]
+        for v in variants
     ):
-        paths.append(f"/v1/{protocol}")
-        if supports_count(provider):
-            paths.append(f"/v1/{COUNT_PATHS[protocol]}")
+        paths.append("/v1/responses/compact")
+        if provider and (protocol := native_protocol(provider)):
+            paths.append(f"/v1/{protocol}")
+            if supports_count(provider):
+                paths.append(f"/v1/{COUNT_PATHS[protocol]}")
     if any(v.get("video_backend") for v in variants):
         paths.append(video_delivery.PATH)
     if any(v.get("image_min_inputs") == 0 for v in variants):

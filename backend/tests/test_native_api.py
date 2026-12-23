@@ -551,7 +551,11 @@ async def test_counts_preserve_pending_generation_and_tool_schemas(storage):
 async def test_model_detail_native_endpoints(storage):
     await setup_native(storage)
     with TestClient(make(storage, upstream), headers=AUTH) as client:
-        chat = ["/v1/chat/completions", "/v1/chat/completions/validate"]
+        chat = [
+            "/v1/chat/completions",
+            "/v1/chat/completions/validate",
+            "/v1/responses/compact",
+        ]
         alias = client.get("/v1/models/test").json()
         assert alias["supported_endpoints"] == chat
         for model, endpoints in [

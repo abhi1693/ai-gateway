@@ -21,6 +21,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/batches` | Queue a group of non-streaming Chat Completions requests. See [bulk inference](#bulk-inference). |
 | `POST /v1/rerank` | Rank text documents against a query and return their original indices and relevance scores. |
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
+| `POST /v1/responses/compact` | [Compact conversation history](#compact-conversation-history) for reuse with a text model or alias. |
 | `POST /v1/conversations` | [Create a conversation](#conversations) and reuse history across compatible Responses models. |
 | `GET /v1/responses/{response_id}`, `DELETE /v1/responses/{response_id}` | [Read or delete a saved response](#stored-responses) using the token that created it. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
@@ -293,6 +294,37 @@ with Anthropic(base_url=origin, api_key=token, max_retries=0) as client:
 Both routes support text, inline base64 images, client-side function tools and native JSON or `stream=True` events. The caller executes functions and supplies the next turn. To use a bare upstream model ID, set `X-AI-Provider` to its connection name. The workspace supplies the provider credential. The gateway never forwards the caller’s token.
 
 Use a direct Anthropic API connection for Messages. Responses routing is enabled for OpenAI, OpenRouter, xAI, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The selected server and model must support the Responses wire format and the requested options. Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Native calls bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for aliases, subscription connections and gateway-managed search.
+
+### Compact conversation history
+
+Use `POST /v1/responses/compact` with a text model or alias advertised by the catalog. Send a `model` and either inline `input` or a gateway `conversation` ID. Optional `instructions` guide the summary. A conversation ID reads the current history without changing it.
+
+```json
+{
+  "model": "research",
+  "input": [
+    {"role": "user", "content": "Plan a two-day Lisbon trip."},
+    {"role": "assistant", "content": "Day one covers Alfama. Day two covers Belém."}
+  ],
+  "instructions": "Keep the itinerary and any unresolved questions."
+}
+```
+
+The gateway sends a summarization request through the selected chat route. Normal grants, alias policy, project limits, usage accounting and charges apply. The `response.compaction` result contains `usage` for that request and an `output` array with the original user text followed by one encrypted summary. User text remains readable. The encrypted item is specific to this gateway and requires the same token, permissions and workspace revision.
+
+To continue, append a new user message to the returned array. Use it as `input` on a compatible direct Responses connection, or as `messages` on Chat Completions with a permitted model or alias. The gateway decrypts the summary into an assistant message before model selection and budget checks. The destination provider receives the retained text and summary. You can also compact the array again. To check the next turn before generation, use `POST /v1/chat/completions/validate` or, for an eligible OpenAI account, `POST /v1/responses/input_tokens`. Both routes expand the summary before checking the request.
+
+```python
+with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
+    target = os.environ["OPENAI_TARGET"]
+    compacted = client.responses.compact(model=target, input=history)
+    next_turn = [*compacted.output, {"role": "user", "content": "Add a museum."}]
+    reply = client.responses.create(model=target, input=next_turn)
+```
+
+Here `history` is a list of text messages like the example above. String function calls and results can also be summarized. Resolve outstanding tool calls first. Summaries can omit details. Keep the original history until you have checked the result. Short histories or long user messages may see little or no token savings.
+
+This endpoint supports one compaction item per input, up to 1,024 items and a 1 MiB text request including the rendered summary prompt. It does not stream or accept media, provider-issued compaction tokens, private reasoning items or `previous_response_id`.
 
 ### Conversations
 

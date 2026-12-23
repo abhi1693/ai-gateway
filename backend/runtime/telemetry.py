@@ -415,6 +415,7 @@ class Observer:
             "/v1/responses/input_tokens": "token_count",
             "/v1/messages": "chat",
             "/v1/responses": "chat",
+            "/v1/responses/compact": "compaction",
             "/v1/chat/completions": "chat",
             "/v1/chat/completions/validate": "preflight",
             "/v1/models": "models",
@@ -434,9 +435,9 @@ class Observer:
         }.get(scope["path"], "workspace")
         if scope.get("job_claim"):
             operation = "job_execution"
-        elif (
-            scope["path"].startswith("/v1/responses/")
-            and scope["path"] != "/v1/responses/input_tokens"
+        elif scope["path"].startswith("/v1/responses/") and scope["path"] not in (
+            "/v1/responses/input_tokens",
+            "/v1/responses/compact",
         ):
             operation = "stored_response"
         elif (scope["path"] + "/").startswith("/v1/conversations/"):
