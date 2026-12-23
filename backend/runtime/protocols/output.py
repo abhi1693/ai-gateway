@@ -14,6 +14,8 @@ from providers.transport import bounded
 from router_json import render
 from usage import valid_count
 
+from .completion import from_chat
+
 
 class ResponseAdapter(ABC):
     """One instance per request, including any stream state."""
@@ -152,8 +154,8 @@ OUTPUTS = {"messages": MessagesOutput, "responses": ResponsesOutput}
 async def receive(response, mime, data, native, meter, stack):
     adapter = OUTPUTS[native.protocol]()
     stored_id = response_store.identifier() if native.body.get("store") else None
-    inputs = native.body["input"] if stored_id else None
     if data.get("stream"):
+        inputs = native.body["input"] if stored_id else None
         if mime != "text/event-stream":
             raise ValueError
         return Stream(
@@ -172,6 +174,20 @@ async def receive(response, mime, data, native, meter, stack):
         adapter.observe(body, meter)
     except (AttributeError, KeyError) as exc:
         raise ValueError from exc
+    return await deliver(body, len(raw), native, meter, stored_id=stored_id)
+
+
+def translate(completion, native, model):
+    if native.protocol != "responses" or native.count_only or native.body.get("stream"):
+        raise ValueError
+    try:
+        return from_chat(completion, native.body, model)
+    except (KeyError, AttributeError, IndexError, TypeError) as exc:
+        raise ValueError from exc
+
+
+async def deliver(body, size, native, meter, *, stored_id):
+    inputs = native.body["input"] if stored_id else None
     if native.previous_id:
         body["previous_response_id"] = native.previous_id
     if stored_id or native.conversation:
@@ -180,9 +196,7 @@ async def receive(response, mime, data, native, meter, stack):
         )
         if error is not None:
             return error
-    return await json_response(
-        body, size=len(raw), headers={"Cache-Control": "no-store"}
-    )
+    return await json_response(body, size=size, headers={"Cache-Control": "no-store"})
 
 
 async def _events(response, native, meter, stored_id, inputs, adapter):

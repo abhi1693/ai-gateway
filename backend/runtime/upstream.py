@@ -106,6 +106,8 @@ class ProviderCall:
                 self.meter.observation.status = 502
                 self.meter.observation.success = False
             return failure(502, str(exc))
+        if self.native:
+            translated = native_output.translate(body, self.native, self.public_model)
         if self.meter:
             observation = self.meter.observation
             choices = body.get("choices") or []
@@ -124,6 +126,14 @@ class ProviderCall:
                 and observation.structured
             ):
                 await compute(observation.check_output)
+        if self.native:
+            return await native_output.deliver(
+                translated,
+                size,
+                self.native,
+                self.meter,
+                stored_id=translated["id"] if self.native.body.get("store") else None,
+            )
         if self.run and self.run.alias:
             body["model"] = self.public_model
         return await json_response(
