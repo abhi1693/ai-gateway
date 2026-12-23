@@ -20,6 +20,7 @@ import catalog
 if TYPE_CHECKING:
     from connection_usage import Quota
     from database import ResetLedger
+    from providers.transport import FactMap
     from token_policy import Meter
 
 CONSUME = "account/rateLimitResetCredit/consume"
@@ -33,7 +34,7 @@ class Limits:
     credits: int = 0
 
     @classmethod
-    def parse(cls, result):
+    def parse(cls, result: dict[str, Any]) -> "Limits":
         bucket = (result.get("rateLimitsByLimitId") or {}).get("codex") or result[
             "rateLimits"
         ]
@@ -110,8 +111,8 @@ class Account:
 
     input_modes: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
-    async def load_catalog(self):
-        facts = {}
+    async def load_catalog(self) -> catalog.Listing:
+        facts: FactMap = {}
         models = await catalog.codex_models(self, facts)
         self.input_modes = {
             name: tuple(
@@ -121,9 +122,9 @@ class Account:
             if "input_image" in facts[name]
         }
         self.efforts = {
-            m: tuple(info["reasoning_efforts"])
+            m: tuple(levels)
             for m, info in facts.items()
-            if "reasoning_efforts" in info
+            if isinstance(levels := info.get("reasoning_efforts"), list)
         }
         return models
 
@@ -134,7 +135,7 @@ class Account:
         models = await self.visible_models(model=model)
         return model in models if models is not None else None
 
-    def budget_id(self):
+    def budget_id(self) -> str | None:
         # Bind the budget to the signed-in subscription even if it has multiple aliases.
         if self.api or self.home is None:
             return None
@@ -192,7 +193,7 @@ class Account:
             with console.phase("quota_refresh"):
                 await self._refresh()
 
-    async def _refresh(self):
+    async def _refresh(self) -> None:
         try:
             if self.api:
                 result = await self.rpc("account/read", {"refreshToken": False})
@@ -241,10 +242,10 @@ class Pool:
             if account.cache.minutes != minutes:
                 account.cache = catalog.Cache(minutes)
 
-    def _eligible(self, pin):
+    def _eligible(self, pin: str | frozenset[str] | None) -> list[Account]:
         return [account for account in self.accounts if matches(account.name, pin)]
 
-    def can_reset(self, eligible):
+    def can_reset(self, eligible: list[Account]) -> bool:
         now = time.time()
         return (
             self.auto_reset
@@ -258,19 +259,22 @@ class Pool:
             )
         )
 
-    async def candidates(self, eligible):
+    async def candidates(self, eligible: list[Account]) -> dict[Account, str]:
         if not self.can_reset(eligible):
             return {}
-        recent, *identities = await asyncio.gather(
+        recent, identities = await asyncio.gather(
             self.ledger.recent(),
-            *(file_io(a.budget_id) for a in eligible),
+            asyncio.gather(*(file_io(a.budget_id) for a in eligible)),
         )
         if not self.can_reset(eligible):
             return {}
         return {
             a: identity
             for a, identity in zip(eligible, identities)
-            if a.limits.credits >= 2 and identity and identity not in recent
+            if a.limits
+            and a.limits.credits >= 2
+            and identity
+            and identity not in recent
         }
 
     async def visible_models(
@@ -327,14 +331,20 @@ class Pool:
         resettable = await self.candidates(eligible)
         # Recheck membership after I/O and reserve without suspending.
         current = set(self._eligible(pin))
+
+        def priority(account: Account) -> tuple[bool, bool, int, float]:
+            assert account.limits is not None
+            exhausted = account.limits.exhausted
+            return (
+                exhausted,
+                exhausted and account not in resettable,
+                account.active,
+                account.last,
+            )
+
         account = min(
-            (a for a in eligible if a in current and a.limits),
-            key=lambda a: (
-                a.limits.exhausted,
-                a.limits.exhausted and a not in resettable,
-                a.active,
-                a.last,
-            ),
+            (a for a in eligible if a in current and a.limits is not None),
+            key=priority,
             default=None,
         )
         if account is None:
@@ -366,7 +376,9 @@ class Pool:
             if key:
                 await self._consume_reset(account, key)
 
-    async def _reserve_reset(self, account, pin, meter):
+    async def _reserve_reset(
+        self, account: Account, pin: str | frozenset[str] | None, meter: "Meter | None"
+    ) -> str | None:
         eligible = self._eligible(pin)
         await asyncio.gather(*(a.refresh(True) for a in eligible))
         candidates = await self.candidates(eligible)
@@ -375,6 +387,7 @@ class Pool:
             not identity
             or await file_io(account.budget_id) != identity
             or not self.can_reset(eligible)
+            or account.limits is None
             or account.limits.credits < 2
             or eligible != self._eligible(pin)
         ):
@@ -382,13 +395,15 @@ class Pool:
             return None
         # Commit before the RPC. An ambiguous timeout consumes the day's budget.
         key = str(uuid.uuid4())
-        reset_at = min(a.limits.reset for a in eligible)
+        reset_at = min(
+            a.limits.reset for a in eligible if a.limits and a.limits.reset is not None
+        )
         if not await self.ledger.reserve(identity, key, meter=meter, reset_at=reset_at):
             console.signal("reset", "reservation_denied")
             return None
         return key
 
-    async def _consume_reset(self, account, key):
+    async def _consume_reset(self, account: Account, key: str) -> None:
         outcome = "unknown"
         try:
             reply = await account.rpc(CONSUME, {"idempotencyKey": key})

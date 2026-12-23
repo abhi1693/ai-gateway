@@ -1,10 +1,22 @@
 """Read Pydantic genai-prices v3. Do not execute matchers or usage extractors."""
 
 import re
+from collections.abc import Iterator
 from datetime import date, time
+from typing import Any
 
 from .base import Feed
-from .rates import HOSTED, amount, complete, context_rates, media_token_fields, rate
+from .rates import (
+    HOSTED,
+    Block,
+    Entry,
+    Rate,
+    amount,
+    complete,
+    context_rates,
+    media_token_fields,
+    rate,
+)
 
 # Only dimensions the gateway can measure. Other units cannot be treated as
 # ordinary tokens. File search is not an available gateway tool.
@@ -23,7 +35,7 @@ REQUESTS = {
 }
 
 
-def units(registry):
+def units(registry: dict[str, dict[str, Any]]) -> dict[str, str]:
     result = {}
     for name, unit in registry.items():
         key = unit.get("price_key", name)
@@ -50,10 +62,12 @@ def units(registry):
     return result
 
 
-def rates(prices, registry):
+def rates(prices: dict[str, Any], registry: dict[str, str]) -> list[Rate]:
     rows = []
     for key, value in prices.items():
         name = registry.get(key)
+        if name is None:
+            raise ValueError("Unsupported billing unit")
         if name in TOKENS:
             medium, direction = TOKENS[name]
             if isinstance(value, dict):
@@ -72,15 +86,15 @@ def rates(prices, registry):
     return rows
 
 
-def seconds(value):
+def seconds(value: str) -> int:
     stamp = time.fromisoformat(value)
     if stamp.utcoffset() or stamp.microsecond:
         raise ValueError("Expected a UTC clock time")
     return stamp.hour * 3600 + stamp.minute * 60 + stamp.second
 
 
-def block(item, registry):
-    result = {"rates": rates(item["prices"], registry)}
+def block(item: dict[str, Any], registry: dict[str, str]) -> Block:
+    result: Block = {"rates": rates(item["prices"], registry)}
     if "constraint" in item:
         condition = item["constraint"]
         if condition.keys() == {"start_date"}:
@@ -98,7 +112,9 @@ def block(item, registry):
     return result
 
 
-def tables(provider, model, registry):
+def tables(
+    provider: str, model: dict[str, Any], registry: dict[str, str]
+) -> list[Block]:
     standard = model["prices"]
     if isinstance(standard, dict):
         standard = [{"prices": standard}]
@@ -130,7 +146,7 @@ def tables(provider, model, registry):
 class GenAIPrices(Feed):
     url = "https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/v3/data.json"
 
-    def entries(self, body):
+    def entries(self, body: dict[str, Any]) -> Iterator[Entry]:
         registry = units(body["units"])
         for source in body["providers"]:
             slug = source["id"]

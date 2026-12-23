@@ -1,17 +1,24 @@
 """Small, non-executable rate cards shared by public pricing adapters."""
 
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
-from costs.pricing import decimal
+from costs.rates import decimal
 from model_facts import reference_id
 from providers import BUILTINS
+
+type Rate = dict[str, Any]
+type Block = dict[str, Any]
+type Entry = tuple[str, str, list[Block]]
+type Part = tuple[str, str, list[Block], int, bool]
 
 HOSTED = {p.id for p in BUILTINS if not p.local}
 
 
-def media_token_fields(token, cached):
+def media_token_fields(token: str, cached: str) -> dict[str, tuple[str, str]]:
     """Map source field names to the same billable media counters."""
     fields = {}
     for medium in ("image", "audio", "video"):
@@ -27,7 +34,7 @@ def price_id(provider: str | None, model: str) -> str | None:
     return None
 
 
-def amount(value, scale=1):
+def amount(value: object, scale: float = 1) -> float:
     if type(value) not in (int, float, Decimal) or (n := decimal(value)) is None:
         raise ValueError("Invalid rate")
     n *= Decimal(str(scale))
@@ -36,31 +43,50 @@ def amount(value, scale=1):
     return float(n)
 
 
-def rate(direction, usd, medium="text", unit="token", **selectors):
+def rate(
+    direction: str,
+    usd: float,
+    medium: str = "text",
+    unit: str = "token",
+    **selectors: object,
+) -> Rate:
     return dict(medium=medium, direction=direction, unit=unit, usd=usd, **selectors)
 
 
-def context_rates(direction, base, steps, medium="text", scale=1):
+def context_rates(
+    direction: str,
+    base: object,
+    steps: Sequence[tuple[object, object]],
+    medium: str = "text",
+    scale: float = 1,
+) -> list[Rate]:
     """The rate after a threshold applies to the whole request, including output."""
     if len(steps) > 16:
         raise ValueError("Too many context tiers")
     rows = []
-    low = {}
+    low: dict[str, int] = {}
     previous = 0
     for threshold, value in steps:
         if type(threshold) is not int or not previous < threshold < 10**10:
             raise ValueError("Invalid context threshold")
         rows.append(
-            rate(direction, amount(base, scale), medium, max_context=threshold, **low)
+            rate(
+                direction,
+                amount(base, scale),
+                medium,
+                "token",
+                max_context=threshold,
+                **low,
+            )
         )
         base = value
         low = {"min_context": threshold + 1}
         previous = threshold
-    rows.append(rate(direction, amount(base, scale), medium, **low))
+    rows.append(rate(direction, amount(base, scale), medium, "token", **low))
     return rows
 
 
-def complete(provider, rows, operation=None):
+def complete(provider: str, rows: list[Rate], operation: str | None = None) -> bool:
     if operation == "image":
         tokens = {(r["medium"], r["direction"]) for r in rows if r["unit"] == "token"}
         return {("text", "input"), ("image", "output")} <= tokens
@@ -70,16 +96,18 @@ def complete(provider, rows, operation=None):
     return "input" in directions and (provider == "typesafe" or "output" in directions)
 
 
-def paired(entries):
+def paired(entries: Iterable[Part]) -> Iterator[Entry]:
     """Join matching low/high records for each mode. Never emit tier IDs as models."""
-    pairs = defaultdict(dict)
-    for provider, model, table, threshold, high in entries:
+    pairs: defaultdict[tuple[str, str, int], dict[bool, list[Block]]] = defaultdict(
+        dict
+    )
+    for provider, model, table, threshold, is_high in entries:
         if not threshold:
             yield provider, model, table
         elif table:
             parts = pairs[provider, model, threshold]
-            if parts.setdefault(high, table) != table:
-                parts[high] = []
+            if parts.setdefault(is_high, table) != table:
+                parts[is_high] = []
     for (provider, model, threshold), parts in pairs.items():
         if not parts.get(False) or not parts.get(True):
             continue
@@ -98,9 +126,9 @@ def paired(entries):
         yield provider, model, table
 
 
-def collect(entries):
+def collect(entries: Iterable[Entry]) -> dict[str, list[Block]]:
     """Keep complete, exact keys. Conflicting aliases within one feed are ambiguous."""
-    result = {}
+    result: dict[str, list[Block] | None] = {}
     total = 0
     for provider, model, blocks in entries:
         if (
@@ -126,7 +154,9 @@ def collect(entries):
     return {k: v for k, v in result.items() if v}
 
 
-def effective(blocks, now, expires):
+def effective(
+    blocks: list[Block], now: float, expires: float
+) -> tuple[list[Rate], float]:
     """Select the last active standard table and first matching variant per unit."""
     if len(blocks) == 1:
         return blocks[0]["rates"], expires
@@ -134,8 +164,8 @@ def effective(blocks, now, expires):
     day = stamp.date().isoformat()
     seconds = int(now) % 86400
     midnight = int(now) - seconds
-    standard = []
-    variants = {}
+    standard: list[Rate] = []
+    variants: dict[tuple[str, tuple[str, str]], list[Rate]] = {}
     for block in blocks:
         if "date" in block:
             expires = min(expires, midnight + 86400)
@@ -155,7 +185,7 @@ def effective(blocks, now, expires):
             if not active:
                 continue
         if tier := block.get("tier"):
-            groups = defaultdict(list)
+            groups: defaultdict[tuple[str, str], list[Rate]] = defaultdict(list)
             for r in block["rates"]:
                 groups[r["medium"], r["direction"]].append({**r, "tier": tier})
             for key, rows in groups.items():
