@@ -1,13 +1,24 @@
 """Build private, versioned cache partitions before request fields are consumed."""
 
+from __future__ import annotations
+
 import hashlib
 import hmac
 import json
 import re
 from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING, Any
 
 import affinity
 from fastapi import HTTPException
+from starlette.datastructures import Headers
+
+if TYPE_CHECKING:
+    from execution import Execution
+    from routing import Candidate
+
+    from .config import Connection, Snapshot
+    from .policy import Effective
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,8 +30,8 @@ class Options:
     session: str | None
 
 
-def directives(headers, playground_bypass=False):
-    def single(name, allowed=None):
+def directives(headers: Headers, playground_bypass: bool = False) -> Options:
+    def single(name: str, allowed: set[str] | None = None) -> str | None:
         values = headers.getlist(name)
         if not values:
             return None
@@ -51,7 +62,7 @@ def directives(headers, playground_bypass=False):
     )
 
 
-def _text(content):
+def _text(content: object) -> bool:
     # The validated user message can contain ordered text parts. Keep them
     # intact in the fingerprint, before normalization or attachment extraction.
     return isinstance(content, str) or (
@@ -67,7 +78,7 @@ def _text(content):
     )
 
 
-def text_only(data):
+def text_only(data: dict[str, Any]) -> bool:
     return (
         not data.keys()
         & {"web_search_options", "output_file", "image", "video", "audio", "tools"}
@@ -76,7 +87,7 @@ def text_only(data):
     )
 
 
-def _normalized(value):
+def _normalized(value: object) -> object:
     if isinstance(value, list):
         return [_normalized(v) for v in value]
     if isinstance(value, dict):
@@ -90,21 +101,29 @@ def _normalized(value):
     return value
 
 
-def digest(secret, label, *parts):
+def digest(secret: str, label: str, *parts: object) -> str:
     raw = json.dumps(
         [1, label, *parts], ensure_ascii=False, separators=(",", ":"), allow_nan=False
     )
     return hmac.digest(secret.encode(), raw.encode(), "sha256").hex()
 
 
-def fingerprint(data):
+def fingerprint(data: dict[str, Any]) -> str:
     raw = json.dumps(
         _normalized(data), ensure_ascii=False, separators=(",", ":"), allow_nan=False
     )
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def lookup_key(run, options, snapshot, connection, effective, catalog_revision, body):
+def lookup_key(
+    run: Execution,
+    options: Options,
+    snapshot: Snapshot,
+    connection: Connection,
+    effective: Effective,
+    catalog_revision: str | None,
+    body: str,
+) -> str:
     meter = run.meter
     return digest(
         meter.digest,
@@ -133,7 +152,14 @@ def lookup_key(run, options, snapshot, connection, effective, catalog_revision, 
     )
 
 
-def binding(run, key, choice, destination, effective, data):
+def binding(
+    run: Execution,
+    key: str,
+    choice: Candidate,
+    destination: tuple[str | None, str],
+    effective: Effective,
+    data: dict[str, Any],
+) -> str:
     return digest(
         run.meter.digest,
         "binding",

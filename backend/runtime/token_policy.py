@@ -240,6 +240,7 @@ class Meter:
     call: dict[str, Any]
     link: dict[str, Any]
     intent: "CostCall"
+    target: str
     cost_id: str
     cost_denial: "Blocked | None"
 

@@ -9,12 +9,13 @@ import database as db
 from async_work import compute
 from fastapi import HTTPException
 from sqlalchemy.dialects.postgresql import insert
+from starlette.datastructures import Headers
 
 TTL = 6 * 3600
 HEADER = "x-ai-session"
 
 
-def session(headers):
+def session(headers: Headers) -> str | None:
     values = headers.getlist(HEADER)
     if not values:
         return None

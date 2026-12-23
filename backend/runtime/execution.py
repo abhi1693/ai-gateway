@@ -8,7 +8,8 @@ import math
 import secrets
 import time
 from collections import Counter, OrderedDict
-from typing import Any, Literal
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Literal
 from weakref import WeakValueDictionary
 
 import affinity
@@ -17,14 +18,19 @@ import failover
 import policies
 import searxng
 from async_work import complete, compute, json_response, unpack
-from contracts import ValidationLimit, document
+from contracts import LocalValidator, ValidationLimit, document
 from costs import ledger
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from journal import close, hold_candidate
 from pydantic import Field
-from settings import Strict
+from settings import Alias, Check, Strict
+from starlette.types import Scope
 from timeline import Timeline
+
+if TYPE_CHECKING:
+    from routing import Candidate
+    from token_policy import Meter
 
 
 class Feedback(Strict):
@@ -108,7 +114,14 @@ class DecisionCache:
             return result, "miss"
 
 
-def invalid(result, schemas, require_search, json_object, checks=(), messages=()):
+def invalid(
+    result: dict[str, Any],
+    schemas: Sequence[LocalValidator],
+    require_search: bool,
+    json_object: bool,
+    checks: Sequence[Check] = (),
+    messages: Sequence[dict[str, Any]] = (),
+) -> str | None:
     choices = result.get("choices")
     if not choices:
         return "empty_output"
@@ -498,7 +511,7 @@ class Execution:
                     }
         return error
 
-    def attempt(self, choice, meter):
+    def attempt(self, choice: "Candidate", meter: "Meter") -> None:
         meter.target = choice.target
         previous = self.report["attempts"]
         now = time.monotonic()
@@ -795,7 +808,7 @@ async def buffered(result, include_usage):
     yield "data: [DONE]\n\n"
 
 
-def select_deadline(scope, alias):
+def select_deadline(scope: Scope, alias: Alias) -> None:
     # Keep the original clock across attempts. An unused fallback must not
     # shorten the primary's lifetime, including a stream after its first byte.
     deadline = scope["execution_start"] + timeout_seconds(

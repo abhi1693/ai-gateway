@@ -53,7 +53,12 @@ class InFlightCoordinator(Protocol):
 
 
 class LocalCoordinator:
-    def __init__(self, max_groups=512, max_followers=64, max_bytes=32 * 1024**2):
+    def __init__(
+        self,
+        max_groups: int = 512,
+        max_followers: int = 64,
+        max_bytes: int = 32 * 1024**2,
+    ) -> None:
         self.max_groups = max_groups
         self.max_followers = max_followers
         self.max_bytes = max_bytes
@@ -86,7 +91,7 @@ class LocalCoordinator:
     def current(self, claim: Claim) -> bool:
         return claim.leader and self.pending.get(claim.group.key) is claim.group
 
-    def dispatch(self, claim: Claim):
+    def dispatch(self, claim: Claim) -> None:
         if self.current(claim):
             claim.group.dispatched = True
 
@@ -97,12 +102,14 @@ class LocalCoordinator:
         claim.group.reserved += size
         return True
 
-    def _release(self, group: Group):
+    def _release(self, group: Group) -> None:
         self.reserved -= group.reserved
         group.reserved = 0
         self.delivering.discard(group)
 
-    async def wait(self, claim: Claim, timeout: float | None, *, hold=False) -> Outcome:
+    async def wait(
+        self, claim: Claim, timeout: float | None, *, hold: bool = False
+    ) -> Outcome:
         group = claim.group
         keep = False
         try:
@@ -114,13 +121,13 @@ class LocalCoordinator:
             if not keep:
                 self.release(claim)
 
-    def release(self, claim: Claim):
+    def release(self, claim: Claim) -> None:
         group = claim.group
         group.followers -= 1
         if not group.followers and group.result.done():
             self._release(group)
 
-    def finish(self, claim: Claim, result: Outcome):
+    def finish(self, claim: Claim, result: Outcome) -> None:
         if not self.current(claim):
             return
         group = self.pending.pop(claim.group.key)
@@ -130,28 +137,28 @@ class LocalCoordinator:
             self._release(group)
         group.result.set_result(result)
 
-    def invalidate(self, group: Group):
+    def invalidate(self, group: Group) -> None:
         group.invalidated = True
         self.finish(Claim(group, True), Outcome("invalidated"))
 
-    def supersede(self, key: str, generation: int):
+    def supersede(self, key: str, generation: int) -> None:
         # A refresh and an ordinary miss can run at the same time. The store's
         # generation check alone cannot help once the winner has been removed.
         group = self.pending.get(key)
         if group and group.generation < generation:
             self.invalidate(group)
 
-    def purge(self, tag: str):
+    def purge(self, tag: str) -> None:
         for group in (*self.pending.values(), *self.delivering):
             if tag in group.tags:
                 self.invalidate(group)
 
-    def reject(self, trace: str):
+    def reject(self, trace: str) -> None:
         for group in (*self.pending.values(), *self.delivering):
             if trace in group.traces:
                 self.invalidate(group)
 
-    def close(self):
+    def close(self) -> None:
         for group in (*self.pending.values(), *self.delivering):
             self.invalidate(group)
             self._release(group)

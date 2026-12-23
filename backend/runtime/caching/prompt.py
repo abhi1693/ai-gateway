@@ -1,9 +1,11 @@
 """Opt-in prompt hints. No inference, prefix editing or cache storage happens here."""
 
+from __future__ import annotations
+
 import re
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from async_work import compute
 from costs import ledger
@@ -11,6 +13,10 @@ from providers.anthropic import Anthropic
 from settings import Provider
 
 from .keys import digest, text_only
+
+if TYPE_CHECKING:
+    from token_policy import Meter
+
 
 # Exact official chat endpoints are checked separately. Do not send provider
 # extensions for an unknown model or an endpoint with a similar hostname.
@@ -26,7 +32,7 @@ CLAUDE = re.compile(
 class Hint:
     kind: str
     headers: dict[str, str] = field(default_factory=dict)
-    payload: dict = field(default_factory=dict)
+    payload: dict[str, Any] = field(default_factory=dict)
     write: bool = False
     reason: str | None = None
 
@@ -37,34 +43,34 @@ class PromptCacheAdapter(Protocol):
 
 
 class OpenAI:
-    def supports(self, provider, model):
+    def supports(self, provider: Provider, model: str) -> bool:
         return provider.openai_api and bool(OPENAI_CHAT.fullmatch(model))
 
-    def apply(self, key, session):
+    def apply(self, key: str, session: bool) -> Hint:
         return Hint(
             "session" if session else "prefix", payload={"prompt_cache_key": key}
         )
 
 
 class OpenRouter:
-    def supports(self, provider, model):
+    def supports(self, provider: Provider, model: str) -> bool:
         return provider.openrouter_api
 
-    def apply(self, key, session):
+    def apply(self, key: str, session: bool) -> Hint:
         if session:
             return Hint("session", headers={"x-session-id": key})
         return Hint("prefix", payload={"prompt_cache_key": key})
 
 
 class Claude:
-    def supports(self, provider, model):
+    def supports(self, provider: Provider, model: str) -> bool:
         return (
             provider.provider_id in (None, "anthropic")
             and provider.base_url.rstrip("/") == Anthropic.url
             and model.startswith("claude-")
         )
 
-    def apply(self, key, session):
+    def apply(self, key: str, session: bool) -> Hint:
         # Claude accepts explicit breakpoints only, never a session key.
         return Hint("none")
 
@@ -72,7 +78,7 @@ class Claude:
 ADAPTERS: tuple[PromptCacheAdapter, ...] = (OpenRouter(), OpenAI(), Claude())
 
 
-def prefix(messages):
+def prefix(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     instructions = []
     for message in messages:
         if message["role"] not in ("system", "developer"):
@@ -81,7 +87,11 @@ def prefix(messages):
     return instructions
 
 
-def write_covered(meter, info, payload, expected_provider):
+def write_covered(
+    meter: Meter, info: dict[str, Any], payload: dict[str, Any], expected_provider: str
+) -> bool:
+    if meter.run is None or meter.connection is None:
+        return False
     binding = meter.registry.get(meter.connection)
     pricing = ledger.calculator(
         binding, payload["model"], info, "chat", payload, "chat", time.time()
@@ -98,7 +108,15 @@ def write_covered(meter, info, payload, expected_provider):
     )
 
 
-def plan(adapter, provider, meter, info, original):
+def plan(
+    adapter: PromptCacheAdapter,
+    provider: Provider,
+    meter: Meter,
+    info: dict[str, Any],
+    original: dict[str, Any],
+) -> Hint:
+    if meter.run is None or meter.connection is None:
+        return Hint("none", reason="unsupported_target")
     run = meter.run
     flow = run.reuse
     instructions = prefix(original["messages"])
@@ -173,11 +191,21 @@ def plan(adapter, provider, meter, info, original):
     return hint
 
 
-async def prepare(provider, protocol, meter, info, original, data, headers):
+async def prepare(
+    provider: Provider,
+    protocol: str,
+    meter: Meter,
+    info: dict[str, Any],
+    original: dict[str, Any],
+    data: dict[str, Any],
+    headers: dict[str, str],
+) -> tuple[dict[str, Any], dict[str, str], dict[str, Any]]:
     """Return fresh wire fields and the same augmentation for budget admission."""
     if provider.openrouter_api:
         headers = {**headers, "X-OpenRouter-Cache": "false"}
     run = meter.run
+    if run is None:
+        return data, headers, original
     flow = run.reuse
     if (
         meter.role != "answer"

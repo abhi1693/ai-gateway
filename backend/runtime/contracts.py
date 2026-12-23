@@ -134,9 +134,9 @@ class LocalValidator:
     def __init__(self, validator):
         self.validator = validator
 
-    def is_valid(self, value):
+    def is_valid(self, value: object) -> bool:
         _work(self.validator.schema, value, MAX_WORK)
-        return self.validator.is_valid(value)
+        return bool(self.validator.is_valid(value))
 
 
 def _check_schema(node, path):
@@ -254,7 +254,7 @@ class _SchemaExpander:
         return value
 
 
-def compile_schema(schema):
+def compile_schema(schema: object) -> LocalValidator:
     """Return a local validator or a value-free error pointing at the schema."""
     if not isinstance(schema, dict):
         raise Issue("schema", (), "invalid_schema")

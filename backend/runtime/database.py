@@ -395,7 +395,9 @@ class WorkspaceMissing(ValueError):
     """The workspace was removed between session validation and this read."""
 
 
-async def require_workspace(session, owner, *, lock=False):
+async def require_workspace(
+    session: AsyncSession, owner: str, *, lock: bool = False
+) -> Workspace:
     row = await session.get(Workspace, owner, with_for_update=lock)
     if row is None:
         raise WorkspaceMissing("Workspace not found")

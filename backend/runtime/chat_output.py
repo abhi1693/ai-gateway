@@ -4,6 +4,8 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import AsyncIterable
+from contextlib import AsyncExitStack
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -23,10 +25,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from usage import Usage
 
 if TYPE_CHECKING:
+    from stored_chats import Recording
     from token_policy import Meter
 
 
-def metadata(model):
+def metadata(model: str) -> dict[str, Any]:
     return {
         "id": "chatcmpl-" + uuid.uuid4().hex,
         "created": int(time.time()),
@@ -253,7 +256,13 @@ def mark_stream_error(meter, *, code="upstream_error", status=502):
             meter.call["status"] = status
 
 
-def stream_error(meter=None, *, code="upstream_error", status=502, message=None):
+def stream_error(
+    meter: "Meter|None" = None,
+    *,
+    code: str = "upstream_error",
+    status: int = 502,
+    message: str | None = None,
+) -> str:
     mark_stream_error(meter, code=code, status=status)
     error = {
         "code": code,
@@ -369,14 +378,16 @@ def _starts_answer(choice):
 class Stream(StreamingResponse):
     """Own transport and capacity until delivery, cancellation or disconnect."""
 
-    def __init__(self, content, stack):
+    def __init__(
+        self, content: AsyncIterable[str | bytes], stack: AsyncExitStack
+    ) -> None:
         super().__init__(
             content,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
         self.stack = stack
-        self.recording = None
+        self.recording: Recording | None = None
 
     @staticmethod
     async def ready(frame):

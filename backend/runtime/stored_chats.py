@@ -139,7 +139,7 @@ class Recording:
         self.choices = defaultdict(Choice)
         self.size = 0
 
-    def append(self, raw):
+    def append(self, raw: bytes) -> bytes:
         chunk = json.loads(raw.removeprefix(b"data: "))
         if "error" in chunk:
             return raw
@@ -159,7 +159,7 @@ class Recording:
         self.body["choices"] = [self.choices[i].result(i) for i in sorted(self.choices)]
         return self.body
 
-    async def frame(self, raw):
+    async def frame(self, raw: bytes) -> bytes:
         if raw != b"data: [DONE]\n\n":
             if len(raw) >= LARGE:
                 return await compute(self.append, raw)

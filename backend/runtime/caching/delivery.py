@@ -1,22 +1,29 @@
 """Capture only normalized text choices and create a new envelope for each replay."""
 
+from __future__ import annotations
+
 import hmac
 import json
+from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
+from typing import Any
 
 import execution
 import policies
 from async_work import compute, encode, json_response
 from chat_output import Stream, metadata
 from routing import Candidate
+from starlette.responses import Response
+from starlette.types import Scope
 
-from .store import Record
+from .store import Origin, Record
 
 ZERO = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 DONE = b"data: [DONE]\n\n"
 
 
-def clean(choices, stream):
+def clean(choices: list[dict[str, Any]], stream: bool) -> list[dict[str, Any]]:
     selected = []
     part = "delta" if stream else "message"
     for item in choices:
@@ -37,7 +44,13 @@ def clean(choices, stream):
     return selected
 
 
-def pack(answer, key, generation, secret, origin=None):
+def pack(
+    answer: dict[str, Any],
+    key: str,
+    generation: int,
+    secret: str,
+    origin: Origin | None = None,
+) -> Record:
     raw = json.dumps(
         answer, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode()
@@ -47,7 +60,7 @@ def pack(answer, key, generation, secret, origin=None):
     return Record(signature + raw, generation, origin)
 
 
-def unpack(record, key, secret):
+def unpack(record: Record, key: str, secret: str) -> tuple[dict[str, Any], Candidate]:
     signature, raw = record.payload[:32], record.payload[32:]
     expected = hmac.digest(
         secret.encode(), f"answer:1:{key}:{record.generation}:".encode() + raw, "sha256"
@@ -65,11 +78,11 @@ class Capture:
     stream: bool
     limit: int
     size: int = 0
-    frames: list = field(default_factory=list)
+    frames: list[list[dict[str, Any]]] = field(default_factory=list)
     done: bool = False
     rejected: bool = False
 
-    def feed(self, body: bytes, reserve):
+    def feed(self, body: bytes, reserve: Callable[[int], bool]) -> None:
         if self.rejected or not body:
             return
         if body == DONE:
@@ -96,11 +109,11 @@ class Capture:
             self.rejected = True
             self.frames.clear()
 
-    def valid(self, run, schema):
+    def valid(self, run: execution.Execution, schema: dict[str, Any] | None) -> bool:
         if self.rejected or not self.done or not self.frames:
             return False
         if self.stream:
-            parts = {}
+            parts: dict[int, list[str]] = {}
             finished = set()
             for frame in self.frames:
                 for item in frame:
@@ -131,11 +144,17 @@ class Capture:
         )
 
 
-async def replay(answer, run, scope, stack, include_usage):
+async def replay(
+    answer: dict[str, Any],
+    run: execution.Execution,
+    scope: Scope,
+    stack: AsyncExitStack,
+    include_usage: bool,
+) -> Response:
     meta = metadata(run.report["requested"] if run.alias else answer["route"]["model"])
     if run.timeline.streaming:
 
-        async def events():
+        async def events() -> AsyncIterator[str]:
             head = {**meta, "object": "chat.completion.chunk"}
             for frame in answer["frames"]:
                 data = await encode(

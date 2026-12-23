@@ -210,6 +210,18 @@ async def test_cache_coordinator():
     assert not owner.current(first)
 
 
+async def test_cache_probe_unavailable_driver():
+    from caching.config import Cache, Connection
+
+    cache = Cache()
+    missing = Connection(
+        name="Unavailable", driver="missing", memory_mib=1, entry_kib=1
+    )
+    async with cache.lifespan():
+        assert not await cache.probe(missing)
+        assert await cache.probe(cache.local())
+
+
 async def test_cache_driver_and_vector_scope():
     drivers = Drivers()
     with pytest.raises(ValueError):

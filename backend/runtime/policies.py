@@ -3,11 +3,12 @@
 import json
 import os
 import re
+from typing import Any
 
 import alias_graph
 import image_inputs
 import searxng
-from contracts import Issue, compile_schema, document
+from contracts import Issue, LocalValidator, compile_schema, document
 from fastapi import HTTPException
 from settings import Alias, RequestLimits
 
@@ -231,21 +232,22 @@ def validated_response_format(data):
     return fmt
 
 
-def generation_schema(fmt):
+def generation_schema(fmt: object) -> dict[str, Any] | None:
     if isinstance(fmt, dict) and fmt.get("type") == "json_schema":
         spec = fmt.get("json_schema")
-        if isinstance(spec, dict) and isinstance(spec.get("schema"), dict):
-            return spec["schema"]
+        if isinstance(spec, dict) and isinstance(schema := spec.get("schema"), dict):
+            return schema
     return None
 
 
-def validator(alias, schema):
+def validator(alias: Alias | None, schema: dict[str, Any] | None) -> LocalValidator:
     if (
         alias
         and alias.output_schema is not None
         and canonical(schema) == canonical(alias.output_schema)
     ):
-        return alias.output_validator
+        cached: LocalValidator = alias.output_validator
+        return cached
     return compile_schema(schema)
 
 
@@ -357,7 +359,7 @@ def resolve(value, path):
     return value
 
 
-def canonical(value):
+def canonical(value: object) -> str:
     return json.dumps(
         value,
         sort_keys=True,

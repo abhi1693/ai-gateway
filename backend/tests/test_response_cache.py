@@ -28,6 +28,21 @@ def post(c, status, *, headers=TRACE, data=DATA, **extra):
     return result
 
 
+async def test_response_cache_missing_fingerprint_bypasses_reuse(storage, monkeypatch):
+    from caching import keys
+
+    await setup(storage, {"test": BRIEF})
+    calls = []
+    with TestClient(make(storage, provider(calls))) as client:
+        post(client, "MISS")
+        with monkeypatch.context() as patch:
+            patch.setattr(keys, "fingerprint", lambda data: None)
+            post(client, "BYPASS")
+            post(client, "BYPASS")
+        post(client, "HIT")
+    assert len(calls) == 3
+
+
 async def test_response_cache_rebuilds_trace_and_accounting(storage):
     await setup(storage, {"test": {**NORMAL, "cache": ON}}, Policy(budget=100))
     calls = []

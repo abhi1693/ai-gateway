@@ -1,19 +1,22 @@
 """Owner-only inspection of retained responses, without going through replay."""
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import database as db
 from async_work import compute
-from fastapi import Depends, HTTPException, Path, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from settings import CacheID, Strict
-from sqlmodel import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .config import Cache, Configuration
 from .delivery import unpack
 from .runtime import INVALID_RECORD, STORE_ERRORS
-from .store import CachePage, InspectableStore
+from .store import CachePage, InspectableStore, Record
 
 MISSING = "This cached response is no longer available."
 UNAVAILABLE = "Cache inspection is unavailable."
@@ -23,11 +26,11 @@ class CachedAnswer(Strict):
     answers: list[str]
 
 
-def answer_text(key, record, secret, trace):
+def answer_text(key: str, record: Record, secret: str, trace: str) -> CachedAnswer:
     response, _ = unpack(record, key, secret)
     if response["source_trace"] != trace:
         raise ValueError("invalid_cache_reference")
-    parts = {}
+    parts: dict[int, list[str]] = {}
     for frame in response["frames"]:
         for choice in frame:
             part = choice["delta"] if "delta" in choice else choice["message"]
@@ -36,7 +39,7 @@ def answer_text(key, record, secret, trace):
 
 
 @asynccontextmanager
-async def store_operation():
+async def store_operation() -> AsyncIterator[None]:
     try:
         async with asyncio.timeout(0.5):
             yield
@@ -44,17 +47,25 @@ async def store_operation():
         raise HTTPException(503, UNAVAILABLE) from None
 
 
-def install(api, require, engine, cache: Cache, path: str):
+def install(
+    api: FastAPI,
+    require: Callable[[Request], Awaitable[dict[str, Any]]],
+    engine: AsyncEngine,
+    cache: Cache,
+    path: str,
+) -> None:
     session = Depends(require)
 
-    async def inspector(s, owner, cid):
+    async def inspector(
+        s: AsyncSession, owner: str, cid: str
+    ) -> tuple[InspectableStore, str]:
         row = await db.require_workspace(s, owner)
         connection = cache.connection(
             Configuration.model_validate(row.cache_config), cid
         )
         if not connection:
             raise HTTPException(404, "Cache not found.")
-        store = cache.stores.get(connection.driver)
+        store: object = cache.stores.get(connection.driver)
         if not isinstance(store, InspectableStore):
             raise HTTPException(503, UNAVAILABLE)
         return store, cache.limits(owner, cid, connection).bucket
@@ -66,7 +77,7 @@ def install(api, require, engine, cache: Cache, path: str):
         offset: int = Query(0, ge=0),
         limit: int = Query(10, ge=1, le=100),
         search: str = Query("", max_length=128),
-        user=session,
+        user: dict[str, Any] = session,
     ) -> CachePage:
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s:
@@ -80,7 +91,7 @@ def install(api, require, engine, cache: Cache, path: str):
         request: Request,
         response: Response,
         trace: str = Path(pattern=r"^[0-9a-f]{32}$"),
-        user=session,
+        user: dict[str, Any] = session,
     ) -> CachedAnswer:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -94,7 +105,7 @@ def install(api, require, engine, cache: Cache, path: str):
             # Resolve the original signing key without storing it in the cache.
             secret = await s.scalar(
                 select(db.ApiToken.digest)
-                .join(db.RequestLog, db.RequestLog.token_id == db.ApiToken.id)
+                .join(db.RequestLog, col(db.RequestLog.token_id) == db.ApiToken.id)
                 .where(
                     db.RequestLog.trace_id == trace,
                     db.RequestLog.owner == owner,

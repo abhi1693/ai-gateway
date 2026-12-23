@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import Field, model_validator
 from settings import CacheMode, CachePolicy, CacheTTL, Strict
@@ -24,7 +24,7 @@ class CacheSettings(Strict):
     response_cache_max_entry_bytes: int = Field(default=512 * KiB, ge=1)
 
     @model_validator(mode="after")
-    def check_size(self):
+    def check_size(self) -> Self:
         if self.response_cache_max_entry_bytes > self.response_cache_max_bytes:
             raise ValueError("Maximum entry size exceeds the router memory limit")
         return self

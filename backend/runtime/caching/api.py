@@ -2,12 +2,15 @@
 
 import secrets
 import time
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any
 
 import database as db
-from fastapi import HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response, params
 from pydantic import Field
 from settings import CacheID, Name, Strict
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import inspection
@@ -79,12 +82,12 @@ class Purged(Strict):
     removed: int
 
 
-def check_revision(actual, expected):
+def check_revision(actual: int, expected: int) -> None:
     if actual != expected:
         raise HTTPException(409, "Cache settings changed. Reload before saving.")
 
 
-def references(row, cid):
+def references(row: db.Workspace, cid: str) -> list[str]:
     return sorted(
         name
         for name, alias in row.config.get("aliases", {}).items()
@@ -92,21 +95,32 @@ def references(row, cid):
     )
 
 
-def saved(row, revision):
+def saved(row: db.Workspace, revision: int) -> Configuration:
     check_revision(row.cache_revision, revision)
     return Configuration.model_validate(row.cache_config)
 
 
-def update(row, config):
+def update(
+    row: db.Workspace | db.AccountProfile, config: Configuration | Defaults
+) -> None:
     row.cache_config = config.model_dump()
     row.cache_revision += 1
 
 
-def install(api, session, account_session, engine, cache: Cache, require):
+def install(
+    api: FastAPI,
+    session: params.Depends,
+    account_session: params.Depends,
+    engine: AsyncEngine,
+    cache: Cache,
+    require: Callable[[Request], Awaitable[dict[str, Any]]],
+) -> None:
     inspection.install(api, require, engine, cache, CONNECTIONS + "/{cid}/entries")
 
     @api.get(ACCOUNT, operation_id="getAccountCaching")
-    async def account(response: Response, user=account_session) -> AccountCaching:
+    async def account(
+        response: Response, user: Annotated[dict[str, Any], account_session]
+    ) -> AccountCaching:
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s:
             row = await s.get(db.AccountProfile, user["identity"])
@@ -117,7 +131,9 @@ def install(api, session, account_session, engine, cache: Cache, require):
             )
 
     @api.put(ACCOUNT, operation_id="saveAccountCaching")
-    async def account_save(body: DefaultChange, user=account_session) -> CacheRevision:
+    async def account_save(
+        body: DefaultChange, user: Annotated[dict[str, Any], account_session]
+    ) -> CacheRevision:
         who = user["identity"]
         async with AsyncSession(engine) as s, s.begin():
             await db.lock_account(s, who)
@@ -127,6 +143,8 @@ def install(api, session, account_session, engine, cache: Cache, require):
                 .on_conflict_do_nothing()
             )
             row = await s.get(db.AccountProfile, who, with_for_update=True)
+            if row is None:
+                raise HTTPException(409, "Account is unavailable.")
             check_revision(row.cache_revision, body.revision)
             if Defaults.model_validate(row.cache_config) == body.defaults:
                 return CacheRevision(revision=row.cache_revision)
@@ -137,7 +155,9 @@ def install(api, session, account_session, engine, cache: Cache, require):
         return CacheRevision(revision=body.revision + 1)
 
     @api.get(WORKSPACE, operation_id="getWorkspaceCaching")
-    async def workspace(response: Response, user=session) -> WorkspaceCaching:
+    async def workspace(
+        response: Response, user: Annotated[dict[str, Any], session]
+    ) -> WorkspaceCaching:
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s:
             row = await db.require_workspace(s, user["owner"])
@@ -190,7 +210,9 @@ def install(api, session, account_session, engine, cache: Cache, require):
             )
 
     @api.put(WORKSPACE, operation_id="saveWorkspaceCaching")
-    async def workspace_save(body: WorkspaceChange, user=session) -> CacheRevision:
+    async def workspace_save(
+        body: WorkspaceChange, user: Annotated[dict[str, Any], session]
+    ) -> CacheRevision:
         async with AsyncSession(engine) as s, s.begin():
             await db.lock_account(s, user["identity"])
             row = await db.require_workspace(s, user["owner"], lock=True)
@@ -217,14 +239,16 @@ def install(api, session, account_session, engine, cache: Cache, require):
             await cache.purge(user["owner"])
         return CacheRevision(revision=body.revision + 1)
 
-    def validate(connection):
+    def validate(connection: Connection) -> None:
         if not cache.valid(connection):
             raise HTTPException(
                 422, "Choose an installed driver and limits within the router maximum."
             )
 
     @api.post(WORKSPACE + "/test", operation_id="testCache")
-    async def test(body: Connection, user=session) -> TestResult:
+    async def test(
+        body: Connection, user: Annotated[dict[str, Any], session]
+    ) -> TestResult:
         validate(body)
         start = time.monotonic()
         try:
@@ -233,7 +257,9 @@ def install(api, session, account_session, engine, cache: Cache, require):
             ok = False
         return TestResult(ok=ok, duration_ms=round((time.monotonic() - start) * 1000))
 
-    async def save(owner, body, cid=None):
+    async def save(
+        owner: str, body: SaveConnection, cid: str | None = None
+    ) -> ConnectionID:
         validate(body)
         async with AsyncSession(engine) as s, s.begin():
             row = await db.require_workspace(s, owner, lock=True)
@@ -273,17 +299,24 @@ def install(api, session, account_session, engine, cache: Cache, require):
         return ConnectionID(id=cid)
 
     @api.post(CONNECTIONS, operation_id="connectCache", status_code=201)
-    async def create(body: SaveConnection, user=session) -> ConnectionID:
+    async def create(
+        body: SaveConnection, user: Annotated[dict[str, Any], session]
+    ) -> ConnectionID:
         return await save(user["owner"], body)
 
     @api.put(CONNECTIONS + "/{cid}", operation_id="editCache")
-    async def edit(cid: CacheID, body: SaveConnection, user=session) -> ConnectionID:
+    async def edit(
+        cid: CacheID, body: SaveConnection, user: Annotated[dict[str, Any], session]
+    ) -> ConnectionID:
         return await save(user["owner"], body, cid)
 
     @api.delete(CONNECTIONS + "/{cid}", operation_id="disconnectCache", status_code=204)
     async def remove(
-        cid: CacheID, revision: int, replacement_id: CacheID | None = None, user=session
-    ):
+        cid: CacheID,
+        revision: int,
+        user: Annotated[dict[str, Any], session],
+        replacement_id: CacheID | None = None,
+    ) -> None:
         async with AsyncSession(engine) as s, s.begin():
             row = await db.require_workspace(s, user["owner"], lock=True)
             cfg = saved(row, revision)
@@ -299,7 +332,8 @@ def install(api, session, account_session, engine, cache: Cache, require):
                     cache.connection(cfg, replacement_id) if replacement_id else None
                 )
                 if (
-                    replacement_id == cid
+                    replacement_id is None
+                    or replacement_id == cid
                     or not replacement
                     or not await cache.available(replacement)
                 ):
@@ -321,7 +355,9 @@ def install(api, session, account_session, engine, cache: Cache, require):
         await cache.purge(user["owner"], "connection", cid)
 
     @api.post(CONNECTIONS + "/{cid}/clear", operation_id="clearCache")
-    async def clear(cid: CacheID, body: CacheRevision, user=session) -> Purged:
+    async def clear(
+        cid: CacheID, body: CacheRevision, user: Annotated[dict[str, Any], session]
+    ) -> Purged:
         async with AsyncSession(engine) as s, s.begin():
             row = await db.require_workspace(s, user["owner"], lock=True)
             if not cache.connection(saved(row, body.revision), cid):
@@ -329,13 +365,17 @@ def install(api, session, account_session, engine, cache: Cache, require):
         return Purged(removed=await cache.purge(user["owner"], "connection", cid))
 
     @api.post(WORKSPACE + "/clear", operation_id="clearWorkspaceCache")
-    async def clear_all(body: CacheRevision, user=session) -> Purged:
+    async def clear_all(
+        body: CacheRevision, user: Annotated[dict[str, Any], session]
+    ) -> Purged:
         async with AsyncSession(engine) as s:
             saved(await db.require_workspace(s, user["owner"]), body.revision)
         return Purged(removed=await cache.purge(user["owner"]))
 
     @api.post(WORKSPACE + "/aliases/{name}/clear", operation_id="clearAliasCache")
-    async def clear_alias(name: Name, user=session) -> Purged:
+    async def clear_alias(
+        name: Name, user: Annotated[dict[str, Any], session]
+    ) -> Purged:
         async with AsyncSession(engine) as s:
             row = await db.require_workspace(s, user["owner"])
             if name not in row.config.get("aliases", {}):

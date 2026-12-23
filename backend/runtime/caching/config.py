@@ -6,18 +6,20 @@ import json
 import secrets
 import time
 from collections import OrderedDict
+from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 import database as db
 from pydantic import Field, field_validator
-from settings import CacheID, Strict
-from sqlalchemy import literal_column
-from sqlmodel import select
+from settings import CacheID, CachePolicy, Strict
+from sqlalchemy import String, literal_column, select
+from sqlmodel import col
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .coordinator import LocalCoordinator
-from .policy import CacheSettings, Defaults, KiB, MiB, resolve
+from .policy import CacheSettings, Defaults, Effective, KiB, MiB, resolve
 from .store import Drivers, ExactMatch, Limits, MemoryOptions, MemoryStore, Record
 
 
@@ -31,12 +33,12 @@ class Connection(MemoryOptions):
 
     @field_validator("name", mode="before")
     @classmethod
-    def trim(cls, value):
+    def trim(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
 
     @field_validator("name")
     @classmethod
-    def printable(cls, name):
+    def printable(cls, name: str) -> str:
         if not name.isprintable():
             raise ValueError("Invalid cache name")
         return name
@@ -60,7 +62,13 @@ class Snapshot:
     account: Defaults
     workspace: Configuration
 
-    def effective(self, settings, entry=None, children=(), ttl=None):
+    def effective(
+        self,
+        settings: CacheSettings,
+        entry: CachePolicy | None = None,
+        children: Iterable[CachePolicy] = (),
+        ttl: int | None = None,
+    ) -> Effective:
         return resolve(
             settings,
             self.account,
@@ -72,11 +80,17 @@ class Snapshot:
         )
 
     @property
-    def version(self):
+    def version(self) -> tuple[int, int, int]:
         return (self.revision, self.account_revision, self.workspace.epoch)
 
 
-def snapshot(owner, revision, config, account_revision, account_config):
+def snapshot(
+    owner: str,
+    revision: int,
+    config: object,
+    account_revision: int | None,
+    account_config: object,
+) -> Snapshot:
     return Snapshot(
         owner,
         revision,
@@ -86,20 +100,23 @@ def snapshot(owner, revision, config, account_revision, account_config):
     )
 
 
-async def current(session, owner: str):
+async def current(
+    session: AsyncSession, owner: str
+) -> tuple[Snapshot | None, str | None]:
     w, a = db.Workspace, db.AccountProfile
+    connection = await session.connection()
     row = (
-        await session.exec(
+        await connection.execute(
             select(
-                w.id,
-                w.revision,
-                w.cache_config,
-                a.cache_revision,
-                a.cache_config,
-                literal_column("(SELECT revision FROM catalogstate)"),
+                col(w.id),
+                col(w.revision),
+                col(w.cache_config),
+                col(a.cache_revision),
+                col(a.cache_config),
+                literal_column("(SELECT revision FROM catalogstate)", String),
             )
-            .outerjoin(a, w.identity == a.identity)
-            .where(w.id == owner)
+            .outerjoin(a, col(w.identity) == a.identity)
+            .where(col(w.id) == owner)
         )
     ).first()
     return (snapshot(*row[:5]), row[5]) if row else (None, None)
@@ -121,7 +138,9 @@ class Activity:
 
 
 class Cache:
-    def __init__(self, settings=None, drivers=None):
+    def __init__(
+        self, settings: CacheSettings | None = None, drivers: Drivers | None = None
+    ) -> None:
         self.settings = settings or CacheSettings()
         self.drivers = drivers or Drivers()
         limit = self.settings.response_cache_max_bytes
@@ -132,31 +151,31 @@ class Cache:
         self.strategy = ExactMatch()
         self.activity: OrderedDict[str, Activity] = OrderedDict()
 
-    def stats(self, bucket: str):
+    def stats(self, bucket: str) -> Activity:
         value = self.activity.setdefault(bucket, Activity())
         self.activity.move_to_end(bucket)
         if len(self.activity) > 8192:
             self.activity.popitem(last=False)
         return value
 
-    def local(self):
+    def local(self) -> Connection:
         return Connection(
             name="Local",
             memory_mib=max(1, self.settings.response_cache_max_bytes // MiB),
             entry_kib=max(1, self.settings.response_cache_max_entry_bytes // KiB),
         )
 
-    def connection(self, config: Configuration, cid: str):
+    def connection(self, config: Configuration, cid: str) -> Connection | None:
         if cid == "local":
             return None if config.local_removed else self.local()
         return config.connections.get(cid)
 
-    def connections(self, config: Configuration):
+    def connections(self, config: Configuration) -> Iterator[tuple[str, Connection]]:
         if not config.local_removed:
             yield "local", self.local()
         yield from config.connections.items()
 
-    def limits(self, owner: str, cid: str, connection: Connection):
+    def limits(self, owner: str, cid: str, connection: Connection) -> Limits:
         capacity = self.settings.response_cache_max_bytes
         entry = self.settings.response_cache_max_entry_bytes
         if cid != "local":
@@ -164,7 +183,7 @@ class Cache:
             entry = min(entry, connection.entry_kib * KiB)
         return Limits(tag(owner, "connection", cid), capacity, min(capacity, entry))
 
-    def valid(self, conn: Connection):
+    def valid(self, conn: Connection) -> bool:
         return (
             self.drivers.get(conn.driver) is not None
             and conn.memory_mib * MiB <= self.settings.response_cache_max_bytes
@@ -172,7 +191,7 @@ class Cache:
             <= min(conn.memory_mib * MiB, self.settings.response_cache_max_entry_bytes)
         )
 
-    async def available(self, connection: Connection):
+    async def available(self, connection: Connection) -> bool:
         store = self.stores.get(connection.driver)
         try:
             async with asyncio.timeout(0.5):
@@ -180,9 +199,11 @@ class Cache:
         except (OSError, RuntimeError, ValueError):
             return False
 
-    async def probe(self, conn: Connection):
+    async def probe(self, conn: Connection) -> bool:
         # A disposable store cannot evict a customer entry or perturb LRU order.
         driver = self.drivers.get(conn.driver)
+        if driver is None:
+            return False
         key = secrets.token_hex(32)
         limits = Limits(
             key, min(conn.memory_mib * MiB, 4096), min(conn.entry_kib * KiB, 4096)
@@ -203,7 +224,7 @@ class Cache:
         finally:
             await store.close()
 
-    async def purge(self, owner: str, kind="workspace", value=""):
+    async def purge(self, owner: str, kind: str = "workspace", value: str = "") -> int:
         scope = tag(owner, kind, value)
         self.coordinator.purge(scope)
         count = 0
@@ -211,19 +232,19 @@ class Cache:
             count += await store.purge(scope)
         return count
 
-    async def reject(self, trace: str):
+    async def reject(self, trace: str) -> None:
         self.coordinator.reject(trace)
         for store in self.stores.values():
             await store.reject(trace)
 
-    def expire(self):
+    def expire(self) -> None:
         for store in self.stores.values():
             if isinstance(store, MemoryStore):
                 store.expire()
 
     @asynccontextmanager
-    async def lifespan(self):
-        async def cleanup():
+    async def lifespan(self) -> AsyncIterator[None]:
+        async def cleanup() -> None:
             while True:
                 await asyncio.sleep(30)
                 self.expire()

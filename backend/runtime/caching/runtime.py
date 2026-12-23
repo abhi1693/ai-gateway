@@ -1,9 +1,14 @@
 """Coordinate exact lookup, admission and publication for a single chat request."""
 
+from __future__ import annotations
+
 import asyncio
 import math
 import time
+from collections.abc import Awaitable, Callable, Iterable
+from contextlib import AsyncExitStack
 from decimal import Decimal
+from typing import TYPE_CHECKING, Any
 
 import database as db
 import execution
@@ -11,13 +16,25 @@ import policies
 from async_work import compute
 from chat_protocol import failure
 from costs.pricing import COMPLETE
+from fastapi import Request, Response
+from routing import Candidate
+from settings import Alias, Settings
 from sqlalchemy.exc import SQLAlchemyError
+from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import delivery, keys
-from .config import current, snapshot, tag
-from .coordinator import Outcome
-from .store import InspectableStore, Origin
+from .config import Cache, Snapshot, current, snapshot, tag
+from .coordinator import Claim, Group, Outcome
+from .policy import Effective
+from .store import InspectableStore, Limits, Origin, Record
 
+if TYPE_CHECKING:
+    from token_policy import Meter
+
+type Validate = Callable[
+    [Candidate, str], Awaitable[tuple[Candidate, Effective] | None]
+]
 STORE_ERRORS = (OSError, RuntimeError, ValueError, TimeoutError)
 INVALID_RECORD = (
     ValueError,
@@ -31,7 +48,7 @@ INVALID_RECORD = (
 REUSED = ("HIT", "COALESCED")
 
 
-async def prepare(request, data, alias):
+async def prepare(request: Request, data: dict[str, Any], alias: Alias | None) -> None:
     scope = request.scope
     if scope.get("benchmark") or not (cache := scope.get("cache_service")):
         return
@@ -50,13 +67,13 @@ async def prepare(request, data, alias):
         flow.body = await compute(keys.fingerprint, data)
 
 
-async def deliver(app, scope, receive, send):
+async def deliver(app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
     """Observe actual downstream writes, including the final empty streaming frame."""
     if scope["type"] != "http" or scope.get("method") != "POST":
         return await app(scope, receive, send)
     ended = False
 
-    async def observe(message):
+    async def observe(message: Message) -> None:
         nonlocal ended
         await send(message)
         flow = scope.get("reuse")
@@ -74,11 +91,19 @@ async def deliver(app, scope, receive, send):
 
 
 class Exchange:
-    def __init__(self, cache, config, options, scope, alias, data):
+    def __init__(
+        self,
+        cache: Cache,
+        config: Snapshot,
+        options: keys.Options,
+        scope: Scope,
+        alias: Alias | None,
+        data: dict[str, Any],
+    ) -> None:
         self.cache = cache
         self.config = config
         self.options = options
-        self.scope = scope
+        self.scope: Scope | None = scope
         self.entry = alias.cache if alias else None
         self.policy = config.effective(cache.settings, self.entry, ttl=options.ttl)
         self.effective = self.policy
@@ -90,8 +115,8 @@ class Exchange:
             and not scope.get("benchmark")
         )
         self.include_usage = data.get("stream_options") == {"include_usage": True}
-        self.body = None
-        self.key = None
+        self.body: str | None = None
+        self.key: str | None = None
         self.conn = cache.connection(config.workspace, self.policy.connection_id)
         self.store = cache.stores.get(self.conn.driver) if self.conn else None
         self.limits = cache.limits(
@@ -99,18 +124,28 @@ class Exchange:
         )
         self.activity = cache.stats(self.limits.bucket)
         self.coordinator = cache.coordinator
-        self.claim = None
-        self.record = None
-        self.capture = self.route = self.schema = self.binding = None
-        self.run = None
+        self.claim: Claim | None = None
+        self.record: Record | None = None
+        self.capture: delivery.Capture | None = None
+        self.route: dict[str, Any] | None = None
+        self.schema: dict[str, Any] | None = None
+        self.binding: str | None = None
+        self.run: execution.Execution | None = None
         self.ended = False
-        self.error = None
+        self.error: str | None = None
         self.status = "BYPASS"
-        self.reason = "ineligible"
-        self.avoided = None
-        self.ttl = self.age = None
+        self.reason: str | None = "ineligible"
+        self.avoided: str | None = None
+        self.ttl: int | None = None
+        self.age: int | None = None
 
-    def set_status(self, status, reason=None):
+    @property
+    def active_run(self) -> execution.Execution:
+        if self.run is None:
+            raise RuntimeError("Cache exchange has no active execution")
+        return self.run
+
+    def set_status(self, status: str, reason: str | None = None) -> None:
         self.status, self.reason = status, reason
         if self.run:
             self.run.report["cache"] = {
@@ -118,7 +153,7 @@ class Exchange:
                 **({"reason": reason} if reason else {}),
             }
 
-    def decorate(self, response):
+    def decorate(self, response: Response) -> None:
         if response.status_code != 200:
             return
         response.headers["X-AI-Cache-Status"] = self.status
@@ -127,17 +162,17 @@ class Exchange:
             response.headers["X-AI-Cache-TTL"] = str(self.ttl)
             response.headers["X-AI-Cache-Age"] = str(self.age)
 
-    def policy_for(self, cfg, path):
+    def policy_for(self, cfg: Settings, path: list[str]) -> Effective:
         children = (cfg.aliases[k].cache for k in path[1:])
         return self.config.effective(
             self.cache.settings, self.entry, children, self.options.ttl
         )
 
-    def dispatched(self):
+    def dispatched(self) -> None:
         if self.claim:
             self.coordinator.dispatch(self.claim)
 
-    def release(self, reason):
+    def release(self, reason: str | None) -> None:
         if self.claim:
             if self.claim.group.dispatched:
                 # A retry still belongs to this paid execution. If it fails, no
@@ -148,23 +183,25 @@ class Exchange:
                 self.claim = None
         self.set_status("BYPASS", reason)
 
-    def tags(self, path):
-        meter = self.run.meter
+    def tags(self, path: Iterable[str]) -> set[str]:
+        run = self.active_run
+        meter = run.meter
         tags = {
             tag(meter.owner),
             self.limits.bucket,
             tag(meter.owner, "token", meter.identifier),
         }
-        if self.run.chat_id:
-            tags.add(tag(meter.owner, "chat", self.run.chat_id))
+        if run.chat_id:
+            tags.add(tag(meter.owner, "chat", run.chat_id))
         tags.update(tag(meter.owner, "alias", name) for name in path)
         return tags
 
-    def pending_tags(self, cfg):
+    def pending_tags(self, cfg: Settings) -> set[str]:
         # Until selection completes a clear on any reachable child must
         # invalidate this fill. Afterwards only the chosen path owns it.
-        nodes = set(self.run.alias_path)
-        pending = [self.run.alias] if self.run.alias else []
+        run = self.active_run
+        nodes = set(run.alias_path)
+        pending = [run.alias] if run.alias else []
         while pending:
             for target in pending.pop().targets:
                 if target.enabled and target.alias and target.alias not in nodes:
@@ -172,7 +209,9 @@ class Exchange:
                     pending.append(cfg.aliases[target.alias])
         return self.tags(nodes)
 
-    def bypass_reason(self, run, data):
+    def bypass_reason(
+        self, run: execution.Execution, data: dict[str, Any]
+    ) -> str | None:
         if not self.eligible or run.report.get("benchmark") or not keys.text_only(data):
             self.eligible = False
             return "ineligible"
@@ -184,16 +223,25 @@ class Exchange:
             return "request"
         if self.options.refresh and self.policy.mode != "exact":
             return "refresh_without_storage"
-        if not self.store or not self.conn:
+        if not self.store:
             return "unavailable"
         return None
 
-    async def lookup(self, run, data, stack, validate, cfg):
+    async def lookup(
+        self,
+        run: execution.Execution,
+        data: dict[str, Any],
+        stack: AsyncExitStack,
+        validate: Validate,
+        cfg: Settings,
+    ) -> Response | None:
         self.run = run
         if reason := self.bypass_reason(run, data):
             self.set_status("BYPASS", reason)
             return None
         self.set_status("BYPASS", "ineligible")
+        if self.conn is None or self.body is None:
+            return None
         self.key = self.cache.strategy.key(
             run,
             self.options,
@@ -210,8 +258,12 @@ class Exchange:
                 return result
         return await self.coordinate(cfg, validate, stack, can_read)
 
-    async def coordinate(self, cfg, validate, stack, can_read):
-        run = self.run
+    async def coordinate(
+        self, cfg: Settings, validate: Validate, stack: AsyncExitStack, can_read: bool
+    ) -> Response | None:
+        run = self.active_run
+        if self.key is None:
+            return None
         group_key = self.key + (":refresh" if self.options.refresh else ":fill")
         tags = self.pending_tags(cfg)
         while True:
@@ -237,7 +289,9 @@ class Exchange:
                 self.coordinator.release(claim)
                 self.claim = None
 
-    async def lead_fill(self, validate, stack, can_read):
+    async def lead_fill(
+        self, validate: Validate, stack: AsyncExitStack, can_read: bool
+    ) -> Response | None:
         # Another leader may have published between our first read and acquisition.
         if can_read:
             result = await self.stored(validate, stack)
@@ -249,7 +303,9 @@ class Exchange:
             self.set_status("BYPASS", "deduplicate_only")
         return None
 
-    async def follower_response(self, outcome, validate, stack):
+    async def follower_response(
+        self, outcome: Outcome, validate: Validate, stack: AsyncExitStack
+    ) -> Response | None:
         if outcome.kind == "failed":
             return failure(outcome.status, outcome.code or "cache_fill_interrupted")
         if outcome.kind == "ready":
@@ -259,7 +315,11 @@ class Exchange:
         self.set_status("BYPASS", "unshareable")
         return None
 
-    async def stored(self, validate, stack):
+    async def stored(
+        self, validate: Validate, stack: AsyncExitStack
+    ) -> Response | None:
+        if self.store is None or self.key is None:
+            return None
         try:
             async with asyncio.timeout(0.5):
                 result = await self.cache.strategy.lookup(self.store, self.key)
@@ -276,16 +336,31 @@ class Exchange:
             await self.discard_record(result.record.generation)
         return response
 
-    async def discard_record(self, generation):
+    async def discard_record(self, generation: int) -> None:
+        if self.store is None or self.key is None:
+            return
         try:
             async with asyncio.timeout(0.5):
                 await self.store.delete(self.key, generation)
         except STORE_ERRORS:
             self.activity.errors += 1
 
-    async def reuse(self, record, validate, stack, *, remaining=None):
+    async def reuse(
+        self,
+        record: Record | None,
+        validate: Validate,
+        stack: AsyncExitStack,
+        *,
+        remaining: float | None = None,
+    ) -> Response | None:
         run = self.run
-        if not record or len(record.payload) > self.limits.entry:
+        if (
+            run is None
+            or self.scope is None
+            or self.key is None
+            or not record
+            or len(record.payload) > self.limits.entry
+        ):
             return None
         try:
             answer, route = await compute(
@@ -309,8 +384,14 @@ class Exchange:
         self.avoided = answer.get("estimated_usd")
         return await delivery.replay(answer, run, self.scope, stack, self.include_usage)
 
-    def prepare_replay(self, record, choice, effective, remaining):
-        run = self.run
+    def prepare_replay(
+        self,
+        record: Record,
+        choice: Candidate,
+        effective: Effective,
+        remaining: float | None,
+    ) -> None:
+        run = self.active_run
         self.record = record
         self.effective = effective
         if remaining is not None:
@@ -319,7 +400,7 @@ class Exchange:
             self.age = max(0, effective.ttl_seconds - self.ttl)
         else:
             self.set_status("COALESCED")
-        if run.alias:
+        if run.alias and self.scope is not None:
             execution.select_deadline(self.scope, run.alias)
         run.replayed = True
         run.attempt(choice, run.meter)
@@ -334,7 +415,9 @@ class Exchange:
             usage_estimate_usd=0,
         )
 
-    async def track(self, trace, generation):
+    async def track(self, trace: str, generation: int) -> bool:
+        if self.store is None or self.key is None:
+            return False
         try:
             async with asyncio.timeout(0.5):
                 return await self.store.track(trace, self.key, generation)
@@ -343,7 +426,7 @@ class Exchange:
             await self.discard_record(generation)
             return False
 
-    async def fresh_limits(self, session):
+    async def fresh_limits(self, session: AsyncSession) -> Limits | None:
         now, catalog = await current(session, self.config.owner)
         if (
             not now
@@ -356,15 +439,20 @@ class Exchange:
         ):
             return None
         connection = self.cache.connection(now.workspace, self.policy.connection_id)
-        if not connection or connection.driver != self.conn.driver:
+        if not connection or not self.conn or connection.driver != self.conn.driver:
             return None
         return self.cache.limits(now.owner, self.policy.connection_id, connection)
 
-    async def valid_for_admission(self, session):
+    async def valid_for_admission(self, session: AsyncSession) -> bool:
         """Check workspace limits and session affinity under the admission locks."""
         run = self.run
         limits = await self.fresh_limits(session)
-        if not limits or len(self.record.payload) > limits.entry:
+        if (
+            not run
+            or not self.record
+            or not limits
+            or len(self.record.payload) > limits.entry
+        ):
             return False
         if run.pin_key:
             pin = await session.get(db.SessionPin, run.pin_key)
@@ -373,8 +461,10 @@ class Exchange:
                 return False
         return await self.owns_record()
 
-    async def owns_record(self):
+    async def owns_record(self) -> bool:
         """The cache generation can change independently of the database locks."""
+        if self.record is None or self.store is None or self.key is None:
+            return False
         if self.claim and self.claim.group.invalidated:
             return False
         if self.status == "COALESCED" and self.effective.mode == "deduplicate":
@@ -389,12 +479,18 @@ class Exchange:
             return False
         return bool(result and result.record.generation == self.record.generation)
 
-    async def selected(self, cfg, choice, data, destination):
+    async def selected(
+        self,
+        cfg: Settings,
+        choice: Candidate,
+        data: dict[str, Any],
+        destination: tuple[str | None, str],
+    ) -> None:
         self.effective = self.policy_for(cfg, choice.alias_path)
         if not self.claim:
             return
-        run = self.run
-        if not self.effective.response or not keys.text_only(data):
+        run = self.active_run
+        if self.key is None or not self.effective.response or not keys.text_only(data):
             self.release("path_disabled")
             return
         if (
@@ -428,8 +524,9 @@ class Exchange:
         self.schema = policies.generation_schema(data.get("response_format"))
         self.capture = delivery.Capture(run.timeline.streaming, self.limits.entry)
 
-    def capture_body(self, body):
-        if not self.claim or not self.claim.leader or not body:
+    def capture_body(self, body: bytes) -> None:
+        claim = self.claim
+        if not claim or not claim.leader or not body or not self.run:
             return
         if self.run.status != 200:
             if len(body) <= 16384:
@@ -448,16 +545,16 @@ class Exchange:
                 except INVALID_RECORD:
                     pass
             return
-        if self.capture and self.coordinator.current(self.claim):
-            self.capture.feed(body, lambda n: self.coordinator.reserve(self.claim, n))
+        if self.capture and self.coordinator.current(claim):
+            self.capture.feed(body, lambda n: self.coordinator.reserve(claim, n))
 
-    def record_prompt_usage(self, stats):
+    def record_prompt_usage(self, stats: dict[str, Any]) -> None:
         """Charge the activity counters once per settled answer attempt."""
         details = stats.get("prompt_tokens_details") or {}
         self.activity.prompt_reads += details.get("cached_tokens") or 0
         self.activity.prompt_writes += details.get("cache_write_tokens") or 0
 
-    def account(self):
+    def account(self) -> None:
         activity = self.activity
         if self.status == "HIT":
             activity.hits += 1
@@ -468,7 +565,8 @@ class Exchange:
         elif self.status == "COALESCED":
             activity.coalesced += 1
         else:
-            activity.bypasses[self.reason] = activity.bypasses.get(self.reason, 0) + 1
+            reason = self.reason or "ineligible"
+            activity.bypasses[reason] = activity.bypasses.get(reason, 0) + 1
         if self.status in REUSED:
             if self.avoided is None:
                 activity.unpriced += 1
@@ -479,21 +577,27 @@ class Exchange:
                 self.run.report.get("decision_cache") == "hit"
             )
 
-    async def note_hit(self):
-        if self.status != "HIT" or not isinstance(self.store, InspectableStore):
+    async def note_hit(self) -> None:
+        store: object = self.store
+        if (
+            self.status != "HIT"
+            or not self.record
+            or self.key is None
+            or not isinstance(store, InspectableStore)
+        ):
             return
         try:
             async with asyncio.timeout(0.5):
-                await self.store.note_hit(self.key, self.record.generation)
+                await store.note_hit(self.key, self.record.generation)
         except STORE_ERRORS:
             self.activity.errors += 1
 
-    async def finish(self, delivered):
+    async def finish(self, delivered: bool) -> None:
         run = self.run
         success = (
             delivered
             and self.ended
-            and run
+            and run is not None
             and run.status == 200
             and run.report["outcome"] == "completed"
         )
@@ -502,7 +606,7 @@ class Exchange:
         try:
             if success:
                 self.account()
-                if run.replayed:
+                if run and run.replayed:
                     outcome = Outcome("ready", self.record)
                     await self.note_hit()
                     return
@@ -515,7 +619,9 @@ class Exchange:
             if claim and self.coordinator.current(claim):
                 self.coordinator.finish(claim, outcome)
 
-    async def fill_outcome(self, group, success, delivered):
+    async def fill_outcome(
+        self, group: Group, success: bool, delivered: bool
+    ) -> Outcome:
         if not group.dispatched:
             return Outcome("retry")
         if success:
@@ -523,14 +629,15 @@ class Exchange:
                 return await self.publish(group)
             except (*INVALID_RECORD, *STORE_ERRORS, SQLAlchemyError):
                 self.activity.errors += 1
-        elif self.error and delivered:
+        elif self.error and delivered and self.run:
             return Outcome("failed", code=self.error, status=self.run.status)
         return Outcome("failed")
 
-    async def publish(self, group):
+    async def publish(self, group: Group) -> Outcome:
         run = self.run
         if (
-            not self.capture
+            run is None
+            or not self.capture
             or run.meter.probe
             or run.meter.operations
             or run.meter.searches
@@ -539,12 +646,12 @@ class Exchange:
         ):
             return Outcome("independent")
         record = await self.pack_record(group.generation)
-        async with db.AsyncSession(run.meter.engine) as session:
+        async with AsyncSession(run.meter.engine) as session:
             _, error = await run.meter.authorized(session, read=True)
             if error:
                 return Outcome("invalidated")
             limits = await self.fresh_limits(session)
-        if not limits or not self.coordinator.current(self.claim):
+        if not limits or not self.claim or not self.coordinator.current(self.claim):
             return Outcome("invalidated")
         if len(record.payload) > limits.entry:
             return Outcome("independent")
@@ -552,8 +659,15 @@ class Exchange:
             return await self.store_record(group, record, limits)
         return Outcome("ready", record)
 
-    async def pack_record(self, generation):
-        run = self.run
+    async def pack_record(self, generation: int) -> Record:
+        run = self.active_run
+        if (
+            self.capture is None
+            or self.route is None
+            or self.key is None
+            or self.scope is None
+        ):
+            raise ValueError("Incomplete cache capture")
         bill = run.report["attempts"][-1].get("cost", {})
         answer = {
             "version": 1,
@@ -576,7 +690,11 @@ class Exchange:
             delivery.pack, answer, self.key, generation, run.meter.digest, origin
         )
 
-    async def store_record(self, group, record, limits):
+    async def store_record(
+        self, group: Group, record: Record, limits: Limits
+    ) -> Outcome:
+        if self.store is None or self.key is None:
+            return Outcome("invalidated")
         async with asyncio.timeout(0.5):
             published = await self.cache.strategy.write(
                 self.store,
@@ -596,7 +714,7 @@ class Exchange:
         return Outcome("ready", record)
 
 
-def admission_error(error, meter):
+def admission_error(error: str, meter: Meter) -> Response:
     code = {
         "invalid_api_key": 401,
         "workspace_changed": 409,

@@ -1,17 +1,26 @@
 """Portable response storage contracts and a router-wide bounded memory driver."""
 
+from __future__ import annotations
+
 from collections import OrderedDict
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from heapq import heapify, heappop, heappush
 from time import monotonic, time
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from pydantic import Field
 from settings import Strict
 
 from .policy import CacheSettings, KiB, MiB
+
+if TYPE_CHECKING:
+    from execution import Execution
+
+    from .config import Connection, Snapshot
+    from .keys import Options
+    from .policy import Effective
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +98,16 @@ class ResponseStore(Protocol):
 class MatchStrategy(Protocol):
     capabilities: frozenset[str]
 
-    def key(self, *parts) -> str: ...
+    def key(
+        self,
+        run: Execution,
+        options: Options,
+        snapshot: Snapshot,
+        connection: Connection,
+        effective: Effective,
+        catalog_revision: str | None,
+        body: str,
+    ) -> str: ...
 
     async def lookup(self, store: ResponseStore, key: str) -> Read | None: ...
     async def write(
@@ -106,10 +124,21 @@ class MatchStrategy(Protocol):
 class ExactMatch:
     capabilities = frozenset({"exact"})
 
-    def key(self, *parts) -> str:
+    def key(
+        self,
+        run: Execution,
+        options: Options,
+        snapshot: Snapshot,
+        connection: Connection,
+        effective: Effective,
+        catalog_revision: str | None,
+        body: str,
+    ) -> str:
         from .keys import lookup_key
 
-        return lookup_key(*parts)
+        return lookup_key(
+            run, options, snapshot, connection, effective, catalog_revision, body
+        )
 
     async def lookup(self, store: ResponseStore, key: str) -> Read | None:
         return await store.read(key)
@@ -200,8 +229,13 @@ class MemoryStore:
     """All buckets share one LRU. Operations are atomic on the router event loop."""
 
     def __init__(
-        self, capacity: int, *, clock=monotonic, max_entries=32768, max_traces=65536
-    ):
+        self,
+        capacity: int,
+        *,
+        clock: Callable[[], float] = monotonic,
+        max_entries: int = 32768,
+        max_traces: int = 65536,
+    ) -> None:
         self.capacity = capacity
         self.clock = clock
         self.max_entries = max_entries
@@ -271,12 +305,12 @@ class MemoryStore:
             return None
         return key, entry.record
 
-    async def note_hit(self, key: str, generation: int):
+    async def note_hit(self, key: str, generation: int) -> None:
         entry = self.entries.get(key)
         if entry and entry.record.generation == generation:
             entry.hits += 1
 
-    def _remove(self, key: str, *, evict=False, expired=False):
+    def _remove(self, key: str, *, evict: bool = False, expired: bool = False) -> None:
         value = self.entries.pop(key)
         for trace in value.traces:
             self.traces.pop(trace, None)
@@ -291,7 +325,7 @@ class MemoryStore:
         if not usage.entries:
             del self.buckets[value.bucket]
 
-    def expire(self):
+    def expire(self) -> None:
         now = self.clock()
         # Different TTLs make expiry order independent of LRU. Avoid a full
         # scan on each write and ignore old deadlines after replacement.
@@ -311,7 +345,7 @@ class MemoryStore:
                 if len(self.stats) <= self.max_entries:
                     break
 
-    def resize(self, limits: Limits):
+    def resize(self, limits: Limits) -> None:
         self.expire()
         bucket = limits.bucket
         keys = self.buckets.get(bucket)
@@ -322,7 +356,7 @@ class MemoryStore:
                 self._remove(key, evict=True)
         self._trim(limits)
 
-    def _trim(self, limits: Limits):
+    def _trim(self, limits: Limits) -> None:
         while self.stats[limits.bucket].size > limits.capacity:
             self._remove(next(iter(self.buckets[limits.bucket])), evict=True)
         while self.size > self.capacity or len(self.entries) > self.max_entries:
@@ -405,7 +439,7 @@ class MemoryStore:
     async def health(self) -> bool:
         return not self.closed
 
-    async def close(self):
+    async def close(self) -> None:
         self.closed = True
         self.entries.clear()
         self.expiries.clear()
@@ -443,11 +477,11 @@ class Driver:
 
 
 class Drivers:
-    def __init__(self):
+    def __init__(self) -> None:
         self.installed: dict[str, Driver] = {}
         self.register(Driver("memory", MemoryStore))
 
-    def register(self, driver: Driver):
+    def register(self, driver: Driver) -> None:
         if (
             driver.key in self.installed
             or not ExactMatch.capabilities <= driver.capabilities

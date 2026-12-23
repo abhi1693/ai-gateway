@@ -3,7 +3,7 @@
 import asyncio
 import json
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import claude_messages
 import codex_chat
@@ -171,15 +171,15 @@ def provider_hint(status, detail=None):
 
 
 def failure(
-    status,
-    code,
-    retry_after=None,
+    status: int,
+    code: str,
+    retry_after: int | None = None,
     *,
-    provider_status=None,
-    provider_error=None,
-    cost_reason=None,
-    reset_at=None,
-):
+    provider_status: int | None = None,
+    provider_error: str | None = None,
+    cost_reason: str | None = None,
+    reset_at: int | None = None,
+) -> JSONResponse:
     # A validation rejection or interrupted transport may already have incurred
     # usage. An SDK retry must never silently replay the entire alias.
     headers = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
@@ -206,7 +206,7 @@ def failure(
         message = (
             'This model cannot force a tool call. Set tool_choice to "auto" or omit it.'
         )
-    error = {"message": message, "type": code, "code": code}
+    error: dict[str, Any] = {"message": message, "type": code, "code": code}
     error.update(cost_messages.explanation(code, cost_reason, reset_at))
     if provider_status is not None:
         error["provider_status"] = provider_status
