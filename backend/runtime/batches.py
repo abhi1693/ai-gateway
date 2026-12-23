@@ -134,16 +134,25 @@ def install(api, submission, endpoint, result):
         except (ValueError, TypeError, TimeoutError, RecursionError):
             return failure(400, "invalid_batch_file")
         row = await store.save_file(request.scope["token_meter"], raw)
+        return JSONResponse(store.describe_file(row, len(raw)), headers=PRIVATE)
+
+    @api.get("/v1/files")
+    @endpoint
+    async def list_files(request: Request):
         return JSONResponse(
-            {
-                "id": row.id,
-                "object": "file",
-                "purpose": "batch",
-                "bytes": len(raw),
-                "filename": "batch.jsonl",
-                "created_at": int(row.created),
-                "status": "processed",
-            },
+            await store.file_metadata(
+                request.scope["token_meter"], request.query_params
+            ),
+            headers=PRIVATE,
+        )
+
+    @api.get("/v1/files/{file_id}")
+    @endpoint
+    async def retrieve_file(request: Request, file_id: str):
+        return JSONResponse(
+            await store.file_metadata(
+                request.scope["token_meter"], request.query_params, file_id
+            ),
             headers=PRIVATE,
         )
 

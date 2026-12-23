@@ -1118,6 +1118,7 @@ class BatchInput(SQLModel, table=True):
     scope: str
     created: float
     payload: bytes
+    size_bytes: int | None = None
 
 
 class InferenceJob(SQLModel, table=True):

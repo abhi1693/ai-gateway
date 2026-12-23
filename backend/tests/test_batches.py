@@ -206,3 +206,48 @@ async def test_mixed_batch(storage):
         for key, expected in [("output_file_id", "one"), ("error_file_id", "bad")]:
             result = await c.get("/v1/files/" + view[key] + "/content")
             assert result.json()["custom_id"] == expected
+
+
+async def test_file_metadata(storage):
+    import database as db
+    from openai import AsyncOpenAI
+
+    await seed(storage, Policy())
+    router = Router(storage)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as c:
+        sdk = AsyncOpenAI(
+            api_key="air_test", base_url="http://test/v1", http_client=c, max_retries=0
+        )
+        raw = json.dumps(item("private", "a/m")).encode()
+        first = await sdk.files.create(file=("batch.jsonl", raw), purpose="batch")
+        second = await sdk.files.create(
+            file=("batch.jsonl", raw + b"\n"), purpose="batch"
+        )
+        assert (await sdk.files.retrieve(first.id)) == first
+        assert first.bytes == len(raw) and first.expires_at > first.created_at
+        assert [f.id async for f in sdk.files.list(limit=1, purpose="batch")] == [
+            second.id,
+            first.id,
+        ]
+        async with db.AsyncSession(storage) as session, session.begin():
+            old = await session.get(db.BatchInput, first.id)
+            old.size_bytes = None
+            new = await session.get(db.BatchInput, second.id)
+            new.payload = b"unreadable"
+        page = await c.get("/v1/files?order=asc")
+        assert page.headers["cache-control"] == "no-store"
+        assert "private" not in page.text
+        assert [f["bytes"] for f in page.json()["data"]] == [len(raw), len(raw) + 1]
+        assert (await c.get("/v1/files?limit=0")).status_code == 400
+        assert (await c.get("/v1/files?purpose=assistants")).status_code == 400
+        async with db.AsyncSession(storage) as session, session.begin():
+            old = await session.get(db.BatchInput, first.id)
+            old.scope = "other"
+            new = await session.get(db.BatchInput, second.id)
+            new.created = 0
+        assert (await c.get("/v1/files")).json()["data"] == []
+        for f in (first, second):
+            assert (await c.get("/v1/files/" + f.id)).status_code == 404
+            assert (await c.get("/v1/files?after=" + f.id)).status_code == 404

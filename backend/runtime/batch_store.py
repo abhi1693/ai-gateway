@@ -9,12 +9,14 @@ import time
 import database as db
 import job_store as store
 import journal
+import queue_pages
 from async_work import compute
 from cryptography.fernet import InvalidToken
 from database import BatchInput
 from database import InferenceJob as Job
 from fastapi import HTTPException
 from sqlalchemy import func
+from sqlalchemy.orm import defer
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -25,6 +27,7 @@ def file_binding(row):
 
 async def save_file(meter, raw):
     row = BatchInput(
+        size_bytes=len(raw),
         id="file-" + secrets.token_hex(16),
         owner=meter.owner,
         token_id=meter.identifier,
@@ -51,27 +54,82 @@ async def save_file(meter, raw):
     return row
 
 
-async def input_file(meter, identifier, *, remove=False):
+def file_id(identifier):
     if not re.fullmatch("file-[0-9a-f]{32}", identifier):
         raise HTTPException(404, "file_not_found")
+    return identifier
+
+
+def visible_files(meter):
+    return select(BatchInput).where(
+        BatchInput.owner == meter.owner,
+        BatchInput.token_id == meter.identifier,
+        BatchInput.scope == journal.scope(meter),
+        BatchInput.created > time.time() - store.RETENTION_SECONDS,
+    )
+
+
+async def find_file(session, query, identifier):
+    row = (
+        await session.exec(query.where(BatchInput.id == file_id(identifier)))
+    ).first()
+    if row is None:
+        raise HTTPException(404, "file_not_found")
+    return row
+
+
+def describe_file(row, size):
+    return {
+        "id": row.id,
+        "object": "file",
+        "purpose": "batch",
+        "bytes": size,
+        "filename": "batch.jsonl",
+        "created_at": int(row.created),
+        "expires_at": int(row.created + store.RETENTION_SECONDS),
+        "status": "processed",
+    }
+
+
+async def file_metadata(meter, params, identifier=None):
+    async with (
+        AsyncSession(meter.engine, expire_on_commit=False) as session,
+        session.begin(),
+    ):
+        await store.authorize(session, meter)
+        query = visible_files(meter).options(defer(BatchInput.payload))
+        if identifier is not None:
+            rows = [await find_file(session, query, identifier)]
+            more = False
+        else:
+            if params.get("purpose", "batch") != "batch":
+                raise HTTPException(400, "invalid_batch_file")
+            rows, more = await queue_pages.page(
+                session,
+                query,
+                BatchInput,
+                params,
+                identifier=file_id,
+                missing="file_not_found",
+                maximum=10000,
+            )
+    data = []
+    for row in rows:
+        size = row.size_bytes
+        if size is None:
+            # Pre-046 uploads expire naturally. Read only one legacy file at a time.
+            size = len(await input_file(meter, row.id))
+        data.append(describe_file(row, size))
+    return data[0] if identifier is not None else queue_pages.listing(data, more)
+
+
+async def input_file(meter, identifier, *, remove=False):
     async with (
         AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
         await store.authorize(session, meter, read=not remove)
-        row = (
-            await session.exec(
-                select(BatchInput).where(
-                    BatchInput.id == identifier,
-                    BatchInput.owner == meter.owner,
-                    BatchInput.token_id == meter.identifier,
-                    BatchInput.scope == journal.scope(meter),
-                    BatchInput.created > time.time() - store.RETENTION_SECONDS,
-                )
-            )
-        ).first()
-        if not row:
-            raise HTTPException(404, "file_not_found")
+        row = await find_file(session, visible_files(meter), identifier)
         if remove:
             await session.delete(row)
             return None

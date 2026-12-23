@@ -8,6 +8,7 @@ import re
 
 import content_files
 import job_store as store
+import queue_pages
 import uploads
 from async_work import compute
 from chat_protocol import bounded_body, failure, media_type, parse
@@ -16,7 +17,6 @@ from database import InferenceJob as Job
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from job_submission import PRIVATE
-from sqlalchemy import tuple_
 from sqlmodel.ext.asyncio.session import AsyncSession
 from video_delivery import LIMIT, PATH
 
@@ -161,43 +161,19 @@ def install(api, submission, endpoint, read_result):
     @endpoint
     async def listing(request: Request):
         meter = request.scope["token_meter"]
-        params = request.query_params
-        order = params.get("order", "desc")
-        limit = params.get("limit", "50")
-        if order not in ("asc", "desc") or not re.fullmatch("[1-9][0-9]?|100", limit):
-            return failure(400, "invalid_request")
-        limit = int(limit)
         async with AsyncSession(meter.engine) as session, session.begin():
             await store.authorize(session, meter)
             query = store.scoped(meter).where(Job.video_options.is_not(None))
-            if "after" in params:
-                cursor = (
-                    await session.exec(
-                        query.where(Job.id == identifier(params["after"]))
-                    )
-                ).first()
-                if cursor is None:
-                    raise HTTPException(404, "video_not_found")
-                key = tuple_(Job.created, Job.id)
-                point = (cursor.created, cursor.id)
-                query = query.where(key < point if order == "desc" else key > point)
-            sort = (
-                (Job.created.desc(), Job.id.desc())
-                if order == "desc"
-                else (Job.created, Job.id)
+            rows, more = await queue_pages.page(
+                session,
+                query,
+                Job,
+                request.query_params,
+                identifier=identifier,
+                missing="video_not_found",
             )
-            rows = (await session.exec(query.order_by(*sort).limit(limit + 1))).all()
-            data = [describe(store.describe(job), job) for job in rows[:limit]]
-            return JSONResponse(
-                {
-                    "object": "list",
-                    "data": data,
-                    "has_more": len(rows) > limit,
-                    "first_id": data[0]["id"] if data else None,
-                    "last_id": data[-1]["id"] if data else None,
-                },
-                headers=PRIVATE,
-            )
+            data = [describe(store.describe(job), job) for job in rows]
+            return JSONResponse(queue_pages.listing(data, more), headers=PRIVATE)
 
     @api.get(PATH + "/{video_id}")
     @api.delete(PATH + "/{video_id}")

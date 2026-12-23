@@ -581,6 +581,8 @@ For the [OpenAI Batch](https://developers.openai.com/api/docs/guides/batch) file
 | `GET /v1/batches` | Latest 20 visible groups |
 | `GET /v1/batches/{id}` | Status, request counts, item IDs, job IDs and available result file IDs |
 | `POST /v1/batches/{id}/cancel` | Cancel pending work and preserve completed results |
+| `GET /v1/files` | List unexpired batch inputs visible to this token. Optional filters are `purpose=batch`, `order` (`asc` or `desc`, newest first by default), `limit` (1–10,000, default 50) and `after` (previous page’s `last_id`). |
+| `GET /v1/files/{file_id}` | Retrieve an uploaded input’s metadata, including byte count and expiry. Generated output and error IDs are available on the batch and support content downloads only. |
 | `GET /v1/files/{file_id}/content` | Download an input, successful output or error file as JSONL |
 | `DELETE /v1/files/{file_id}` | Delete an uploaded input without changing submitted jobs |
 
