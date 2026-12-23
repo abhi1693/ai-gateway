@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,34 @@ ROOT = Path(__file__).parent / "web"
 if not ROOT.exists():
     ROOT = Path(__file__).resolve().parents[2] / "frontend" / "out"
 ASSETS = ROOT / "_next" if (ROOT / "_next").is_dir() else None
+
+
+class InlineScripts(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.bodies: list[str] = []
+        self.current: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "script":
+            self.current = []
+
+    def handle_data(self, data: str) -> None:
+        if self.current is not None:
+            self.current.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self.current is not None:
+            body = "".join(self.current)
+            if body:
+                self.bodies.append(body)
+            self.current = None
+
+
+def inline_scripts(html: str) -> list[str]:
+    parser = InlineScripts()
+    parser.feed(html)
+    return parser.bodies
 
 
 def mount_pages(
@@ -57,12 +86,7 @@ def mount_pages(
                 "'sha256-"
                 + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
                 + "'"
-                for body in re.findall(
-                    r"<script\b[^>]*>(.*?)</script\s*>",
-                    html,
-                    re.DOTALL | re.IGNORECASE,
-                )
-                if body
+                for body in inline_scripts(html)
             )
             return HTMLResponse(
                 html,

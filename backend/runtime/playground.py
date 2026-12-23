@@ -652,7 +652,7 @@ def install(
         except OverflowError:
             return chat_protocol.failure(413, "request_too_large")
         except content_files.FileProblem as exc:
-            return chat_protocol.failure(400, str(exc))
+            return chat_protocol.failure(400, content_files.problem_code(exc))
         except HTTPException as exc:
             return chat_protocol.failure(exc.status_code, exc.detail)
         except (TypeError, ValueError, RecursionError, AttributeError, KeyError):

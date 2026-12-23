@@ -209,7 +209,7 @@ class JobSubmission:
         except OverflowError:
             return failure(413, "request_too_large")
         except content_files.FileProblem as exc:
-            return failure(400, str(exc))
+            return failure(400, content_files.problem_code(exc))
         except (TypeError, ValueError, RecursionError, TimeoutError):
             return failure(400, "invalid_request")
         current, _, _ = await store.lookup(meter, job_id)
@@ -247,7 +247,7 @@ class JobSubmission:
                 return failure(413, "request_too_large")
             body = await compute(parse, raw)
         except content_files.FileProblem as exc:
-            return failure(400, str(exc))
+            return failure(400, content_files.problem_code(exc))
         except (InvalidToken, ValueError, TypeError, RecursionError):
             return failure(503, "job_input_unavailable")
         return await self.enqueue(request, body, Headers(headers), restart_of=source.id)
