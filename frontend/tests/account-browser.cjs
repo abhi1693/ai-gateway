@@ -311,6 +311,10 @@ async function run({ origin, cookies, first }) {
     await button("Connect OpenAI").click();
     await p.getByRole("heading", { name: "studio-key", exact: true }).waitFor();
     await link("View models").waitFor();
+    const toast = p.locator("[data-sonner-toast]");
+    await toast.getByText("Provider connected.", { exact: true }).waitFor();
+    await toast.getByRole("button", { name: "Dismiss notification" }).click();
+    await toast.waitFor({ state: "hidden" });
     await link("studio-demo").waitFor();
     await link("Edit studio-key").click();
     assert.equal(await key.inputValue(), "");
@@ -615,6 +619,8 @@ async function run({ origin, cookies, first }) {
     );
     await modal.getByLabel("Limit in USD").fill("10");
     await button("Create budget").click();
+    await toast.getByText("Budget created.", { exact: true }).waitFor();
+    await shot("budget-confirmation");
     await p
       .getByRole("progressbar", { name: "Spend against All workspaces" })
       .waitFor();

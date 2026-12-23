@@ -30,10 +30,22 @@ export function scopedHref(href: string) {
   return id && internal.test(href) ? workspaceHref(id, href) : href;
 }
 
+let target: string | undefined;
+export function navigationTarget() {
+  return target;
+}
+
+function destination(href: string) {
+  const url = scopedHref(href);
+  const next = new URL(url, location.href);
+  target = next.origin === location.origin ? next.pathname : undefined;
+  return url;
+}
+
 export function visit(href: string) {
-  location.assign(scopedHref(href));
+  location.assign(destination(href));
 }
 
 export function replacePage(href: string) {
-  location.replace(scopedHref(href));
+  location.replace(destination(href));
 }

@@ -22,22 +22,27 @@ export function useAccountUpdate(
 ) {
   const update = useUpdateConnection({ request: ctx.options, mutation });
   return (current: string, changes: Omit<ConnectionUpdate, "revision">) =>
-    ctx.run(async () => {
-      try {
-        await update.mutateAsync({
-          name: current,
-          data: { ...changes, revision: ctx.data.revision },
-        });
-      } finally {
-        update.reset();
-      }
-      const destination =
-        "/providers/connections/" +
-        (changes.subscription ? "codex-" : "provider-") +
-        changes.name;
-      if (changes.name === current) visit(destination);
-      else replacePage(destination);
-    }, "Provider account updated.");
+    ctx.run(
+      async () => {
+        try {
+          await update.mutateAsync({
+            name: current,
+            data: { ...changes, revision: ctx.data.revision },
+          });
+        } finally {
+          update.reset();
+        }
+        const destination =
+          "/providers/connections/" +
+          (changes.subscription ? "codex-" : "provider-") +
+          changes.name;
+        if (changes.name === current) visit(destination);
+        else replacePage(destination);
+      },
+      changes.name === current
+        ? "Provider account updated."
+        : "Provider account renamed.",
+    );
 }
 
 export function useConnectionCheck(

@@ -80,6 +80,7 @@ async function run({ origin, workspace, cookies }) {
     await snap("weighted-alias-mobile", 390);
     await p.setViewportSize({ width: 1440, height: 900 });
     await save("workers");
+    await p.getByText("Alias created.", { exact: true }).waitFor();
     assert.equal(await button("Evaluate").count(), 0);
     assert.equal(await link("Open Playground").count(), 0);
     await add("answer", "failover");

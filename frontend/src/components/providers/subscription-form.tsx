@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmed } from "@/components/notifications";
 import {
   CircuitSettings,
   readCircuit,
@@ -160,6 +161,9 @@ export function SubscriptionForm({
               (grok ? "provider-" : "codex-") +
               encodeURIComponent(pending!.name),
           );
+          confirmed(
+            reconnect ? "Provider reconnected." : "Provider connected.",
+          );
           return;
         }
         timer = setTimeout(() => check(attempt), 3000);
@@ -186,7 +190,7 @@ export function SubscriptionForm({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [pending, poll, retry, paused]);
+  }, [pending, poll, retry, paused, reconnect]);
 
   async function cancel() {
     if (!pending) return;
@@ -211,6 +215,7 @@ export function SubscriptionForm({
   if (approval) {
     return (
       <OpenRouterCodeForm
+        reconnect={!!reconnect}
         approval={approval}
         name={name}
         options={options}

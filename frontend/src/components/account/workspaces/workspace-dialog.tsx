@@ -49,19 +49,26 @@ export function WorkspaceDialog({
     if (ctx.busy || !valid) return;
     setError("");
     const data = { name, description, model_catalog_minutes: interval };
-    const result = await ctx.run(async () => {
-      if (action === "create") await create.mutateAsync({ data });
-      else if (action === "edit")
-        await update.mutateAsync({
-          workspaceId: item.id,
-          data: { ...data, version: item.version },
-        });
-      else
-        await remove.mutateAsync({
-          workspaceId: item.id,
-          data: { name, version: item.version },
-        });
-    }, "");
+    const result = await ctx.run(
+      async () => {
+        if (action === "create") await create.mutateAsync({ data });
+        else if (action === "edit")
+          await update.mutateAsync({
+            workspaceId: item.id,
+            data: { ...data, version: item.version },
+          });
+        else
+          await remove.mutateAsync({
+            workspaceId: item.id,
+            data: { name, version: item.version },
+          });
+      },
+      deleting
+        ? "Workspace deleted."
+        : action === "edit"
+          ? "Workspace updated."
+          : "Workspace created.",
+    );
     if (result) setError(result);
     else close();
   }

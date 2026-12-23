@@ -1,3 +1,4 @@
+import { confirmed } from "@/components/notifications";
 import { visit } from "@/lib/navigation";
 import { useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
@@ -52,6 +53,7 @@ export function RestartDialog({ job, ctx, compact }: JobProps) {
             },
           });
           visit("/jobs/" + child.id);
+          confirmed("Job submitted for restart.");
         } catch (error) {
           return problem(error);
         }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { confirmed } from "@/components/notifications";
 import { PageHeader } from "@/ui/templates/page-header";
 import { WorkspaceLayout } from "@/ui/templates/workspace-layout";
 import { Button, Link } from "@/ui/atoms";
@@ -51,7 +52,6 @@ export function Shell(
   const heading = typeof resolved === "string" ? resolved : resolved.title;
   const [busy, setBusy] = useState(false);
   const [actionError, setError] = useState("");
-  const [notice, setNotice] = useState("");
   function describe(e: unknown) {
     return e instanceof ApiError
       ? e.message
@@ -93,11 +93,10 @@ export function Shell(
   async function run(task: () => Promise<unknown>, message: string) {
     if (busy) return "A request is already in progress.";
     setBusy(true);
-    setNotice("");
     setError("");
     try {
       await task();
-      setNotice(message);
+      confirmed(message);
       await Promise.all([
         client.invalidateQueries({ queryKey: account.queryKey }),
         ...(scoped
@@ -177,7 +176,6 @@ export function Shell(
       )}
       {description && <p>{description}</p>}
       <div role="alert">{error}</div>
-      <div role="status">{notice || switcher.notice}</div>
       {props.scope === "account"
         ? props.children({ ...shared, data: account.data })
         : data && props.children({ ...shared, data })}

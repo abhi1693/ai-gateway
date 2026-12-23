@@ -399,6 +399,7 @@ async def save(engine, user, attempt, kind, data):
         }
         db.configuration(row)
         row.revision += 1
+    return "reconnected" if previous else "connected"
 
 
 async def exchange_openrouter(code, verifier, transport):
@@ -555,7 +556,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 502, "OpenRouter could not complete authorization. Try again later."
             ) from None
         try:
-            await save(engine, user, flow, "openrouter", data)
+            return await save(engine, user, flow, "openrouter", data)
         except ERRORS:
             raise HTTPException(
                 502,
@@ -598,7 +599,7 @@ def routes(api, session, account_session, engine, entries, clients, transport):
         prefix = "/w/" + user["owner"]
         flow = attempts.take(user, "openrouter", query.get("state"), manual=False)
         try:
-            await finish_openrouter(user, flow, clean(query.get("code")))
+            outcome = await finish_openrouter(user, flow, clean(query.get("code")))
         except (ValueError, HTTPException, SQLAlchemyError):
             return RedirectResponse(
                 prefix + "/providers/connections?oauth=openrouter_failed",
@@ -606,7 +607,11 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 headers=PRIVATE,
             )
         return RedirectResponse(
-            prefix + "/providers/connections/provider-" + flow.name,
+            prefix
+            + "/providers/connections/provider-"
+            + flow.name
+            + "?oauth="
+            + outcome,
             303,
             headers=PRIVATE,
         )
@@ -666,13 +671,17 @@ def routes(api, session, account_session, engine, entries, clients, transport):
                 },
                 transport,
             )
-            await save(engine, user, flow, "gemini", data)
+            outcome = await save(engine, user, flow, "gemini", data)
         except ERRORS:
             return RedirectResponse(
                 prefix + "/providers/connections?oauth=failed", 303, headers=PRIVATE
             )
         return RedirectResponse(
-            prefix + "/providers/connections/provider-" + flow.name,
+            prefix
+            + "/providers/connections/provider-"
+            + flow.name
+            + "?oauth="
+            + outcome,
             303,
             headers=PRIVATE,
         )

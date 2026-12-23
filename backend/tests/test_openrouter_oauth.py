@@ -93,7 +93,7 @@ def test_redirect_binds_original_workspace_even_when_other_tab_changes_default(s
         callback = {"state": state, "code": "grant"}
         assert (
             c.get(CALLBACK, params=callback).headers["location"]
-            == "/w/" + first + "/providers/connections/provider-studio"
+            == "/w/" + first + "/providers/connections/provider-studio?oauth=connected"
         )
         assert c.get(CALLBACK, params=callback).status_code == 404
         assert c.get("/api/workspace").json()["providers"] == {}

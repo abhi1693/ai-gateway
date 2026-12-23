@@ -14,7 +14,7 @@ export function AccountLabelForm({
   account: SignedInAccount;
   actions: ReturnType<typeof useBrowserActions>;
   cancel: () => void;
-  saved: () => void;
+  saved: (label: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -25,11 +25,8 @@ export function AccountLabelForm({
     <Form
       className="account-label-form"
       onSubmit={(values) => {
-        void actions.label(
-          account.id,
-          String(values.get("label") ?? ""),
-          saved,
-        );
+        const label = String(values.get("label") ?? "");
+        void actions.label(account.id, label, () => saved(label));
       }}
     >
       <div className="account-label-identity">

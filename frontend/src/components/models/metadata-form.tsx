@@ -48,7 +48,11 @@ export function MetadataForm({
                 name: provider,
                 data: { model, revision: ctx.data.revision, values },
               }),
-            "Metadata updated.",
+            !Object.keys(values).length
+              ? "Metadata overrides cleared."
+              : Object.keys(info.overrides).length
+                ? "Metadata overrides updated."
+                : "Metadata overrides added.",
           );
         }}
       >

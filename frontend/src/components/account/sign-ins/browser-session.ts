@@ -1,3 +1,5 @@
+import { replacePage } from "@/lib/navigation";
+import { confirmed } from "@/components/notifications";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -63,6 +65,7 @@ export function useBrowserActions(session: BrowserAccounts) {
   const perform = async (
     action: () => Promise<unknown>,
     destination?: string,
+    confirmation?: string,
   ) => {
     if (busy) return;
     setBusy(true);
@@ -73,7 +76,8 @@ export function useBrowserActions(session: BrowserAccounts) {
         await client.cancelQueries();
         client.clear();
         channel?.postMessage("changed");
-        location.replace(destination);
+        replacePage(destination);
+        if (confirmation) confirmed(confirmation);
       } else setBusy(false);
     } catch (e) {
       if (e instanceof ApiError && [401, 403].includes(e.status)) {
@@ -109,6 +113,7 @@ export function useBrowserActions(session: BrowserAccounts) {
       perform(
         () => remove.mutateAsync({ data: { account_id } }),
         account_id === session.active_account ? "/" : "/account/workspaces",
+        "Account signed out.",
       ),
     logout: () => perform(() => logout.mutateAsync(), "/"),
     label: (accountId: string, label: string, done: () => void) =>

@@ -94,6 +94,11 @@ async function run({ origin }) {
       const renamed = value ? action("Rename " + value) : unnamed;
       await renamed.waitFor();
       assert(await focused(renamed));
+      await p
+        .getByText(value ? "Account renamed." : "Account label removed.", {
+          exact: true,
+        })
+        .waitFor();
     };
     const dialog = p.getByRole("dialog", { name: "Switch account" });
     p.on("pageerror", (e) => errors.push(e.message));

@@ -76,6 +76,8 @@ const empty = {
   provider_catalog: catalog,
   managed_accounts: [],
   subscriptions: [],
+  quota_caps: {},
+  quota_tracking: {},
   features: {},
   feature_defaults: {
     streaming: true,
@@ -102,6 +104,7 @@ function fixture() {
     ...empty,
     codex: true,
     subscriptions: ["personal", "research"],
+    quota_caps: { personal: {}, research: {} },
     providers: {
       lab: connection("ollama"),
       east: connection("groq"),
@@ -513,6 +516,16 @@ async function capture(browser, width, height) {
       }
       return r.fulfill({ json: { revision: ++data.revision } });
     }
+    if (
+      req.method() === "PUT" &&
+      s === "/api/workspace/providers/personal/quota-budget"
+    ) {
+      const body = req.postDataJSON();
+      assert.equal(body.revision, data.revision);
+      data.quota_caps.personal = body.quota_caps;
+      data.quota_tracking.personal = body.quota_tracking;
+      return r.fulfill({ json: { revision: ++data.revision } });
+    }
     if (req.method() !== "GET") return reject();
     if (
       (s === "/api/workspace/activity" ||
@@ -727,6 +740,33 @@ async function capture(browser, width, height) {
   await link("View models").click();
   await snap("06-discovered", link(id));
   data = fixture();
+  if (width === 1440 || width === 390) {
+    await go("/budgets");
+    const confirmation = async (message) => {
+      const toast = p.locator("[data-sonner-toast]");
+      await toast.getByText(message, { exact: true }).waitFor();
+      await toast.getByRole("button", { name: "Dismiss notification" }).click();
+      await toast.waitFor({ state: "detached" });
+    };
+    await button("New budget").click();
+    await pickOption(p.getByLabel("Applies to"), "subscription");
+    await p.getByRole("spinbutton", { name: /Weekly/ }).fill("90");
+    await button("Create budget").click();
+    await confirmation("Budget created.");
+    await button(/Edit budget for OpenAI · personal.*Weekly/).click();
+    await p.getByRole("spinbutton", { name: "Limit (%)" }).fill("95");
+    await button("Save changes").click();
+    await confirmation("Budget updated.");
+    await button(/Delete budget for OpenAI · personal.*Weekly/).click();
+    await p
+      .getByRole("dialog")
+      .getByRole("button", { name: "Delete budget" })
+      .click();
+    await confirmation("Budget deleted.");
+    await text("No budgets set.").waitFor();
+    assert.deepEqual(data.quota_tracking.personal, {});
+    data = fixture();
+  }
   await go("/overview");
 
   await snap("07-overview", text("Top API tokens"));
@@ -776,6 +816,12 @@ async function capture(browser, width, height) {
   const modal = p.getByRole("dialog");
   await modal.getByRole("button", { name: "Disconnect" }).click();
   await modal.getByText("Still in use").waitFor();
+  assert.equal(
+    await p
+      .getByText("Provider account disconnected.", { exact: true })
+      .count(),
+    0,
+  );
   await p.keyboard.press("Escape");
   await modal.waitFor({ state: "hidden" });
   assert(await trigger.evaluate((el) => el === document.activeElement));

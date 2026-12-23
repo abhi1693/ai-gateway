@@ -1,3 +1,5 @@
+import { Notifications } from "@/components/notifications";
+import "./notifications.css";
 import { Queries } from "@/components/queries";
 import "@/ui/tokens.css";
 import "./globals.css";
@@ -21,6 +23,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
       <body>
+        <Notifications />
         <Queries>{children}</Queries>
       </body>
     </html>

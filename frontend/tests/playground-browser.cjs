@@ -321,6 +321,7 @@ async function run({ origin, workspace, cookies, job }) {
     await get("textbox", "Chat name").fill("Python examples");
     await button("Save chat name").click();
     await button("Rename Python examples").waitFor();
+    await p.getByText("Chat renamed.", { exact: true }).waitFor();
     await capture("playground-history");
     await button("Close history").click();
     await link("New chat").click();
@@ -362,6 +363,7 @@ async function run({ origin, workspace, cookies, job }) {
     await button("Delete Python examples?").click();
     await button("Delete chat").click();
     await p.waitForURL(base + "/playground");
+    await p.getByText("Chat deleted.", { exact: true }).waitFor();
     await button("Chat history").click();
     await button("Rename Slow reply").waitFor();
     assert.equal(await button("Rename Python examples").count(), 0);
@@ -476,6 +478,7 @@ async function run({ origin, workspace, cookies, job }) {
     await p
       .getByText("Choose a direct OpenAI API chat model or a compatible alias.")
       .waitFor();
+    assert.equal(await p.getByText("Job submitted for restart.").count(), 0);
     await button("Cancel").click();
     await link("Reuse prompt").click();
     await prompt.waitFor();

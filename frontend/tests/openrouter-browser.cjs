@@ -106,6 +106,7 @@ async function run({ origin, workspace, cookies }) {
     await begin();
     await submit("signed-grant");
     await p.waitForURL(site + "/providers/connections/provider-studio");
+    await p.getByText("Provider connected.", { exact: true }).waitFor();
     await p.setViewportSize({ width: 1366, height: 900 });
     await p.goto(site + "/providers/connections/provider-studio/edit");
     assert(await p.getByLabel("Account name").isEditable());
@@ -119,6 +120,7 @@ async function run({ origin, workspace, cookies }) {
     await p.getByLabel("Account name").press("Enter");
 
     await p.waitForURL(site + "/providers/connections/provider-design");
+    await p.getByText("Provider account renamed.", { exact: true }).waitFor();
     await p.goto(site + "/providers/connections/provider-design/edit");
     assert.equal(await search.getAttribute("data-value"), "");
     assert(!(await p.getByLabel("Enable text-to-video models").isChecked()));
@@ -135,6 +137,7 @@ async function run({ origin, workspace, cookies }) {
       });
     await submit("replacement-grant");
     await p.waitForURL(site + "/providers/connections/provider-design");
+    await p.getByText("Provider reconnected.", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

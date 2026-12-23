@@ -1,0 +1,44 @@
+[data-sonner-toaster] .gateway-toast[data-sonner-toast][data-styled="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--support);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-4) 48px var(--space-4) var(--space-4);
+  gap: var(--space-3);
+  box-shadow: var(--shadow);
+}
+.gateway-toast[data-type="success"] [data-icon] {
+  color: var(--action);
+}
+.gateway-toast[data-type="error"] [data-icon] {
+  color: var(--error);
+}
+[data-sonner-toast].gateway-toast[data-styled="true"] [data-close-button] {
+  left: auto;
+  right: var(--space-2);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+}
+
+/* A pointer moving towards a page action must not get trapped on a
+   confirmation (hovering the toast also pauses its dismissal timer). */
+@media (hover: hover) {
+  [data-sonner-toaster] {
+    pointer-events: none;
+  }
+  .gateway-toast[data-visible="true"][data-removed="false"]:is(
+      [data-front="true"],
+      [data-expanded="true"]
+    )
+    [data-close-button] {
+    pointer-events: auto;
+  }
+}

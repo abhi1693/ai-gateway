@@ -52,13 +52,18 @@ export function ModelRuleForm({
           onSubmit={(fields) => {
             const name = row?.provider ?? target;
             const model = row?.name ?? String(fields.get("model"));
-            void run(async () => {
-              await save.mutateAsync({
-                name,
-                data: { model, enabled: fields.get("access") === "enabled" },
-              });
-              visit("/models/" + key(name, model));
-            }, "Model access updated.");
+            void run(
+              async () => {
+                await save.mutateAsync({
+                  name,
+                  data: { model, enabled: fields.get("access") === "enabled" },
+                });
+                visit("/models/" + key(name, model));
+              },
+              row?.explicit
+                ? "Model access rule updated."
+                : "Model access rule created.",
+            );
           }}
         >
           {row ? (

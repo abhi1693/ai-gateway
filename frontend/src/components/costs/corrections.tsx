@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmed } from "@/components/notifications";
+
 import { AmountField } from "@/components/costs/amount-field";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -64,6 +66,7 @@ export function Corrections({
     onSuccess: async (result, body) => {
       if (result.applied) {
         setPreview(null);
+        confirmed("Cost correction applied.");
         await refresh();
       } else setPreview({ body, key: result.confirm });
     },

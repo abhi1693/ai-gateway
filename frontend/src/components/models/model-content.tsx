@@ -61,7 +61,7 @@ export function ModelContent({ ctx, view }: { ctx: Context; view: View }) {
                   params: { model: m.name },
                 });
                 if (!compact) replacePage("/models?view=workspace");
-              }, "Rule removed. Default access restored.")
+              }, "Model access rule deleted. Default access restored.")
             }
           >
             This restores automatic access for {m.provider}. The model remains

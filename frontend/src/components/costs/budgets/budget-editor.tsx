@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmed } from "@/components/notifications";
+
 import {
   subscriptionAccounts,
   SubscriptionForm,
@@ -108,6 +110,7 @@ export function BudgetEditor({
     onSuccess: async () => {
       await refresh();
       close();
+      confirmed(existing ? "Budget updated." : "Budget created.");
     },
   });
   const choices =

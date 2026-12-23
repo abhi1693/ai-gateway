@@ -1,3 +1,4 @@
+import { confirmed } from "@/components/notifications";
 import { CircleStop } from "lucide-react";
 import {
   type WorkspaceJob,
@@ -41,6 +42,10 @@ export function JobAction({
             jobId: job.id,
           });
           onChange(updated);
+          if (finished) confirmed("Job result erased.");
+          else if (updated.status === "cancelled") confirmed("Job cancelled.");
+          else if (updated.status === "cancelling")
+            confirmed("Job cancellation requested.");
         } catch (error) {
           return problem(error);
         }

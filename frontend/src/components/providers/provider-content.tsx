@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmed } from "@/components/notifications";
 import { references } from "@/components/aliases/graph";
 import { AliasLinks } from "@/components/aliases/alias-links";
 import { Summary as CostSummary } from "@/components/costs/summary";
@@ -45,8 +46,28 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
   const disconnect = useDisconnectSubscription({ request: options });
   const [failed, setFailed] = useState("");
   useEffect(() => {
+    const url = new URL(location.href);
+    const error = url.searchParams.get("oauth");
+    if (
+      view === "detail" &&
+      (error === "connected" || error === "reconnected")
+    ) {
+      url.searchParams.delete("oauth");
+      history.replaceState(null, "", url);
+      if (
+        getConnections(data).some(
+          (c) => c.kind === "oauth" && scopedHref(href(c)) === url.pathname,
+        )
+      ) {
+        confirmed(
+          error === "connected"
+            ? "Provider connected."
+            : "Provider reconnected.",
+        );
+      }
+      return;
+    }
     if (view !== "list") return;
-    const error = new URLSearchParams(location.search).get("oauth");
     if (error === "failed" || error === "openrouter_failed") {
       setFailed(
         error === "failed"
@@ -55,7 +76,7 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
       );
       history.replaceState(null, "", scopedHref("/providers/connections"));
     }
-  }, [view]);
+  }, [view, data]);
   const connections = getConnections(data);
   const params = new URLSearchParams(location.search);
   const group = params.has("provider")
@@ -80,7 +101,7 @@ export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
                   name: c.name,
                 });
                 if (!compact) replacePage(groupHref(c.id));
-              }, "Provider account removed.")
+              }, "Provider account disconnected.")
             }
           >
             {subscription(c)

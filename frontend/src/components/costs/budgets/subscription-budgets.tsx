@@ -120,7 +120,13 @@ export function changeWindow(
     const limits = change.mode === "track" ? tracked : enforced;
     limits[row.minutes] = change.limit;
   }
-  return saveLimits(ctx, name, enforced, tracked);
+  return saveLimits(
+    ctx,
+    name,
+    enforced,
+    tracked,
+    change ? "Budget updated." : "Budget deleted.",
+  );
 }
 
 function saveLimits(
@@ -128,6 +134,7 @@ function saveLimits(
   name: string,
   quota_caps: Record<string, number>,
   quota_tracking: Record<string, number>,
+  confirmation: string,
 ) {
   if (!("owner" in ctx.data)) throw new Error("Select a workspace.");
   const revision = ctx.data.revision;
@@ -138,7 +145,7 @@ function saveLimits(
         { revision, quota_caps, quota_tracking },
         ctx.options,
       ),
-    "Subscription limits updated",
+    confirmation,
   );
 }
 
@@ -177,15 +184,36 @@ export function SubscriptionForm({
             target[key] = Number(value);
           }
         }
-        if (
-          !Object.keys(caps).length &&
-          !Object.keys(limits).length &&
-          !Object.keys(tracking).length
-        ) {
+        const next = { ...tracking, ...limits };
+        if (!Object.keys(caps).length && !Object.keys(next).length) {
           setError("Enter at least one limit.");
           return;
         }
-        const message = await saveLimits(ctx, name, limits, tracking);
+        const changes = new Set<string>();
+        for (const key of periods) {
+          if (!(key in next)) {
+            if (key in caps) changes.add("deleted");
+          } else if (!(key in caps)) changes.add("created");
+          else if (
+            next[key] !== caps[key] ||
+            Object.hasOwn(tracking, key) !==
+              Object.hasOwn(subscription.tracking, key)
+          )
+            changes.add("updated");
+        }
+        if (!changes.size) {
+          close();
+          return;
+        }
+        const message = await saveLimits(
+          ctx,
+          name,
+          limits,
+          tracking,
+          changes.size === 1
+            ? "Budget " + [...changes][0] + "."
+            : "Budget changes saved.",
+        );
         if (message) setError(message);
         else close();
       }}

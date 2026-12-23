@@ -121,7 +121,7 @@ export function WorkspaceDirectory({
                             workspaceId: w.id,
                             data: { version: w.version },
                           }),
-                        "",
+                        "Default workspace updated.",
                       )
                     }
                   />

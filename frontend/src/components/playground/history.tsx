@@ -1,3 +1,4 @@
+import { confirmed, Notifications } from "@/components/notifications";
 import { Dialog } from "@/ui/organisms/dialog";
 import { useState } from "react";
 import {
@@ -57,6 +58,7 @@ export function History({
       await rename.mutateAsync({ chatId: editing.id, data: { title } });
       if (editing.id === current) onRename(title);
       edit(undefined);
+      confirmed("Chat renamed.", "history");
       await chats.refetch();
     } catch (e) {
       report((e as Error).message);
@@ -87,6 +89,7 @@ export function History({
           closeLabel="Close history"
           onDismiss={() => setOpen(false)}
         >
+          <Notifications id="history" />
           <small>
             Conversations are saved in this workspace until deleted.
           </small>
@@ -172,8 +175,10 @@ export function History({
                         await remove.mutateAsync({ chatId: chat.id });
                         if (chat.id === current) {
                           replacePage("/playground");
+                          confirmed("Chat deleted.");
                           return;
                         }
+                        confirmed("Chat deleted.", "history");
                         if (offset && chats.data?.items.length === 1)
                           page(offset - limit);
                         else await chats.refetch();

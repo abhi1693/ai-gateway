@@ -1059,7 +1059,7 @@ async def test_delegated_provider(storage, monkeypatch, kind):
                 client.get(oauth.CALLBACK, params=args).headers["location"]
                 == "/w/"
                 + client.headers["X-Workspace-ID"]
-                + "/providers/connections/provider-my"
+                + "/providers/connections/provider-my?oauth=connected"
             )
             assert client.get(oauth.CALLBACK, params=args).status_code == 404
         else:
@@ -1493,7 +1493,7 @@ async def test_openrouter_authorization(storage):
             c.get(callback, params=args).headers["location"]
             == "/w/"
             + c.headers["X-Workspace-ID"]
-            + "/providers/connections/provider-work"
+            + "/providers/connections/provider-work?oauth=connected"
         )
         assert c.get(callback, params=args).status_code == 404
         response = c.get("/api/workspace")

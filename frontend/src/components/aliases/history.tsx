@@ -63,7 +63,7 @@ export function History({
                         data: { revision: ctx.data.revision, alias: v.alias },
                       });
                       visit("/aliases/" + name);
-                    }, "Version restored.")
+                    }, "Alias version restored.")
                   }
                 >
                   New requests will use this policy. Review the destinations and

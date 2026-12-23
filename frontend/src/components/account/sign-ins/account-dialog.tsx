@@ -1,7 +1,8 @@
 "use client";
 
+import { confirmed, Notifications } from "@/components/notifications";
 import { Dialog } from "@/ui/organisms/dialog";
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { Check, LogOut, Pencil } from "lucide-react";
 import type { AccountInfo } from "@/lib/api/generated";
 import { SearchField } from "@/ui/molecules/fields";
@@ -27,6 +28,14 @@ export function AccountDialog({
   const actions = useBrowserActions(session);
   const busy = actions.busy;
   const selected = session.accounts.find((a) => a.id === editing);
+  // The rename dialog closes back to a still-modal account list.
+  const [renamed, setRenamed] = useState("");
+  useEffect(() => {
+    if (renamed && !selected) {
+      confirmed(renamed, "accounts");
+      setRenamed("");
+    }
+  }, [renamed, selected]);
   if (selected) {
     function back() {
       actions.clearError();
@@ -45,7 +54,10 @@ export function AccountDialog({
           account={selected}
           actions={actions}
           cancel={back}
-          saved={() => {
+          saved={(label) => {
+            setRenamed(
+              label.trim() ? "Account renamed." : "Account label removed.",
+            );
             setSearch("");
             back();
           }}
@@ -72,6 +84,7 @@ export function AccountDialog({
       busy={busy}
       onDismiss={close}
     >
+      <Notifications id="accounts" />
       <p>Switching accounts affects all AI Gateway tabs in this browser.</p>
       {registrationRequired && <Registration actions={actions} />}
       {profiles.length > 1 && (

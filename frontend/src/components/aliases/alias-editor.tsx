@@ -122,13 +122,16 @@ export function AliasEditor({
       return;
     }
     setProblem(undefined);
-    void run(async () => {
-      await (current ? update : create).mutateAsync({
-        name: aliasName,
-        data: { alias: result, revision: data.revision },
-      });
-      visit(href(aliasName));
-    }, "Alias saved.").then((error) => {
+    void run(
+      async () => {
+        await (current ? update : create).mutateAsync({
+          name: aliasName,
+          data: { alias: result, revision: data.revision },
+        });
+        visit(href(aliasName));
+      },
+      current ? "Alias updated." : "Alias created.",
+    ).then((error) => {
       if (error)
         form
           .closest(".content")

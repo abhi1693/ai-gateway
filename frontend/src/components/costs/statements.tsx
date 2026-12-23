@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmed } from "@/components/notifications";
+
 import { AmountField } from "@/components/costs/amount-field";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -30,7 +32,10 @@ export function Statements({
   const [provider, setProvider] = useState("");
   const create = useMutation({
     mutationFn: (body: Statement) => addCostStatement(body, ctx.options),
-    onSuccess: () => refresh(),
+    onSuccess: () => {
+      confirmed("Statement added.");
+      return refresh();
+    },
   });
   const remove = useMutation({
     mutationFn: (id: string) => deleteCostStatement(id, ctx.options),
@@ -180,6 +185,7 @@ export function Statements({
                   action={async () => {
                     try {
                       await remove.mutateAsync(r.id);
+                      confirmed("Statement deleted.");
                       await refresh();
                       return undefined;
                     } catch (e) {

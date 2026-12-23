@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmed } from "@/components/notifications";
+
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Pencil, Plus } from "lucide-react";
@@ -81,6 +83,7 @@ export function BudgetPage({ ctx }: { ctx: Scope }) {
               return await changeWindow(ctx, b);
             }
             await remove.mutateAsync(b);
+            confirmed("Budget deleted.");
             await refresh();
             return undefined;
           } catch (e) {

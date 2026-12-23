@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmed } from "@/components/notifications";
 import { visit } from "@/lib/navigation";
 import { Form, Button, Link, Input, Label } from "@/ui/atoms";
 import { useState } from "react";
@@ -14,12 +15,14 @@ import type { Approval } from "./subscriptions";
 
 export function OpenRouterCodeForm({
   approval,
+  reconnect,
   name,
   options,
   busy,
   onClose,
 }: Pick<Context, "options" | "busy"> & {
   approval: Approval;
+  reconnect: boolean;
   name: string;
   onClose: (message?: string) => void;
 }) {
@@ -41,6 +44,7 @@ export function OpenRouterCodeForm({
       } else {
         await complete.mutateAsync({ data: { attempt, code } });
         visit("/providers/connections/provider-" + encodeURIComponent(name));
+        confirmed(reconnect ? "Provider reconnected." : "Provider connected.");
       }
     } catch (e) {
       if (e instanceof ApiError) {

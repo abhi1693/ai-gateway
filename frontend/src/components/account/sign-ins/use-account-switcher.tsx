@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "sonner";
 import { useEffect, useState } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import type { AccountInfo } from "@/lib/api/generated";
@@ -12,7 +13,6 @@ export function useAccountSwitcher(session?: AccountInfo, disabled = false) {
   useSessionChanges();
   const [open, setOpen] = useState(false);
   const [registrationRequired, setRegistrationRequired] = useState(false);
-  const [notice, setNotice] = useState("");
   const active = session?.accounts.find((a) => a.id === session.active_account);
   useEffect(() => {
     if (!session) return;
@@ -23,16 +23,15 @@ export function useAccountSwitcher(session?: AccountInfo, disabled = false) {
     history.replaceState(null, "", url);
     if (event === "connected") {
       channel?.postMessage("changed");
-      setNotice("Account connected.");
+      toast.success("Account connected.");
     } else if (event === "cancelled")
-      setNotice("Sign-in cancelled. Your accounts are unchanged.");
+      toast.info("Sign-in cancelled. Your accounts are unchanged.");
     else if (event === "registration-required") {
       setRegistrationRequired(true);
       setOpen(true);
     }
   }, [session]);
   return {
-    notice,
     trigger: active && (
       <Button
         className="account-trigger"
