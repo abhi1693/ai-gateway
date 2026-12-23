@@ -1,7 +1,7 @@
 """Session-authenticated access to the signed-in workspace's inference queue."""
 
 import time
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import content_files
 import database as db
@@ -10,15 +10,16 @@ from async_work import compute
 from chat_protocol import provider_hint
 from cryptography.fernet import InvalidToken
 from fastapi import FastAPI, HTTPException, Path, Query, Request, Response, params
-from jobs import PRIVATE
+from job_submission import PRIVATE
 from provider_errors import ProviderError
 from pydantic import Field
 from settings import Strict
-from sqlalchemy import case, func, or_
+from sqlalchemy import ColumnElement, Nullable, case, func, or_
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import defer
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlmodel.sql.expression import Select
 from workspace_inference import authorized_call
 
 if TYPE_CHECKING:
@@ -78,7 +79,9 @@ class SubmittedJob(Strict):
     id: str
 
 
-def summary(job, token_name, input_available, now):
+def summary(
+    job: Job, token_name: str | None, input_available: bool, now: float
+) -> WorkspaceJob:
     info = store.describe(job, now=now)
     error = info.get("error", {})
     return WorkspaceJob(
@@ -100,7 +103,9 @@ def summary(job, token_name, input_available, now):
         error_code=error.get("code"),
         http_status=error.get("status"),
         provider_status=job.provider_status,
-        provider_error=job.provider_error,
+        provider_error=ProviderError.model_validate(job.provider_error)
+        if job.provider_error is not None
+        else None,
         provider_hint=error.get("message")
         or content_files.FILE_ERRORS.get(error.get("code"))
         or (
@@ -111,29 +116,34 @@ def summary(job, token_name, input_available, now):
     )
 
 
-def owned(user, now):
+def owned(
+    user: dict[str, Any], now: float
+) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     # The workspace comes exclusively from the authenticated browser session.
     # Keep token scope for /v1 and admission, never use it as ownership.
     return (
-        Job.owner == user["owner"],
+        col(Job.owner) == user["owner"],
         store.retained(now),
     )
 
 
-def history(user, now):
+def history(user: dict[str, Any], now: float) -> Select[Job, str | None, bool]:
     return (
-        select(Job, db.ApiToken.label, Job.request.is_not(None))
+        select(Job, Nullable(col(db.ApiToken.label)), col(Job.request).is_not(None))
         .outerjoin(
             db.ApiToken,
-            (db.ApiToken.id == Job.token_id) & (db.ApiToken.owner == Job.owner),
+            (col(db.ApiToken.id) == col(Job.token_id))
+            & (col(db.ApiToken.owner) == col(Job.owner)),
         )
         .where(*owned(user, now))
-        .options(defer(Job.request), defer(Job.response))
+        .options(defer(db.attribute(Job.request)), defer(db.attribute(Job.response)))
     )
 
 
-async def one(session, user, job_id, *, lock=False):
-    query = history(user, time.time()).where(Job.id == job_id)
+async def one(
+    session: AsyncSession, user: dict[str, Any], job_id: str, *, lock: bool = False
+) -> tuple[Job, str | None, bool]:
+    query = history(user, time.time()).where(col(Job.id) == job_id)
     if lock:
         query = query.with_for_update(of=Job)
     row = (await session.exec(query)).first()
@@ -154,30 +164,34 @@ def install(
     @api.get(path, operation_id="listWorkspaceJobs", response_model=WorkspaceJobs)
     async def listing(
         response: Response,
-        user=session,
+        user: Annotated[dict[str, Any], session],
         status: Status | Literal["active"] | None = None,
         token_id: str | None = Query(None, min_length=1, max_length=80),
         q: str | None = Query(None, max_length=320),
         page: int = Query(1, ge=1, le=1000000),
         limit: int = Query(10, ge=1, le=100),
-    ):
+    ) -> WorkspaceJobs:
         response.headers.update(PRIVATE)
         now = time.time()
         # Match the logical expiry in store.describe even between cleanup passes.
         state = case(
-            ((Job.status == "queued") & (Job.deadline <= now), "expired"),
-            ((Job.status == "succeeded") & (Job.expires <= now), "expired"),
-            else_=Job.status,
+            ((col(Job.status) == "queued") & (col(Job.deadline) <= now), "expired"),
+            (
+                (col(Job.status) == "succeeded")
+                & (col(Job.expires).is_(None) | (col(Job.expires) <= now)),
+                "expired",
+            ),
+            else_=col(Job.status),
         )
         filters = []
         if token_id:
-            filters.append(Job.token_id == token_id)
+            filters.append(col(Job.token_id) == token_id)
         if q and (term := q.strip()):
             filters.append(
                 or_(
-                    Job.id.istartswith(term, autoescape=True),
-                    Job.trace_id.istartswith(term, autoescape=True),
-                    Job.target.icontains(term, autoescape=True),
+                    col(Job.id).istartswith(term, autoescape=True),
+                    col(Job.trace_id).istartswith(term, autoescape=True),
+                    col(Job.target).icontains(term, autoescape=True),
                 )
             )
         query = history(user, now).where(*filters)
@@ -196,7 +210,7 @@ def install(
             ).all()
             rows = (
                 await s.exec(
-                    query.order_by(Job.created.desc(), Job.id.desc())
+                    query.order_by(col(Job.created).desc(), col(Job.id).desc())
                     .offset((page - 1) * limit)
                     .limit(limit)
                 )
@@ -209,12 +223,14 @@ def install(
     @api.get(
         path + "/{job_id}", operation_id="getWorkspaceJob", response_model=WorkspaceJob
     )
-    async def detail(response: Response, job_id: JobId, user=session):
+    async def detail(
+        response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
+    ) -> WorkspaceJob:
         response.headers.update(PRIVATE)
         async with AsyncSession(engine) as s:
             return summary(*await one(s, user, job_id), time.time())
 
-    async def change(job_id, user, *, erase):
+    async def change(job_id: str, user: dict[str, Any], *, erase: bool) -> WorkspaceJob:
         async with AsyncSession(engine) as s, s.begin():
             job, label, input_available = await one(s, user, job_id, lock=True)
             now = time.time()
@@ -238,8 +254,11 @@ def install(
         max_body_size=4096,
     )
     async def restart(
-        response: Response, job_id: JobId, body: RestartJob, user=session
-    ):
+        response: Response,
+        job_id: JobId,
+        body: RestartJob,
+        user: Annotated[dict[str, Any], session],
+    ) -> SubmittedJob:
         response.headers.update(PRIVATE)
         job = await authorized_call(
             engine,
@@ -258,7 +277,9 @@ def install(
         operation_id="cancelWorkspaceJob",
         response_model=WorkspaceJob,
     )
-    async def cancel(response: Response, job_id: JobId, user=session):
+    async def cancel(
+        response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
+    ) -> WorkspaceJob:
         response.headers.update(PRIVATE)
         return await change(job_id, user, erase=False)
 
@@ -267,7 +288,9 @@ def install(
         operation_id="eraseWorkspaceJobResult",
         response_model=WorkspaceJob,
     )
-    async def erase(response: Response, job_id: JobId, user=session):
+    async def erase(
+        response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
+    ) -> WorkspaceJob:
         response.headers.update(PRIVATE)
         return await change(job_id, user, erase=True)
 
@@ -276,16 +299,23 @@ def install(
         operation_id="getWorkspaceJobResult",
         response_model=dict,
     )
-    async def result(request: Request, job_id: JobId, user=session):
+    async def result(
+        request: Request, job_id: JobId, user: Annotated[dict[str, Any], session]
+    ) -> Response:
         async with AsyncSession(engine) as s:
             job = (
                 await s.exec(
-                    select(Job).where(*owned(user, time.time()), Job.id == job_id)
+                    select(Job).where(*owned(user, time.time()), col(Job.id) == job_id)
                 )
             ).first()
         if not job:
             raise HTTPException(404, "Job not found", headers=PRIVATE)
-        if job.status != "succeeded" or not job.response or job.expires <= time.time():
+        if (
+            job.status != "succeeded"
+            or not job.response
+            or job.expires is None
+            or job.expires <= time.time()
+        ):
             raise HTTPException(
                 410 if job.finished else 409, "No result is available.", headers=PRIVATE
             )
@@ -299,7 +329,11 @@ def install(
         current = await require(request)
         async with AsyncSession(engine) as s:
             latest, _, _ = await one(s, current, job_id)
-            if latest.status != "succeeded" or latest.expires <= time.time():
+            if (
+                latest.status != "succeeded"
+                or latest.expires is None
+                or latest.expires <= time.time()
+            ):
                 raise HTTPException(410, "The result has expired.", headers=PRIVATE)
         return Response(
             body,

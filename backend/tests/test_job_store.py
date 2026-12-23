@@ -3,8 +3,11 @@
 import time
 
 import database as db
+import httpx
 import job_store
 import pytest
+import workspace_jobs
+from fastapi import Depends, FastAPI, Request
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_routing import seed
 from token_policy import Policy
@@ -80,3 +83,32 @@ async def test_expired_lease_never_accepts_late_output(
         assert row.response is None
         assert row.ticket is None
         assert row.finished is not None
+
+
+async def test_workspace_job_without_expiry_is_unavailable(storage, queued):
+    async with AsyncSession(storage) as session, session.begin():
+        job = await session.get(db.InferenceJob, queued.id)
+        job.status = "succeeded"
+        job.finished = time.time()
+        job.response = b"unavailable"
+        job.expires = None
+
+    async def authenticated(request: Request):
+        return {"owner": queued.owner}
+
+    api = FastAPI()
+    workspace_jobs.install(api, Depends(authenticated), storage, None, authenticated)
+    path = "/api/workspace/jobs"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api), base_url="https://router.test"
+    ) as client:
+        listing = await client.get(path, params={"status": "expired", "q": queued.id})
+        assert listing.status_code == 200
+        assert listing.json()["counts"] == {"expired": 1}
+        (item,) = listing.json()["items"]
+        assert item["id"] == queued.id
+        assert item["status"] == "expired"
+        detail = await client.get(f"{path}/{queued.id}")
+        assert detail.json()["status"] == "expired"
+        result = await client.get(f"{path}/{queued.id}/result")
+        assert result.status_code == 410

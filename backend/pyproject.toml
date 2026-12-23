@@ -93,6 +93,7 @@ files = [
     "runtime/upstream.py",
     "runtime/token_policy.py",
     "runtime/catalog.py",
+    "runtime/workspace_jobs.py",
     "runtime/openai_batch.py",
     "runtime/scoring.py",
     "runtime/speech.py",
