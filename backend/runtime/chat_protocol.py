@@ -357,6 +357,8 @@ async def _read_payload(
         else content_files.WIRE_LIMIT
     )
     stream = bounded_body(request, limit)
+    body = bytearray()
+    edit = None
     async with asyncio.timeout(15):
         if request.scope.get("transcription_request"):
             request.scope["audio_upload"], view = await uploads.multipart(
@@ -368,11 +370,12 @@ async def _read_payload(
                 view["_translation"] = True
             return view
         if is_edit_upload(request):
-            body = await uploads.multipart(request.headers, stream, image_edits.fields)
+            edit = await uploads.multipart(request.headers, stream, image_edits.fields)
         else:
-            body = bytearray()
             async for chunk in stream:
                 body.extend(chunk)
+    if edit is not None:
+        return await compute(image_payload, edit, endpoint)
     if request.scope.get("compact_request"):
         import compaction
 

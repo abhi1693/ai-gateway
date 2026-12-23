@@ -1,9 +1,13 @@
 """Portkey's public provider files. Only read prices, never calculation expressions."""
 
 import re
+from collections.abc import Iterator
+from typing import Any
 
 from .base import PairedFeed
-from .rates import amount, complete, rate
+from .rates import Block, Part, Rate, amount, complete, rate
+
+type Payload = dict[str, Any]
 
 PROVIDERS = {
     "anthropic": "anthropic",
@@ -39,16 +43,19 @@ TOKENS = {
 }
 
 
-def prices(config, currency):
+def prices(config: Payload, currency: str) -> Payload:
     if config.get("currency", currency) != "USD" or "calculate" in config:
         raise ValueError("Unsupported currency or calculation")
-    return config["pay_as_you_go"]
+    pay = config["pay_as_you_go"]
+    if not isinstance(pay, dict):
+        raise TypeError("Invalid price table")
+    return pay
 
 
-def token_rates(pay, **bounds):
+def token_rates(pay: Payload, **bounds: int) -> list[Rate]:
     # Portkey uses cents per token or tool call. The gateway stores USD
     # per million tokens and USD per thousand searches.
-    tokens = {}
+    tokens: dict[tuple[str, str], float] = {}
     extra = pay.get("additional_units", {})
     for fields in (pay, extra):
         for name, field in fields.items():
@@ -57,7 +64,7 @@ def token_rates(pay, **bounds):
                 if tokens.setdefault(key, price) != price:
                     raise ValueError("Conflicting token prices")
     rows = [
-        rate(direction, price, medium, **bounds)
+        rate(direction, price, medium, "token", **bounds)
         for (medium, direction), price in tokens.items()
     ]
     if "web_search" in extra:
@@ -73,7 +80,9 @@ def token_rates(pay, **bounds):
     return rows
 
 
-def context_bounds(mapping, tiers):
+def context_bounds(
+    mapping: dict[str, str], tiers: dict[str, Payload]
+) -> Iterator[tuple[Payload, dict[str, int]]]:
     # The numeric map alone doesn't say which side includes the boundary.
     # Portkey labels both < / >= and <= / > pairs.
     low = mapping["0"]
@@ -93,7 +102,7 @@ def context_bounds(mapping, tiers):
         yield tiers[high], {"min_context": maximum + 1}
 
 
-def tables(provider, model, row, currency):
+def tables(provider: str, model: str, row: Payload, currency: str) -> list[Block]:
     config = row["pricing_config"]
     pay = prices(config, currency)
     # Media-only models can have placeholder zero text rates. Only an
@@ -145,7 +154,7 @@ def tables(provider, model, row, currency):
             if not complete(provider, part):
                 raise ValueError("Incomplete execution mode")
             rows.extend(part)
-        block = {"rates": rows}
+        block: Block = {"rates": rows}
         if mode != "standard":
             block["tier"] = mode
         blocks.append(block)
@@ -153,11 +162,11 @@ def tables(provider, model, row, currency):
 
 
 class Portkey(PairedFeed):
-    def __init__(self, provider):
+    def __init__(self, provider: str) -> None:
         self.provider = provider
         self.url = f"https://configs.portkey.ai/pricing/{PROVIDERS[provider]}.json"
 
-    def parts(self, body):
+    def parts(self, body: dict[str, Payload]) -> Iterator[Part]:
         provider = self.provider
         currency = (
             body.get("default", {}).get("pricing_config", {}).get("currency", "USD")

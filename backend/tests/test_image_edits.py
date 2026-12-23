@@ -1,9 +1,13 @@
 import base64
 import json
+from io import BytesIO
 
+import content_files
 import httpx
+import image_edits
 import pytest
 from openai import OpenAI
+from starlette.datastructures import FormData, UploadFile
 from test_image_inputs import INSTRUCTION, LOGO, MASK, SOURCE, generated, picture
 from test_openai_images import FLARE, TARGET, client
 from test_openrouter_images import NAME, PNG
@@ -16,6 +20,15 @@ IMAGES = [{"image_url": url} for url in (SOURCE, LOGO)]
 
 def raw(url):
     return base64.b64decode(url.split(",")[1])
+
+
+@pytest.mark.parametrize("size", [None, -1])
+def test_invalid_upload_size_rejected_before_read(size):
+    with BytesIO(raw(SOURCE)) as stream:
+        part = UploadFile(stream, size=size)
+        with pytest.raises(content_files.FileProblem, match="invalid_image_input"):
+            image_edits.fields(FormData({"image": part}))
+        assert stream.tell() == 0
 
 
 def test_sdk_multipart_and_json():

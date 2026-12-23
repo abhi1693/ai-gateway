@@ -1,16 +1,17 @@
 """Translate bounded OpenAI image uploads into inline edit inputs."""
 
 import base64
+from typing import Any
 
 import content_files
-from starlette.datastructures import UploadFile
+from starlette.datastructures import FormData, UploadFile
 
 PATH = "/v1/images/edits"
 VARIATIONS = "/v1/images/variations"
 SOURCE_PATHS = (PATH, VARIATIONS)
 
 
-def variation(data):
+def variation(data: dict[str, Any]) -> dict[str, Any]:
     """Adapt a prompt-free variation to a single authorized image edit."""
     images = data.get("images")
     if (
@@ -30,7 +31,7 @@ def variation(data):
     }
 
 
-def upload(part):
+def upload(part: UploadFile) -> dict[str, str]:
     raw = part.file.read()
     mime = (part.content_type or "").lower()
     if mime in ("", "application/octet-stream"):
@@ -45,32 +46,36 @@ def upload(part):
     return {"image_url": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")}
 
 
-def fields(form):
-    data = {"images": []}
+def fields(form: FormData) -> dict[str, Any]:
+    images: list[dict[str, str]] = []
+    data: dict[str, Any] = {"images": images}
     total = 0
     for key, value in form.multi_items():
         if key in data:
             raise ValueError
         if isinstance(value, UploadFile):
+            if value.size is None or value.size < 0:
+                raise content_files.FileProblem("invalid_image_input")
             total += value.size
             if total > content_files.BYTES_LIMIT:
                 raise content_files.FileProblem("image_input_limit")
             if key in ("image", "image[]"):
-                data["images"].append(upload(value))
+                images.append(upload(value))
             elif key == "mask":
                 data[key] = upload(value)
             else:
                 raise ValueError
         else:
             if key == "n" and value == "1":
-                value = 1
+                data[key] = 1
             elif key == "stream" and value == "false":
-                value = False
-            data[key] = value
+                data[key] = False
+            else:
+                data[key] = value
     return data
 
 
-def inline(item):
+def inline(item: object) -> str:
     if not isinstance(item, dict) or set(item) != {"image_url"}:
         raise content_files.FileProblem("invalid_image_input")
     url = item["image_url"]
@@ -79,7 +84,7 @@ def inline(item):
     return url
 
 
-def content(data, options):
+def content(data: dict[str, Any], options: dict[str, Any]) -> list[dict[str, Any]]:
     images = data.get("images")
     if not isinstance(images, list) or not images:
         raise content_files.FileProblem("image_source_required")

@@ -4,7 +4,7 @@ import base64
 import json
 import math
 import struct
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard
 
 import httpx
 from async_work import compute, decode, json_response
@@ -14,6 +14,7 @@ from providers.transport import bounded
 from usage import valid_count
 
 if TYPE_CHECKING:
+    from model_registry.resolve import Binding
     from models.discovery import RequestProfile
     from upstream import ProviderCall
 
@@ -29,7 +30,7 @@ class EmbeddingPlan(NamedTuple):
     dimensions: int | None
     token_ids: bool
 
-    def supported(self, binding, model):
+    def supported(self, binding: "Binding | None", model: str) -> bool:
         if self.dimensions is None or not binding:
             return True
         contract = binding.resolve(model)
@@ -40,7 +41,7 @@ class EmbeddingPlan(NamedTuple):
         )
 
 
-def _tokens(value):
+def _tokens(value: object) -> TypeGuard[list[int]]:
     return (
         isinstance(value, list)
         and 0 < len(value) <= 8192
@@ -48,7 +49,7 @@ def _tokens(value):
     )
 
 
-def items(value):
+def items(value: object) -> list[str | list[int]]:
     if isinstance(value, str) or _tokens(value):
         return [value]
     if (
@@ -60,7 +61,7 @@ def items(value):
     raise ValueError
 
 
-def parse(raw):
+def parse(raw: bytes | bytearray | str) -> tuple[dict[str, Any], dict[str, Any]]:
     data = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(data, dict) or data.keys() - FIELDS:
         raise ValueError
@@ -84,20 +85,16 @@ def parse(raw):
     batch = items(data.get("input"))
     if not all(batch):
         raise ValueError
-    if isinstance(batch[0], str):
-        # UTF-8 bytes provide a conservative input reservation for text.
-        sizes = [len(v.encode()) for v in batch]
-    else:
-        sizes = list(map(len, batch))
-        if sum(sizes) > 300000:
-            raise ValueError
-    plan = EmbeddingPlan(
-        sum(sizes), max(sizes), data.get("dimensions"), not isinstance(batch[0], str)
-    )
+    # UTF-8 bytes provide a conservative input reservation for text.
+    sizes = [len(v.encode()) if isinstance(v, str) else len(v) for v in batch]
+    token_ids = not isinstance(batch[0], str)
+    if token_ids and sum(sizes) > 300000:
+        raise ValueError
+    plan = EmbeddingPlan(sum(sizes), max(sizes), data.get("dimensions"), token_ids)
     return data, {"model": model, "messages": [], "_embedding": plan}
 
 
-def _vector_size(vector, encoding):
+def _vector_size(vector: object, encoding: str) -> int:
     if encoding == "base64":
         if not isinstance(vector, str) or not vector.isascii():
             raise ValueError
@@ -118,13 +115,13 @@ def _vector_size(vector, encoding):
     return len(vector)
 
 
-def validate(body, data, model):
+def validate(body: object, data: dict[str, Any], model: str) -> dict[str, Any]:
     if not isinstance(body, dict) or body.get("error") or body.get("object") != "list":
         raise ValueError
     rows = body.get("data")
     if not isinstance(rows, list) or len(rows) != len(items(data["input"])):
         raise ValueError
-    result = [None] * len(rows)
+    result: list[dict[str, Any] | None] = [None] * len(rows)
     dim = data.get("dimensions")
     for row in rows:
         if not isinstance(row, dict) or row.get("object") != "embedding":
