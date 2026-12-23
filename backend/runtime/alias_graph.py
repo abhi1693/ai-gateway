@@ -43,7 +43,12 @@ class GraphError(ValueError):
     """Safe, credential-free feedback for a workspace alias edit."""
 
 
-def _visit(aliases, sizes, name, trail):
+def _visit(
+    aliases: dict[str, Alias],
+    sizes: dict[str, tuple[int, int]],
+    name: str,
+    trail: tuple[str, ...],
+) -> tuple[int, int]:
     if name in trail:
         raise GraphError("Circular alias reference")
     if name not in aliases:
@@ -78,9 +83,9 @@ def _visit(aliases, sizes, name, trail):
     return depth, count
 
 
-def validate(aliases):
+def validate(aliases: dict[str, Alias]) -> None:
     """Check disabled edges too. Enabling one must never create a cycle."""
-    sizes = {}
+    sizes: dict[str, tuple[int, int]] = {}
 
     for name in aliases:
         _visit(aliases, sizes, name, ())
@@ -280,10 +285,13 @@ async def rotate(
                 prior = cursor.scores if cursor and cursor.fingerprint == marker else {}
                 index, scores = smooth(current, groups, prior)
                 if not cursor:
-                    cursor = db.AliasRotation(owner=owner, name=key)
+                    cursor = db.AliasRotation(
+                        owner=owner, name=key, fingerprint=marker, scores=scores
+                    )
                     s.add(cursor)
-                cursor.fingerprint = marker
-                cursor.scores = scores
+                else:
+                    cursor.fingerprint = marker
+                    cursor.scores = scores
             eligible = groups[index]
             child = current.targets[index].alias
             if not child:

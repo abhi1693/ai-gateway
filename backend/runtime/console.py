@@ -17,6 +17,7 @@ from settings import RuntimeSettings
 from timeline import Timeline
 
 if TYPE_CHECKING:
+    from starlette.types import ASGIApp
     from telemetry import Observer
 
 log = logging.getLogger("router")
@@ -214,7 +215,7 @@ def dispatch(role: str) -> None:
 
 
 class RequestLog:
-    def __init__(self, app, observer=None):
+    def __init__(self, app: "ASGIApp", observer: "Observer|None" = None) -> None:
         self.app = app
         self.observer = observer
 

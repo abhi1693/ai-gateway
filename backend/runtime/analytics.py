@@ -13,7 +13,8 @@ from fastapi import HTTPException
 from settings import Alias, Strict
 from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlmodel import col
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 LIMIT = 2000
 
@@ -87,7 +88,7 @@ def regression(rows: Iterable[Mapping[str, Any]]) -> bool:
     )
 
 
-def recommendations(rows, alias):
+def recommendations(rows: list[dict[str, Any]], alias: Alias) -> list[str]:
     rows = [
         row
         for row in rows
@@ -117,7 +118,7 @@ def recommendations(rows, alias):
                 "Acceptance fell across two groups of 20 ratings. Compare the latest failures against a previous version."
             )
     if alias.decision:
-        tasks = defaultdict(list)
+        tasks: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
         for r in rows:
             if (
                 r.get("task_id")
@@ -150,7 +151,7 @@ def recommendations(rows, alias):
     return notes
 
 
-def sample(row):
+def sample(row: dict[str, Any]) -> Sample:
     last = row["attempts"][-1] if row["attempts"] else {}
     return Sample(
         requested=row["requested"],
@@ -170,7 +171,7 @@ def sample(row):
 
 
 async def report(engine: AsyncEngine, owner: str, name: str, days: int) -> Report:
-    async with db.AsyncSession(engine) as s:
+    async with AsyncSession(engine) as s:
         workspace = await db.require_workspace(s, owner)
         graph = db.configuration(workspace).aliases
         alias = graph.get(name)
@@ -179,9 +180,9 @@ async def report(engine: AsyncEngine, owner: str, name: str, days: int) -> Repor
         fingerprint = policy_id(alias, graph)
         versions = []
         for row in await s.exec(
-            db.select(db.AliasVersion)
+            select(db.AliasVersion)
             .where(db.AliasVersion.owner == owner, db.AliasVersion.name == name)
-            .order_by(db.AliasVersion.revision.desc())
+            .order_by(col(db.AliasVersion.revision).desc())
             .limit(20)
         ):
             previous = Alias.model_validate(row.data)
@@ -206,33 +207,33 @@ async def report(engine: AsyncEngine, owner: str, name: str, days: int) -> Repor
         # Stream the complete window. Keep only a bounded sample for qualitative
         # suggestions, separate from the overall counts and latency distributions.
         totals = Aggregate()
-        models = defaultdict(Aggregate)
-        variants = defaultdict(Aggregate)
-        suggestions = []
-        recent = []
+        models: defaultdict[str, Aggregate] = defaultdict(Aggregate)
+        variants: defaultdict[str, Aggregate] = defaultdict(Aggregate)
+        suggestions: list[dict[str, Any]] = []
+        recent: list[Sample] = []
         record = db.RequestLog
         # Show parent executions in the recent activity of internal aliases.
         # Keep the historical policy and quality cohort tied to the entry
         # alias. Never charge a delegated request to two quality cohorts.
         delegated = (
-            db.select(record.trace_id)
+            select(record.trace_id)
             .where(
                 record.owner == owner,
                 record.created >= time.time() - days * 86400,
                 record.requested != name,
                 col(record.monitor)["calls"].contains([{"alias_path": [name]}]),
             )
-            .order_by(record.created.desc(), record.trace_id.desc())
+            .order_by(col(record.created).desc(), col(record.trace_id).desc())
             .limit(30)
         )
         query = (
-            db.select(record.requested, record.data, record.monitor, record.delivery)
+            select(record.requested, record.data, record.monitor, record.delivery)
             .where(
                 record.owner == owner,
                 or_(col(record.requested) == name, col(record.trace_id).in_(delegated)),
                 record.created >= time.time() - days * 86400,
             )
-            .order_by(record.created.desc(), record.trace_id.desc())
+            .order_by(col(record.created).desc(), col(record.trace_id).desc())
             .execution_options(yield_per=250)
         )
         async for requested, row, monitor, delivery in await s.stream(query):

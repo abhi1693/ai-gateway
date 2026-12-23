@@ -17,7 +17,7 @@ from settings import JobSettings
 from sqlalchemy import Row
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from starlette.types import Receive, Scope, Send
+from starlette.types import Message, Receive, Scope, Send
 from token_policy import Meter, Policy
 
 if TYPE_CHECKING:
@@ -57,11 +57,11 @@ class JobRunner:
         self.active: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
         self.batch_active: set[str] = set()
 
-    def record(self, event):
+    def record(self, event: str) -> None:
         if self.observer:
             self.observer.signals.queue_events.labels(event).inc()
 
-    def failure(self, task):
+    def failure(self, task: str) -> None:
         if self.observer:
             self.observer.signals.background_errors.labels(task).inc()
 
@@ -92,8 +92,8 @@ class JobRunner:
             await consumer
             self.observer = None
 
-    async def consume(self):
-        cleanup_at = 0
+    async def consume(self) -> None:
+        cleanup_at = 0.0
         try:
             while not self.stopping:
                 self.wake.clear()
@@ -152,7 +152,7 @@ class JobRunner:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def supervise(self, job, stop):
+    async def supervise(self, job: "InferenceJob", stop: asyncio.Event) -> None:
         while True:
             try:
                 await asyncio.wait_for(stop.wait(), timeout=5)
@@ -170,11 +170,11 @@ class JobRunner:
                 ):
                     return
 
-    async def work(self, job, stop):
+    async def work(self, job: "InferenceJob", stop: asyncio.Event) -> None:
         started = time.monotonic()
         work = asyncio.create_task(self.execute(job))
         watch = asyncio.create_task(self.supervise(job, stop))
-        state = None
+        state: str | None = None
         try:
             done, _ = await asyncio.wait(
                 (work, watch), return_when=asyncio.FIRST_COMPLETED
@@ -225,7 +225,7 @@ class JobRunner:
                     duration_ms=round((time.monotonic() - started) * 1000),
                 )
 
-    async def execute(self, job):
+    async def execute(self, job: "InferenceJob") -> str | None:
         if self.stopping:
             # SIGTERM arrived while the claim was committing. No dispatch
             # was attempted, so the next supervisor can safely resume it.
@@ -243,6 +243,9 @@ class JobRunner:
                 self.engine, job, status="failed", error="invalid_api_key", code=401
             )
         token, row = resolved
+        started = job.started
+        if job.ticket is None or started is None:
+            raise LostClaim
         claim = store.Claim(job.id, job.ticket)
         meter = Meter(self.engine, token, row.revision, claim=claim)
         if (
@@ -260,12 +263,12 @@ class JobRunner:
         # Never downgrade a Batch request if the queue metadata disagrees.
         if (headers.pop("x-ai-processing", None) == "batch") != job.batch:
             raise LostClaim
-        state = None
+        state: str | None = None
 
-        async def invoke(scope, receive, send):
+        async def invoke(scope: Scope, receive: Receive, send: Send) -> None:
             # This scope is created locally. No user-supplied credential is replayed.
             scope["timeline"].queue_wait_ms = max(
-                0, round((job.started - job.created) * 1000)
+                0, round((started - job.created) * 1000)
             )
             scope["job_claim"] = claim
             if previous_id:
@@ -275,7 +278,7 @@ class JobRunner:
             status = 500
             delay = 1
 
-            async def persist(message):
+            async def persist(message: Message) -> None:
                 nonlocal status, delay, state
                 if message["type"] == "http.response.start":
                     status = message["status"]

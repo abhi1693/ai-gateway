@@ -1,6 +1,6 @@
 from functools import cached_property
 from ipaddress import ip_address, ip_network
-from typing import TYPE_CHECKING, Annotated, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -11,10 +11,17 @@ from pydantic import (
     SecretStr,
     model_validator,
 )
-from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
+
+    from contracts import LocalValidator
 
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 
@@ -84,7 +91,7 @@ class Provider(Strict):
         )
 
     @property
-    def anthropic_api(self):
+    def anthropic_api(self) -> bool:
         return (
             self.provider_id in (None, "anthropic")
             and self.oauth is None
@@ -100,11 +107,11 @@ class Provider(Strict):
         )
 
     @property
-    def video_available(self):
+    def video_available(self) -> bool:
         return self.openai_api or self.openrouter_api
 
     @model_validator(mode="after")
-    def endpoint(self):
+    def endpoint(self) -> Self:
         if self.video_generation and not self.video_available:
             raise ValueError(
                 "Video requires the official OpenAI or OpenRouter endpoint."
@@ -174,7 +181,7 @@ class CircuitBreaker(Strict):
     slow_call_ms: int | None = Field(default=None, ge=100, le=3600000)
 
     @model_validator(mode="after")
-    def cooldown_range(self):
+    def cooldown_range(self) -> Self:
         if self.cooldown_seconds > self.max_cooldown_seconds:
             raise ValueError("Maximum cooldown must cover the initial cooldown")
         return self
@@ -208,7 +215,7 @@ class Weights(Strict):
     throughput: int = Field(ge=0, le=100)
 
     @model_validator(mode="after")
-    def total(self):
+    def total(self) -> Self:
         if sum(self.model_dump().values()) != 100:
             raise ValueError("Weights must add up to 100")
         return self
@@ -235,7 +242,7 @@ class AliasTarget(Strict):
     reasoning_effort: Effort | None = None
 
     @model_validator(mode="after")
-    def validate_target(self):
+    def validate_target(self) -> Self:
         if bool(self.connection) == bool(self.alias):
             raise ValueError("Choose a provider account or an alias")
         if self.catalog:
@@ -275,7 +282,7 @@ class Check(Strict):
     value: str | int | float | bool | None = None
 
     @model_validator(mode="after")
-    def valid(self):
+    def valid(self) -> Self:
         from math import isfinite
 
         if (
@@ -376,7 +383,7 @@ class Alias(RequestLimits):
     require_search_query: bool = False
     search_provider: Literal["provider", "searxng"] | None = None
     web_search: Literal["allow", "enable", "deny"] = "allow"
-    output_schema: dict | None = None
+    output_schema: dict[str, Any] | None = None
     send_schema: bool = False
     checks: list[Check] = Field(default_factory=list, max_length=16)
     evaluator: Evaluator | None = None
@@ -421,14 +428,14 @@ class Alias(RequestLimits):
     fallback_model: str | None = Field(default=None, min_length=1, max_length=256)
 
     @cached_property
-    def output_validator(self):
+    def output_validator(self) -> "LocalValidator":
         # Bound to this configuration revision. Never retain caller schemas.
         from contracts import compile_schema
 
         return compile_schema(self.output_schema)
 
     @model_validator(mode="after")
-    def valid(self):
+    def valid(self) -> Self:
         if self.retry_on and len(set(self.retry_on)) != len(self.retry_on):
             raise ValueError("Choose each failover condition once")
         if self.strategy == "direct" and len(self.targets) != 1:
@@ -541,11 +548,11 @@ class Alias(RequestLimits):
         return self
 
     @property
-    def models(self):
+    def models(self) -> list[str]:
         """An empty filter means the catalog is determined by downstream targets."""
         if any(t.model is None for t in self.targets):
             return []
-        return list(dict.fromkeys(t.model for t in self.targets))
+        return list(dict.fromkeys(t.model for t in self.targets if t.model is not None))
 
     def for_task(self, task: str | None) -> "Alias":
         if task is None or task not in self.task_rules:
@@ -615,7 +622,7 @@ class Settings(Strict):
         return item if item and item.enabled and item.published else None
 
     @model_validator(mode="after")
-    def validate_aliases(self):
+    def validate_aliases(self) -> Self:
         from alias_graph import GraphError, leaves, validate
         from providers import definition
 
@@ -651,10 +658,10 @@ class Settings(Strict):
             if alias_name == "add":
                 raise ValueError("Reserved alias name")
             for target in alias.targets:
-                name = target.connection
-                if not name or name in self.accounts:
+                connection = target.connection
+                if not connection or connection in self.accounts:
                     continue
-                p = self.providers.get(name)
+                p = self.providers.get(connection)
                 if not p or definition(p.base_url, p.provider_id).decision_only:
                     raise ValueError("Aliases require chat connections")
         for project in self.projects.values():
@@ -689,13 +696,14 @@ class Environment(BaseSettings):
     @classmethod
     def settings_customise_sources(
         cls,
-        settings_cls,
-        init_settings,
-        env_settings,
-        dotenv_settings,
-        file_secret_settings,
-    ):
-        dotenv_settings.env_vars = _DOTENV
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        if isinstance(dotenv_settings, DotEnvSettingsSource):
+            dotenv_settings.env_vars = _DOTENV
         return init_settings, env_settings, dotenv_settings
 
 
@@ -711,7 +719,7 @@ class EncryptionSettings(Environment):
     credential_encryption_key: SecretStr
 
     @model_validator(mode="after")
-    def check_key(self):
+    def check_key(self) -> Self:
         from cryptography.fernet import Fernet
 
         try:
@@ -742,7 +750,7 @@ class MonitoringSettings(Environment):
     otel_traces_sampler_arg: float = Field(default=0.1, ge=0, le=1)
 
     @model_validator(mode="after")
-    def validate_monitoring(self):
+    def validate_monitoring(self) -> Self:
         token = self.metrics_token.get_secret_value()
         if token and (
             len(token) < 32
