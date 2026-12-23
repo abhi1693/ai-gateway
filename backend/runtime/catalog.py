@@ -4,6 +4,7 @@
 import argparse
 import asyncio
 import json
+from contextvars import Context
 from pathlib import Path
 
 import database
@@ -16,6 +17,7 @@ from providers import reasoning_levels
 from providers.base import image_facts, model_id
 from providers.registry import catalog_adapter
 from providers.transport import ERRORS, CatalogError, collect_pages
+from settings import DEFAULT_CATALOG_MINUTES
 
 WORKERS = Path("/run/codex/workers.json")
 
@@ -127,58 +129,111 @@ def visible_names(models):
 
 
 class Cache:
-    """Coalesce concurrent catalog reads and retry failed lookups quickly."""
+    """Share refreshes and allow bounded reuse only for known direct models."""
 
-    def __init__(self):
+    MISS_SECONDS = 60
+    GRACE_SECONDS = 30
+    RETRY_SECONDS = 5
+
+    def __init__(self, minutes=DEFAULT_CATALOG_MINUTES):
+        self.minutes = minutes
+        self.miss_after = 0
         self.lock = asyncio.Lock()
         self.until = 0
         self.models = None
+        self.pending = None
 
-    async def get(self, lookup, *args):
+    async def get(self, lookup, *, model=None, members=None):
+        now = asyncio.get_running_loop().time()
+        known = (
+            model is not None
+            and self.models is not None
+            and model in (self.models if members is None else members)
+        )
+        if now < self.until:
+            if (
+                model is not None
+                and not known
+                and self.models is not None
+                and now >= self.miss_after
+            ):
+                return await self._refresh(lookup, miss=True)
+            return self.models
+        if known and now < self.until + self.GRACE_SECONDS:
+            if self.pending is None and not self.lock.locked():
+                # A refresh outlives the request. Do not inherit its trace or credentials.
+                self.pending = asyncio.create_task(
+                    self._refresh(lookup), context=Context()
+                )
+                self.pending.add_done_callback(self._finished, context=Context())
+            return self.models
+        return await self._refresh(lookup)
+
+    def _finished(self, task):
+        self.pending = None
+        if not task.cancelled() and task.exception() is not None:
+            task.get_loop().call_exception_handler(
+                {
+                    "message": "Background model catalog refresh failed",
+                    "exception": task.exception(),
+                }
+            )
+
+    async def _refresh(self, lookup, *, miss=False):
         async with self.lock:
             loop = asyncio.get_running_loop()
-            if loop.time() >= self.until:
-                try:
-                    models = await lookup(*args)
-                    self.models = set(visible_names(models))
-                except ERRORS:
+            now = loop.time()
+            if now < self.until and not (miss and now >= self.miss_after):
+                return self.models
+            try:
+                models = await lookup()
+                self.models = set(visible_names(models))
+            except ERRORS:
+                # An unfamiliar model must not evict a still-valid listing.
+                if loop.time() >= self.until:
                     self.models = None
-                self.until = loop.time() + (60 if self.models is not None else 5)
+                    self.until = loop.time() + self.RETRY_SECONDS
+                self.miss_after = loop.time() + self.MISS_SECONDS
+                return None
+            self.miss_after = loop.time() + self.MISS_SECONDS
+            self.until = loop.time() + self.minutes * 60
             return self.models
 
 
 class OperationCatalog:
     """Partition listings once per refresh. Fetch dedicated catalogs only on demand."""
 
-    def __init__(self, provider, transport, credentials, capabilities, binding):
+    def __init__(
+        self, provider, transport, credentials, capabilities, binding, minutes
+    ):
         self.provider = provider
         self.transport = transport
         self.credentials = credentials
         self.capabilities = capabilities
         self.binding = binding
         self.adapter = catalog_adapter(provider)
-        self.chat = Cache()
+        self.chat = Cache(minutes)
         self.rerankers = set()
         self.rerank_catalog = (
-            Cache() if self.adapter.dedicated_rerank(provider) else None
+            Cache(minutes) if self.adapter.dedicated_rerank(provider) else None
         )
         self.moderators = set()
         self.translations = set()
         self.translation_catalog = (
-            Cache() if self.adapter.dedicated_translations(provider) else None
+            Cache(minutes) if self.adapter.dedicated_translations(provider) else None
         )
         self.transcriptions = set()
         self.transcription_catalog = (
-            Cache() if self.adapter.dedicated_transcriptions(provider) else None
+            Cache(minutes) if self.adapter.dedicated_transcriptions(provider) else None
         )
         self.speech_ids = set()
         self.speech_catalog = (
-            Cache() if self.adapter.dedicated_speech(provider) else None
+            Cache(minutes) if self.adapter.dedicated_speech(provider) else None
         )
         self.speech_caps = {}
         self.vectors = set()
         self.embedding_catalog = (
-            Cache() if self.adapter.dedicated_embeddings(provider) else None
+            Cache(minutes) if self.adapter.dedicated_embeddings(provider) else None
         )
 
     async def refresh(self):
@@ -234,32 +289,36 @@ class OperationCatalog:
             purpose="speech",
         )
 
-    async def get(self, *, purpose="chat"):
+    async def get(self, *, purpose="chat", model=None):
         if purpose == "rerank" and self.rerank_catalog:
-            return await self.rerank_catalog.get(self._rerank_models)
+            return await self.rerank_catalog.get(self._rerank_models, model=model)
         if purpose == "translation" and self.translation_catalog:
-            return await self.translation_catalog.get(self._translation_models)
+            return await self.translation_catalog.get(
+                self._translation_models, model=model
+            )
         if purpose == "transcription" and self.transcription_catalog:
-            return await self.transcription_catalog.get(self._transcription_models)
+            return await self.transcription_catalog.get(
+                self._transcription_models, model=model
+            )
         if purpose == "speech" and self.speech_catalog:
-            return await self.speech_catalog.get(self._speech_models)
+            return await self.speech_catalog.get(self._speech_models, model=model)
         if purpose == "embedding" and self.embedding_catalog:
-            return await self.embedding_catalog.get(self._embedding_models)
-        chat = await self.chat.get(self.refresh)
+            return await self.embedding_catalog.get(self._embedding_models, model=model)
+        group = {
+            "speech": "speech_ids",
+            "moderation": "moderators",
+            "rerank": "rerankers",
+            "transcription": "transcriptions",
+            "translation": "translations",
+            "embedding": "vectors",
+        }.get(purpose)
+        chat = await self.chat.get(
+            self.refresh, model=model, members=getattr(self, group) if group else None
+        )
         if chat is None:
             return None
-        if purpose == "speech":
-            return self.speech_ids
-        if purpose == "moderation":
-            return self.moderators
-        if purpose == "rerank":
-            return self.rerankers
-        if purpose == "transcription":
-            return self.transcriptions
-        if purpose == "translation":
-            return self.translations
-        if purpose == "embedding":
-            return self.vectors
+        if group:
+            return getattr(self, group)
         # A dedicated single-purpose vLLM schema can be the only operation hint.
         if self.adapter.local:
             for catalog, explicit in (

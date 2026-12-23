@@ -24,6 +24,9 @@ export function WorkspaceDialog({
   const { action, item } = editor;
   const [name, setName] = useState(action === "edit" ? item.name : "");
   const [description, setDescription] = useState(item?.description ?? "");
+  const [minutes, setMinutes] = useState(
+    String(item?.model_catalog_minutes ?? 60),
+  );
   const [error, setError] = useState("");
   const options = { request: ctx.options };
   const create = useCreateWorkspace(options);
@@ -35,11 +38,17 @@ export function WorkspaceDialog({
     : action === "edit"
       ? "Save changes"
       : "Create workspace";
-  const valid = deleting ? name === item.name : !!name.trim();
+  const interval = Number(minutes);
+  const valid = deleting
+    ? name === item.name
+    : !!name.trim() &&
+      Number.isInteger(interval) &&
+      interval >= 1 &&
+      interval <= 1440;
   async function submit() {
     if (ctx.busy || !valid) return;
     setError("");
-    const data = { name, description };
+    const data = { name, description, model_catalog_minutes: interval };
     const result = await ctx.run(async () => {
       if (action === "create") await create.mutateAsync({ data });
       else if (action === "edit")
@@ -123,6 +132,23 @@ export function WorkspaceDialog({
                   maxLength={500}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field
+              label="Model catalog refresh interval (minutes)"
+              hint="Choose 1–1,440 minutes (up to 24 hours). Direct requests can use known models for 30 seconds after expiry while the catalog refreshes."
+            >
+              {(props) => (
+                <Input
+                  {...props}
+                  type="number"
+                  min={1}
+                  max={1440}
+                  step={1}
+                  required
+                  value={minutes}
+                  onChange={(e) => setMinutes(e.target.value)}
                 />
               )}
             </Field>

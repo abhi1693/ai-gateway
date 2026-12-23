@@ -8,7 +8,7 @@ import database as db
 from browser_sessions import BrowserAccounts
 from fastapi import HTTPException, Path, Response
 from pydantic import Field, field_validator
-from settings import Strict
+from settings import DEFAULT_CATALOG_MINUTES, CatalogMinutes, Strict
 from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -21,6 +21,7 @@ WorkspaceID = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 
 
 class WorkspaceInput(Strict):
+    model_catalog_minutes: CatalogMinutes = DEFAULT_CATALOG_MINUTES
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=500)
 
@@ -55,6 +56,7 @@ class WorkspaceDeletion(WorkspaceVersion):
 
 
 class WorkspaceSummary(WorkspaceVersion):
+    model_catalog_minutes: CatalogMinutes
     id: str
     name: str
     description: str
@@ -87,6 +89,9 @@ def summaries(who):
             W.id,
             W.name,
             W.description,
+            func.coalesce(
+                W.config["model_catalog_minutes"].as_integer(), DEFAULT_CATALOG_MINUTES
+            ).label("model_catalog_minutes"),
             W.version,
             W.is_default,
             W.registered_at.label("created"),
@@ -192,7 +197,10 @@ def install(api, session, engine, subscriptions, cache):
         async with AsyncSession(engine) as s, s.begin():
             await db.lock_account(s, who)
             await check_name(s, who, body.name)
-            row = db.new_workspace(who, is_default=False, **body.model_dump())
+            row = db.new_workspace(
+                who, is_default=False, name=body.name, description=body.description
+            )
+            row.config["model_catalog_minutes"] = body.model_catalog_minutes
             s.add(row)
             return await summary(s, row)
 
@@ -206,6 +214,16 @@ def install(api, session, engine, subscriptions, cache):
             row = await existing(s, user["identity"], workspace_id, body.version)
             await check_name(s, row.identity, body.name, row.id)
             row.name, row.description = body.name, body.description
+            if (
+                "model_catalog_minutes" in body.model_fields_set
+                and row.config.get("model_catalog_minutes", DEFAULT_CATALOG_MINUTES)
+                != body.model_catalog_minutes
+            ):
+                row.config = {
+                    **row.config,
+                    "model_catalog_minutes": body.model_catalog_minutes,
+                }
+                row.revision += 1
             row.version += 1
             return await summary(s, row)
 

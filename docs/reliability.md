@@ -206,6 +206,10 @@ The paired comparison against `9d513ab` used 200 timed uncached `hi` requests pe
 
 Health queries fell from 7,919 to 906 across the 12 paired cases. Median response time improved in all 12. Five concurrent cases had higher p95 latency, with the largest increase in direct streaming with four tokens. The profile excludes external inference.
 
+### Direct requests during provider catalog refresh
+
+A local comparison against `ee36709` used PostgreSQL 17, an ASGI client and an Anthropic Messages mock with a 363 ms delay on catalog reads. Each version processed one warm-up and six groups each of one and four uncached `hi` requests. The harness expired the catalog one second before each group and waited for any background work before the next group. Both versions issued 13 catalog reads and 31 generation requests. Median response time fell from 464.90 to 99.66 ms for one caller and from 582.37 to 195.32 ms for four. These figures isolate a simulated catalog delay with immediate generation. Cold starts still wait for discovery.
+
 ### Async request path
 
 Three runs per mode used a fresh PostgreSQL 18 instance per run and 200 timed requests per case. The table shows the median of the three run-level p95 measurements for the validated route. This measures inline requests. Background jobs also wait for queue capacity.

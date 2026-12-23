@@ -10831,6 +10831,13 @@
             "title": "Description",
             "type": "string"
           },
+          "model_catalog_minutes": {
+            "default": 60,
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Model Catalog Minutes",
+            "type": "integer"
+          },
           "name": {
             "maxLength": 80,
             "minLength": 1,
@@ -11019,6 +11026,13 @@
             "maxLength": 500,
             "title": "Description",
             "type": "string"
+          },
+          "model_catalog_minutes": {
+            "default": 60,
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Model Catalog Minutes",
+            "type": "integer"
           },
           "name": {
             "maxLength": 80,
@@ -11278,6 +11292,12 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "model_catalog_minutes": {
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Model Catalog Minutes",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -11294,6 +11314,7 @@
         },
         "required": [
           "version",
+          "model_catalog_minutes",
           "id",
           "name",
           "description",

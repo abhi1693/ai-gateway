@@ -61,7 +61,7 @@ from costs import messages as cost_messages
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from models.codex import CodexModel
-from pool import matches
+from pool import Pool, matches
 from protocols.output import finish_alias
 from protocols.responses import Responses
 from providers import Capabilities, definition
@@ -209,6 +209,8 @@ def install(
     decision_cache = execution.DecisionCache()
     snapshots = routing.Snapshots()
     caches = {}
+    if isinstance(pool, Pool):
+        pool.configure_catalog(cfg.model_catalog_minutes)
     capabilities = {name: {} for name in cfg.providers}
     for provider_name, provider in cfg.providers.items():
         headers, tls = connection(provider, (keys or {}).get(provider_name))
@@ -218,6 +220,7 @@ def install(
             (headers, tls),
             capabilities[provider_name],
             registered.get(provider_name),
+            cfg.model_catalog_minutes,
         )
         services[provider_name] = definition(provider.base_url, provider.provider_id)
         decision = services[provider_name].decision_only
@@ -253,16 +256,16 @@ def install(
     realtime.install(api, cfg, bindings, services, disabled, registered)
     submission = jobs.install(api, cfg, selection, disabled)
 
-    async def lookup(source, *, purpose="chat"):
+    async def lookup(source, *, purpose="chat", model=None):
         if source in cfg.accounts:
             if purpose in discovery.SPECIALISTS:
                 return set()
-            return await pool.visible_models(source) if pool else None
-        return await caches[source].get(purpose=purpose)
+            return await pool.visible_models(source, model=model) if pool else None
+        return await caches[source].get(purpose=purpose, model=model)
 
     async def discover(selected, policy, *, model=None, partial=False, purpose="chat"):
         catalogs = await discovery.lookup_catalogs(
-            selected, lambda n: lookup(n, purpose=purpose)
+            selected, lambda n: lookup(n, purpose=purpose, model=model)
         )
         available = {selected[n] for n, ids in catalogs.items() if ids is not None}
         if set(selected.values()) - available and not (partial and available):

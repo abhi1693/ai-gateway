@@ -1,3 +1,4 @@
+import asyncio
 import time
 from unittest.mock import AsyncMock
 
@@ -339,3 +340,173 @@ async def test_inventory_scopes_credentials_and_missing_workers(monkeypatch):
         },
         {"source": "codex/offline", "error": "worker unavailable"},
     ]
+
+
+async def test_direct_catalog_refresh_coalesces_and_replaces_removed_models():
+    cache = catalog.Cache()
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def fetch():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {"old": "listed", "secret": "hidden"}
+        started.set()
+        await release.wait()
+        return {"new": "listed", "old": "hidden"}
+
+    assert await cache.get(fetch, model="old") == {"old"}
+    cache.until = asyncio.get_running_loop().time() - 1
+    async with asyncio.timeout(3):
+        assert await cache.get(fetch, model="old") == {"old"}
+        await started.wait()
+        assert (
+            await asyncio.gather(*(cache.get(fetch, model="old") for _ in range(8)))
+            == [{"old"}] * 8
+        )
+        strict = [
+            asyncio.create_task(cache.get(fetch, model=m))
+            for m in (None, "new", "secret")
+        ]
+        await asyncio.sleep(0)
+        assert all(not task.done() for task in strict)
+        release.set()
+        assert await asyncio.gather(*strict) == [{"new"}] * 3
+    assert await cache.get(fetch, model="old") == {"new"}
+    assert calls == 2
+
+
+async def test_direct_catalog_refresh_failure_and_hard_expiry():
+    cache = catalog.Cache()
+    cache.models = {"m"}
+    cache.until = asyncio.get_running_loop().time() - 1
+    fetch = AsyncMock(side_effect=TimeoutError)
+    assert await cache.get(fetch, model="m") == {"m"}
+    await cache.pending
+    assert await cache.get(fetch, model="m") is None
+    fetch.assert_awaited_once()
+    cache.models = {"m"}
+    cache.until = asyncio.get_running_loop().time() - cache.GRACE_SECONDS
+    assert await cache.get(fetch, model="m") is None
+    assert fetch.await_count == 2
+
+
+async def test_direct_codex_discovery_and_reservation_share_refresh():
+    a = Account("a", "ws://test")
+    a.cache.models = {"m"}
+    a.cache.until = asyncio.get_running_loop().time() - 1
+    release = asyncio.Event()
+
+    async def refresh():
+        await release.wait()
+        return {}
+
+    a.load_catalog = refresh
+    pool = Pool([a], None, False)
+    async with asyncio.timeout(3):
+        assert await pool.visible_models("a", model="m") == {"m"}
+        assert await pool.acquire_direct("a", "m") is a
+        release.set()
+        await a.cache.pending
+    with pytest.raises(ModelMissing):
+        await pool.acquire_direct("a", "m")
+
+
+async def test_direct_refresh_respects_workspace_disables_and_provider_removal(
+    monkeypatch,
+):
+    from test_completions import AUTH, CHAT, SERVER, gateway
+
+    cfg = Settings(
+        providers={"server": {"base_url": "https://provider.example/v1"}},
+        projects={"one": {"providers": ["server"]}},
+    )
+    disabled = {"server": set()}
+    started, release = asyncio.Event(), asyncio.Event()
+    posts = []
+    listings = 0
+
+    async def handler(req):
+        nonlocal listings
+        if req.method == "GET":
+            listings += 1
+            if listings == 1:
+                return httpx.Response(200, json={"data": [{"id": "private-model"}]})
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={"data": [{"id": "replacement"}]})
+        posts.append(req.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
+
+    cache = catalog.Cache()
+    monkeypatch.setattr(catalog, "Cache", lambda minutes: cache)
+    app = gateway(
+        cfg,
+        {AUTH["Authorization"]: "one"},
+        disabled=disabled,
+        transport=httpx.MockTransport(handler),
+    )
+    async with (
+        asyncio.timeout(5),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://test",
+            headers=AUTH,
+        ) as client,
+    ):
+        assert (await client.get("/v1/models")).status_code == 200
+        cache.until = asyncio.get_running_loop().time() - 1
+        reply = await client.post(CHAT, json=SERVER)
+        assert reply.status_code == 200, reply.text
+        await started.wait()
+        disabled["server"].add("private-model")
+        assert (await client.post(CHAT, json=SERVER)).status_code == 404
+        assert listings == 2
+        disabled["server"].clear()
+        release.set()
+        assert (await client.get("/v1/models")).status_code == 200
+        assert (await client.post(CHAT, json=SERVER)).status_code == 404
+    assert len(posts) == 1
+
+
+async def test_workspace_catalog_interval_and_throttled_misses():
+    cache = catalog.Cache(120)
+    fetch = AsyncMock(
+        side_effect=[{"a": "listed"}, {"a": "listed", "b": "listed"}, TimeoutError]
+    )
+    now = asyncio.get_running_loop().time()
+    assert await cache.get(fetch, model="a") == {"a"}
+    assert cache.until >= now + 7200
+    assert await cache.get(fetch, model="b") == {"a"}
+    cache.miss_after = 0
+    assert await cache.get(fetch, model="b") == {"a", "b"}
+    assert await cache.get(fetch, model="missing") == {"a", "b"}
+    assert fetch.await_count == 2
+    cache.miss_after = 0
+    assert await cache.get(fetch, model="missing") is None
+    assert await cache.get(fetch, model="a") == {"a", "b"}
+    assert fetch.await_count == 3
+
+
+def test_subscription_catalog_interval_is_workspace_local():
+    a, b = Account("a", "ws://test"), Account("b", "ws://test")
+    first, second = Pool([a], None, False), Pool([b], None, False)
+    first.configure_catalog(120)
+    second.configure_catalog(15)
+    original = a.cache
+    first.configure_catalog(120)
+    assert a.cache is original
+    first.configure_catalog(10)
+    assert a.cache is not original and a.cache.minutes == 10
+    assert b.cache.minutes == 15

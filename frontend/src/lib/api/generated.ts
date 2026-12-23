@@ -178,6 +178,11 @@ export interface WorkspaceSummary {
   description: string;
   id: string;
   is_default: boolean;
+  /**
+     * @minimum 1
+     * @maximum 1440
+     */
+  model_catalog_minutes: number;
   name: string;
   token_count: number;
   /** @minimum 1 */
@@ -2749,6 +2754,11 @@ export interface WorkspaceEdit {
   /** @maxLength 500 */
   description?: string;
   /**
+     * @minimum 1
+     * @maximum 1440
+     */
+  model_catalog_minutes?: number;
+  /**
      * @minLength 1
      * @maxLength 80
      */
@@ -2801,6 +2811,11 @@ export interface WorkspaceInfo {
 export interface WorkspaceInput {
   /** @maxLength 500 */
   description?: string;
+  /**
+     * @minimum 1
+     * @maximum 1440
+     */
+  model_catalog_minutes?: number;
   /**
      * @minLength 1
      * @maxLength 80

@@ -209,13 +209,26 @@ async function run({ origin, cookies, first }) {
     await modal
       .getByLabel("Description", { exact: true })
       .fill("Test changes before shipping");
+    const catalogInterval = modal.getByLabel(
+      "Model catalog refresh interval (minutes)",
+    );
+    assert.equal(await catalogInterval.inputValue(), "60");
+    await catalogInterval.fill("1441");
+    assert(await button("Create workspace").isDisabled());
+    await catalogInterval.fill("120");
     await shot("workspace-new");
     await button("Create workspace").click();
     await link("Staging").waitFor();
     await button("Edit Staging").click();
+    assert.equal(await catalogInterval.inputValue(), "120");
+    await catalogInterval.fill("180");
     await modal.getByLabel("Name", { exact: true }).fill("Design studio");
     await button("Save changes").click();
     await link("Design studio").waitFor();
+    await p.reload();
+    await button("Edit Design studio").click();
+    assert.equal(await catalogInterval.inputValue(), "180");
+    await modal.getByRole("button", { name: "Cancel" }).click();
     await p
       .getByRole("link", { name: "Default workspace costs this month" })
       .waitFor();

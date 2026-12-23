@@ -559,7 +559,12 @@ class Alias(RequestLimits):
         )
 
 
+DEFAULT_CATALOG_MINUTES = 60
+CatalogMinutes = Annotated[int, Field(ge=1, le=1440)]
+
+
 class Settings(Strict):
+    model_catalog_minutes: CatalogMinutes = DEFAULT_CATALOG_MINUTES
     aliases: dict[Name, Alias] = Field(default_factory=dict, max_length=256)
     features: dict[Name, FeaturePolicy] = Field(default_factory=dict)
     accounts: dict[Name, Profile] = Field(default_factory=dict, max_length=64)

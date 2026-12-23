@@ -583,3 +583,41 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
             )
         c.cookies.clear()
         assert c.get(logs).status_code == 401
+
+
+def test_workspace_model_catalog_interval(storage):
+    idp = IdP()
+    with app(storage, idp) as c:
+        idp.login(c, "member", register=True)
+        (first,) = account(c)["workspaces"]
+        assert first["model_catalog_minutes"] == 60
+        data = {"name": "Other", "model_catalog_minutes": 120}
+        created = c.post(ROOT, headers=headers(c), json=data)
+        assert created.status_code == 201, created.text
+        other = created.json()
+        assert other["model_catalog_minutes"] == 120
+        path = ROOT + "/" + other["id"]
+        data["version"] = other["version"]
+        for invalid in (0, 1441, 1.5, True):
+            assert (
+                c.put(
+                    path,
+                    headers=headers(c),
+                    json={**data, "model_catalog_minutes": invalid},
+                ).status_code
+                == 422
+            )
+        edited = c.put(
+            path, headers=headers(c), json={**data, "model_catalog_minutes": 1440}
+        )
+        assert edited.status_code == 200, edited.text
+        renamed = c.put(
+            path,
+            headers=headers(c),
+            json={"name": "Renamed", "version": edited.json()["version"]},
+        )
+        assert renamed.json()["model_catalog_minutes"] == 1440
+        assert {
+            row["name"]: row["model_catalog_minutes"]
+            for row in account(c)["workspaces"]
+        } == {first["name"]: 60, "Renamed": 1440}

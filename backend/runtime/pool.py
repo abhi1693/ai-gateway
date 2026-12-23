@@ -92,11 +92,11 @@ class Account:
         }
         return models
 
-    async def visible_models(self):
-        return await self.cache.get(self.load_catalog)
+    async def visible_models(self, *, model=None):
+        return await self.cache.get(self.load_catalog, model=model)
 
     async def supports(self, model):
-        models = await self.visible_models()
+        models = await self.visible_models(model=model)
         return model in models if models is not None else None
 
     def budget_id(self):
@@ -186,6 +186,12 @@ class Pool:
         self.ledger = ledger
         self.auto_reset = auto_reset
 
+    def configure_catalog(self, minutes):
+        # Subscription workers survive workspace router rebuilds.
+        for account in self.accounts:
+            if account.cache.minutes != minutes:
+                account.cache = catalog.Cache(minutes)
+
     def _eligible(self, pin):
         return [account for account in self.accounts if matches(account.name, pin)]
 
@@ -218,9 +224,9 @@ class Pool:
             if a.limits.credits >= 2 and identity and identity not in recent
         }
 
-    async def visible_models(self, pin):
+    async def visible_models(self, pin, *, model=None):
         catalogs = await asyncio.gather(
-            *(a.visible_models() for a in self._eligible(pin))
+            *(a.visible_models(model=model) for a in self._eligible(pin))
         )
         available = [models for models in catalogs if models is not None]
         return set().union(*available) if available else None
