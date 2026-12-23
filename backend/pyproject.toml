@@ -112,6 +112,8 @@ files = [
     "runtime/service.py",
     "runtime/videos.py",
     "runtime/jobs.py",
+    "runtime/realtime.py",
+    "runtime/endpoints.py",
     "runtime/job_submission.py",
     "runtime/intent.py",
     "runtime/image_inputs.py",

@@ -80,6 +80,9 @@ async def test_recheck_and_pin_host(monkeypatch):
             == calls[0].extensions["sni_hostname"]
             == "inference.example"
         )
+        address = 134744072  # Non-text resolver result, even for a public IP.
+        with pytest.raises(httpx.ConnectError):
+            await client.get(base + "/models")
         address = "192.168.31.12"
         with pytest.raises(httpx.ConnectError):
             await client.post(base + "/chat/completions", json={})

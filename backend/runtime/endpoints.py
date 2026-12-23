@@ -3,7 +3,7 @@
 import asyncio
 import socket
 from contextlib import AsyncExitStack
-from ipaddress import ip_address, ip_network
+from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from ssl import SSLContext
 from urllib.parse import urlsplit
 
@@ -19,7 +19,7 @@ class Destinations(Environment):
 
     @field_validator("provider_private_hosts")
     @classmethod
-    def valid_hosts(cls, values):
+    def valid_hosts(cls, values: list[str]) -> list[str]:
         for entry in values:
             if "/" in entry:
                 ip_network(entry)
@@ -35,7 +35,7 @@ PRIVATE = tuple(
 BLOCKED_PORTS = {2375, 2376, 4501, 4502, 5432, *range(4600, 4664)}
 
 
-def validate_url(value, config):
+def validate_url(value: str, config: Destinations) -> httpx.URL:
     parsed = urlsplit(value)
     if (
         not value.isascii()
@@ -68,7 +68,7 @@ def validate_url(value, config):
     return url
 
 
-def approved_host(url, approved):
+def approved_host(url: httpx.URL, approved: list[str]) -> bool:
     # HTTPX omits the scheme's default port from netloc. An approval for
     # host:443 must still match HTTPS, without authorizing other ports.
     host = f"[{url.host}]" if ":" in url.host else url.host
@@ -77,9 +77,11 @@ def approved_host(url, approved):
     return any(entry.lower() in allowed for entry in approved)
 
 
-def check_address(url, address, approved):
+def check_address(
+    url: httpx.URL, address: str | IPv4Address | IPv6Address, approved: list[str]
+) -> None:
     ip = ip_address(address)
-    if ip.version == 6 and ip.ipv4_mapped:
+    if isinstance(ip, IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
     if (
         str(ip) in {"fd00:ec2::254", "168.63.129.16"}
@@ -101,7 +103,7 @@ def check_address(url, address, approved):
         raise ValueError
 
 
-def approved_hosts(base_url, config):
+def approved_hosts(base_url: str, config: Destinations) -> list[str]:
     from providers import LocalEndpoints
 
     hosts = list(config.provider_private_hosts)
@@ -111,7 +113,7 @@ def approved_hosts(base_url, config):
     return hosts
 
 
-async def _checked_address(url, hosts):
+async def _checked_address(url: httpx.URL, hosts: list[str]) -> str:
     async with asyncio.timeout(5):
         records = await asyncio.get_running_loop().getaddrinfo(
             url.host,
@@ -120,19 +122,23 @@ async def _checked_address(url, hosts):
         )
     if not records:
         raise ValueError
-    addresses = [r[4][0] for r in records]
-    for address in addresses:
+    addresses: list[str] = []
+    for record in records:
+        address = record[4][0]
+        if not isinstance(address, str) or not address:
+            raise ValueError
         check_address(url, address, hosts)
+        addresses.append(address)
     return addresses[0]
 
 
-async def pinned_address(base):
+async def pinned_address(base: str) -> tuple[httpx.URL, str]:
     config = Destinations()
     url = validate_url(base, config)
     return url, await _checked_address(url, approved_hosts(base, config))
 
 
-async def validate_destination(value):
+async def validate_destination(value: str) -> None:
     config = Destinations()
     url = validate_url(value, config)
     try:
@@ -152,7 +158,7 @@ class CheckedTransport(httpx.AsyncHTTPTransport):
         super().__init__(verify=tls, trust_env=False)
         self.base = base_url
 
-    async def handle_async_request(self, request):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         try:
             url, address = await pinned_address(self.base)
         except (OSError, ValueError, httpx.InvalidURL) as exc:
@@ -184,7 +190,7 @@ class BorrowedTransport(httpx.AsyncBaseTransport):
     def __init__(self, transport: httpx.AsyncBaseTransport) -> None:
         self.transport = transport
 
-    async def handle_async_request(self, request):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         return await self.transport.handle_async_request(request)
 
 

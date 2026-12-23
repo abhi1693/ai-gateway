@@ -5,11 +5,10 @@ import json
 import time
 from contextlib import AsyncExitStack
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urljoin
 from uuid import uuid4
 
-import database as db
 import httpx
 from chat_protocol import chat_target
 from contracts import unique_object
@@ -20,20 +19,30 @@ from costs.settlement import BudgetSettlement, pending
 from endpoints import pinned_address
 from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy.exc import SQLAlchemyError
+from sqlmodel.ext.asyncio.session import AsyncSession
 from usage import valid_count
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
-from catalog import resolve_headers
+from catalog import Headers, resolve_headers
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Mapping
     from ssl import SSLContext
+    from typing import TypedDict
 
+    from costs.pricing import Pricing
     from fastapi import FastAPI
     from model_registry.resolve import Binding
     from providers.base import Definition
-    from settings import Settings
+    from settings import Provider, Settings
+    from token_policy import Meter
+    from websockets.asyncio.client import ClientConnection
+
+    class SocketOptions(TypedDict, total=False):
+        ssl: SSLContext
+        server_hostname: str
+
 
 LIMIT = 1024 * 1024
 EVENTS = {
@@ -52,12 +61,17 @@ EVENTS = {
 
 
 class DirectSocket(connect):
-    def process_redirect(self, exc):
+    def process_redirect(self, exc: Exception) -> Exception:
         # Never replay credentials or reuse the pinned IP for another target.
         return exc
 
 
-async def upstream(provider, service, model, binding):
+async def upstream(
+    provider: "Provider",
+    service: "Definition",
+    model: str,
+    binding: "tuple[str, Headers, SSLContext, str]",
+) -> DirectSocket:
     base = provider.base_url.rstrip("/")
     path = service.realtime_path
     if service.id == "custom" or service.id.startswith("custom-"):
@@ -73,7 +87,9 @@ async def upstream(provider, service, model, binding):
     url, address = await pinned_address(base)
     headers = await resolve_headers(binding[1])
     secure = url.scheme == "https"
-    options = {"ssl": binding[2], "server_hostname": url.host} if secure else {}
+    options: SocketOptions = (
+        {"ssl": binding[2], "server_hostname": url.host} if secure else {}
+    )
     uri = ("wss" if secure else "ws") + target[target.index(":") :]
     if service.id != "vllm":
         uri += "?" + urlencode({"model": model})
@@ -90,7 +106,7 @@ async def upstream(provider, service, model, binding):
     )
 
 
-def event(raw):
+def event(raw: object) -> dict[str, Any]:
     if not isinstance(raw, str) or len(raw.encode()) > LIMIT:
         raise ValueError
     data = json.loads(raw, object_pairs_hook=unique_object)
@@ -99,7 +115,7 @@ def event(raw):
     return data
 
 
-def client_event(raw, model, limit, service):
+def client_event(raw: object, model: str, limit: int, service: str) -> str:
     data = event(raw)
     kind = data["type"]
     if kind not in EVENTS or data.get("model", model) != model:
@@ -146,12 +162,12 @@ def client_event(raw, model, limit, service):
 class SessionUsage:
     """Realtime counters are per response. Sum them before settling the session."""
 
-    def __init__(self, price):
+    def __init__(self, price: "Pricing") -> None:
         self.price = price
-        self.tokens = {}
+        self.tokens: dict[str, int] = {}
         self.partial = False
 
-    def observe(self, response):
+    def observe(self, response: object) -> None:
         if not isinstance(response, dict) or not isinstance(
             response.get("usage"), dict
         ):
@@ -176,16 +192,25 @@ class SessionUsage:
             self.tokens["total_tokens"] = self.tokens.get("total_tokens", 0) + total
 
 
-async def relay(ws, remote, model, limit, service, usage):
-    async def inbound():
+async def relay(
+    ws: WebSocket,
+    remote: "ClientConnection",
+    model: str,
+    limit: int,
+    service: str,
+    usage: SessionUsage,
+) -> None:
+    async def inbound() -> None:
         while True:
             msg = await ws.receive()
             if msg["type"] == "websocket.disconnect":
                 return
             await remote.send(client_event(msg.get("text"), model, limit, service))
 
-    async def outbound():
+    async def outbound() -> None:
         async for raw in remote:
+            if not isinstance(raw, str):
+                raise TypeError
             data = event(raw)
             if data["type"] == "error":
                 await ws.send_json(
@@ -207,7 +232,7 @@ async def relay(ws, remote, model, limit, service, usage):
                 usage.observe(data.get("response"))
             await ws.send_text(raw)
 
-    async def guard():
+    async def guard() -> None:
         while True:
             await asyncio.sleep(5)
             if not await ws.scope["router_valid"]():
@@ -224,7 +249,9 @@ async def relay(ws, remote, model, limit, service, usage):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def reserve(meter, name, model, binding):
+async def reserve(
+    meter: "Meter", name: str, model: str, binding: "Binding | None"
+) -> tuple[str, SessionUsage]:
     now = time.time()
     price = ledger.calculator(binding, model, {}, "realtime", {}, "realtime", now)
     call = CostCall(
@@ -243,7 +270,7 @@ async def reserve(meter, name, model, binding):
         source="socket",
         details={},
     )
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+    async with AsyncSession(meter.engine) as session, session.begin():
         _, error = await meter.authorized(session)
         if error or await budgets.hold(
             session, meter, call, ZERO if price.channel == "local" else None
@@ -252,8 +279,10 @@ async def reserve(meter, name, model, binding):
         return call.id, SessionUsage(price)
 
 
-async def settle(meter, key, usage, connected, success):
-    async with db.AsyncSession(meter.engine) as session, session.begin():
+async def settle(
+    meter: "Meter", key: str, usage: SessionUsage, connected: bool, success: bool
+) -> None:
+    async with AsyncSession(meter.engine) as session, session.begin():
         if item := await pending(session, key):
             bill = (
                 usage.price.receipt({}, interrupted=not success or usage.partial)
@@ -268,13 +297,13 @@ async def settle(meter, key, usage, connected, success):
 def install(
     api: "FastAPI",
     cfg: "Settings",
-    bindings: "Mapping[str, tuple[str, dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext, str]]",
+    bindings: "Mapping[str, tuple[str, Headers, SSLContext, str]]",
     services: "dict[str, Definition]",
     disabled: dict[str, list[str]],
     registered: "dict[str, Binding]",
 ) -> None:
     @api.websocket("/v1/realtime")
-    async def realtime(ws: WebSocket):
+    async def realtime(ws: WebSocket) -> None:
         scope = ws.scope
         if (
             "token_meter" not in scope
