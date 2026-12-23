@@ -234,7 +234,7 @@ class Execution:
         self.pinned: str | None = None
         self.pin_target: str | None = None
         self.pin_hit = self.fallback = False
-        self.skip_reason = None
+        self.skip_reason: str | None = None
         self.turn_id = request.scope.get("playground_turn")
         self.source = (
             "playground"

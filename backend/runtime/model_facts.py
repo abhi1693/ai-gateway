@@ -1,6 +1,8 @@
 """Normalize only documented public fields. These hints never grant model access."""
 
 import re
+from collections.abc import Mapping
+from typing import Any
 
 from models.facts import clean, common_facts, number
 from providers.registry import builtin, connection_target
@@ -94,7 +96,7 @@ def endpoints(body):
     return rows
 
 
-def identity(raw, name):
+def identity(raw: Mapping[str, Any], name: str) -> tuple[str | None, bool]:
     target = connection_target(raw, name)
     return target.provider, target.subscription
 

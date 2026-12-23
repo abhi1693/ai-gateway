@@ -1,12 +1,14 @@
 """Deterministic chat aliases. Ranking never executes inference or expands grants."""
 
+from __future__ import annotations
+
 import asyncio
 import json
 import time
 from collections.abc import Container
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from weakref import WeakValueDictionary
 
 import affinity
@@ -27,17 +29,34 @@ from settings import ROTATING, SEQUENTIAL, FeaturePolicy, Strict
 from sqlalchemy import bindparam, null, select
 from sqlalchemy.orm import load_only
 from sqlmodel import col
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
 
+    from costs.models import CostBudget, CostPeriod
     from execution import Execution
     from intent import Assessment
     from model_registry.resolve import Binding
-    from pool import Account
+    from pool import Account, Pool
     from settings import Alias, Project, Settings
     from sqlalchemy.ext.asyncio import AsyncEngine
     from token_policy import Meter, Policy
+
+    SnapshotKey = tuple[str, int, tuple[str, ...]]
+    PendingKey = tuple[asyncio.AbstractEventLoop, AsyncEngine, SnapshotKey]
+    Availability = tuple[
+        dict[str, dict[str, Any] | None], dict[str, list["CircuitSnapshot"]]
+    ]
+    Financial = Callable[["Candidate", Decimal | None, str | None], str | None]
+    Capabilities = Callable[[str, str, dict[str, Any], Alias], str | None]
+
+
+class CircuitSnapshot(NamedTuple):
+    model: str
+    retry_at: float
+    probes: dict[str, float]
+
 
 BALANCED = {
     "quality": 30,
@@ -73,18 +92,18 @@ class Candidate(Strict):
     performance_fallback: bool = Field(default=False, exclude=True)
 
 
-def requested(data):
+def requested(data: dict[str, Any]) -> dict[str, bool]:
     fmt = data.get("response_format")
     return {
         **image_inputs.requested(data),
         "web_search": "web_search_options" in data,
         "structured_output": fmt is not None and fmt != {"type": "text"},
-        "streaming": data.get("stream"),
+        "streaming": bool(data.get("stream")),
         "reasoning_effort": "reasoning_effort" in data,
     }
 
 
-def grants(cfg: "Settings", project: "Project") -> set[str]:
+def grants(cfg: Settings, project: Project) -> set[str]:
     return {n for n in project.providers if n != "codex"} | {
         n
         for n in cfg.accounts
@@ -93,13 +112,13 @@ def grants(cfg: "Settings", project: "Project") -> set[str]:
 
 
 async def snapshot(
-    engine: "AsyncEngine",
+    engine: AsyncEngine,
     owner: str,
     revision: int,
-    names: "Collection[str]",
+    names: Collection[str],
     quotas: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
-    async with db.AsyncSession(engine) as session:
+    async with AsyncSession(engine) as session:
         row = await session.get(
             db.Workspace,
             owner,
@@ -123,20 +142,20 @@ async def snapshot(
 
 
 AVAILABILITY = (
-    db.select(
-        db.Workspace.revision,
-        db.ConnectionUsage.name,
-        db.ConnectionUsage.activity["quota"],
+    select(
+        col(db.Workspace.revision),
+        col(db.ConnectionUsage.name),
+        col(db.ConnectionUsage.activity)["quota"],
         null().label("model"),
         null().label("retry_at"),
         null().label("probes"),
     )
     .outerjoin(
         db.ConnectionUsage,
-        (db.ConnectionUsage.owner == db.Workspace.id)
-        & db.ConnectionUsage.name.in_(bindparam("names", expanding=True)),
+        (col(db.ConnectionUsage.owner) == col(db.Workspace.id))
+        & col(db.ConnectionUsage.name).in_(bindparam("names", expanding=True)),
     )
-    .where(db.Workspace.id == bindparam("owner_id"))
+    .where(col(db.Workspace.id) == bindparam("owner_id"))
     # One fresh snapshot for quotas and circuit state, even on a warm cache.
     .union_all(
         select(
@@ -163,14 +182,16 @@ class Snapshots:
         from collections import OrderedDict
 
         self.cache: OrderedDict[
-            tuple[object, ...], tuple[float, dict[str, dict[str, Any]]]
+            SnapshotKey, tuple[float, dict[str, dict[str, Any]]]
         ] = OrderedDict()
-        self.locks = WeakValueDictionary()
-        self.pending_reads: dict[
-            tuple[object, ...], asyncio.Task[tuple[dict[str, Any], dict[str, Any]]]
-        ] = {}
+        self.locks: WeakValueDictionary[SnapshotKey, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
+        self.pending_reads: dict[PendingKey, asyncio.Task[Availability]] = {}
 
-    async def _availability(self, engine, key):
+    async def _availability(
+        self, engine: AsyncEngine, key: SnapshotKey
+    ) -> Availability:
         # Only callers already waiting when the statement starts may share its
         # snapshot. A later retry must see any new quota or circuit writes.
         loop = asyncio.get_running_loop()
@@ -180,7 +201,7 @@ class Snapshots:
             task = loop.create_task(self._read_availability(pending))
             self.pending_reads[pending] = task
 
-            def finished(done):
+            def finished(done: asyncio.Task[Availability]) -> None:
                 # Checkout may fail before the statement starts. Never remove
                 # a subsequent read, even if every original waiter disconnected.
                 if self.pending_reads.get(pending) is done:
@@ -191,7 +212,7 @@ class Snapshots:
             task.add_done_callback(finished)
         return await asyncio.shield(task)
 
-    async def _read_availability(self, pending):
+    async def _read_availability(self, pending: PendingKey) -> Availability:
         _, engine, (owner, revision, names) = pending
         async with engine.connect() as connection:
             await connection.execution_options(isolation_level="AUTOCOMMIT")
@@ -206,17 +227,27 @@ class Snapshots:
                     },
                 )
             ).all()
-        quotas, circuits = {}, {}
+        quotas: dict[str, dict[str, Any] | None] = {}
+        circuits: dict[str, list[CircuitSnapshot]] = {}
         if not rows or any(row.revision != revision for row in rows):
             raise HTTPException(409, "workspace_changed")
         for row in rows:
             if row.model is not None:
-                circuits.setdefault(row.name, []).append(row)
+                circuits.setdefault(row.name, []).append(
+                    CircuitSnapshot(row.model, row.retry_at, row.probes)
+                )
             elif row.name is not None:
                 quotas[row.name] = row[2]
         return quotas, circuits
 
-    async def for_ranking(self, run, meter, names, accounts, pool):
+    async def for_ranking(
+        self,
+        run: Execution,
+        meter: Meter,
+        names: Collection[str],
+        accounts: Mapping[str, Account],
+        pool: Pool | None,
+    ) -> tuple[dict[str, dict[str, Any]], list[tuple[CostBudget, CostPeriod]]]:
         """Refresh account quotas and budget rules together on every ranking pass."""
         start = time.monotonic()
         await asyncio.gather(*(account.refresh() for account in accounts.values()))
@@ -227,12 +258,12 @@ class Snapshots:
 
     async def get(
         self,
-        meter: "Meter",
-        names: "Collection[str]",
-        quotas: "dict[str, Any]",
+        meter: Meter,
+        names: Collection[str],
+        quotas: dict[str, Any],
         *,
         prices_only: bool = False,
-    ) -> "dict[str, dict[str, Any]]":
+    ) -> dict[str, dict[str, Any]]:
         key = (meter.owner, meter.revision, tuple(sorted(names)))
         # Serialize cache fills only. Live availability stays outside this lock.
         async with self.locks.setdefault(key, asyncio.Lock()):
@@ -274,7 +305,9 @@ class Snapshots:
         }
 
 
-def reserve_available(report, model, reserve):
+def reserve_available(
+    report: dict[str, Any] | None, model: str, reserve: float
+) -> bool:
     if not reserve:
         return True
     if (
@@ -301,7 +334,7 @@ def reserve_available(report, model, reserve):
     return True
 
 
-def available_quota(report, model):
+def available_quota(report: dict[str, Any] | None, model: str) -> bool:
     if not report or report.get("model") not in (None, model):
         return True
     now = time.time()
@@ -327,7 +360,7 @@ _SKIP_REASONS = {
 }
 
 
-def skip_reason(rows, selected):
+def skip_reason(rows: Iterable[Candidate], selected: Candidate) -> str | None:
     if not any(selected.positions):
         return None
     for row in rows:
@@ -339,13 +372,13 @@ def skip_reason(rows, selected):
 
 
 async def select_candidate(
-    run: "Execution",
-    meter: "Meter",
-    alias: "Alias",
-    cfg: "Settings",
-    rows: "list[Candidate]",
-    details: "dict[str, dict[str, Any]]",
-) -> "Candidate":
+    run: Execution,
+    meter: Meter,
+    alias: Alias,
+    cfg: Settings,
+    rows: list[Candidate],
+    details: dict[str, dict[str, Any]],
+) -> Candidate:
     """Honor a viable session pin before advancing a shared rotation cursor."""
     selected = await affinity.select(run, rows)
     if selected is None:
@@ -363,13 +396,13 @@ async def select_candidate(
 
 
 def check_exclusions(
-    rows: "list[Candidate]",
+    rows: list[Candidate],
     cooling: dict[tuple[str, str], int],
-    details: "dict[str, dict[str, Any]]",
-    accounts: "dict[str, Account]",
+    details: dict[str, dict[str, Any]],
+    accounts: dict[str, Account],
     reserve: float,
     *,
-    catalogs: "Iterable[set[str] | None]",
+    catalogs: Iterable[set[str] | None],
 ) -> None:
     """Report the highest-priority exclusion before the first dispatch."""
     if all(models is None for models in catalogs):
@@ -422,7 +455,9 @@ def check_exclusions(
             raise HTTPException(status, candidate.reason)
 
 
-def quota_retry_after(report, model, reserve, reset=None):
+def quota_retry_after(
+    report: dict[str, Any] | None, model: str, reserve: float, reset: int | None = None
+) -> int:
     """Wait for every blocking window on this account. Another account may recover sooner."""
     now = int(time.time())
     resets = [reset] if reset and reset > now else []
@@ -449,7 +484,9 @@ def current_values(info: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _feature_issue(data, flags, values):
+def _feature_issue(
+    data: dict[str, Any], flags: dict[str, bool], values: dict[str, Any]
+) -> str:
     for feature, used in requested(data).items():
         if not used:
             continue
@@ -468,9 +505,7 @@ def _feature_issue(data, flags, values):
     return ""
 
 
-def limit_issue(
-    alias: "Alias", values: dict[str, Any], inputs: int, outputs: int
-) -> str:
+def limit_issue(alias: Alias, values: dict[str, Any], inputs: int, outputs: int) -> str:
     if (
         alias.min_quality is not None
         and values.get("intelligence_index", -1) < alias.min_quality
@@ -488,7 +523,13 @@ def limit_issue(
     return ""
 
 
-def _record_metrics(metrics, values, stats, assessment, flags):
+def _record_metrics(
+    metrics: dict[str, float],
+    values: dict[str, Any],
+    stats: dict[str, Any],
+    assessment: Assessment | None,
+    flags: dict[str, bool],
+) -> None:
     for field, value in (
         ("quality", values.get("intelligence_index")),
         ("latency", stats.get("duration_ms")),
@@ -508,8 +549,17 @@ def _record_metrics(metrics, values, stats, assessment, flags):
 
 
 def _cost_issue(
-    c, alias, info, data, inputs, outputs, binding, financial, protocol, codex
-):
+    c: Candidate,
+    alias: Alias,
+    info: dict[str, Any],
+    data: dict[str, Any],
+    inputs: int,
+    outputs: int,
+    binding: Binding | None,
+    financial: Financial | None,
+    protocol: str | None,
+    codex: bool,
+) -> str:
     protocol = (
         "codex"
         if codex
@@ -536,21 +586,21 @@ def _cost_issue(
 
 
 def evaluate(
-    c,
-    alias,
-    cfg,
-    item,
-    info,
-    data,
-    inputs,
-    outputs,
-    assessment,
-    binding=None,
-    financial=None,
-    protocol=None,
+    c: Candidate,
+    alias: Alias,
+    cfg: Settings,
+    item: dict[str, Any],
+    info: dict[str, Any],
+    data: dict[str, Any],
+    inputs: int,
+    outputs: int,
+    assessment: Assessment | None,
+    binding: Binding | None = None,
+    financial: Financial | None = None,
+    protocol: str | None = None,
     *,
-    replay=False,
-):
+    replay: bool = False,
+) -> str:
     model = c.model
     if (
         not replay
@@ -613,7 +663,7 @@ def evaluate(
     return performance_issue(alias, c.metrics)
 
 
-def performance_issue(alias, metrics):
+def performance_issue(alias: Alias, metrics: dict[str, float]) -> str:
     if alias.max_latency_ms is not None and (
         "latency" not in metrics or metrics["latency"] > alias.max_latency_ms
     ):
@@ -626,7 +676,12 @@ def performance_issue(alias, metrics):
     return ""
 
 
-def _codex_error(leaves, cfg, catalogs, data):
+def _codex_error(
+    leaves: Iterable[alias_graph.Leaf],
+    cfg: Settings,
+    catalogs: Container[str],
+    data: dict[str, Any],
+) -> bool:
     if any(t.connection in cfg.accounts and t.connection in catalogs for t in leaves):
         try:
             codex_chat.translate(data, "validation")
@@ -642,7 +697,13 @@ class _RequestOptions:
     root_validates: bool
     schema_valid: bool | None = None
 
-    def prepare(self, effective, data, project, search_provider):
+    def prepare(
+        self,
+        effective: Alias,
+        data: dict[str, Any],
+        project: Project | None,
+        search_provider: str | None,
+    ) -> tuple[dict[str, Any], str | None, int]:
         options_data = dict(data)
         effort = effective.reasoning_effort
         issue = None
@@ -688,14 +749,16 @@ class _RequestOptions:
 
 @dataclass
 class _Eligibility:
-    catalogs: "Mapping[str, set[str] | None]"
-    registered: dict
-    disabled: dict
+    catalogs: Mapping[str, set[str] | None]
+    registered: dict[str, Binding]
+    disabled: dict[str, list[str]]
     granted_models: set[str] | None
     attempted: Container[tuple[str, str, str | None]]
     next_step: int
 
-    def models_for(self, leaf, replay):
+    def models_for(
+        self, leaf: alias_graph.Leaf, replay: Candidate | None
+    ) -> tuple[Container[str], Collection[str]]:
         if replay and (
             list(leaf.path) != replay.alias_path
             or list(leaf.positions) != replay.positions
@@ -713,7 +776,7 @@ class _Eligibility:
         # Preserve one exclusion row for a missing or empty catalog.
         return eligible, (pinned,) if pinned else sorted(eligible or {""})
 
-    def issue(self, c, eligible):
+    def issue(self, c: Candidate, eligible: Container[str]) -> str:
         name, model = c.connection, c.model
         if name not in self.catalogs:
             return "Connection not granted"
@@ -734,8 +797,15 @@ class _Eligibility:
         return ""
 
     def request_issue(
-        self, c, eligible, issue, capabilities, data, effective, codex_unsupported
-    ):
+        self,
+        c: Candidate,
+        eligible: Container[str],
+        issue: str | None,
+        capabilities: Capabilities | None,
+        data: dict[str, Any],
+        effective: Alias,
+        codex_unsupported: bool,
+    ) -> str:
         if reason := self.issue(c, eligible) or issue:
             return reason
         if capabilities and (
@@ -745,7 +815,9 @@ class _Eligibility:
         return "Unsupported Codex request options" if codex_unsupported else ""
 
 
-def _primary_required(alias, cfg, leaf, next_step):
+def _primary_required(
+    alias: Alias, cfg: Settings, leaf: alias_graph.Leaf, next_step: int
+) -> bool:
     return any(
         node.require_primary and position != (next_step if depth == 0 else 0)
         for depth, (node, position) in enumerate(
@@ -755,29 +827,29 @@ def _primary_required(alias, cfg, leaf, next_step):
 
 
 def rank(
-    alias: "Alias",
-    cfg: "Settings",
-    catalogs: "Mapping[str, set[str] | None]",
-    details: "dict[str, dict[str, Any]]",
-    data: "dict[str, Any]",
+    alias: Alias,
+    cfg: Settings,
+    catalogs: Mapping[str, set[str] | None],
+    details: dict[str, dict[str, Any]],
+    data: dict[str, Any],
     inputs: int,
     outputs: int,
     *,
-    assessment: "Assessment | None" = None,
+    assessment: Assessment | None = None,
     disabled: dict[str, list[str]] | None = None,
-    policy: "Policy | None" = None,
+    policy: Policy | None = None,
     next_step: int = 0,
-    capacity: "Callable[[str], int] | None" = None,
-    capabilities: "Callable[[str, str, dict[str, Any], Alias], str | None] | None" = None,
-    registered: "dict[str, Binding] | None" = None,
-    financial: "Callable[[Candidate, Decimal | None, str | None], str | None] | None" = None,
-    protocol_for: "Callable[[str, str, dict[str, Any]], str] | None" = None,
+    capacity: Callable[[str], int] | None = None,
+    capabilities: Capabilities | None = None,
+    registered: dict[str, Binding] | None = None,
+    financial: Financial | None = None,
+    protocol_for: Callable[[str, str, dict[str, Any]], str] | None = None,
     alias_name: str = "",
-    attempted: "Container[tuple[str, str, str | None]]" = (),
+    attempted: Container[tuple[str, str, str | None]] = (),
     search_provider: str | None = None,
-    project: "Project | None" = None,
-    replay: "Candidate | None" = None,
-) -> "list[Candidate]":
+    project: Project | None = None,
+    replay: Candidate | None = None,
+) -> list[Candidate]:
     rows = []
     leaves = alias_graph.leaves(cfg, alias, alias_name)
     codex_error = _codex_error(leaves, cfg, catalogs, data)
@@ -814,7 +886,7 @@ def rank(
         if _primary_required(alias, cfg, leaf, next_step):
             issue = "Primary required"
         codex_unsupported = name in cfg.accounts and (
-            codex_error or options_data.keys() - codex_chat.FIELDS
+            codex_error or bool(options_data.keys() - codex_chat.FIELDS)
         )
         out = options_data.get(
             "max_tokens", options_data.get("max_completion_tokens", outputs)
@@ -870,11 +942,11 @@ def rank(
 
 
 def order(
-    alias: "Alias",
-    cfg: "Settings",
+    alias: Alias,
+    cfg: Settings,
     rows: list[Candidate],
-    assessment: "Assessment | None",
-    capacity: "Callable[[str], int] | None",
+    assessment: Assessment | None,
+    capacity: Callable[[str], int] | None,
     depth: int = 0,
 ) -> list[Candidate]:
     """A parent orders targets, never individual grandchildren."""
@@ -896,7 +968,9 @@ def order(
     return sorted(result, key=lambda row: row.status == "excluded")
 
 
-def _ordered_targets(alias, branches):
+def _ordered_targets(
+    alias: Alias, branches: dict[int, list[Candidate]]
+) -> list[Candidate]:
     result = []
     for index, group in branches.items():
         for row in group:
@@ -911,7 +985,13 @@ def _ordered_targets(alias, branches):
     return result
 
 
-def _ranked_targets(alias, branches, assessment, capacity, depth):
+def _ranked_targets(
+    alias: Alias,
+    branches: dict[int, list[Candidate]],
+    assessment: Assessment | None,
+    capacity: Callable[[str], int] | None,
+    depth: int,
+) -> list[Candidate]:
     # Rank all directly offered models together. A nested alias competes
     # as one branch so its own ordering and weights remain intact.
     heads = [
@@ -940,7 +1020,7 @@ def _ranked_targets(alias, branches, assessment, capacity, depth):
     return result
 
 
-def _apply_metric_requirement(alias, rows):
+def _apply_metric_requirement(alias: Alias, rows: list[Candidate]) -> bool:
     required = METRIC.get(alias.strategy)
     use_fallback = bool(alias.fallback_model) and not any(
         c.status == "eligible" and required in c.metrics for c in rows
@@ -956,14 +1036,14 @@ def _apply_metric_requirement(alias, rows):
     return use_fallback
 
 
-def _score_metrics(valid, weights):
+def _score_metrics(valid: list[Candidate], weights: Mapping[str, float]) -> None:
     bounds = {}
     for k in weights:
         values = [c.metrics[k] for c in valid if k in c.metrics]
         if values:
             bounds[k] = (min(values), max(values))
     for c in valid:
-        score = 0
+        score = 0.0
         for k, weight in weights.items():
             if k not in c.metrics:
                 continue
@@ -977,7 +1057,12 @@ def _score_metrics(valid, weights):
         c.reason = "Missing " + ", ".join(missing) if missing else "Meets limits"
 
 
-def score(alias, rows, assessment, capacity):
+def score(
+    alias: Alias,
+    rows: list[Candidate],
+    assessment: Assessment | None,
+    capacity: Callable[[str], int] | None,
+) -> None:
     use_fallback = _apply_metric_requirement(alias, rows)
     weights = (
         alias.weights.model_dump()
@@ -992,7 +1077,7 @@ def score(alias, rows, assessment, capacity):
     routine = assessment and assessment.task == "routine"
     preferred = alias.routine_tiebreak if routine else None
 
-    def priority(c):
+    def priority(c: Candidate) -> tuple[bool, bool, float, float, float]:
         return (
             c.status == "excluded",
             alias.prefer_subscriptions and not c.subscription,
@@ -1026,7 +1111,7 @@ def score(alias, rows, assessment, capacity):
                 )
 
 
-def reports(pool):
+def reports(pool: Pool | None) -> dict[str, dict[str, Any]]:
     return (
         {a.name: a.usage_report.model_dump() for a in pool.accounts if a.usage_report}
         if pool

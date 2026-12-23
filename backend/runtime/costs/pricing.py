@@ -49,7 +49,7 @@ __all__ = [
 _REPORTERS = {p.id: p for p in BUILTINS if isinstance(p, ReportedBilling)}
 
 
-def conditions(data: dict[str, Any], protocol: str) -> dict[str, Any]:
+def conditions(data: dict[str, Any], protocol: str | None) -> dict[str, Any]:
     """Only allowlisted options and counts. Never copy the request into a receipt."""
     image = data["image"] if isinstance(data.get("image"), dict) else {}
     video = data["video"] if isinstance(data.get("video"), dict) else {}

@@ -1,11 +1,19 @@
 """Bounded workspace alias graphs. Only the selected branch consumes a turn."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from settings import MAX_DEPTH, MAX_LEAVES, ROTATING, Alias, RequestLimits, Settings
+
+if TYPE_CHECKING:
+    from routing import Candidate
+    from sqlalchemy.ext.asyncio import AsyncEngine
 
 # Inference and validation share one clock and one running usage count.
 # No branch can reset an ancestor's ceilings.
@@ -212,21 +220,30 @@ def leaves(
     return expansion.found
 
 
-def fingerprint(node):
+def fingerprint(node: Alias) -> str:
     payload = [node.strategy, [t.model_dump() for t in node.targets]]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def smooth(node, available, previous):
+def smooth(
+    node: Alias, available: Iterable[int], previous: dict[str, int]
+) -> tuple[int, dict[str, int]]:
     """Smooth weighted round-robin with deterministic ties and no catch-up bursts."""
     weights = {i: node.targets[i].weight for i in sorted(available)}
     scores = {i: previous.get(str(i), 0) + weight for i, weight in weights.items()}
-    selected = max(scores, key=scores.get)
+    selected = max(scores, key=scores.__getitem__)
     scores[selected] -= sum(weights.values())
     return selected, {str(i): v for i, v in scores.items()}
 
 
-async def rotate(engine, owner, name, root, cfg, rows):
+async def rotate(
+    engine: AsyncEngine,
+    owner: str,
+    name: str,
+    root: Alias,
+    cfg: Settings,
+    rows: list[Candidate],
+) -> None:
     """Select only on the winning path. Workers share and serialize each cursor.
 
     A single workspace advisory lock avoids lock-order inversions between DAG
@@ -234,6 +251,7 @@ async def rotate(engine, owner, name, root, cfg, rows):
     """
     import database as db
     from sqlalchemy import text
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
     eligible = [r for r in rows if r.status != "excluded"]
     if not eligible or not any(
@@ -242,14 +260,14 @@ async def rotate(engine, owner, name, root, cfg, rows):
         for node in (root, *(cfg.aliases[n] for n in r.alias_path[1:]))
     ):
         return
-    async with db.AsyncSession(engine) as s, s.begin():
-        await s.exec(
+    async with AsyncSession(engine) as s, s.begin():
+        await s.scalar(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:owner, 94501))"),
             params={"owner": owner},
         )
         current, key = root, name
         for depth in range(MAX_DEPTH):
-            groups = defaultdict(list)
+            groups: dict[int, list[Candidate]] = defaultdict(list)
             for row in eligible:
                 groups[row.positions[depth]].append(row)
             index = next(iter(groups))

@@ -78,6 +78,7 @@ files = [
     "runtime/discovery.py",
     "runtime/job_store.py",
     "runtime/journal.py",
+    "runtime/routing.py",
     "runtime/export_openapi.py",
     "runtime/timeline.py",
 ]

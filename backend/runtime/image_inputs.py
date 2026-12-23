@@ -75,7 +75,7 @@ def require_layout(data: Mapping[str, Any], count: int | None = None) -> Layout:
     return plan
 
 
-def requested(data):
+def requested(data: Mapping[str, Any]) -> dict[str, bool]:
     plan = layout(data)
     if plan is None:
         return {}

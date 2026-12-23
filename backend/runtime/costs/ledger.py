@@ -48,7 +48,7 @@ def calculator(
     info: dict[str, Any],
     operation: str,
     data: dict[str, Any],
-    protocol: str,
+    protocol: str | None,
     at: float,
 ) -> Pricing:
     contract = binding.resolve(model) if binding else None

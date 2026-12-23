@@ -128,7 +128,7 @@ async def pending(engine, now, settings):
             .join(db.Workspace, db.Workspace.id == db.InventorySnapshot.owner)
             .execution_options(yield_per=16)
         ):
-            provider = "openai"
+            provider: str | None = "openai"
             if name in providers:
                 provider, _ = identity({"providers": providers, "accounts": {}}, name)
             for model in catalog.visible_names(models):
