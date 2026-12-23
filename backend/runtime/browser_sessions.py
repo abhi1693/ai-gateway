@@ -3,26 +3,27 @@
 import hmac
 import secrets
 import time
+from typing import NotRequired, TypedDict
 
 import database as db
 from fastapi import HTTPException, Request, Response
 from pydantic import Field, field_validator
 from settings import Strict
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 COOKIE = "__Host-router-session"
 FLOW = "__Host-router-flow"
 
 
-def cookie(origin: str, name: str):
+def cookie(origin: str, name: str) -> str:
     if origin.startswith("https://"):
         return name
     return name.replace("__Host-router-", "router-http-")
 
 
-def session_key(request: Request, origin: str):
+def session_key(request: Request, origin: str) -> str:
     return db.digest(request.cookies.get(cookie(origin, COOKIE), ""))
 
 
@@ -53,13 +54,21 @@ class AccountLabel(Strict):
 
     @field_validator("label")
     @classmethod
-    def clean(cls, value: str):
+    def clean(cls, value: str) -> str:
         if not value.isprintable():
             raise ValueError("Enter a single-line label")
         return value.strip()
 
 
-def available(row: db.Browser):
+class Profile(TypedDict):
+    identity: str
+    expires: int
+    label: NotRequired[str | None]
+    name: NotRequired[str | None]
+    email: NotRequired[str | None]
+
+
+def available(row: db.Browser) -> dict[str, Profile]:
     now = int(time.time())
     return {
         key: profile
@@ -71,7 +80,7 @@ def available(row: db.Browser):
 class SignIns:
     """Resolve display names only when rendering the account list."""
 
-    def __init__(self, row: db.Browser):
+    def __init__(self, row: db.Browser) -> None:
         self.profiles = available(row)
         active = row.data["active"]
         self.active = active if active in self.profiles else None
@@ -80,7 +89,7 @@ class SignIns:
     async def choices(self, s: AsyncSession) -> BrowserAccounts:
         identities = [p["identity"] for p in self.profiles.values()]
         query = select(db.AccountProfile.identity, db.AccountProfile.label).where(
-            db.AccountProfile.identity.in_(identities)
+            col(db.AccountProfile.identity).in_(identities)
         )
         labels = dict((await s.exec(query)).all())
         # Only browser-local handles leave the server. Legacy labels stay local
@@ -101,7 +110,7 @@ class SignIns:
         )
 
 
-async def save_label(s: AsyncSession, identity: str, label: str):
+async def save_label(s: AsyncSession, identity: str, label: str) -> None:
     stmt = insert(db.AccountProfile).values(identity=identity, label=label or None)
     await s.exec(
         stmt.on_conflict_do_update(
@@ -118,8 +127,8 @@ async def load(
     binding: str,
     policy: str,
     *,
-    lock=False,
-):
+    lock: bool = False,
+) -> db.Browser:
     row = await s.get(db.Browser, session_key(request, origin), with_for_update=lock)
     if (
         not row
@@ -152,9 +161,9 @@ async def replace(
     origin: str,
     binding: str,
     previous: db.Browser | None,
-    profiles: dict,
+    profiles: dict[str, Profile],
     active: str | None,
-):
+) -> None:
     """Called under the old session's row lock. Never renew another sign-in."""
     if previous is not None:
         await s.delete(previous)

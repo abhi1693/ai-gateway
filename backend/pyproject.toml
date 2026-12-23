@@ -89,6 +89,8 @@ files = [
     "runtime/message_batches.py",
     "runtime/batch_store.py",
     "runtime/queue_pages.py",
+    "runtime/auth.py",
+    "runtime/browser_sessions.py",
     "runtime/uploads.py",
     "runtime/export_openapi.py",
     "runtime/timeline.py",

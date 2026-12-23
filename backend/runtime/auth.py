@@ -24,6 +24,7 @@ from pydantic import Field, SecretStr
 from settings import Environment, Strict
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel import col
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 ALGS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "EdDSA"]
@@ -78,7 +79,7 @@ class Login(Strict):
         )
 
 
-def endpoint(url):
+def endpoint(url: str) -> str:
     parsed = urlsplit(url)
     if (
         parsed.scheme != "https"
@@ -99,7 +100,9 @@ def challenge(verifier: str) -> str:
     )
 
 
-def user_claims(token, keys, config, nonce):
+def user_claims(
+    token: str, keys: dict[str, Any], config: Login, nonce: str
+) -> dict[str, Any]:
     header = jwt.get_unverified_header(token)
     alg = header["alg"]
     if alg not in ALGS:
@@ -136,7 +139,7 @@ def user_claims(token, keys, config, nonce):
     return claims
 
 
-def session_policy(cfg):
+def session_policy(cfg: Login) -> str:
     # The exact callback origin is checked independently on every request.
     return db.digest(
         json.dumps(
@@ -185,7 +188,7 @@ def auth_routes(
         policy = db.digest(cfg.model_dump_json())
         session_binding = session_policy(cfg)
 
-    def request_origin(request):
+    def request_origin(request: Request) -> str:
         if not cfg:
             raise HTTPException(503, "Sign-in not configured")
         hosts = request.headers.getlist("host")
@@ -193,13 +196,15 @@ def auth_routes(
             raise HTTPException(400, "Unrecognized sign-in host")
         return origins[hosts[0]]
 
-    async def browser(s, request, *, lock=False):
+    async def browser(
+        s: AsyncSession, request: Request, *, lock: bool = False
+    ) -> db.Browser:
         origin = request_origin(request)
         return await sessions.load(
             s, request, origin, session_binding, policy, lock=lock
         )
 
-    async def authenticate(request: Request, *, scoped: bool):
+    async def authenticate(request: Request, *, scoped: bool) -> dict[str, Any]:
         async with AsyncSession(engine) as s, s.begin():
             row = await browser(s, request)
             profile = sessions.available(row).get(row.data["active"])
@@ -226,13 +231,19 @@ def auth_routes(
                 user["browser"] = sessions.SignIns(row)
             return user
 
-    async def require(request: Request):
+    async def require(request: Request) -> dict[str, Any]:
         return await authenticate(request, scoped=True)
 
-    async def account(request: Request):
+    async def account(request: Request) -> dict[str, Any]:
         return await authenticate(request, scoped=False)
 
-    async def get_json(method, url, **kw):
+    async def get_json(
+        method: Literal["GET", "POST"],
+        url: str,
+        *,
+        data: dict[str, str] | None = None,
+        auth: httpx.BasicAuth | None = None,
+    ) -> dict[str, Any]:
         async with (
             asyncio.timeout(8),
             httpx.AsyncClient(
@@ -242,7 +253,7 @@ def auth_routes(
                 follow_redirects=False,
                 timeout=8,
             ) as client,
-            client.stream(method, endpoint(url), **kw) as response,
+            client.stream(method, endpoint(url), data=data, auth=auth) as response,
         ):
             response.raise_for_status()
             body = bytearray()
@@ -250,9 +261,12 @@ def auth_routes(
                 body.extend(chunk)
                 if len(body) > 1024**2:
                     raise ValueError
-            return await decode(body)
+            document = await decode(body)
+            if not isinstance(document, dict):
+                raise TypeError("Expected an identity provider JSON object")
+            return document
 
-    async def metadata():
+    async def metadata() -> dict[str, Any]:
         if not cfg:
             raise HTTPException(503, "Sign-in not configured")
         doc = await get_json(
@@ -287,13 +301,13 @@ def auth_routes(
     )
 
     @api.get("/auth/login", include_in_schema=False)
-    async def login(request: Request):
+    async def login(request: Request) -> Response:
         return await start(request, register=False)
 
     @api.post(
         "/auth/register", operation_id="registerAccount", response_model=Registration
     )
-    async def register_account(request: Request):
+    async def register_account(request: Request) -> Response:
         if request.headers.get("origin") != request_origin(request):
             raise HTTPException(403, "Invalid registration origin")
         return await start(request, register=True)
@@ -303,7 +317,9 @@ def auth_routes(
         operation_id="getBrowserAccounts",
         response_model=sessions.BrowserAccounts,
     )
-    async def browser_accounts(request: Request, response: Response):
+    async def browser_accounts(
+        request: Request, response: Response
+    ) -> sessions.BrowserAccounts:
         response.headers["Cache-Control"] = "no-store"
         async with AsyncSession(engine) as s, s.begin():
             row = await browser(s, request)
@@ -319,12 +335,14 @@ def auth_routes(
     @api.post(
         "/auth/accounts/add", operation_id="addAccount", response_model=Registration
     )
-    async def add_account(request: Request, body: sessions.AccountLogin):
+    async def add_account(request: Request, body: sessions.AccountLogin) -> Response:
         async with AsyncSession(engine) as s, s.begin():
             previous = (await browser(s, request)).digest
         return await start(request, register=body.create_account, previous=previous)
 
-    async def start(request: Request, *, register: bool, previous: str | None = None):
+    async def start(
+        request: Request, *, register: bool, previous: str | None = None
+    ) -> Response:
         origin = request_origin(request)
         assert cfg is not None
         try:
@@ -360,7 +378,7 @@ def auth_routes(
         )
         async with AsyncSession(engine) as s, s.begin():
             await s.exec(
-                delete(db.Browser).where(db.Browser.expires <= int(time.time()))
+                delete(db.Browser).where(col(db.Browser.expires) <= int(time.time()))
             )
             s.add(
                 db.Browser(
@@ -397,7 +415,7 @@ def auth_routes(
         return response
 
     @api.get("/auth/callback", include_in_schema=False)
-    async def callback(request: Request):
+    async def callback(request: Request) -> RedirectResponse:
         origin = request_origin(request)
         if not cfg:
             raise HTTPException(503, "Sign-in not configured")
@@ -429,8 +447,8 @@ def auth_routes(
                 raise ValueError
             if previous and "error" in q:
                 async with AsyncSession(engine) as s:
-                    current = await browser(s, request)
-                    return redirect(origin, return_path(current, "cancelled"))
+                    existing = await browser(s, request)
+                    return redirect(origin, return_path(existing, "cancelled"))
             if len(q.getlist("code")) != 1 or not q["code"] or "error" in q:
                 raise ValueError
             doc = await metadata()
@@ -471,7 +489,8 @@ def auth_routes(
         if until <= now:
             raise HTTPException(400, "Sign-in expired")
         async with AsyncSession(engine) as s, s.begin():
-            profiles = {}
+            current: db.Browser | None
+            profiles: dict[str, sessions.Profile] = {}
             if previous:
                 # Explicit add flows must still have exactly the initiating
                 # browser session after the external token exchange.
@@ -487,6 +506,7 @@ def auth_routes(
             user = await db.workspace_for_login(s, who, register=flow["register"])
             if user is None:
                 if previous:
+                    assert current is not None
                     return redirect(
                         origin, return_path(current, "registration-required")
                     )
@@ -498,9 +518,10 @@ def auth_routes(
             key = next(
                 (key for key, p in profiles.items() if p["identity"] == who), None
             ) or secrets.token_hex(16)
+            prior = profiles.get(key)
             profiles[key] = {
                 "identity": who,
-                "label": profiles.get(key, {}).get("label"),
+                "label": prior.get("label") if prior else None,
                 "name": claims["name"][:120]
                 if isinstance(claims.get("name"), str)
                 else None,
@@ -524,7 +545,7 @@ def auth_routes(
         path = "/account/workspaces" if sessions.SignIns(row).active else "/"
         return f"{path}?account={event}"
 
-    def redirect(origin, path):
+    def redirect(origin: str, path: str) -> RedirectResponse:
         response = RedirectResponse(
             path,
             303,
@@ -535,7 +556,7 @@ def auth_routes(
         )
         return response
 
-    async def change(request, key, *, remove):
+    async def change(request: Request, key: str, *, remove: bool) -> Response:
         origin = request_origin(request)
         response = Response(status_code=204)
         async with AsyncSession(engine) as s, s.begin():
@@ -566,7 +587,7 @@ def auth_routes(
     )
     async def label_account(
         request: Request, account_id: str, body: sessions.AccountLabel
-    ):
+    ) -> Response:
         async with AsyncSession(engine) as s, s.begin():
             current = await browser(s, request, lock=True)
             profiles = sessions.available(current)
@@ -576,15 +597,19 @@ def auth_routes(
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     @api.post("/auth/accounts/switch", operation_id="switchAccount", status_code=204)
-    async def switch_account(request: Request, body: sessions.AccountSelection):
+    async def switch_account(
+        request: Request, body: sessions.AccountSelection
+    ) -> Response:
         return await change(request, body.account_id, remove=False)
 
     @api.post("/auth/accounts/remove", operation_id="removeAccount", status_code=204)
-    async def remove_account(request: Request, body: sessions.AccountSelection):
+    async def remove_account(
+        request: Request, body: sessions.AccountSelection
+    ) -> Response:
         return await change(request, body.account_id, remove=True)
 
     @api.post("/auth/logout", operation_id="signOut")
-    async def logout(request: Request):
+    async def logout(request: Request) -> RedirectResponse:
         origin = request_origin(request)
         response = redirect(origin, "/")
         async with AsyncSession(engine) as s, s.begin():

@@ -471,6 +471,25 @@ def test_rule_and_token_crud(storage):
         assert client.delete(url, headers=alice).is_success
 
 
+@pytest.mark.parametrize(
+    "path", ["/.well-known/openid-configuration", "/token", "/keys"]
+)
+def test_sign_in_rejects_non_object_provider_response(storage, path):
+    idp = IdP()
+
+    def provider(request):
+        if request.url.path == path:
+            return httpx.Response(200, json=[])
+        return idp(request)
+
+    with app(storage, provider) as client:
+        if path == "/.well-known/openid-configuration":
+            assert client.get("/auth/login").status_code == 503
+        else:
+            assert idp.login(client, "owner").status_code == 400
+        assert client.get("/auth/accounts").status_code == 401
+
+
 def test_login_denials(storage):
     idp = IdP()
     with app(storage, idp) as c:
