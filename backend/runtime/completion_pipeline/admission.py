@@ -146,7 +146,7 @@ class CallAdmission:
                 and not decision
                 and not scope.get("native_request")
                 and protocol
-                not in ("embeddings", "speech", "transcription", "moderation")
+                not in ("embeddings", "speech", "transcription", "moderation", "rerank")
             ):
                 data, headers, priced = await prompt_cache.prepare(
                     self.cfg.providers[meter.connection],

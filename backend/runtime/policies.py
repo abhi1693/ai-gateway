@@ -23,6 +23,8 @@ def request_project(cfg, name, scope):
 
 
 def specialist(data):
+    if "_rerank" in data:
+        return "rerank"
     if "_moderation" in data:
         return "moderation"
     if "_transcription" in data:
@@ -38,7 +40,8 @@ def non_chat_compatible(alias, purpose):
     # A non-chat result cannot be used as a generated answer or sent to a text evaluator.
     return not (
         (
-            purpose in ("speech", "transcription", "translation", "moderation")
+            purpose
+            in ("speech", "transcription", "translation", "moderation", "rerank")
             and (
                 alias.max_output_tokens
                 or alias.max_tokens_per_call

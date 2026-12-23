@@ -92,6 +92,7 @@ class Capabilities:
             "speech",
             "transcription",
             "moderation",
+            "rerank",
         ]
         | ImageProtocol
         | VideoProtocol
@@ -104,6 +105,7 @@ class Capabilities:
     structured: bool | None = None
     usage: bool | None = None
 
+    rerank: bool = False
     moderation: tuple[str, ...] = ()
     transcription: bool = False
     translation: bool = False
@@ -185,7 +187,15 @@ class Capabilities:
             usage=False,
         )
 
+    @classmethod
+    def reranker(cls):
+        return cls(
+            protocol="rerank", rerank=True, inputs=("text",), outputs=("scores",)
+        )
+
     def for_request(self, request):
+        if "_rerank" in request and self.rerank and self.protocol != "rerank":
+            return self.reranker()
         if (
             "_moderation" in request
             and self.moderation
@@ -218,6 +228,12 @@ class Capabilities:
             return variant.unsupported(
                 request, budget, max_tokens=max_tokens, dimensions=dimensions
             )
+        if "_rerank" in request:
+            if self.protocol != "rerank":
+                return "unsupported_rerank"
+            return "usage_reporting_unavailable" if budget else None
+        if self.protocol == "rerank":
+            return "rerank_request_required"
         if "_moderation" in request:
             if self.protocol != "moderation":
                 return "unsupported_moderation"

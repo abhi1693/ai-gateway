@@ -33,13 +33,21 @@ class OpenRouter(Definition, ReportedBilling):
     def dedicated_transcriptions(self, provider):
         return provider.openrouter_api
 
+    dedicated_rerank = dedicated_transcriptions
+
+    async def list_rerank(self, client, provider):
+        return await self._specialists(client, provider, "/rerank/models")
+
     async def list_transcriptions(self, client, provider):
+        return await self._specialists(client, provider, "/audio/transcriptions/models")
+
+    async def _specialists(self, client, provider, path):
         from .embedding import metadata
 
         page = await metadata(
             client,
             "GET",
-            provider.base_url.rstrip("/") + "/audio/transcriptions/models",
+            provider.base_url.rstrip("/") + path,
         )
         return {
             model_id(row["id"]): "listed"

@@ -87,6 +87,8 @@ FILE_ERRORS = {
     "missing_audio_file": "Upload one non-empty audio file.",
     "invalid_audio_language": "Use a lowercase two- or three-letter language code.",
     "unsupported_audio_file": "Use a supported audio filename or media type.",
+    "invalid_rerank": "Send model, a nonempty query and 1–1000 text documents.",
+    "invalid_rerank_options": "Use an integer top_n from 1 to the document count and a boolean return_documents.",
     "invalid_moderation": "Send model and input. Use text, a list of up to 128 strings, or inline text and image parts.",
     "moderation_text_required": "This moderation model accepts plain text or a list of strings.",
     "unsupported_translation_options": "Audio translation outputs English. Omit language.",

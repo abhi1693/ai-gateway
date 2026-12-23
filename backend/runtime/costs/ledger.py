@@ -61,7 +61,7 @@ async def prepare(meter, model, info, data, protocol, project):
         meter.output_bound = data.get(
             "max_tokens", data.get("max_completion_tokens", project.max_tokens)
         )
-    if protocol == "moderation":
+    if protocol in ("moderation", "rerank"):
         meter.output_bound = 0
     meter.unbounded = protocol == "codex"
     meter.stream_requested = bool(data.get("stream"))
@@ -150,6 +150,8 @@ def check_rules(
 
 
 def operation(data):
+    if "_rerank" in data:
+        return "reranking"
     if "_moderation" in data:
         return "moderation"
     if "_transcription" in data:

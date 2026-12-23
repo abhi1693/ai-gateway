@@ -418,6 +418,7 @@ class Observer:
             "/v1/chat/completions": "chat",
             "/v1/chat/completions/validate": "preflight",
             "/v1/models": "models",
+            "/v1/rerank": "rerank",
             "/v1/moderations": "moderation",
             "/v1/embeddings": "embedding",
             "/v1/audio/transcriptions": "transcription",

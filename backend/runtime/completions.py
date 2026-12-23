@@ -23,6 +23,7 @@ import jobs
 import journal
 import moderation
 import policies
+import rerank
 import routing
 import searxng
 import speech
@@ -298,6 +299,9 @@ def install(
             )
             return CodexModel(model).account_capabilities(account)
         caps = capabilities[name].get(model, Capabilities())
+        ranks = caches[name].rerank_catalog
+        if ranks and model in (ranks.models or ()):
+            caps = replace(caps, rerank=True)
         dedicated = caches[name].transcription_catalog
         if dedicated and model in (dedicated.models or ()):
             caps = replace(caps, transcription=True)
@@ -457,7 +461,7 @@ def install(
                 data,
                 run.input_tokens,
                 0
-                if "_embedding" in data or "_moderation" in data
+                if "_embedding" in data or "_moderation" in data or "_rerank" in data
                 else data.get(
                     "max_tokens", data.get("max_completion_tokens", project.max_tokens)
                 ),
@@ -589,6 +593,11 @@ def install(
         request.scope["speech_request"] = True
         return await inference(request, decision=False)
 
+    @api.post(rerank.PATH, max_body_size=content_files.TEXT_LIMIT)
+    async def rank_documents(request: Request):
+        request.scope["rerank_request"] = True
+        return await inference(request, decision=False)
+
     @api.post(moderation.PATH, max_body_size=content_files.WIRE_LIMIT)
     async def moderate(request: Request):
         request.scope["moderation_request"] = True
@@ -662,6 +671,7 @@ def install(
             or decision
             or preview
             or native
+            or scope.get("rerank_request")
             or scope.get("moderation_request")
             or scope.get("embedding_request")
             or scope.get("speech_request")

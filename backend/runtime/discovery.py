@@ -14,6 +14,7 @@ import image_inputs
 import intent
 import moderation
 import policies
+import rerank
 import routing
 import speech
 import transcription
@@ -42,6 +43,7 @@ from pool import Account
 from settings import DecisionModel, FeaturePolicy
 
 SPECIALISTS = (
+    "rerank",
     "moderation",
     "embedding",
     "speech",
@@ -171,6 +173,8 @@ def summarize(profiles):
 def model_endpoints(variants, purpose, provider):
     if not variants:
         return []
+    if purpose == "rerank":
+        return [rerank.PATH]
     if purpose == "moderation":
         return [moderation.PATH]
     if purpose == "translation":
@@ -253,7 +257,7 @@ def model_metadata(profiles, limit, purpose, provider):
             variant["supported_parameters"] = shape.parameters
             variant["response_formats"] = ["json", "text"]
             variant["max_file_bytes"] = content_files.BYTES_LIMIT
-        if purpose == "moderation":
+        if purpose in ("moderation", "rerank"):
             variant["supported_parameters"] = shape.parameters
         if purpose == "embedding":
             variant["dimensions"] = facts.get("dimensions")
@@ -718,7 +722,9 @@ def install(
                             registered.get(name),
                             model,
                             info,
-                            "audio" if purpose == "speech" else billing,
+                            {"speech": "audio", "rerank": "reranking"}.get(
+                                purpose, billing
+                            ),
                             {},
                             "embeddings" if purpose == "embedding" else billing,
                             at,
@@ -728,7 +734,9 @@ def install(
                         facts = routing.current_values(info)
                         if contract and contract.dimensions:
                             facts["dimensions"] = contract.dimensions
-                        if purpose == "moderation":
+                        if purpose == "rerank":
+                            shape = rerank.profile()
+                        elif purpose == "moderation":
                             shape = moderation.profile(
                                 support_for(name, model).moderation
                             )

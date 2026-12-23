@@ -1,0 +1,30 @@
+"""Shared bounded response handling for score-based endpoints."""
+
+import json
+
+from async_work import compute, json_response
+from contracts import unique_object
+from providers.transport import bounded
+
+
+def normalize(raw, data, call, convert):
+    body = json.loads(raw, object_pairs_hook=unique_object)
+    if not isinstance(body, dict) or body.get("error"):
+        raise ValueError
+    return convert(body, data, call), body.get("usage")
+
+
+async def receive(upstream, mime, data, call, convert):
+    from chat_output import capture_usage
+
+    if mime != "application/json":
+        raise ValueError
+    raw = b"".join([part async for part in bounded(upstream)])
+    body, usage = await compute(normalize, raw, data, call, convert)
+    if call.meter:
+        if usage is not None:
+            capture_usage({"usage": usage}, call.meter)
+        call.meter.observation.completed()
+    return await json_response(
+        body, headers={"Cache-Control": "no-store"}, size=len(raw)
+    )

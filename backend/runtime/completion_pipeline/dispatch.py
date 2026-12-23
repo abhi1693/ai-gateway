@@ -13,6 +13,7 @@ import image_inputs
 import moderation
 import openai_images
 import openrouter_images
+import rerank
 import searxng
 import speech
 from async_work import compute
@@ -264,6 +265,7 @@ class ProviderDispatch:
         if (
             embedding is not None
             or "_speech" in original
+            or "_rerank" in original
             or "_moderation" in original
             or audio_upload is not None
         ):
@@ -288,6 +290,11 @@ class ProviderDispatch:
                         if key in original
                     },
                 )
+            elif "_rerank" in original:
+                protocol = "rerank"
+                url = provider.base_url.rstrip("/") + "/rerank"
+                translated = rerank.outbound(original)
+                call.return_documents = original["_rerank"]["return_documents"]
             elif "_moderation" in original:
                 protocol = "moderation"
                 url = provider.base_url.rstrip("/") + "/moderations"

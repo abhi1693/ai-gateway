@@ -16,14 +16,22 @@ class VLLM(LocalDefinition):
         return provider.base_url.rstrip("/").endswith("/v1")
 
     dedicated_translations = dedicated_transcriptions
+    dedicated_rerank = dedicated_transcriptions
+
+    async def list_rerank(self, client, provider):
+        return await self._specialists(client, provider, "rerank", "/v1/rerank")
 
     async def list_translations(self, client, provider):
-        return await self._audio_models(client, provider, "translation")
+        return await self._specialists(
+            client, provider, "translation", "/v1/audio/translations"
+        )
 
     async def list_transcriptions(self, client, provider):
-        return await self._audio_models(client, provider, "transcription")
+        return await self._specialists(
+            client, provider, "transcription", "/v1/audio/transcriptions"
+        )
 
-    async def _audio_models(self, client, provider, operation):
+    async def _specialists(self, client, provider, operation, path):
         discovered = {}
         models = await self.list_models(client, provider, capabilities=discovered)
         found = {
@@ -34,7 +42,7 @@ class VLLM(LocalDefinition):
         if not found and models:
             base = provider.base_url.rstrip("/").removesuffix("/v1")
             try:
-                if await self.only_endpoint(client, base, f"/v1/audio/{operation}s"):
+                if await self.only_endpoint(client, base, path):
                     return models
             except ERRORS:
                 pass

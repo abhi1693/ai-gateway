@@ -22,6 +22,8 @@ import openai_batch
 import openai_video
 import openrouter_audio
 import openrouter_video
+import rerank
+import scoring
 import searxng
 import speech
 import transcription
@@ -70,6 +72,7 @@ class ProviderCall:
     native: native_api.Native | None = None
     transcription_adapter: TranscriptionAdapter | None = None
     audio_upload: tuple[str, bytes, str] | None = None
+    return_documents: bool = False
     transcription_format: str = "json"
     speech_adapter: SpeechAdapter | None = None
     embedding: EmbeddingExchange | None = None
@@ -488,7 +491,11 @@ class ProviderCall:
             )
             raise ValueError
         if protocol == "moderation":
-            return await moderation.receive(upstream, mime, data, self)
+            return await scoring.receive(
+                upstream, mime, data, self, moderation.normalize
+            )
+        if protocol == "rerank":
+            return await scoring.receive(upstream, mime, data, self, rerank.normalize)
         if protocol == "transcription":
             return await transcription.receive(upstream, mime, self)
         if protocol == "speech":

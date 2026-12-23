@@ -9,6 +9,17 @@ class Fireworks(ListDefinition):
     name: str = "Fireworks AI"
     url: str = "https://api.fireworks.ai/inference/v1"
 
+    rerank_models = tuple(
+        prefix + name
+        for prefix in ("accounts/fireworks/models/", "fireworks/")
+        for name in (
+            "voyage-rerank-2-5",
+            "qwen3-reranker-8b",
+            "qwen3-reranker-4b",
+            "qwen3-reranker-0p6b",
+        )
+    )
+
     def is_embedding(self, row):
         return (
             row.get("supports_embeddings") is True

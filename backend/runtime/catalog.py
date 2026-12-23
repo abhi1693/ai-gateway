@@ -102,6 +102,8 @@ async def http_models(
             follow_redirects=False,
         ) as client,
     ):
+        if purpose == "rerank":
+            return await item.list_rerank(client, provider)
         if purpose == "translation":
             return await item.list_translations(client, provider)
         if purpose == "transcription":
@@ -156,6 +158,10 @@ class OperationCatalog:
         self.binding = binding
         self.adapter = catalog_adapter(provider)
         self.chat = Cache()
+        self.rerankers = set()
+        self.rerank_catalog = (
+            Cache() if self.adapter.dedicated_rerank(provider) else None
+        )
         self.moderators = set()
         self.translations = set()
         self.translation_catalog = (
@@ -189,6 +195,11 @@ class OperationCatalog:
                     ids.add(name)
         self.dual = {m for m, caps in self.capabilities.items() if caps.embeddings}
         self.vectors = ids | self.dual
+        self.rerankers = {
+            name
+            for name, caps in self.capabilities.items()
+            if caps.rerank and is_visible(models, name)
+        }
         self.moderators = {
             name
             for name, caps in self.capabilities.items()
@@ -206,7 +217,7 @@ class OperationCatalog:
         }
         self.speech_ids = set()
         for name, caps in self.capabilities.items():
-            if caps.protocol in ("speech", "transcription", "moderation"):
+            if caps.protocol in ("speech", "transcription", "moderation", "rerank"):
                 ids.add(name)
             if (caps.protocol == "speech" or caps.speech) and is_visible(models, name):
                 self.speech_ids.add(name)
@@ -224,6 +235,8 @@ class OperationCatalog:
         )
 
     async def get(self, *, purpose="chat"):
+        if purpose == "rerank" and self.rerank_catalog:
+            return await self.rerank_catalog.get(self._rerank_models)
         if purpose == "translation" and self.translation_catalog:
             return await self.translation_catalog.get(self._translation_models)
         if purpose == "transcription" and self.transcription_catalog:
@@ -239,15 +252,18 @@ class OperationCatalog:
             return self.speech_ids
         if purpose == "moderation":
             return self.moderators
+        if purpose == "rerank":
+            return self.rerankers
         if purpose == "transcription":
             return self.transcriptions
         if purpose == "translation":
             return self.translations
         if purpose == "embedding":
             return self.vectors
-        # A dedicated audio-only vLLM schema can be the only operation hint.
+        # A dedicated single-purpose vLLM schema can be the only operation hint.
         if self.adapter.local:
             for catalog, explicit in (
+                (self.rerank_catalog, self.rerankers),
                 (self.transcription_catalog, self.transcriptions),
                 (self.translation_catalog, self.translations),
             ):
@@ -260,6 +276,11 @@ class OperationCatalog:
         ):
             return chat - (self.embedding_catalog.models - self.dual)
         return chat
+
+    async def _rerank_models(self):
+        return await http_models(
+            self.provider, self.transport, self.credentials, purpose="rerank"
+        )
 
     async def _translation_models(self):
         return await http_models(

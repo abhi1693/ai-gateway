@@ -929,6 +929,11 @@ def input_estimate(data):
     # Base64 is a transport encoding. Never count it as prompt text or quote
     # text-only prices for media. Leave room for each provider's media tokens.
     reserve = searxng.RESERVE if searxng.requested(data) else 0
+    if "_rerank" in data:
+        # Cross-encoders evaluate the query once per document.
+        reserve += (len(data["messages"]) - 2) * len(
+            data["messages"][0]["content"].encode()
+        )
     if "mask" in data.get("image", {}):
         data = {
             **data,

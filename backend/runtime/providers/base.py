@@ -12,6 +12,7 @@ from settings import FEATURE_DEFAULTS, Strict
 from .embedding import EmbeddingAdapter
 from .moderation import ModerationAdapter
 from .profile import Profile
+from .rerank import RerankAdapter
 from .speech import SpeechAdapter
 from .transcription import TranscriptionAdapter
 from .transport import bounded, collect_pages
@@ -58,7 +59,11 @@ def image_facts(info, caps):
 
 @dataclass(frozen=True)
 class Definition(
-    EmbeddingAdapter, SpeechAdapter, TranscriptionAdapter, ModerationAdapter
+    EmbeddingAdapter,
+    SpeechAdapter,
+    TranscriptionAdapter,
+    ModerationAdapter,
+    RerankAdapter,
 ):
     id: str
     name: str
@@ -108,6 +113,12 @@ class Definition(
         return self.model(name)
 
     def supports_operation(self, channel, model, operation, protocols):
+        if operation == "reranking":
+            return (
+                channel != "subscription"
+                and not self.decision_only
+                and "rerank" in protocols
+            )
         if operation == "moderation":
             return (
                 channel != "subscription"
@@ -211,14 +222,19 @@ class Definition(
         supported = []
         for row in rows:
             moderation = () if self.decision_only else self.moderation_inputs(row)
-            if moderation:
+            rerank = not self.decision_only and self.is_reranker(row)
+            if moderation or rerank:
                 if row.get("active") is False:
                     continue
                 if not (self.also_chat(row) and self.supports_chat(row)):
                     name = model_id(row["id"])
                     supported.append({"id": name})
                     if discovered is not None:
-                        discovered[name] = Capabilities.moderator(moderation)
+                        discovered[name] = (
+                            Capabilities.reranker()
+                            if rerank
+                            else Capabilities.moderator(moderation)
+                        )
                     if facts is not None:
                         facts[name] = self.model_facts(row)
                     continue
@@ -275,6 +291,8 @@ class Definition(
                 caps = replace(
                     caps, transcription=transcription, translation=translation
                 )
+            if rerank:
+                caps = replace(caps, rerank=True)
             if moderation:
                 caps = replace(caps, moderation=moderation)
             if speech:

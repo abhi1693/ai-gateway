@@ -15,6 +15,7 @@ import image_inputs
 import moderation
 import native_api
 import policies
+import rerank
 import routing
 import searxng
 import speech
@@ -331,6 +332,8 @@ async def _read_payload(request, decision, allow_tools):
             body = bytearray()
             async for chunk in stream:
                 body.extend(chunk)
+    if request.scope.get("rerank_request"):
+        return await compute(rerank.parse, body)
     if request.scope.get("moderation_request"):
         return await compute(moderation.parse, body)
     if request.scope.get("speech_request"):

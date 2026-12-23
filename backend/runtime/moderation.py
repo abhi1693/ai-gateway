@@ -5,9 +5,7 @@ import re
 import uuid
 
 import content_files
-from async_work import compute, json_response
 from contracts import unique_object
-from providers.transport import bounded
 
 PATH = "/v1/moderations"
 
@@ -109,36 +107,17 @@ def result(row):
     return clean
 
 
-def normalize(raw, count, model):
-    body = json.loads(raw, object_pairs_hook=unique_object)
-    if not isinstance(body, dict) or body.get("error"):
-        raise ValueError
+def normalize(body, data, call):
+    items = data["input"]
+    count = len(items) if isinstance(items, list) and isinstance(items[0], str) else 1
     rows = body.get("results")
     if not isinstance(rows, list) or len(rows) != count:
         raise ValueError
     return {
         "id": "modr-" + uuid.uuid4().hex,
-        "model": model,
+        "model": call.public_model,
         "results": [result(r) for r in rows],
-    }, body.get("usage")
-
-
-async def receive(upstream, mime, data, call):
-    from chat_output import capture_usage
-
-    if mime != "application/json":
-        raise ValueError
-    items = data["input"]
-    count = len(items) if isinstance(items, list) and isinstance(items[0], str) else 1
-    raw = b"".join([part async for part in bounded(upstream)])
-    body, usage = await compute(normalize, raw, count, call.public_model)
-    if call.meter:
-        if usage is not None:
-            capture_usage({"usage": usage}, call.meter)
-        call.meter.observation.completed()
-    return await json_response(
-        body, headers={"Cache-Control": "no-store"}, size=len(raw)
-    )
+    }
 
 
 def profile(inputs):

@@ -16,6 +16,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/audio/translations` | Translate one audio file into English using an authorized model or alias. |
 | `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
+| `POST /v1/rerank` | Rank text documents against a query and return their original indices and relevance scores. |
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
 | `OPTIONS /v1/chat/completions` | The text chat request fields and limits. With `?model=name` or a qualified model ID, inspect `common_parameters`, `common_reasoning_efforts` and `variants`. |
@@ -44,6 +45,27 @@ Clients can group choices by `is_alias`. Internal aliases are omitted from the l
 Chat accepts up to 1,024 messages with role `system`, `developer`, `user` or `assistant`. The text limit is 1 MiB. A user message may include [inline files](#files-and-conversation-history). Direct Claude chat supports client-side function calls. Multipart form uploads are unsupported. Omit unsupported sampling and reasoning fields. `reasoning_effort: "none"` is an explicit level. Omitting the field leaves the choice to the policy or provider. `max_tokens` and `max_completion_tokens` are mutually exclusive.
 
 A model listing indicates access. `OPTIONS` shows policy and advertised capabilities. Each variant represents a combination, and `unconfirmed_features` need testing with the provider. Preflight covers request shape and current eligibility, with `error`, `eligible_candidates`, `classification_required`, `measurement`, `validation` and `limits` when applicable. A successful preflight cannot reserve a slot, guarantee provider support or predict a model's answer. Refresh it after a policy or catalog change.
+
+## Rerank documents
+
+Use `GET /v1/models?purpose=rerank` to find authorized models and aliases. Use the returned ID in place of `search-ranker` below.
+
+```sh
+curl "$GATEWAY_ORIGIN/v1/rerank" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"search-ranker","query":"Where is the Louvre?","documents":["Rome is in Italy.","The Louvre is in Paris."],"top_n":1}'
+```
+
+An example response for that alias is
+
+```json
+{"id":"rerank-example","model":"search-ranker","results":[{"index":1,"relevance_score":0.94}]}
+```
+
+Each index refers to the original zero-based position. The gateway sorts results by descending score. Scores depend on the model. Set `return_documents` to `true` to include the original text as `document.text`. The default is false. Omit `top_n` for all documents or supply an integer from 1 through the document count. Requests accept a nonempty query and 1–1,000 nonempty strings within the 1 MiB text limit. Provider limits may be lower. Streaming and structured documents are unsupported.
+
+The gateway uses [OpenRouter’s rerank catalog](https://openrouter.ai/api/v1/rerank/models), [Fireworks](https://docs.fireworks.ai/api-reference/rerank-documents), [Together AI dedicated deployments](https://docs.together.ai/docs/inference/embeddings/rerank), and [vLLM scoring servers](https://docs.vllm.ai/en/latest/models/pooling_models/scoring/). Compatible providers can declare `type: reranking`, `capabilities.rerank: true`, or `/v1/rerank` in the model’s `supported_endpoints`. Only use a provider authorized to process the query and all supplied documents.
 
 ## Moderation
 
