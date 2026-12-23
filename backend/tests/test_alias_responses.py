@@ -102,8 +102,7 @@ async def test_reject_unavailable_alias_modes(storage):
     with TestClient(
         make(storage, lambda _: pytest.fail("unexpected dispatch")), headers=AUTH
     ) as client:
-        for extra in ({"stream": True}, {"background": True}):
-            assert client.post(OPENAI, json={**BODY, **extra}).status_code == 400
+        assert client.post(OPENAI, json={**BODY, "background": True}).status_code == 400
         assert (
             client.post(OPENAI_COUNT, json={"model": "test", "input": "hi"}).status_code
             == 400

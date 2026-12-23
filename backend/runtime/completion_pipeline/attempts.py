@@ -132,7 +132,7 @@ class CompletionPipeline:
                 return failure(429, violation)
             if not approved:
                 return None
-        if data.get("stream"):
+        if data.get("stream") and not run.native:
             include = data.get("stream_options") == {"include_usage": True}
             return Stream(execution.buffered(result, include), stack)
         return response

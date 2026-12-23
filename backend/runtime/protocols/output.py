@@ -9,7 +9,7 @@ import grok_responses
 import httpx
 import response_store
 from async_work import compute, decode, json_response, unpack
-from chat_output import Stream, capture_usage, event_data
+from chat_output import Stream, capture_usage, event_data, mark_stream_error
 from claude_output import capture_native_usage
 from contracts import unique_object
 from providers.transport import bounded
@@ -17,6 +17,7 @@ from router_json import render
 from usage import valid_count
 
 from .completion import from_chat, response_usage
+from .streaming import ResponsesStream, verified_events
 
 
 class ResponseAdapter(ABC):
@@ -160,8 +161,9 @@ async def receive(response, mime, data, native, meter, stack, *, routed=False):
         inputs = native.body["input"] if stored_id else None
         if mime != "text/event-stream":
             raise ValueError
-        return Stream(
-            _events(response, native, meter, stored_id, inputs, adapter),
+        stream = ResponsesStream if native.protocol == "responses" else Stream
+        return stream(
+            _events(response, native, meter, stored_id, inputs, adapter, routed),
             stack,
         )
     if mime != "application/json":
@@ -208,19 +210,20 @@ def validation_view(body, model):
         return {}
 
 
-async def finish_alias(response, run):
+async def finish_alias(response, run, stack):
     """Publish the requested alias and persist only after validation and review."""
+    if isinstance(response, Stream):
+        return response
     native = run.native
     body = await unpack(response)
     key = response_store.identifier()
     body.update(model=run.report["requested"], id=key, store=False)
-    for name, default in (
-        ("tools", []),
-        ("tool_choice", "auto"),
-        ("parallel_tool_calls", True),
-    ):
-        body.setdefault(name, native.body.get(name, default))
-    body["usage"] = response_usage(body.get("usage"))
+    alias_fields(body, native)
+    if native.body.get("stream"):
+        body["store"] = native.body.get("store", False)
+        if native.previous_id:
+            body["previous_response_id"] = native.previous_id
+        return ResponsesStream(verified_events(body, native, run.meter), stack)
     return await deliver(
         body,
         len(response.body),
@@ -243,7 +246,18 @@ async def deliver(body, size, native, meter, *, stored_id):
     return await json_response(body, size=size, headers={"Cache-Control": "no-store"})
 
 
-async def _events(response, native, meter, stored_id, inputs, adapter):
+def alias_fields(body, native):
+    for name, default in (
+        ("tools", []),
+        ("tool_choice", "auto"),
+        ("parallel_tool_calls", True),
+    ):
+        body.setdefault(name, native.body.get(name, default))
+    body["usage"] = response_usage(body.get("usage"))
+
+
+async def _events(response, native, meter, stored_id, inputs, adapter, routed):
+    public_id = stored_id or (response_store.identifier() if routed else None)
 
     conversation = native.conversation
     obs = meter.observation if meter else None
@@ -252,22 +266,35 @@ async def _events(response, native, meter, stored_id, inputs, adapter):
         async for raw in event_data(response):
             event = await decode(raw, object_pairs_hook=unique_object)
             kind = event["type"]
+            if routed and (event.get("error") or kind in ("response.failed", "error")):
+                failover.in_band(meter, event.get("response") or event)
             if (
                 not re.fullmatch(r"[a-z_][a-z0-9_.]{0,96}", kind)
                 or event.get("error")
                 or kind == "error"
             ):
                 raise ValueError
+            if (
+                routed
+                and kind == "response.completed"
+                and event["response"].get("output") == []
+            ):
+                capture_usage(event["response"], meter)
+                obs.failure = "empty_response"
+                raise ValueError
             done = adapter.event(event, meter)
-            if (stored_id or conversation or native.previous_id) and (
+            if (public_id or conversation or native.previous_id) and (
                 "response" in event or "response_id" in event
             ):
                 nested = event.get("response") or {}
-                if stored_id and "response_id" in event:
-                    event["response_id"] = stored_id
+                if public_id and "response_id" in event:
+                    event["response_id"] = public_id
                 if "response" in event:
-                    if stored_id:
-                        nested.update(id=stored_id, store=True)
+                    if public_id:
+                        nested.update(id=public_id, store=bool(stored_id))
+                    if routed:
+                        nested["model"] = native.body["model"]
+                        alias_fields(nested, native)
                     if native.previous_id:
                         nested["previous_response_id"] = native.previous_id
                     if conversation:
@@ -296,6 +323,5 @@ async def _events(response, native, meter, stored_id, inputs, adapter):
     ):
         pass
     if obs:
-        obs.failure = "interrupted"
-        obs.status = 502
-    yield "event: error\ndata: " + json.dumps(adapter.interrupted()) + "\n\n"
+        mark_stream_error(meter)
+    yield ("event: error\ndata: " + json.dumps(adapter.interrupted()) + "\n\n").encode()

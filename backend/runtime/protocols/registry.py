@@ -46,12 +46,19 @@ class Native:
 
     def for_attempt(self, provider, data):
         """Bind branch policy to one attempt. Only the winner can persist state."""
-        body = {**self.body, "store": False}
+        streaming = bool(data.get("stream"))
+        body = {
+            **self.body,
+            "store": streaming and self.body.get("store", False),
+            "stream": streaming,
+        }
         Responses.apply_options(body, data)
         return Native(
             self.protocol,
             body,
             None,
+            conversation=self.conversation if streaming else None,
+            previous_id=self.previous_id if streaming else None,
             translated=provider is None or not self.matches(provider),
         )
 

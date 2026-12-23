@@ -104,7 +104,6 @@ async def test_no_implicit_downgrade(storage):
 
     with TestClient(make(storage, send), headers=AUTH) as client:
         for extra in (
-            {"stream": True},
             {"reasoning": {"summary": "auto"}},
             {"text": {"verbosity": "low"}},
             {"temperature": 0.2},
@@ -144,6 +143,10 @@ async def test_direct_account(storage, monkeypatch):
         )
         assert reply.status_code == 200, reply.text
         assert Response.model_validate_json(reply.content).output_text == "Hi"
+        streamed = client.post(
+            OPENAI, json={"model": "a/m", "input": "hi", "stream": True}
+        )
+        assert "event: response.completed" in streamed.text, streamed.text
         assert account.active == 0
 
 

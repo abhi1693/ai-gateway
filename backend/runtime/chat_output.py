@@ -131,13 +131,13 @@ def _public_message(part, finish, *, streaming, allow_calls=False):
     message = {
         k: part[k] for k in ("role", "content", "refusal", "annotations") if k in part
     }
-    if streaming:
-        return message
-    if allow_calls and finish == "tool_calls":
+    if allow_calls and (not streaming or part.get("tool_calls")):
         calls = part.get("tool_calls")
         if not isinstance(calls, list) or not calls:
             raise ValueError
         message["tool_calls"] = calls
+    if streaming:
+        return message
     for key in _MEDIA_FIELDS:
         if part.get(key) is not None and part[key] != []:
             message[key] = part[key]
@@ -164,7 +164,9 @@ def _public_choices(choices, *, streaming, translated=False):
         index = choice.get("index", i)
         if type(index) is not int or index < 0 or index in indices:
             raise ValueError
-        allow_calls = translated and not streaming and finish == "tool_calls"
+        allow_calls = translated and (
+            finish == "tool_calls" or streaming and finish is None
+        )
         if not allow_calls and finish not in _FINISH_REASONS:
             raise ValueError
         indices.add(index)
@@ -225,7 +227,7 @@ async def event_data(response):
             yield line[5:].strip()
 
 
-def stream_error(meter=None, *, code="upstream_error", status=502, message=None):
+def mark_stream_error(meter, *, code="upstream_error", status=502):
     priming = getattr(meter, "priming", False)
     if not priming:
         console.annotate(error=code)
@@ -245,6 +247,10 @@ def stream_error(meter=None, *, code="upstream_error", status=502, message=None)
         if meter.run and not priming:
             meter.run.status = status
             meter.call["status"] = status
+
+
+def stream_error(meter=None, *, code="upstream_error", status=502, message=None):
+    mark_stream_error(meter, code=code, status=status)
     error = {
         "code": code,
         "type": code,
@@ -256,7 +262,8 @@ def stream_error(meter=None, *, code="upstream_error", status=502, message=None)
 class _ChatStream:
     """Track provider metadata and completion independently for each choice."""
 
-    def __init__(self, model, meter, alias):
+    def __init__(self, model, meter, alias, translated):
+        self.translated = translated
         self.model = model
         self.meter = meter
         self.alias = alias
@@ -287,7 +294,9 @@ class _ChatStream:
         ):
             # A metadata-only frame before the first token is not an empty reply.
             return None
-        obj = public_result(data, self.model, stream=self.meta, usage=usage)
+        obj = public_result(
+            data, self.model, stream=self.meta, usage=usage, translated=self.translated
+        )
         if not self.seen:
             self.meta = {key: obj[key] for key in ("id", "created", "model")}
         if meter:
@@ -312,8 +321,10 @@ class _ChatStream:
                     self.meter.observation.fragment(content)
 
 
-async def events(response, model, meter=None, hide_usage=False, *, alias=None):
-    stream = _ChatStream(model, meter, alias)
+async def events(
+    response, model, meter=None, hide_usage=False, *, alias=None, translated=False
+):
+    stream = _ChatStream(model, meter, alias, translated)
     try:
         async for raw in event_data(response):
             if raw == b"[DONE]":
@@ -363,6 +374,23 @@ class Stream(StreamingResponse):
         self.stack = stack
         self.recording = None
 
+    @staticmethod
+    async def ready(frame):
+        if frame.strip() == "data: [DONE]":
+            return None
+        obj = await decode(frame[6:])
+        if "error" in obj:
+            return None
+        return any(_starts_answer(item) for item in obj["choices"])
+
+    @staticmethod
+    def terminal(frame):
+        return frame == b"data: [DONE]\n\n"
+
+    @staticmethod
+    def failure(code, status, message):
+        return stream_error(code=code, status=status, message=message).encode()
+
     async def prime(self, meter):
         """Hold role/usage frames until real output or a terminal rejection."""
         source = self.body_iterator
@@ -371,13 +399,11 @@ class Stream(StreamingResponse):
         meter.priming = True
         try:
             async for frame in source:
-                if frame.strip() == "data: [DONE]":
-                    break
-                obj = await decode(frame[6:])
-                if "error" in obj:
+                ready = await self.ready(frame)
+                if ready is None:
                     break
                 prefix.append(frame)
-                if any(_starts_answer(item) for item in obj["choices"]):
+                if ready:
                     # Delivery can fail before replay() is ever entered.
                     self.stack.push_async_callback(source.aclose)
                     self.body_iterator = replay(prefix, source)
@@ -400,17 +426,17 @@ class Stream(StreamingResponse):
     async def _deliver(self, send, message):
         # A client treats [DONE] as success. Withhold it until the ledger
         # commits. HTTP status cannot change once a stream has started.
-        if message.get("body") == b"data: [DONE]\n\n":
+        if self.terminal(message.get("body", b"")):
             try:
                 await self.stack.aclose()
             except SQLAlchemyError:
                 message = {
                     **message,
-                    "body": stream_error(
+                    "body": self.failure(
                         code="configuration_unavailable",
                         status=503,
                         message="Could not confirm request accounting",
-                    ).encode(),
+                    ),
                 }
         if self.recording and message.get("body"):
             message = {**message, "body": await self.recording.frame(message["body"])}
@@ -424,11 +450,11 @@ class Stream(StreamingResponse):
             await send(
                 {
                     "type": "http.response.body",
-                    "body": stream_error(
+                    "body": self.failure(
                         code="alias_deadline_exceeded",
                         status=504,
                         message="Alias deadline exceeded",
-                    ).encode(),
+                    ),
                     "more_body": False,
                 }
             )

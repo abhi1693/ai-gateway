@@ -42,6 +42,7 @@ from execution import Execution
 from pool import ModelMissing
 from protocols import output as native_output
 from protocols import registry
+from protocols.streaming import translated_stream
 from providers.embedding import EmbeddingExchange
 from providers.speech import SpeechAdapter
 from providers.transcription import TranscriptionAdapter
@@ -144,6 +145,13 @@ class ProviderCall:
             body, size=size, headers={"Cache-Control": "no-store"}
         )
 
+    def stream(self, source, stack):
+        if self.native and self.native.translated:
+            return translated_stream(
+                source, stack, self.native, self.meter, self.public_model
+            )
+        return Stream(source, stack)
+
     async def prepare_codex(self, data, pool, pin):
         try:
             prepared = await compute(codex_chat.translate, data, self.model)
@@ -186,8 +194,10 @@ class ProviderCall:
             if meter:
                 meter.observation.token()
             if data.get("stream"):
-                include = data.get("stream_options") == {"include_usage": True}
-                return Stream(
+                include = bool(self.native) or data.get("stream_options") == {
+                    "include_usage": True
+                }
+                return self.stream(
                     codex_chat.stream(
                         first,
                         source,
@@ -294,7 +304,7 @@ class ProviderCall:
                 video=support.protocol if support.video_only else None,
                 image=support.protocol if support.image_only else None,
                 openai=provider.openai_api,
-                include_usage=include_usage,
+                include_usage=include_usage or bool(self.native),
                 hide_usage=hide_usage,
             )
             if meter and meter.run and meter.role != "answer":
@@ -540,7 +550,7 @@ class ProviderCall:
             and data.get("stream")
             and mime == "text/event-stream"
         ):
-            return Stream(
+            return self.stream(
                 claude_output.stream(
                     upstream, data, self.public_model, meter, include_usage
                 ),
@@ -548,7 +558,7 @@ class ProviderCall:
             )
         if protocol == "responses" and mime == "text/event-stream":
             if data.get("stream"):
-                return Stream(
+                return self.stream(
                     grok_responses.stream(
                         upstream,
                         model,
@@ -564,13 +574,14 @@ class ProviderCall:
                 result, len(result["choices"][0]["message"]["content"] or "")
             )
         if data.get("stream") and mime == "text/event-stream":
-            return Stream(
+            return self.stream(
                 events(
                     upstream,
                     model,
                     meter,
                     hide_usage,
                     alias=self.public_model if self.run and self.run.alias else None,
+                    translated=bool(self.native and self.native.translated),
                 ),
                 stack,
             )

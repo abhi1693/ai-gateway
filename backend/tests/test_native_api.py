@@ -147,7 +147,14 @@ def upstream(request):
             request.url.path == CLAUDE
             and request.headers["anthropic-version"] == "2026-10-21"
         )
-        assert data["messages"] == MSG["messages"] and data["max_tokens"] == 32
+        assert (
+            data["messages"]
+            in (
+                MSG["messages"],
+                [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+            )
+            and data["max_tokens"] == 32
+        )
     else:
         assert request.url.path == OPENAI and data["store"] is False
         assert data["input"] == "hi" and data["max_output_tokens"] == 32
@@ -195,8 +202,6 @@ async def test_native_rejects_cross_provider_state_and_ambiguous_keys(storage):
             (OPENAI, RESP, KEY, 401),
             (CLAUDE, MSG, {**KEY, **AUTH}, 401),
             (CLAUDE, {**MSG, "model": "a/m"}, AUTH, 400),
-            (OPENAI, {**RESP, "model": "b/m", "stream": True}, AUTH, 400),
-            (OPENAI, {**RESP, "model": "test", "stream": True}, AUTH, 400),
             (OPENAI, {**RESP, "previous_response_id": "resp_1"}, AUTH, 400),
             (OPENAI, {**RESP, "store": "true"}, AUTH, 400),
             (OPENAI, {**RESP, "tools": [{"type": "web_search"}]}, AUTH, 400),
@@ -386,6 +391,8 @@ async def test_official_sdk_clients(storage):
         assert (
             list(o.responses.create(**oa, stream=True))[-1].response.output_text == "Hi"
         )
+        with o.responses.stream(**{**oa, "model": "b/m"}) as stream:
+            assert stream.get_final_response().output_text == "Hi"
         with a.messages.stream(**ca) as stream:
             assert "".join(stream.text_stream) == "Hi"
 

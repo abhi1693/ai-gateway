@@ -34,36 +34,40 @@ def response_usage(raw):
     }
 
 
-def _calls(calls, request):
-    names = {tool["name"] for tool in request.get("tools", [])}
-    choice = request.get("tool_choice", "auto")
-    if choice == "none" or (
-        len(calls) > 1 and request.get("parallel_tool_calls") is False
-    ):
-        raise ValueError
-    if isinstance(choice, dict):
-        names &= {choice["name"]}
-    seen = set()
-    for call in calls:
+class FunctionCalls:
+    """Validate call identities and tool policy once per response."""
+
+    def __init__(self, request):
+        self.names = {tool["name"] for tool in request.get("tools", [])}
+        choice = request.get("tool_choice", "auto")
+        if choice == "none":
+            self.names.clear()
+        elif isinstance(choice, dict):
+            self.names &= {choice["name"]}
+        self.parallel = request.get("parallel_tool_calls", True)
+        self.seen = set()
+
+    def add(self, call, *, streaming=False):
         key = call["id"]
         fn = call["function"]
         if (
             call["type"] != "function"
             or not isinstance(key, str)
             or not key
-            or key in seen
-            or fn["name"] not in names
+            or key in self.seen
+            or (self.seen and not self.parallel)
+            or fn["name"] not in self.names
             or not isinstance(fn["arguments"], str)
         ):
             raise ValueError
-        seen.add(key)
-        yield {
+        self.seen.add(key)
+        return {
             "id": "fc_" + secrets.token_hex(16),
             "type": "function_call",
             "call_id": key,
             "name": fn["name"],
             "arguments": fn["arguments"],
-            "status": "completed",
+            "status": "in_progress" if streaming else "completed",
         }
 
 
@@ -96,6 +100,14 @@ def _items(message, status):
         }
 
 
+def finish_reason(finish, calls):
+    if finish not in ("stop", "tool_calls", *INCOMPLETE) or bool(calls) != (
+        finish == "tool_calls"
+    ):
+        raise ValueError
+    return INCOMPLETE.get(finish)
+
+
 def from_chat(body, request, model):
     """Only public output items cross the protocol boundary."""
     if body.get("error") or len(body["choices"]) != 1:
@@ -104,27 +116,35 @@ def from_chat(body, request, model):
     message = choice["message"]
     finish = choice["finish_reason"]
     calls = message.get("tool_calls") or []
-    if finish not in ("stop", "tool_calls", *INCOMPLETE) or bool(calls) != (
-        finish == "tool_calls"
-    ):
-        raise ValueError
-    reason = INCOMPLETE.get(finish)
+    reason = finish_reason(finish, calls)
     status = "incomplete" if reason else "completed"
     output = list(_items(message, status))
     if calls:
-        output.extend(_calls(calls, request))
+        functions = FunctionCalls(request)
+        output.extend(functions.add(call) for call in calls)
     if not output and not reason:
         raise ValueError
     return {
-        "id": response_store.identifier(),
-        "object": "response",
+        **envelope(request, model),
         "created_at": body.get("created", int(time.time())),
-        "model": model,
         "status": status,
-        "error": None,
         "incomplete_details": {"reason": reason} if reason else None,
         "output": output,
         "usage": response_usage(body.get("usage")),
+    }
+
+
+def envelope(request, model):
+    return {
+        "id": response_store.identifier(),
+        "object": "response",
+        "created_at": int(time.time()),
+        "model": model,
+        "status": "in_progress",
+        "error": None,
+        "incomplete_details": None,
+        "output": [],
+        "usage": None,
         "store": False,
         "parallel_tool_calls": request.get("parallel_tool_calls", True),
         "tools": request.get("tools", []),

@@ -242,7 +242,7 @@ For [OpenAI model retrieval](https://developers.openai.com/api/reference/resourc
 
 Send the gateway token as a bearer token or, for retrieval, in `x-api-key`. Use only one credential. Retrieval returns gateway catalog metadata. With `anthropic-version` or `x-api-key`, it also returns `type`, the gateway ID as `display_name`, and the Unix epoch as `created_at` for an unknown creation time. The gateway filters capabilities by access policy and omits provider lifecycle data.
 
-Single-model responses for direct models and aliases include `supported_endpoints` and `capabilities`. Text models and published text aliases advertise Responses for non-streaming generation. Official OpenAI and Anthropic API connections also advertise their token-counting endpoints. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
+Single-model responses for direct models and aliases include `supported_endpoints` and `capabilities`. Text models and published text aliases advertise Responses. Check the streaming capability before requesting events. Official OpenAI and Anthropic API connections also advertise their token-counting endpoints. Each capability entry describes one combination available to the caller. Choose one combination for a request. Identical combinations with the same pricing appear once. The list endpoint stays compact.
 
 The top-level fields `context_length`, `architecture.input_modalities`, `architecture.output_modalities`, `top_provider.max_completion_tokens` and `reasoning_efforts` summarize values shared across all combinations. A summary is `null` when the value is unknown or varies. Check the individual combinations for details.
 
@@ -264,7 +264,7 @@ The lookup uses [OpenRouter-style pricing](https://openrouter.ai/docs/api/api-re
 
 Prices are decimal strings in USD per unit. In this example, a million ordinary input tokens cost $2 and a million output tokens cost $10. Cache reads, cache writes and internal reasoning also use per-token rates. The `request`, `image` and `web_search` fields apply per request, input image and provider search respectively. For long prompts, use the last `overrides` entry whose `min_prompt_tokens` is at most the prompt length. These default rates exclude specialized service tiers and may omit media or tool charges. They do not guarantee the final request cost.
 
-Text aliases accept Chat Completions and non-streaming Responses. Use `POST /v1/chat/completions/validate` to check a specific prompt and options. Discovery does not reserve funds or guarantee current availability.
+Text aliases accept Chat Completions and Responses. Use `POST /v1/chat/completions/validate` to check a specific prompt and options. Discovery does not reserve funds or guarantee current availability.
 
 Use the official Python clients with a gateway token and direct IDs from `GET /v1/models`. Set `GATEWAY_ORIGIN` to your gateway origin without a path. Set `OPENAI_TARGET` and `ANTHROPIC_TARGET` to the respective `connection/model` IDs. The OpenAI client needs the `/v1` suffix. The Anthropic client adds it automatically.
 
@@ -301,8 +301,8 @@ Both native routes support text, inline base64 images, client-side function tool
 Use a direct Anthropic API connection for Messages. For Responses, choose a direct text model or published text alias from the catalog.
 
 - Native connections use the provider’s Responses endpoint. These include OpenAI, OpenRouter, xAI API keys, Groq, Mistral, DeepSeek, Fireworks, Together, vLLM, LM Studio, Ollama and compatible custom connections. The server must support the requested options. The gateway never retries a rejected native request on a different transport.
-- Other compatible direct connections use non-streaming translation. For example, `client.responses.create(model="anthropic/claude-model", input="hi")` uses Messages when the connection named `anthropic` is an Anthropic API connection. Replace the example ID with one from your catalog. Gemini uses its Chat Completions interface. Subscription connections use their configured adapters.
-- Translated requests support text and model-specific options. Function calls are available over Messages and compatible Chat Completions transports. Codex and Grok subscription adapters do not translate function calls. Use a native Responses connection for streaming, background jobs, reasoning summaries or text verbosity. Input token counting still requires a compatible native counting endpoint.
+- Other compatible connections translate JSON replies and streaming events. For example, `client.responses.create(model="anthropic/claude-model", input="hi")` uses Messages when the connection named `anthropic` is an Anthropic API connection. Replace the example ID with one from your catalog. Gemini uses its Chat Completions interface. Subscription connections use their configured adapters.
+- Translated requests support text and model-specific options. Function calls are available over Messages and compatible Chat Completions transports. Codex and Grok subscription adapters do not translate function calls. Use a native Responses connection for background jobs, reasoning summaries or text verbosity. Input token counting still requires a compatible native counting endpoint.
 
 Check `supported_endpoints` on the model detail route. Project permissions, token restrictions, feature flags, concurrency, output caps and cost budgets still apply. Responses and Messages bypass gateway response caching. Errors use sanitized gateway diagnostics. Unsupported fields, upstream conversation references, hosted tools and explicit prompt-cache writes are rejected. Use Chat Completions for gateway-managed search and aliases that require it.
 
@@ -312,7 +312,19 @@ For a published alias named `research`, send `client.responses.create(model="res
 
 If a retry is allowed, another eligible provider can receive the full input, including expanded history and attachments. Choose an alias whose destinations are approved for that data. The response shows the requested alias as `model`. With `store=True`, the gateway saves only the accepted answer. Use its ID as `previous_response_id` to continue.
 
-Streaming, background jobs, and input token counting require a compatible direct connection.
+To stream a reply, enable streaming on the alias and choose a model with streaming support.
+
+```python
+with client.responses.stream(model="research", input="hi", store=True) as stream:
+    for event in stream:
+        if event.type == "response.output_text.delta":
+            print(event.delta, end="", flush=True)
+    final = stream.get_final_response()
+```
+
+The gateway holds setup events until the provider starts answering. An eligible failure before that point can trigger failover. After output starts, an interruption ends the stream with an error. The gateway never appends a second provider’s answer. Aliases that require validation, review or final usage checks can buffer the answer and replay it as events after acceptance.
+
+Background jobs and input token counting require a compatible direct connection.
 
 ### Stored Chat Completions
 

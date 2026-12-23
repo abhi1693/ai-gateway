@@ -672,15 +672,16 @@ def install(
         ):
             raise HTTPException(403, "alias_required")
         native = request.scope.get("native_request")
-        if native and routed:
-            if (
+        if (
+            native
+            and routed
+            and (
                 native.protocol != "responses"
                 or native.count_only
                 or request.scope.get("background_response")
-            ):
-                raise HTTPException(400, "native_connection_required")
-            if native.body.get("stream"):
-                raise HTTPException(400, "responses_streaming_requires_native")
+            )
+        ):
+            raise HTTPException(400, "native_connection_required")
         if not native and "tools" in data:
             try:
                 target = None if routed else chat_target(data.copy(), request.headers)
@@ -1019,7 +1020,7 @@ def install(
                     request, project, policy, admission, data, run, stack
                 )
                 if run.native and response.status_code == 200:
-                    response = await finish_alias(response, run)
+                    response = await finish_alias(response, run, stack)
         except HTTPException as exc:
             if preview and exc.status_code in (400, 403, 429, 503):
                 return discovery.alias_validation(
@@ -1120,8 +1121,6 @@ def install(
                     or (target not in cfg.providers and target not in cfg.accounts)
                 ):
                     return failure(400, "native_connection_required")
-                if native.body.get("stream"):
-                    return failure(400, "responses_streaming_requires_native")
                 native = replace(native, translated=True)
                 request.scope["native_request"] = native
         model = data["model"]
