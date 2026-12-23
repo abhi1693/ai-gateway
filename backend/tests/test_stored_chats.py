@@ -8,7 +8,8 @@ from service import Router
 from sqlmodel import select
 from test_alias_execution import AUTH, CHAT, DATA, DIRECT, Policy, provider, seed
 from test_embedding_providers import configure
-from test_native_api import output
+from test_native_api import events, output
+from test_response_cache import stream_reply
 
 
 @pytest.mark.parametrize(
@@ -30,7 +31,8 @@ from test_native_api import output
         "gemini",
     ],
 )
-async def test_provider(storage, service):
+@pytest.mark.parametrize("stream", [False, True])
+async def test_provider(storage, service, stream):
     await configure(storage, service)
     calls = []
 
@@ -38,6 +40,17 @@ async def test_provider(storage, service):
         if req.method == "POST":
             body = json.loads(req.content)
             assert not body.get("store") and "metadata" not in body
+            if stream:
+                if req.url.path.endswith(("/messages", "/responses")):
+                    frames = events(req.url.path.endswith("/messages"))
+                    return httpx.Response(
+                        200,
+                        headers={"content-type": "text/event-stream"},
+                        text="".join(
+                            "data: " + json.dumps(frame) + "\n\n" for frame in frames
+                        ),
+                    )
+                return stream_reply()
         if req.url.path.endswith("/messages"):
             return httpx.Response(200, json=output(True))
         return provider(calls, "Hi")(req)
@@ -47,10 +60,28 @@ async def test_provider(storage, service):
         transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
     ) as c:
         res = await c.post(
-            CHAT, json={**DIRECT, "store": True, "metadata": {"tag": "private"}}
+            CHAT,
+            json={
+                **DIRECT,
+                "store": True,
+                "stream": stream,
+                "metadata": {"tag": "private"},
+            },
         )
         assert res.status_code == 200, res.text
-        data = res.json()
+        if stream:
+            assert res.text.endswith("data: [DONE]\n\n"), res.text
+            chunks = [
+                json.loads(line[6:])
+                for line in res.text.splitlines()
+                if line and line != "data: [DONE]"
+            ]
+            (key,) = {chunk["id"] for chunk in chunks}
+            data = (await c.get(CHAT + "/" + key)).json()
+            assert data["choices"][0]["message"]["content"] in ("First line", "Hi")
+            assert data["object"] == "chat.completion"
+        else:
+            data = res.json()
         assert data["metadata"] == {"tag": "private"}
         path = CHAT + "/" + data["id"]
         assert (await c.get(path)).json() == data
@@ -103,7 +134,7 @@ async def test_scope(storage):
     ) as c:
         for bad in [
             {"store": 1},
-            {"store": True, "stream": True},
+            {"store": True, "stream": 1},
             {"store": True, "metadata": {"tag": 1}},
         ]:
             assert (await c.post(CHAT, json={**DIRECT, **bad})).status_code == 400
@@ -170,3 +201,148 @@ async def test_validation_and_messages(storage):
         assert (await c.post(path, json={"model": "x"})).status_code == 400
         assert (await c.get(CHAT + "?model=unknown")).json()["data"] == []
         assert (await c.get(CHAT + "?limit=101")).status_code == 400
+
+
+async def test_alias_stream_and_cache(storage):
+    from test_response_cache import BRIEF, ZERO, setup
+
+    await setup(storage, {"test": BRIEF})
+    calls = []
+    router = Router(
+        storage,
+        transport=httpx.MockTransport(
+            provider(calls, stream_reply(False), stream_reply())
+        ),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as c:
+        body = {
+            **DATA,
+            "stream": True,
+            "store": True,
+            "stream_options": {"include_usage": True},
+        }
+        partial = await c.post(CHAT, json=body)
+        assert "[DONE]" not in partial.text
+        assert (await c.get(CHAT)).json()["data"] == []
+        api = AsyncOpenAI(
+            api_key="air_test", base_url="http://test/v1", http_client=c, max_retries=0
+        ).chat.completions
+        ids = set()
+        for tokens in (7, ZERO["total_tokens"]):
+            stream = await api.create(**body)
+            chunks = [chunk async for chunk in stream]
+            (key,) = {chunk.id for chunk in chunks}
+            ids.add(key)
+            saved = await api.retrieve(key)
+            assert saved.choices[0].message.content == "First line"
+            assert saved.usage.total_tokens == tokens
+            assert saved.model == "test"
+        assert len(ids) == len(calls) == 2
+
+
+@pytest.mark.parametrize("error", ["chat_storage_limit", "chat_storage_unavailable"])
+async def test_stream_storage_failure(storage, monkeypatch, error):
+    import stored_chats
+    from sqlalchemy.exc import SQLAlchemyError
+
+    await seed(storage, Policy())
+
+    async def reject(*args):
+        raise SQLAlchemyError
+
+    if error == "chat_storage_limit":
+        monkeypatch.setattr(stored_chats, "WIRE_LIMIT", 10)
+    else:
+        monkeypatch.setattr(stored_chats, "persist", reject)
+    router = Router(
+        storage, transport=httpx.MockTransport(provider([], stream_reply()))
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
+    ) as c:
+        res = await c.post(CHAT, json={**DIRECT, "stream": True, "store": True})
+        assert error in res.text and "[DONE]" not in res.text
+        assert (await c.get(CHAT)).json()["data"] == []
+
+
+def test_stream_assembly():
+    from types import SimpleNamespace
+
+    from stored_chats import Recording
+
+    recording = Recording(None, SimpleNamespace(id="chatcmpl-test"), None)
+
+    def emit(index, delta, finish=None):
+        data = {"choices": [{"index": index, "delta": delta, "finish_reason": finish}]}
+        recording.append(b"data: " + json.dumps(data).encode())
+
+    emit(
+        1,
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": "c",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{"},
+                }
+            ]
+        },
+    )
+    emit(0, {"content": "Hello"})
+    emit(
+        1, {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}, "tool_calls"
+    )
+    emit(0, {"content": "!", "annotations": [{"type": "url_citation"}]}, "stop")
+    first, second = recording.result()["choices"]
+    assert first["message"]["content"] == "Hello!"
+    assert first["message"]["annotations"] == [{"type": "url_citation"}]
+    assert second["message"]["tool_calls"] == [
+        {
+            "id": "c",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+        }
+    ]
+
+
+async def test_storage_does_not_delay_first_chunk(storage):
+    import asyncio
+
+    await seed(storage, Policy())
+    first = asyncio.Event()
+
+    class Gated(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            start, rest = stream_reply().content.split(b"\n\n", 1)
+            yield start + b"\n\n"
+            await asyncio.wait_for(first.wait(), timeout=3)
+            yield rest
+
+    reply = httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=Gated()
+    )
+    router = Router(storage, transport=httpx.MockTransport(provider([], reply)))
+
+    async def observe(scope, receive, send):
+        async def forward(message):
+            body = message.get("body", b"")
+            if b"First " in body or b"[DONE]" in body:
+                async with db.AsyncSession(storage) as session:
+                    rows = (await session.exec(select(db.StoredResponse))).all()
+                if b"First " in body:
+                    assert not rows
+                    first.set()
+                else:
+                    assert len(rows) == 1
+            await send(message)
+
+        await router(scope, receive, forward)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=observe), base_url="http://test", headers=AUTH
+    ) as c:
+        res = await c.post(CHAT, json={**DIRECT, "store": True, "stream": True})
+        assert first.is_set() and res.text.endswith("data: [DONE]\n\n")

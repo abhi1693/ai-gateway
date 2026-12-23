@@ -302,7 +302,7 @@ Use a direct Anthropic API connection for Messages. Responses routing is enabled
 
 ### Stored Chat Completions
 
-For any authorized direct chat model or workspace alias, set `store: true` on a non-streaming `POST /v1/chat/completions` request. The gateway saves the input messages, optional metadata and successful final answer locally for 24 hours. This includes inline attachments in the messages. Storage is off by default. Validation requests and failed generations do not create records.
+For any authorized direct chat model or workspace alias, set `store: true` on a streaming or non-streaming `POST /v1/chat/completions` request. The gateway saves the input messages, optional metadata and successful final answer locally for 24 hours. This includes inline attachments in the messages. Storage is off by default. Validation requests and failed generations do not create records.
 
 ```python
 with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
@@ -326,6 +326,8 @@ with OpenAI(base_url=origin + "/v1", api_key=token, max_retries=0) as client:
 | `GET /v1/chat/completions/{id}/messages` | List the input messages for this completion. |
 | `POST /v1/chat/completions/{id}` | Replace only `metadata`. Supply up to 16 string pairs, with keys up to 64 characters and values up to 512. An empty object clears the tags. |
 | `DELETE /v1/chat/completions/{id}` | Delete the encrypted answer, messages and metadata. Usage accounting remains intact. |
+
+With `stream: true`, each chunk carries the same gateway completion ID. Wait for `[DONE]` before retrieving the assembled answer. Include `stream_options: {"include_usage": true}` to request usage in the stream and saved answer. An interrupted upstream stream leaves no partial record. The gateway limits storage to 8 MiB of normalized stream frames. If the limit is exceeded or saving fails, the stream ends with an error instead of `[DONE]`. Usage may still be billed.
 
 Both lists default to oldest first. Use `order=desc` for newest first, `limit` (1–100, default 20), and `after` with the previous page’s `last_id`. Large records can shorten a page. Follow `has_more` to continue. Use the original token with unchanged permissions and workspace revision. Reads, updates and deletion do not call a provider or extend the expiry.
 

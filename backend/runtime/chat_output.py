@@ -350,6 +350,7 @@ class Stream(StreamingResponse):
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
         self.stack = stack
+        self.recording = None
 
     async def prime(self, meter):
         """Hold role/usage frames until real output or a terminal rejection."""
@@ -400,6 +401,8 @@ class Stream(StreamingResponse):
                         message="Could not confirm request accounting",
                     ).encode(),
                 }
+        if self.recording and message.get("body"):
+            message = {**message, "body": await self.recording.frame(message["body"])}
         await send(message)
 
     async def __call__(self, scope, receive, send):

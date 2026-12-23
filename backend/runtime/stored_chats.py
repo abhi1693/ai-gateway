@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import time
+from collections import defaultdict
 from copy import deepcopy
 
 import conversations
@@ -11,7 +12,8 @@ import database as db
 import job_store
 import queue_pages
 import response_store as store
-from async_work import compute, json_response
+from async_work import LARGE, compute, json_response
+from chat_output import Stream, stream_error
 from chat_protocol import failure
 from content_files import WIRE_LIMIT
 from cryptography.fernet import InvalidToken
@@ -27,12 +29,10 @@ KIND = "chat.completion"
 
 
 def capture(data):
-    if (
-        data.get("stream")
-        or not isinstance(data.get("messages"), list)
-        or not isinstance(data.get("model"), str)
+    if not isinstance(data.get("messages"), list) or not isinstance(
+        data.get("model"), str
     ):
-        raise ValueError
+        raise TypeError
     try:
         metadata = conversations.metadata(data.pop("metadata", None))
     except HTTPException:
@@ -40,13 +40,16 @@ def capture(data):
     return deepcopy(data["messages"]), metadata, data["model"]
 
 
-def pack(row, snapshot, raw):
+def pack(row, snapshot, body):
     messages, metadata, model = snapshot
-    body = json.loads(raw)
+    buffered = isinstance(body, bytes)
+    if buffered:
+        body = json.loads(body)
     body.update(id=row.id, metadata=metadata, object=KIND)
     body.setdefault("created", int(time.time()))
     body.setdefault("model", model)
-    return store.encrypt(row, [body, messages, model]), render(body)
+    encrypted = store.encrypt(row, [body, messages, model])
+    return encrypted, render(body) if buffered else None
 
 
 async def save(request, snapshot, response):
@@ -54,11 +57,11 @@ async def save(request, snapshot, response):
     row = store.new_row(
         meter, f"chatcmpl-{time.time_ns():020d}" + secrets.token_hex(16)
     )
-    row.payload, body = await compute(pack, row, snapshot, response.body)
+    if isinstance(response, Stream):
+        response.recording = Recording(meter, row, snapshot)
+        return response
     try:
-        async with db.AsyncSession(meter.engine) as session, session.begin():
-            await job_store.authorize(session, meter, read=False)
-            session.add(row)
+        body = await persist(meter, row, snapshot, response.body)
     except HTTPException as exc:
         return failure(exc.status_code, exc.detail)
     except SQLAlchemyError:
@@ -67,6 +70,116 @@ async def save(request, snapshot, response):
     response.headers["content-length"] = str(len(body))
     response.headers.update(store.PRIVATE)
     return response
+
+
+async def persist(meter, row, snapshot, body):
+    row.payload, raw = await compute(pack, row, snapshot, body)
+    async with db.AsyncSession(meter.engine) as session, session.begin():
+        await job_store.authorize(session, meter, read=False)
+        session.add(row)
+    return raw
+
+
+class Choice:
+    """Join interleaved text and function arguments without repeated string copies."""
+
+    def __init__(self):
+        self.message = {"role": "assistant"}
+        self.tools = {}
+        self.finish = None
+
+    def add(self, choice):
+        self.finish = choice["finish_reason"]
+        delta = choice["delta"]
+        for field, value in delta.items():
+            if value is None or field == "role":
+                continue
+            if field in ("content", "refusal"):
+                self.message.setdefault(field, []).append(value)
+            elif field == "tool_calls":
+                for index, part in enumerate(value):
+                    tool = self.tools.setdefault(
+                        part.get("index", index), {"function": {"arguments": []}}
+                    )
+                    for key in ("id", "type"):
+                        if key in part:
+                            tool[key] = part[key]
+                    function = part.get("function", {})
+                    if "name" in function:
+                        tool["function"]["name"] = function["name"]
+                    tool["function"]["arguments"].append(function.get("arguments", ""))
+            elif isinstance(value, list):
+                self.message.setdefault(field, []).extend(value)
+            else:
+                self.message[field] = value
+
+    def result(self, index):
+        if not self.finish:
+            raise ValueError
+        for field in ("content", "refusal"):
+            if field in self.message:
+                self.message[field] = "".join(self.message[field])
+        self.message.setdefault("content", None)
+        if self.tools:
+            self.message["tool_calls"] = [self.tools[i] for i in sorted(self.tools)]
+            for tool in self.tools.values():
+                function = tool["function"]
+                function["arguments"] = "".join(function["arguments"])
+        return {"index": index, "message": self.message, "finish_reason": self.finish}
+
+
+class Recording:
+    """Observe only public SSE frames, including alias and cache replays."""
+
+    def __init__(self, meter, row, snapshot):
+        self.meter = meter
+        self.row = row
+        self.snapshot = snapshot
+        self.body = {}
+        self.choices = defaultdict(Choice)
+        self.size = 0
+
+    def append(self, raw):
+        chunk = json.loads(raw.removeprefix(b"data: "))
+        if "error" in chunk:
+            return raw
+        chunk["id"] = self.row.id
+        self.size += len(raw)
+        if self.size <= WIRE_LIMIT:
+            for choice in chunk["choices"]:
+                self.choices[choice["index"]].add(choice)
+            self.body.update(
+                {k: v for k, v in chunk.items() if k != "choices" and v is not None}
+            )
+        return b"data: " + render(chunk) + b"\n\n"
+
+    def result(self):
+        if not self.choices:
+            raise ValueError
+        self.body["choices"] = [self.choices[i].result(i) for i in sorted(self.choices)]
+        return self.body
+
+    async def frame(self, raw):
+        if raw != b"data: [DONE]\n\n":
+            if len(raw) >= LARGE:
+                return await compute(self.append, raw)
+            return self.append(raw)
+        if self.size > WIRE_LIMIT:
+            return stream_error(
+                code="chat_storage_limit",
+                status=413,
+                message="Chat stream exceeded the storage limit",
+            ).encode()
+        try:
+            body = await compute(self.result)
+            await persist(self.meter, self.row, self.snapshot, body)
+        except (HTTPException, SQLAlchemyError, ValueError, TypeError):
+            return stream_error(
+                code="chat_storage_unavailable",
+                status=503,
+                message="Could not save this chat completion",
+            ).encode()
+        return raw
 
 
 def check(key):
