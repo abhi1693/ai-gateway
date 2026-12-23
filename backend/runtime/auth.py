@@ -8,7 +8,8 @@ import json
 import re
 import secrets
 import time
-from typing import Annotated, Literal
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, Literal
 from urllib.parse import quote_plus, urlencode, urlsplit
 
 import browser_sessions as sessions
@@ -17,11 +18,12 @@ import httpx
 import jwt
 from async_work import TLS, compute, decode
 from browser_sessions import FLOW, cookie
-from fastapi import HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field, SecretStr
 from settings import Environment, Strict
 from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 ALGS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "EdDSA"]
@@ -55,7 +57,7 @@ class Login(Strict):
     secret: SecretStr = SecretStr("")
 
     @classmethod
-    def load(cls):
+    def load(cls) -> "Login | None":
         env = IdentitySettings()
         if not env.oidc_issuer and not env.oidc_client_id:
             return None
@@ -154,7 +156,15 @@ class Registration(Strict):
     redirect: str
 
 
-def auth_routes(api, engine, cfg, transport=None):
+type SessionDependency = Callable[[Request], Awaitable[dict[str, Any]]]
+
+
+def auth_routes(
+    api: FastAPI,
+    engine: AsyncEngine,
+    cfg: Login | None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[SessionDependency, SessionDependency]:
     origins = {}
     if cfg:
         for value in (cfg.origin, *cfg.additional_origins):
@@ -316,6 +326,7 @@ def auth_routes(api, engine, cfg, transport=None):
 
     async def start(request: Request, *, register: bool, previous: str | None = None):
         origin = request_origin(request)
+        assert cfg is not None
         try:
             doc = await metadata()
         except errors:

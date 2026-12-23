@@ -1,7 +1,8 @@
 """Prepare workspace provider credentials and probe catalogs without inference."""
 
+from collections.abc import Awaitable, Callable
 from time import monotonic
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import database as db
 import httpx
@@ -9,10 +10,16 @@ import provider_oauth
 from async_work import compute
 from endpoints import validate_destination
 from fastapi import HTTPException
+from providers import ProviderChoice
+from providers.base import Definition
 from pydantic import Field, SecretStr
 from settings import CircuitBreaker, FeatureFlags, Name, Provider, Strict
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 import catalog as discovery
+
+if TYPE_CHECKING:
+    from pool import Pool
 
 
 class ProviderCredentials(Strict):
@@ -50,14 +57,20 @@ class ConnectionReport(Strict):
 
 
 class WorkspaceConnections:
-    def __init__(self, engine, entries, choices, pools):
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        entries: dict[str, Definition],
+        choices: list[ProviderChoice],
+        pools: "dict[str, Pool] | None",
+    ) -> None:
         self.engine = engine
         self.entries = entries
         self.choices = {choice.id: choice for choice in choices}
         self.pools = pools if pools is not None else {}
 
     @staticmethod
-    def api_key(body, url, creating):
+    def api_key(body: ProviderCredentials, url: str, creating: bool) -> str | None:
         key = body.api_key.get_secret_value() if body.api_key is not None else None
         if body.method == "keyless":
             if key:
@@ -71,7 +84,9 @@ class WorkspaceConnections:
             raise HTTPException(422, "API keys require HTTPS.")
         return key
 
-    async def prepare(self, body: ProviderCredentials, *, creating: bool):
+    async def prepare(
+        self, body: ProviderCredentials, *, creating: bool
+    ) -> tuple[Provider, str | None]:
         selected = self.choices.get(body.provider_id)
         if not selected or body.method not in selected.methods:
             raise HTTPException(403, "Provider or authentication method unavailable")
@@ -118,7 +133,8 @@ class WorkspaceConnections:
                 raise HTTPException(
                     409, "Provider account changed. Reload before testing."
                 )
-            provider, key = await self.prepare(settings, creating=name is None)
+            provider, draft_key = await self.prepare(settings, creating=name is None)
+            key: str | Callable[[], Awaitable[dict[str, str]]] | None = draft_key
             if key is None:
                 # A masked key never travels through the form or to a replacement host.
                 if (
@@ -127,7 +143,12 @@ class WorkspaceConnections:
                     or name not in row.credentials
                 ):
                     raise HTTPException(422, "Enter a new API key for this URL.")
-                key = await compute(db.read_key, row, name)
+                saved_key = await compute(db.read_key, row, name)
+                if isinstance(saved_key, dict):
+                    raise HTTPException(
+                        409, "Provider account changed. Reload before testing."
+                    )
+                key = saved_key
         elif existing:
             provider = Provider.model_validate(existing)
             key = await compute(provider_oauth.credential, self.engine, row, name)
@@ -148,7 +169,7 @@ class WorkspaceConnections:
             )
         return account
 
-    async def test(self, owner, body):
+    async def test(self, owner: str, body: ConnectionTest) -> ConnectionReport:
         async with db.AsyncSession(self.engine) as session:
             row = await db.require_workspace(session, owner)
         connection = await self.resolve(row, body.account, body.settings)

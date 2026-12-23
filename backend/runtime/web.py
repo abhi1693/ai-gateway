@@ -4,11 +4,15 @@ import base64
 import hashlib
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from async_work import file_io
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+
+if TYPE_CHECKING:
+    from auth import SessionDependency
 
 # Select the immutable static export once at import, before starting the server.
 ROOT = Path(__file__).parent / "web"
@@ -17,7 +21,9 @@ if not ROOT.exists():
 ASSETS = ROOT / "_next" if (ROOT / "_next").is_dir() else None
 
 
-def mount_pages(api, account, require):
+def mount_pages(
+    api: FastAPI, account: "SessionDependency", require: "SessionDependency"
+) -> None:
     if ASSETS is not None:
         api.mount("/_next", StaticFiles(directory=ASSETS, check_dir=False), name="next")
 

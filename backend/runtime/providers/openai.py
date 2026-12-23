@@ -46,7 +46,7 @@ class OpenAI(Definition):
 
     oauth: Literal["subscription"] = "subscription"
     oauth_description: ClassVar[str | None] = "Use your ChatGPT subscription"
-    token_field: str = "max_completion_tokens"
+    token_field: Literal["max_completion_tokens"] = "max_completion_tokens"
 
     model_type: ClassVar[type[Model]] = GPT
     model_families: ClassVar[tuple[type[Model], ...]] = (

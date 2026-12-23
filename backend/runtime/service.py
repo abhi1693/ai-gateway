@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from typing import Any
 from weakref import WeakValueDictionary
 
 import database as db
@@ -23,12 +24,13 @@ from gateway import gateway
 from job_runner import JobRunner
 from model_registry.resolve import bindings
 from provider_oauth import credential
-from sqlalchemy import bindparam, literal_column, text
+from sqlalchemy import Row, bindparam, literal_column, text
 from sqlalchemy import select as select_columns
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
+from starlette.types import Receive, Scope, Send
 from token_policy import Meter, Policy
 
 # Keep credentials, the workspace document and rolling token histories out of
@@ -154,7 +156,9 @@ async def load_configuration(engine, token, row, catalog_revision):
     return await compute(prepare)
 
 
-async def deny(scope, receive, send, status, code):
+async def deny(
+    scope: Scope, receive: Receive, send: Send, status: int, code: str
+) -> None:
     if scope["type"] == "websocket":
         return await WebSocket(scope, receive, send).close(code=1008)
     await failure(status, code)(scope, receive, send)
@@ -299,7 +303,14 @@ class Router:
                 self.apps.popitem(last=False)
             return current
 
-    async def dispatch(self, scope, receive, send, token, row):
+    async def dispatch(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        token: db.ApiToken | Row[Any],
+        row: db.Workspace | WorkspaceVersion,
+    ) -> None:
 
         try:
             headers = Headers(scope=scope)

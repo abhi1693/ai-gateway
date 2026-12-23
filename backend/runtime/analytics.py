@@ -10,6 +10,7 @@ from execution import policy_id
 from fastapi import HTTPException
 from settings import Alias, Strict
 from sqlalchemy import or_
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import col
 
 LIMIT = 2000
@@ -166,7 +167,7 @@ def sample(row):
     )
 
 
-async def report(engine, owner, name, days):
+async def report(engine: AsyncEngine, owner: str, name: str, days: int) -> Report:
     async with db.AsyncSession(engine) as s:
         workspace = await db.require_workspace(s, owner)
         graph = db.configuration(workspace).aliases
@@ -226,7 +227,7 @@ async def report(engine, owner, name, days):
             db.select(record.requested, record.data, record.monitor, record.delivery)
             .where(
                 record.owner == owner,
-                or_(record.requested == name, record.trace_id.in_(delegated)),
+                or_(col(record.requested) == name, col(record.trace_id).in_(delegated)),
                 record.created >= time.time() - days * 86400,
             )
             .order_by(record.created.desc(), record.trace_id.desc())

@@ -2,7 +2,7 @@
 
 import json
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import database as db
 import measurements
@@ -19,10 +19,14 @@ from pydantic import Field
 from settings import Strict
 from sqlalchemy import JSON, String, any_, cast, func, or_, text, true
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 import catalog
+
+if TYPE_CHECKING:
+    from pool import Account
 
 
 class Overrides(Strict):
@@ -61,7 +65,9 @@ class Insight(Strict):
     subscription: bool
 
 
-async def save_override(engine, user, name, body):
+async def save_override(
+    engine: AsyncEngine, user: dict[str, Any], name: str, body: OverrideInput
+) -> int:
     async with AsyncSession(engine) as s, s.begin():
         row = await s.get(db.Workspace, user["owner"], with_for_update=True)
         if (
@@ -231,7 +237,15 @@ async def registry_hints(session, config, snapshots):
     return {r.id: r for r in rows}
 
 
-async def enrich(engine, row, items, quotas, settings, *, ranking=False):
+async def enrich(
+    engine: AsyncEngine,
+    row: db.Workspace,
+    items: list[dict[str, Any]],
+    quotas: dict[str, Any],
+    settings: SyncSettings,
+    *,
+    ranking: bool = False,
+) -> list[dict[str, Any]]:
     names = {item["source"].split("/", 1)[1] for item in items}
     now = int(time.time())
     async with AsyncSession(engine) as s:
@@ -282,7 +296,7 @@ async def enrich(engine, row, items, quotas, settings, *, ranking=False):
 
         feeds["registry"] = await registry_hints(s, row.config, snapshots)
 
-    def assemble():
+    def assemble() -> list[dict[str, Any]]:
         for item in items:
             name = item["source"].split("/", 1)[1]
             item["quota"] = quotas.get(name) or usage.get(name)
@@ -499,8 +513,14 @@ def combine(
 
 
 async def refresh(
-    engine, row, accounts, *, interactive=True, settings=None, names=None
-):
+    engine: AsyncEngine,
+    row: db.Workspace,
+    accounts: "list[Account]",
+    *,
+    interactive: bool = True,
+    settings: SyncSettings | None = None,
+    names: set[str] | None = None,
+) -> list[dict[str, Any]] | None:
     facts = {}
     now = int(time.time())
     cfg = await compute(db.configuration, row)

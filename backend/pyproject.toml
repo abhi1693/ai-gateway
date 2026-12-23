@@ -71,6 +71,8 @@ files = [
     "runtime/provider_oauth.py",
     "runtime/file_worker.py",
     "runtime/monitoring.py",
+    "runtime/workspace.py",
+    "runtime/export_openapi.py",
     "runtime/timeline.py",
 ]
 

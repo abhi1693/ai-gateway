@@ -2,15 +2,19 @@
 
 import re
 import time
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import database as db
 from fastapi import HTTPException
 from pool import READ
 from settings import Strict
+from sqlalchemy.ext.asyncio import AsyncEngine
 from token_policy import update_usage, usage
 
 import catalog
+
+if TYPE_CHECKING:
+    from pool import Pool
 
 _SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
 _DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ms|[dhms])")
@@ -158,7 +162,9 @@ def activity_update(meter, previous, total):
     return a
 
 
-async def get_usage(engine, pools, owner, name):
+async def get_usage(
+    engine: AsyncEngine, pools: "dict[str, Pool] | None", owner: str, name: str
+) -> ProviderUsage:
     async def load():
         async with db.AsyncSession(engine) as s:
             row = await db.require_workspace(s, owner)

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from .base import Definition
 from .transport import Payload
@@ -20,7 +20,7 @@ class Groq(Definition):
     speech_prefixes: ClassVar[tuple[str, ...]] = ("canopylabs/orpheus-",)
     speech_formats: ClassVar[tuple[str, ...]] = ("wav",)
 
-    token_field: str = "max_completion_tokens"
+    token_field: Literal["max_completion_tokens"] = "max_completion_tokens"
 
     def preset_voices(self, model: str) -> tuple[str, ...]:
         return {

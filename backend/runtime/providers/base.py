@@ -71,7 +71,7 @@ class Definition(
     name: str
     url: str
     oauth: Literal["subscription", "device", "google", "pkce"] | None = None
-    token_field: str = "max_tokens"
+    token_field: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     local: bool = False
     models_path: str = "/models"
 

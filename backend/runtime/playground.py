@@ -3,24 +3,29 @@
 import asyncio
 import time
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import chat_protocol
 import content_files
 import playground_store as store
 from async_work import complete, compute, decode
 from cryptography.fernet import InvalidToken
-from fastapi import HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response, params
 from jobs import PRIVATE
 from providers import ImageProfile
 from pydantic import Field
 from router_json import render
 from settings import Strict
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 from starlette.datastructures import Headers
 from starlette.types import Message
 from workspace_inference import authorized_call, workspace_credential
+
+if TYPE_CHECKING:
+    from auth import SessionDependency
+    from service import Router
 
 CHAT = "/v1/chat/completions"
 ROOT = "/api/workspace/playground"
@@ -434,7 +439,13 @@ class GatewayResponse(Response):
         return saved and status == "completed" and not recorder.error
 
 
-def install(api, session, engine, router, require):
+def install(
+    api: FastAPI,
+    session: params.Depends,
+    engine: AsyncEngine,
+    router: "Router | None",
+    require: "SessionDependency",
+) -> None:
     @api.get(
         ROOT + "/targets",
         operation_id="listPlaygroundTargets",

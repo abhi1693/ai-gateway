@@ -1,7 +1,7 @@
 """Session-authenticated access to the signed-in workspace's inference queue."""
 
 import time
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import content_files
 import database as db
@@ -9,16 +9,21 @@ import job_store as store
 from async_work import compute
 from chat_protocol import provider_hint
 from cryptography.fernet import InvalidToken
-from fastapi import HTTPException, Path, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Path, Query, Request, Response, params
 from jobs import PRIVATE
 from provider_errors import ProviderError
 from pydantic import Field
 from settings import Strict
 from sqlalchemy import case, func, or_
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import defer
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from workspace_inference import authorized_call
+
+if TYPE_CHECKING:
+    from auth import SessionDependency
+    from service import Router
 
 Job = db.InferenceJob
 JobId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
@@ -137,7 +142,13 @@ async def one(session, user, job_id, *, lock=False):
     return row
 
 
-def install(api, session, engine, router, require):
+def install(
+    api: FastAPI,
+    session: params.Depends,
+    engine: AsyncEngine,
+    router: "Router | None",
+    require: "SessionDependency",
+) -> None:
     path = "/api/workspace/jobs"
 
     @api.get(path, operation_id="listWorkspaceJobs", response_model=WorkspaceJobs)

@@ -4,7 +4,9 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 import console
 import httpx
@@ -14,6 +16,9 @@ from async_work import complete, compute
 from settings import JobSettings
 from sqlalchemy.exc import SQLAlchemyError
 from token_policy import Meter, Policy
+
+if TYPE_CHECKING:
+    from telemetry import Observer
 
 BUSY = frozenset(
     {
@@ -50,7 +55,7 @@ class JobRunner:
         if self.observer:
             self.observer.signals.background_errors.labels(task).inc()
 
-    def cancel(self, identifier):
+    def cancel(self, identifier: str) -> None:
         current = self.active.get(identifier)
         if current:
             current[1].set()
@@ -60,7 +65,7 @@ class JobRunner:
         self.wake.set()
 
     @asynccontextmanager
-    async def lifespan(self, observer):
+    async def lifespan(self, observer: "Observer | None") -> AsyncIterator[None]:
         self.observer = observer
         self.wake = asyncio.Event()
         self.stopping = False

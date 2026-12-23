@@ -1927,6 +1927,11 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
         assert c.get("/api/workspace").json()["providers"]["cloud"]["video_generation"]
         calls.clear()
         assert check(secure, "lab").is_success
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                db, "read_key", lambda row, name: {"access_token": "unexpected"}
+            )
+            assert check(secure, "lab").status_code == 409
         assert calls == [("192.168.23.10", "Bearer original")]
         moved = {**secure, "base_url": "https://192.168.23.11/v1"}
         assert check(moved, "lab").status_code == 422

@@ -1,13 +1,15 @@
 """Account and workspace pages and APIs for signed-in users."""
 
+from collections.abc import AsyncIterator
 from itertools import batched
-from typing import Annotated, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, TypedDict, Unpack
 
 import accounts
 import analytics
 import content_files
 import database as db
 import evaluation
+import httpx
 import insights as model_insights
 import monitoring
 import playground
@@ -25,8 +27,9 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from model_registry import api as registry_api
-from model_registry.schema import Profile
+from pool import Pool
 from providers import ProviderChoice, catalog, definition
+from providers.profile import Profile
 from pydantic import Field, TypeAdapter, ValidationError
 from settings import (
     FEATURE_DEFAULTS,
@@ -40,7 +43,9 @@ from settings import (
     QuotaCaps,
     Strict,
 )
-from subscriptions import routes
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlmodel.ext.asyncio.session import AsyncSession
+from subscriptions import Subscriptions, routes
 from telemetry import Observer
 from token_policy import Policy, TokenState
 from web import mount_pages
@@ -51,6 +56,9 @@ from workspace_connections import (
     ProviderInput,
     WorkspaceConnections,
 )
+
+if TYPE_CHECKING:
+    from service import Router
 
 
 class Switch(Strict):
@@ -151,18 +159,18 @@ class Catalog(Strict):
     error: str | None = None
 
 
-def catalog_bytes(item, *, separate=False):
+def catalog_bytes(item: dict[str, Any], *, separate: bool = False) -> bytes:
     if separate:
         metadata = Catalog.model_validate({**item, "insights": None})
         return metadata.model_dump_json(exclude={"insights"}).encode()
     return Catalog.model_validate(item).model_dump_json().encode()
 
 
-def insight_bytes(batch):
+def insight_bytes(batch: tuple[tuple[str, Any], ...]) -> bytes:
     return INSIGHTS.dump_json(INSIGHTS.validate_python(dict(batch), strict=True))
 
 
-async def catalogs_response(items):
+async def catalogs_response(items: list[dict[str, Any]]) -> Response:
     # Validate before sending any bytes. Large catalogs otherwise create and
     # discard thousands of nested Pydantic models in one event loop turn.
     parts = [b"["]
@@ -209,6 +217,17 @@ class ConnectionChanges(TypedDict, total=False):
     method: str
 
 
+class WorkspaceChanges(ConnectionChanges, total=False):
+    label: str
+    model: str
+    projects: list[str] | None
+    quota_caps: QuotaCaps
+    quota_tracking: QuotaCaps
+    feature_change: FeatureChange
+    alias: Alias
+    revision: int | None
+
+
 class ConnectionUpdate(Strict):
     circuit_breaker: CircuitBreaker | None = None
     name: Name
@@ -229,8 +248,14 @@ class SubscriptionBudget(Revision):
 
 
 def workspace_app(
-    engine, login=None, transport=None, *, pools=None, subscriptions=None, router=None
-):
+    engine: AsyncEngine,
+    login: Login | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    pools: dict[str, Pool] | None = None,
+    subscriptions: Subscriptions | None = None,
+    router: "Router | None" = None,
+) -> FastAPI:
     from contextlib import asynccontextmanager
 
     from console import RequestLog, annotate, log
@@ -243,9 +268,9 @@ def workspace_app(
     cache = router.cache if router is not None else Cache()
 
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with observer.lifespan(app), cache.lifespan():
-            if router is not None and engine is not None:
+            if router is not None:
                 async with router.jobs.lifespan(observer):
                     yield
             else:
@@ -269,7 +294,7 @@ def workspace_app(
     session = Depends(require)
 
     @api.exception_handler(Exception)
-    async def unexpected(request, exc):
+    async def unexpected(request: Request, exc: Exception) -> JSONResponse:
         # Starlette's outer error handler runs after the HTTP middleware.
         # Keep its generated ID even on an unhandled application error.
         clock = request.scope.get("timeline")
@@ -281,7 +306,9 @@ def workspace_app(
         )
 
     @api.exception_handler(db.WorkspaceMissing)
-    async def missing_workspace(request, exc):
+    async def missing_workspace(
+        request: Request, exc: db.WorkspaceMissing
+    ) -> JSONResponse:
         return JSONResponse(
             {"detail": "Workspace not found"},
             status_code=404,
@@ -289,7 +316,7 @@ def workspace_app(
         )
 
     @api.exception_handler(SQLAlchemyError)
-    async def unavailable(request, exc):
+    async def unavailable(request: Request, exc: SQLAlchemyError) -> JSONResponse:
         annotate(error="configuration_unavailable")
         log.warning("Database unavailable (%s)", type(exc).__name__)
         return JSONResponse(
@@ -299,7 +326,7 @@ def workspace_app(
         )
 
     @api.exception_handler(RequestValidationError)
-    async def invalid(request, exc):
+    async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
         from contracts import Issue
 
         for error in exc.errors():
@@ -313,9 +340,17 @@ def workspace_app(
                 )
         return JSONResponse({"detail": "Invalid input"}, 422)
 
-    async def run(user, action, **kw):
+    async def run(
+        user: dict[str, Any],
+        action: str,
+        *,
+        name: str,
+        **changes: Unpack[WorkspaceChanges],
+    ) -> JSONResponse:
         try:
-            result = await db.mutate(engine, user["owner"], action, **kw)
+            result = await db.mutate(
+                engine, user["owner"], action, name=name, **changes
+            )
         except db.WorkspaceMissing:
             raise
         except db.ConnectionConflict as exc:
@@ -334,9 +369,9 @@ def workspace_app(
         except (ValueError, OSError):
             raise HTTPException(400, "Invalid operation") from None
         if action == "revoke":
-            await cache.purge(user["owner"], "token", kw["name"])
+            await cache.purge(user["owner"], "token", name)
         if action in ("delete_alias", "update_alias"):
-            await cache.purge(user["owner"], "alias", kw["name"])
+            await cache.purge(user["owner"], "alias", name)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     accounts.install(api, account_session, engine, subscriptions, cache)
@@ -357,7 +392,9 @@ def workspace_app(
         operation_id="setVideoGeneration",
         response_model=Revision,
     )
-    async def set_video(name: Name, body: VideoSetting, user=session):
+    async def set_video(
+        name: Name, body: VideoSetting, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(
             user,
             "enable_video" if body.enabled else "disable_video",
@@ -370,7 +407,9 @@ def workspace_app(
         operation_id="setSubscriptionBudget",
         response_model=Revision,
     )
-    async def subscription_budget(name: Name, body: SubscriptionBudget, user=session):
+    async def subscription_budget(
+        name: Name, body: SubscriptionBudget, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         if body.quota_caps.keys() & body.quota_tracking.keys():
             raise HTTPException(422, "Choose one policy per window")
         windows = body.quota_caps.keys() | body.quota_tracking.keys()
@@ -399,7 +438,9 @@ def workspace_app(
         operation_id="getProviderUsage",
         response_model=ProviderUsage,
     )
-    async def provider_usage(name: Name, user=session):
+    async def provider_usage(
+        name: Name, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         report = await get_usage(engine, pools, user["owner"], name)
         return JSONResponse(report.model_dump(), headers={"Cache-Control": "no-store"})
 
@@ -409,7 +450,7 @@ def workspace_app(
         response_model=list[Catalog],
     )
     async def models(
-        user=session,
+        user: Annotated[dict[str, Any], session],
         account: Annotated[
             list[Name] | None,
             Query(
@@ -417,8 +458,8 @@ def workspace_app(
                 description="Only refresh these provider accounts in the current workspace.",
             ),
         ] = None,
-    ):
-        async with db.AsyncSession(engine) as session:
+    ) -> Response:
+        async with AsyncSession(engine) as session:
             row = await db.require_workspace(session, user["owner"])
         pool = (pools or {}).get(row.id)
         items = await model_insights.refresh(
@@ -427,6 +468,7 @@ def workspace_app(
             list(pool.accounts) if pool else [],
             names=set(account) if account is not None else None,
         )
+        assert items is not None
         return await catalogs_response(items)
 
     @api.put(
@@ -434,7 +476,11 @@ def workspace_app(
         operation_id="saveModelMetadata",
         response_model=Revision,
     )
-    async def override(name: Name, body: model_insights.OverrideInput, user=session):
+    async def override(
+        name: Name,
+        body: model_insights.OverrideInput,
+        user: Annotated[dict[str, Any], session],
+    ) -> Revision:
         return Revision(
             revision=await model_insights.save_override(engine, user, name, body)
         )
@@ -442,11 +488,11 @@ def workspace_app(
     @api.get(
         "/api/workspace", operation_id="getWorkspace", response_model=WorkspaceInfo
     )
-    async def config(user=session):
+    async def config(user: Annotated[dict[str, Any], session]) -> JSONResponse:
         data = await db.mutate(engine, user["owner"], "show", include_profiles=True)
         return await compute(workspace_response, data, user["csrf"])
 
-    def workspace_response(data, csrf):
+    def workspace_response(data: dict[str, Any], csrf: str) -> JSONResponse:
         by_id = {
             item.id: Profile.model_validate(item.profile)
             for item in data.pop("provider_profiles")
@@ -481,7 +527,12 @@ def workspace_app(
         operation_id="updateAlias",
         response_model=Revision,
     )
-    async def save_alias(request: Request, name: Name, body: AliasChange, user=session):
+    async def save_alias(
+        request: Request,
+        name: Name,
+        body: AliasChange,
+        user: Annotated[dict[str, Any], session],
+    ) -> JSONResponse:
         if body.alias.search_provider == "searxng" and not searxng.endpoint():
             raise HTTPException(400, "SearXNG is not configured.")
         return await run(
@@ -497,7 +548,9 @@ def workspace_app(
         operation_id="deleteAlias",
         response_model=Revision,
     )
-    async def delete_alias(name: Name, revision: int, user=session):
+    async def delete_alias(
+        name: Name, revision: int, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(user, "delete_alias", name=name, revision=revision)
 
     @api.get(
@@ -506,8 +559,11 @@ def workspace_app(
         response_model=analytics.Report,
     )
     async def alias_report(
-        name: Name, response: Response, days: int = Query(7, ge=1, le=30), user=session
-    ):
+        name: Name,
+        response: Response,
+        user: Annotated[dict[str, Any], session],
+        days: int = Query(7, ge=1, le=30),
+    ) -> analytics.Report:
         response.headers["Cache-Control"] = "no-store"
         return await analytics.report(engine, user["owner"], name, days)
 
@@ -522,8 +578,8 @@ def workspace_app(
         body: evaluation.Trial,
         request: Request,
         response: Response,
-        user=session,
-    ):
+        user: Annotated[dict[str, Any], session],
+    ) -> evaluation.Result:
         response.headers["Cache-Control"] = "no-store"
         return await evaluation.trial(engine, router, user, name, body, request)
 
@@ -532,7 +588,9 @@ def workspace_app(
         operation_id="saveFeatures",
         response_model=Revision,
     )
-    async def save_features(name: Name, body: FeatureChange, user=session):
+    async def save_features(
+        name: Name, body: FeatureChange, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(user, "features", name=name, feature_change=body)
 
     @api.post(
@@ -540,7 +598,11 @@ def workspace_app(
         operation_id="testConnection",
         response_model=ConnectionReport,
     )
-    async def test_connection(body: ConnectionTest, response: Response, user=session):
+    async def test_connection(
+        body: ConnectionTest,
+        response: Response,
+        user: Annotated[dict[str, Any], session],
+    ) -> ConnectionReport:
         """Read the model catalog using a draft or an existing account. No inference."""
         response.headers["Cache-Control"] = "no-store"
         return await connections.test(user["owner"], body)
@@ -555,7 +617,12 @@ def workspace_app(
         operation_id="updateProvider",
         response_model=Revision,
     )
-    async def save(request: Request, name: Name, body: ProviderInput, user=session):
+    async def save(
+        request: Request,
+        name: Name,
+        body: ProviderInput,
+        user: Annotated[dict[str, Any], session],
+    ) -> JSONResponse:
         provider, key = await connections.prepare(
             body, creating=request.method == "POST"
         )
@@ -578,7 +645,9 @@ def workspace_app(
         operation_id="updateConnection",
         response_model=Revision,
     )
-    async def update_connection(name: Name, body: ConnectionUpdate, user=session):
+    async def update_connection(
+        name: Name, body: ConnectionUpdate, user: Annotated[dict[str, Any], session]
+    ) -> Revision:
         changes: ConnectionChanges = {
             "defaults": body.defaults,
             "video_generation": body.video_generation,
@@ -612,7 +681,9 @@ def workspace_app(
         operation_id="deleteProvider",
         response_model=Revision,
     )
-    async def remove(name: Name, user=session):
+    async def remove(
+        name: Name, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(user, "remove", name=name)
 
     @api.put(
@@ -620,7 +691,9 @@ def workspace_app(
         operation_id="saveModelRule",
         response_model=Revision,
     )
-    async def switch(name: Name, body: Switch, user=session):
+    async def switch(
+        name: Name, body: Switch, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(
             user, "enable" if body.enabled else "disable", name=name, model=body.model
         )
@@ -630,13 +703,17 @@ def workspace_app(
         operation_id="deleteModelRule",
         response_model=Revision,
     )
-    async def reset(name: Name, model: str, user=session):
+    async def reset(
+        name: Name, model: str, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(user, "reset", name=name, model=model)
 
     @api.post(
         "/api/workspace/tokens", operation_id="createToken", response_model=TokenSecret
     )
-    async def create(body: Token, user=session):
+    async def create(
+        body: Token, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         try:
             result = await db.issue(engine, user, body.name, body.project, body.policy)
         except ValueError:
@@ -650,7 +727,9 @@ def workspace_app(
         operation_id="updateToken",
         response_model=dict[str, str],
     )
-    async def edit(identifier: str, body: TokenEdit, user=session):
+    async def edit(
+        identifier: str, body: TokenEdit, user: Annotated[dict[str, Any], session]
+    ) -> dict[str, str]:
         try:
             result = await db.manage_token(engine, user, identifier, body)
             await cache.purge(user["owner"], "token", identifier)
@@ -665,7 +744,9 @@ def workspace_app(
         operation_id="setTokenStatus",
         response_model=dict[str, str],
     )
-    async def status(identifier: str, body: TokenStatus, user=session):
+    async def status(
+        identifier: str, body: TokenStatus, user: Annotated[dict[str, Any], session]
+    ) -> dict[str, str]:
         try:
             result = await db.manage_token(engine, user, identifier, paused=body.paused)
             if body.paused:
@@ -679,7 +760,9 @@ def workspace_app(
         operation_id="rotateToken",
         response_model=TokenSecret,
     )
-    async def rotate(identifier: str, user=session):
+    async def rotate(
+        identifier: str, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         try:
             result = await db.manage_token(engine, user, identifier)
             await cache.purge(user["owner"], "token", identifier)
@@ -692,7 +775,9 @@ def workspace_app(
         operation_id="renameToken",
         response_model=dict[str, str],
     )
-    async def rename(identifier: str, body: TokenLabel, user=session):
+    async def rename(
+        identifier: str, body: TokenLabel, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(user, "rename", name=identifier, label=body.name)
 
     @api.delete(
@@ -700,7 +785,9 @@ def workspace_app(
         operation_id="revokeToken",
         response_model=dict[str, bool],
     )
-    async def revoke(identifier: str, user=session):
+    async def revoke(
+        identifier: str, user: Annotated[dict[str, Any], session]
+    ) -> JSONResponse:
         return await run(user, "revoke", name=identifier)
 
     return api

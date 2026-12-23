@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from logging.handlers import QueueHandler, QueueListener
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from settings import RuntimeSettings
 from timeline import Timeline
@@ -130,7 +130,12 @@ def event(level: int, **fields: object) -> None:
     )
 
 
-def annotate(**fields):
+def annotate(
+    *,
+    cost_reason: str | None = None,
+    provider_error: dict[str, Any] | None = None,
+    **fields: object,
+) -> None:
     context = _context.get()
     if context is not None:
         clock, saved, _ = context
@@ -148,12 +153,12 @@ def annotate(**fields):
         if "error" in fields:
             clock.error = str(saved["error"])
             # Bind the status to this failure only, including nested calls.
-            clock.cost_reason = fields.get("cost_reason")
+            clock.cost_reason = cost_reason
             if clock.cost_reason:
                 saved["cost_reason"] = label(clock.cost_reason)
             else:
                 saved.pop("cost_reason", None)
-            clock.provider_error = fields.get("provider_error")
+            clock.provider_error = provider_error
             status = fields.get("provider_status")
             if type(status) is int and 100 <= status <= 599:
                 clock.provider_status = saved["provider_status"] = status

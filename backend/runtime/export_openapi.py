@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from auth import Login
+from sqlalchemy.ext.asyncio import create_async_engine
 from workspace import workspace_app
 
 if __name__ == "__main__":
@@ -13,7 +14,8 @@ if __name__ == "__main__":
         origin="http://localhost:4501",
     )
     backend = Path(__file__).resolve().parents[1]
-    app = workspace_app(None, login)
+    # No connection is opened while registering routes.
+    app = workspace_app(create_async_engine("postgresql+psycopg://"), login)
     app.version = json.loads((backend / "package.json").read_text())["version"]
     schema = app.openapi()
     output = backend.parent / "frontend" / "openapi.json"

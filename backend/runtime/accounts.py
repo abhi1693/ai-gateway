@@ -2,18 +2,23 @@
 
 import time
 from contextlib import nullcontext
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import database as db
 from browser_sessions import BrowserAccounts
-from fastapi import HTTPException, Path, Response
+from fastapi import FastAPI, HTTPException, Path, Response, params
 from pydantic import Field, field_validator
 from settings import DEFAULT_CATALOG_MINUTES, CatalogMinutes, Strict
 from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import Select
 from token_policy import Policy, TokenState, snapshot
+
+if TYPE_CHECKING:
+    from caching.config import Cache
+    from subscriptions import Subscriptions
 
 W = db.Workspace
 T = db.ApiToken
@@ -134,7 +139,13 @@ async def summary(s, row):
     )
 
 
-def install(api, session, engine, subscriptions, cache):
+def install(
+    api: FastAPI,
+    session: params.Depends,
+    engine: AsyncEngine,
+    subscriptions: "Subscriptions | None",
+    cache: "Cache",
+) -> None:
     @api.get("/api/account", operation_id="getAccount", response_model=AccountInfo)
     async def account(response: Response, user=session):
         response.headers["Cache-Control"] = "no-store"

@@ -27,7 +27,7 @@ from websockets.exceptions import WebSocketException
 from catalog import resolve_headers
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
     from ssl import SSLContext
 
     from fastapi import FastAPI
@@ -268,7 +268,7 @@ async def settle(meter, key, usage, connected, success):
 def install(
     api: "FastAPI",
     cfg: "Settings",
-    bindings: "dict[str, tuple[str, dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext, str]]",
+    bindings: "Mapping[str, tuple[str, dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext, str]]",
     services: "dict[str, Definition]",
     disabled: dict[str, list[str]],
     registered: "dict[str, Binding]",

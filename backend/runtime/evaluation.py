@@ -1,19 +1,24 @@
 """Replay one curated case through the ordinary, metered authorization path."""
 
 import time
+from typing import TYPE_CHECKING, Any
 
 import database as db
 import execution
 import httpx
 from async_work import compute, decode
 from contracts import Issue
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from policies import LIMIT_FIELDS
 from pydantic import Field
 from replay_checks import accepted, compile_checks
 from router_json import render
 from settings import Strict
+from sqlalchemy.ext.asyncio import AsyncEngine
 from token_policy import Policy
+
+if TYPE_CHECKING:
+    from service import Router
 
 
 class Trial(Strict):
@@ -48,7 +53,14 @@ class Result(Strict):
     web_operations: int = 0
 
 
-async def trial(engine, router, user, name, case, request):
+async def trial(
+    engine: AsyncEngine,
+    router: "Router | None",
+    user: dict[str, Any],
+    name: str,
+    case: Trial,
+    request: Request,
+) -> Result:
     if not router:
         raise HTTPException(503, "Inference unavailable")
     if case.request.keys() & {

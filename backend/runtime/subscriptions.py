@@ -5,17 +5,20 @@ import json
 import secrets
 import shutil
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal, Unpack
 from weakref import WeakValueDictionary
 
 import database as db
 from async_work import decode, file_io
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, params
 from fastapi.responses import JSONResponse
 from pool import Account
 from settings import AccountDefaults, Name, Strict
 from sqlmodel.ext.asyncio.session import AsyncSession
 from websockets.asyncio.client import connect
+
+if TYPE_CHECKING:
+    from workspace import ConnectionChanges
 
 
 class Challenge(Strict):
@@ -160,11 +163,11 @@ class Subscriptions:
         self.workers = workers
         self.pending = {}
         # Only active sign-ins and workspace mutations need to retain a lock.
-        self.locks = WeakValueDictionary()
+        self.locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.starting = set()
         self.expirations = set()
 
-    def lock(self, owner):
+    def lock(self, owner: str) -> asyncio.Lock:
         return self.locks.setdefault(owner, asyncio.Lock())
 
     async def discard(self, pending):
@@ -280,8 +283,14 @@ class Subscriptions:
             return Progress(status="connected")
 
     async def update_connection(
-        self, user, name, replacement, revision, subscription, **changes
-    ):
+        self,
+        user: dict[str, Any],
+        name: str,
+        replacement: str,
+        revision: int | None,
+        subscription: bool,
+        **changes: Unpack["ConnectionChanges"],
+    ) -> int:
         owner = user["owner"]
         async with self.lock(owner):
             pending = self.pending.get(owner)
@@ -322,7 +331,9 @@ class Subscriptions:
             await self.workers.replace(owner, name, None, auto_reset)
 
 
-def routes(api, session, subscriptions):
+def routes(
+    api: FastAPI, session: params.Depends, subscriptions: Subscriptions | None
+) -> None:
     def manager():
         if subscriptions is None:
             raise HTTPException(503, "Device login unavailable")
