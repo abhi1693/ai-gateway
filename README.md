@@ -439,6 +439,8 @@ The [file and playback contract](docs/api-v1.md#files-and-conversation-history) 
 
 Choose **Restart job** in the list or on the detail page to run a finished job again. This creates a new job with the same input and target, its own ID and a link to the original. The original result and trace stay unchanged. The router checks current permissions and limits, and another run may incur provider charges. If the original token is unavailable, choose an active token. For older jobs without a saved input, re-enter the prompt or JSON in Playground. Revoking a token cancels outstanding jobs and leaves finished jobs available until their normal expiry.
 
+For [bulk inference](docs/api-v1.md#bulk-inference), use `POST /v1/batches` with up to 100 inline requests or an uploaded JSONL file. Each item runs as a separate job and can use its own model or alias. Standard provider rates apply by default.
+
 Submit a non-streaming Chat Completions body to `POST /v1/jobs` with a stable `Idempotency-Key`. Poll the returned location or subscribe to its `/events` stream, then fetch `/result`. Use `DELETE` to cancel or erase a saved answer. To run the saved request again, send `POST /v1/jobs/{id}/restart` with a new idempotency key and an empty body. [See the API contract and an async example](docs/api-v1.md#background-inference).
 
 For eligible OpenAI text jobs, add `X-AI-Processing: batch` or choose **OpenAI Batch** when restarting a job. [OpenAI Batch](https://developers.openai.com/api/docs/guides/batch) offers discounted processing with a 24-hour window. Standard processing remains the default for new jobs.

@@ -6,6 +6,7 @@ import re
 import time
 from functools import wraps
 
+import batches
 import content_files
 import job_store as store
 from async_work import compute
@@ -157,6 +158,8 @@ def install(api, cfg, selection, disabled):
         if job.trace_id:
             response.headers["X-AI-Trace-ID"] = job.trace_id
         return response
+
+    batches.install(api, submission, endpoint, result)
 
     @api.get("/v1/jobs/{job_id}/events")
     @endpoint

@@ -191,41 +191,65 @@ async def authorize(session, meter, *, read=True):
 
 
 async def enqueue(meter, job, limit):
-    # Serialize the count/insert across every token of this workspace.
-    async with AsyncSession(meter.engine) as session, session.begin():
+    rows, created = await enqueue_many(meter, [job], limit)
+    return describe(rows[0]), created
+
+
+async def enqueue_many(meter, jobs, limit):
+    # Serialize the entire admission across every token of this workspace.
+    async with (
+        AsyncSession(meter.engine, expire_on_commit=False) as session,
+        session.begin(),
+    ):
         await authorize(session, meter, read=False)
-        previous = (await session.exec(SUMMARY.where(Job.dedupe == job.dedupe))).first()
         now = time.time()
-        if (
-            previous
-            and previous.finished
-            and previous.finished <= now - RETENTION_SECONDS
+        prior = {
+            j.dedupe: j
+            for j in await session.exec(
+                SUMMARY.where(Job.dedupe.in_([j.dedupe for j in jobs]))
+            )
+        }
+        if prior and all(
+            j.finished and j.finished <= now - RETENTION_SECONDS for j in prior.values()
         ):
-            await session.delete(previous)
+            for old in prior.values():
+                await session.delete(old)
             await session.flush()
-        elif previous:
+        elif prior:
+            # Partial replay could charge the caller twice for a completed item.
             if (
-                previous.scope != job.scope
-                or previous.token_id != job.token_id
-                or previous.owner != job.owner
-                or previous.restart_of != job.restart_of
-                or previous.fingerprint != job.fingerprint
+                len(prior) != len(jobs)
+                or len({j.group_id for j in prior.values()}) != 1
             ):
                 raise HTTPException(409, "idempotency_conflict")
-            return describe(previous), False
-        count = await session.scalar(
-            select(func.count())
-            .select_from(Job)
-            .where(
-                Job.owner == job.owner,
-                Job.finished.is_(None),
-                or_(Job.status != "queued", Job.deadline > now),
-            )
+            for job in jobs:
+                old = prior[job.dedupe]
+                if (
+                    old.scope != job.scope
+                    or old.token_id != job.token_id
+                    or old.owner != job.owner
+                    or old.restart_of != job.restart_of
+                    or old.fingerprint != job.fingerprint
+                ):
+                    raise HTTPException(409, "idempotency_conflict")
+            return [prior[job.dedupe] for job in jobs], False
+        await check_capacity(session, meter.owner, limit, len(jobs), now)
+        session.add_all(jobs)
+    return jobs, True
+
+
+async def check_capacity(session, owner, limit, size, now):
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.owner == owner,
+            Job.finished.is_(None),
+            or_(Job.status != "queued", Job.deadline > now),
         )
-        if count >= limit:
-            raise HTTPException(429, "job_queue_full")
-        session.add(job)
-        return describe(job), True
+    )
+    if count + size > limit:
+        raise HTTPException(429, "job_queue_full")
 
 
 def retained(now):
@@ -573,4 +597,9 @@ async def cleanup(engine):
                     cost_reason=None,
                 )
             )
+        await session.exec(
+            delete(db.BatchInput).where(
+                db.BatchInput.created <= now - RETENTION_SECONDS
+            )
+        )
         await session.exec(delete(Job).where(Job.finished <= now - RETENTION_SECONDS))

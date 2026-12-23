@@ -16,6 +16,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Both Anthropic ro
 | `POST /v1/audio/translations` | Translate one audio file into English using an authorized model or alias. |
 | `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
+| `POST /v1/batches` | Queue a group of non-streaming Chat Completions requests. See [bulk inference](#bulk-inference). |
 | `POST /v1/rerank` | Rank text documents against a query and return their original indices and relevance scores. |
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
 | `POST /v1/embeddings` | Return indexed vectors for a single input or a batch, with input usage. |
@@ -511,6 +512,43 @@ Set `"include_input":false` to suppress this projection. SSE streams, job listin
 Send `POST /v1/jobs/{id}/continue` with `{"content":"Shorten the second paragraph."}` under the original authorization and a fresh idempotency key. The router creates a **new job** with the original messages, files and settings, followed by the last assistant text or audio transcript and the new user turn. The original result must still be available. Image-only and video-only answers without text have no assistant turn to continue. All limits and permissions are rechecked. Each child job retains its own encrypted copy of the conversation. Erasing a parent result leaves those copies and the parent's encrypted restart input under their own retention rules.
 
 In the signed-in workspace, **Continue in Playground** copies the visible user and assistant text into a draft. **Reuse prompt** uses just the latest user text. Neither action copies hidden instructions or the original input files. Review the target, token and output format, and reattach any files you need. Sending saves an independent [Playground conversation](../README.md#playground) until deleted. **Restart job** replays the saved request as a background job. Both live and queued requests can incur provider charges.
+
+## Bulk inference
+
+Send up to 100 non-streaming Chat Completions requests in one submission. Each item may select a different authorized provider model or workspace alias. The gateway checks all request shapes, routing grants and queue capacity before committing the batch. Workers check live model availability and enforce normal limits, budgets and authorization for each job. One failed job does not cancel its siblings.
+
+```sh
+curl "$GATEWAY_ORIGIN/v1/batches" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Idempotency-Key: report-42" \
+  -H "Content-Type: application/json" \
+  -d '{"requests":[
+    {"custom_id":"summary","body":{"model":"writer","messages":[{"role":"user","content":"Summarize the benefits of caching."}]}},
+    {"custom_id":"review","body":{"model":"research","messages":[{"role":"user","content":"List common cache invalidation errors."}]}}
+  ]}'
+```
+
+Replace the example aliases with targets visible to your token. Use a stable idempotency key for retries. Reusing it with different items during retention returns 409. Each `custom_id` must be unique within the submission and contain 1–128 printable characters. The 8 MiB submission limit includes multipart overhead. Individual job limits still apply. Input history is omitted from results unless you set `include_input: true` in the item body.
+
+For the [OpenAI Batch](https://developers.openai.com/api/docs/guides/batch) file workflow, upload a multipart `file` with `purpose=batch` to `POST /v1/files`. Each JSONL line uses the item format above with `"method":"POST"` and `"url":"/v1/chat/completions"`. Submit the following JSON with the uploaded file's ID.
+
+```json
+{"input_file_id":"file-…","endpoint":"/v1/chat/completions","completion_window":"24h"}
+```
+
+**Processing and cost.** Both formats default to standard gateway jobs at normal provider rates. The accepted `24h` field is for client compatibility. The configured queue and result lifetimes apply. For eligible OpenAI requests only, send `X-AI-Processing: batch` to opt into the discounted processing described below. An incompatible item rejects the entire submission.
+
+| Request | Result |
+| --- | --- |
+| `GET /v1/batches` | Latest 20 visible groups |
+| `GET /v1/batches/{id}` | Status, request counts, item IDs, job IDs and available result file IDs |
+| `POST /v1/batches/{id}/cancel` | Cancel pending work and preserve completed results |
+| `GET /v1/files/{file_id}/content` | Download an input, successful output or error file as JSONL |
+| `DELETE /v1/files/{file_id}` | Delete an uploaded input without changing submitted jobs |
+
+Poll the returned `Location` while the status is `in_progress` or `cancelling`. Check both `output_file_id` and `error_file_id` when processing ends. Match results by `custom_id`. Individual results are also available via `GET /v1/jobs/{job_id}/result` as each job finishes. Results expire independently, by default one hour after each job finishes. Download early results promptly for long-running batches.
+
+Files and batch membership are encrypted and scoped to the submitting token and workspace revision. Inputs expire after 24 hours, with at most 20 unexpired uploads per workspace. Batch history follows the underlying jobs. Changing the workspace revision or rotating the token invalidates access.
 
 ## Background inference
 

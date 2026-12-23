@@ -1111,6 +1111,15 @@ class PlaygroundTurn(SQLModel, table=True):
     trace_id: str | None = None
 
 
+class BatchInput(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    owner: str = Field(foreign_key="workspace.id")
+    token_id: str
+    scope: str
+    created: float
+    payload: bytes
+
+
 class InferenceJob(SQLModel, table=True):
     """Queue inputs and results are encrypted. The request journal stays payload-free."""
 
@@ -1121,6 +1130,8 @@ class InferenceJob(SQLModel, table=True):
     token_id: str
     target: str | None = None
     batch: bool = False
+    group_id: str | None = None
+    group_item: bytes | None = None
     # The original can age out of history before an explicitly restarted job.
     restart_of: str | None = None
     scope: str

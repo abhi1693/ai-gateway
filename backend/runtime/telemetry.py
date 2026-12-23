@@ -436,7 +436,9 @@ class Observer:
             operation = "traces"
         elif scope["path"].startswith("/v1/models/"):
             operation = "models"
-        elif scope["path"] == "/v1/jobs" or scope["path"].startswith("/v1/jobs/"):
+        elif (scope["path"] + "/").startswith(
+            ("/v1/jobs/", "/v1/batches/", "/v1/files/")
+        ):
             operation = "queue"
         self.signals.requests.labels(operation, f"{status // 100}xx").inc()
         if error == "configuration_unavailable":

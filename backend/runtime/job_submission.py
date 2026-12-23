@@ -229,11 +229,9 @@ class JobSubmission:
             return failure(503, "job_input_unavailable")
         return await self.enqueue(request, body, Headers(headers), restart_of=source.id)
 
-    async def enqueue(self, request, body, headers, *, restart_of=None):
-        queue = request.scope["job_queue"]
-        meter = request.scope["token_meter"]
+    def validate(self, request, body, headers):
         if body.get("stream"):
-            return failure(400, "job_stream_unsupported")
+            raise HTTPException(400, "job_stream_unsupported")
         requested, alias = self.target(request, headers, body)
         policies.apply_search(
             body,
@@ -243,8 +241,14 @@ class JobSubmission:
         saved = forwarded(headers)
         if batch_requested(request.headers, headers):
             if not self.supports_batch(body, alias, requested):
-                return failure(400, "batch_unsupported")
+                raise HTTPException(400, "batch_unsupported")
             saved["x-ai-processing"] = "batch"
+        return requested, saved
+
+    async def enqueue(self, request, body, headers, *, restart_of=None):
+        queue = request.scope["job_queue"]
+        meter = request.scope["token_meter"]
+        requested, saved = self.validate(request, body, headers)
         job = await compute(
             store.prepare,
             meter,
