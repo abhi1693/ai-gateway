@@ -77,6 +77,7 @@ class ProviderCall:
     transcription_format: str = "json"
     speech_adapter: SpeechAdapter | None = None
     embedding: EmbeddingExchange | None = None
+    quota_caps: dict[str, int] | None = None
 
     @property
     def passthrough(self):
@@ -189,7 +190,15 @@ class ProviderCall:
         meta = metadata(model)
         searches = meter.searches if meter else set()
         source = codex_chat.generate(
-            pool, pin, thread, turn, usage, searches, meter, image_blocks=image_blocks
+            pool,
+            pin,
+            thread,
+            turn,
+            usage,
+            searches,
+            meter,
+            image_blocks=image_blocks,
+            quota_caps=self.quota_caps,
         )
         await stack.enter_async_context(aclosing(source))
         try:

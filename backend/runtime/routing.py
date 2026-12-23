@@ -21,7 +21,7 @@ import searxng
 from costs import budgets, ledger
 from fastapi import HTTPException
 from model_facts import SyncSettings, identity
-from pool import matches
+from pool import matches, quota_delay
 from pydantic import Field
 from settings import ROTATING, SEQUENTIAL, FeaturePolicy, Strict
 from sqlalchemy import bindparam, null
@@ -57,6 +57,7 @@ class Candidate(Strict):
     metrics: dict[str, float] = Field(default_factory=dict)
     # Parent scoring can replace the human-readable reason. Preserve this
     # decision independently so a cold performance fallback cannot be reused.
+    budget_delay: int | None = Field(default=None, exclude=True)
     performance_fallback: bool = Field(default=False, exclude=True)
 
 
@@ -285,6 +286,7 @@ def available_quota(report, model):
 _SKIP_REASONS = {
     "Connection cooling down": "circuit_open",
     "Connection busy": "provider_busy",
+    "Subscription budget reached or unknown": "quota_exhausted",
     "Quota exhausted": "quota_exhausted",
     "Subscription unavailable": "codex_unavailable",
     "Model unavailable": "model_unavailable",
@@ -337,11 +339,17 @@ def check_exclusions(rows, cooling, details, accounts, reserve, *, catalogs):
     blocked_quota = [
         c
         for c in rows
-        if c.reason in {"Quota exhausted", "Quota below reserve or unknown"}
+        if c.reason
+        in {
+            "Subscription budget reached or unknown",
+            "Quota exhausted",
+            "Quota below reserve or unknown",
+        }
     ]
     if blocked_quota:
         delay = min(
-            quota_retry_after(
+            c.budget_delay
+            or quota_retry_after(
                 details[c.connection].get("quota"),
                 c.model,
                 reserve,
@@ -492,6 +500,14 @@ def evaluate(
     replay=False,
 ):
     model = c.model
+    if (
+        not replay
+        and (profile := cfg.accounts.get(c.connection))
+        and profile.quota_caps
+    ):
+        c.budget_delay = quota_delay(profile.quota_caps, item.get("quota"))
+        if c.budget_delay:
+            return "Subscription budget reached or unknown"
     if not replay and not available_quota(item.get("quota"), model):
         return "Quota exhausted"
     if not replay and not reserve_available(

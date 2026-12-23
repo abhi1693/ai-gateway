@@ -284,3 +284,23 @@ async def test_direct_account_must_still_list_model_and_remain_available():
     assert await pool.acquire_direct("a", "model") is None
     a.rpc.assert_not_awaited()
     assert a.active == 0
+
+
+def test_subscription_budget_requires_fresh_matching_windows(monkeypatch):
+    from pool import quota_delay
+
+    monkeypatch.setattr("pool.time.time", lambda: 1000)
+    report = {
+        "source": "subscription",
+        "checked_at": 990,
+        "windows": [{"minutes": 45, "used_percent": 79, "resets_at": 1100}],
+    }
+    assert quota_delay({"45": 80}, report) is None
+    assert quota_delay({"45": 79}, report) == 100
+    assert quota_delay({"300": 90}, report) == 20
+    assert quota_delay({"45": 80}, dict(report, checked_at=950)) == 20
+    assert quota_delay({"45": 80}, None) == 20
+    report["windows"].append({"minutes": 45, "used_percent": 90, "resets_at": 1400})
+    assert quota_delay({"45": 79}, report) == 400
+    report["windows"][1]["resets_at"] = 999
+    assert quota_delay({"45": 95}, report) == 20

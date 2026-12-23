@@ -2115,6 +2115,30 @@ async def test_provider_usage_scope_and_read_only_limits(storage):
             "origin": ORIGIN,
             "X-CSRF-Token": c.get("/api/workspace").json()["csrf_token"],
         }
+        budget = path.removesuffix("usage") + "quota-budget"
+        revision = c.get("/api/workspace").json()["revision"]
+        for caps in ({"45": 90}, {"300": 101}, {"300": 0}):
+            assert (
+                c.put(
+                    budget,
+                    headers=headers,
+                    json={"revision": revision, "quota_caps": caps},
+                ).status_code
+                == 422
+            )
+        body = {"revision": revision, "quota_caps": {"300": 80, "10080": 95}}
+        saved = c.put(budget, headers=headers, json=body)
+        assert saved.status_code == 200, saved.text
+        assert c.get("/api/workspace").json()["quota_caps"] == {
+            "personal": body["quota_caps"]
+        }
+        assert c.put(budget, headers=headers, json=body).status_code == 409
+        assert (
+            c.put(
+                budget, headers=headers, json={**saved.json(), "quota_caps": {}}
+            ).status_code
+            == 200
+        )
         result = c.post(
             "/api/workspace/connections/test",
             headers=headers,

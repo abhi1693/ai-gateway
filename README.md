@@ -99,6 +99,10 @@ To rename a provider account, open **Edit**, change **Account name**, then selec
 
 Open **Provider accounts → provider → account name** to see **Workspace usage** and **Account limits**. The page refreshes every minute while visible. ChatGPT subscriptions show account-wide limits, remaining percentages, reset times in your local time zone and available reset credits when reported. The read-only lookup is cached for 15 seconds and never starts a turn or spends credits. HTTP connections show the latest reported request and token limits from supported rate-limit headers on chat responses, including the model and observation time. After a reset, wait for a new report before relying on the remaining amount.
 
+In workspace **Budgets → Subscription budgets**, choose a ChatGPT connection and enter a percentage from 1 to 100 for each reported window you want to limit. For example, setting the 5-hour limit to 90 and the weekly limit to 85 stops new turns when either reaches that percentage. Leave a field blank to remove the cap. Models on the same connection share limits. If several windows have the same duration, the first to reach the cap stops the connection.
+
+Aliases can use another eligible target. Direct requests return HTTP 429 with a retry delay. Capped connections skip automatic reset credits and pause if the gateway cannot confirm usage. A fresh report below the limits restores access. Leave headroom for concurrent requests, delayed provider reports and use outside the gateway.
+
 Connection totals count dispatched calls, including failures, internal calls, streams and alias calls attributed to the selected account. Today and this month use UTC. Missing token reports are tracked separately. Native WebSocket sessions and calls spanning a workspace configuration revision are excluded from connection counters. Token accounting continues independently. Renaming preserves these counters and disconnecting removes them. The separate Costs report retains recorded charges against the original provider account ID through renames and disconnects.
 
 ### Choosing a model

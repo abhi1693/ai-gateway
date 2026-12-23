@@ -30,6 +30,7 @@ ERRORS = (
 
 
 ERROR_MESSAGES = {
+    "subscription_quota_limit": "Subscription budget reached or usage unavailable. Check the usage windows in Budgets or choose another connection.",
     "unsupported_reasoning_effort": "The requested reasoning_effort is unsupported. Omit it to use the model default or choose an advertised level.",
     "unsupported_output_schema": "The model rejected the response_format JSON schema. Check its supported schema keywords.",
     "context_length_exceeded": "The request exceeds the model context window. Shorten the input.",
@@ -413,7 +414,11 @@ async def _start_thread(ws, thread):
     return result["thread"]["id"]
 
 
-async def _admit_turn(pool, account, pin, meter):
+async def _admit_turn(pool, account, pin, meter, quota_caps=None):
+    if quota_caps and (delay := await account.budget_delay(quota_caps)):
+        if meter:
+            meter.retry_after = delay
+        raise Rejection(429, "subscription_quota_limit")
     # A scorer-selected pin must never implicitly spend reset credits.
     routed = getattr(meter, "routed", False)
     direct = (
@@ -423,7 +428,7 @@ async def _admit_turn(pool, account, pin, meter):
         and not account.api
         and account.name == pin
     )
-    if not routed and not direct:
+    if not routed and not direct and not quota_caps:
         if meter:
             await confirm(meter)
         await pool.before_turn(account, pin, meter=meter)
@@ -633,7 +638,16 @@ async def _turn_output(events, account, usage, searches, meter, image_block):
 
 
 async def generate(
-    pool, pin, thread, turn, usage, searches, meter=None, *, image_blocks=None
+    pool,
+    pin,
+    thread,
+    turn,
+    usage,
+    searches,
+    meter=None,
+    *,
+    image_blocks=None,
+    quota_caps=None,
 ):
     deadline = asyncio.get_running_loop().time() + 180
     selected = getattr(meter, "selected_account", None)
@@ -658,7 +672,7 @@ async def generate(
         ) as ws:
             tid = await _start_thread(ws, thread)
             turn["threadId"] = tid
-            await _admit_turn(pool, account, pin, meter)
+            await _admit_turn(pool, account, pin, meter, quota_caps)
             if meter:
                 meter.dispatch()
             await ws.send(
@@ -672,6 +686,8 @@ async def generate(
                 async for fragment in output:
                     yield fragment
     finally:
+        if quota_caps:
+            account.checked = account.usage_until = 0
         if selected is None:
             account.active -= 1
 

@@ -3,7 +3,14 @@ from ipaddress import ip_address, ip_network
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, SettingsConfigDict
 
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
@@ -13,7 +20,24 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
 
+def validate_windows(caps: dict[str, int]) -> dict[str, int]:
+    if any(
+        not k.isascii() or not k.isdigit() or k.startswith("0") or len(k) > 16
+        for k in caps
+    ):
+        raise ValueError("Window durations must be positive whole minutes")
+    return caps
+
+
+QuotaCaps = Annotated[
+    dict[str, Annotated[int, Field(ge=1, le=100)]],
+    Field(max_length=32),
+    AfterValidator(validate_windows),
+]
+
+
 class Profile(Strict):
+    quota_caps: QuotaCaps = Field(default_factory=dict)
     auth: Literal["chatgpt", "api"] = "chatgpt"
     home_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     encrypted_key: str | None = Field(default=None, repr=False)

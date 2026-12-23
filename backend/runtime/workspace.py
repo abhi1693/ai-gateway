@@ -36,6 +36,7 @@ from settings import (
     FeatureFlags,
     FeaturePolicy,
     Name,
+    QuotaCaps,
     Strict,
 )
 from subscriptions import routes
@@ -110,6 +111,7 @@ class AliasChange(Strict):
 
 
 class WorkspaceInfo(Strict):
+    quota_caps: dict[str, QuotaCaps]
     circuits: dict[str, list[Health]] = Field(default_factory=dict)
     searxng_configured: bool = False
     aliases: dict[str, Alias]
@@ -208,6 +210,10 @@ class ConnectionUpdate(Strict):
 
 class Revision(Strict):
     revision: int
+
+
+class SubscriptionBudget(Revision):
+    quota_caps: QuotaCaps
 
 
 def workspace_app(
@@ -345,6 +351,31 @@ def workspace_app(
             "enable_video" if body.enabled else "disable_video",
             name=name,
             revision=body.revision,
+        )
+
+    @api.put(
+        "/api/workspace/providers/{name}/quota-budget",
+        operation_id="setSubscriptionBudget",
+        response_model=Revision,
+    )
+    async def subscription_budget(name: Name, body: SubscriptionBudget, user=session):
+        if body.quota_caps:
+            report = await get_usage(engine, pools, user["owner"], name)
+            if not report.subscription or not report.quota:
+                raise HTTPException(422, "Subscription usage unavailable")
+            supported = {
+                str(w.minutes)
+                for w in report.quota.windows
+                if w.minutes and w.used_percent is not None
+            }
+            if body.quota_caps.keys() - supported:
+                raise HTTPException(422, "Choose a reported subscription window")
+        return await run(
+            user,
+            "quota_caps",
+            name=name,
+            revision=body.revision,
+            quota_caps=body.quota_caps,
         )
 
     @api.get(

@@ -9,12 +9,11 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import catalog
 import console
 from async_work import decode, file_io
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
-
-import catalog
 
 CONSUME = "account/rateLimitResetCredit/consume"
 READ = "account/rateLimits/read"
@@ -48,6 +47,35 @@ class Limits:
             min(blocked) if blocked and all(type(t) is int for t in blocked) else None,
             count if type(count) is int else 0,
         )
+
+
+def quota_delay(caps, report):
+    """Seconds until all capped windows permit a turn. Unknown usage fails closed."""
+    if not caps:
+        return None
+    now = int(time.time())
+    if (
+        not report
+        or report.get("source") != "subscription"
+        or now - report["checked_at"] > 30
+    ):
+        return 20
+    missing = set(caps)
+    delay = 0
+    for window in report["windows"]:
+        key = str(window.get("minutes"))
+        used = window.get("used_percent")
+        reset = window.get("resets_at")
+        if used is None or (reset is not None and reset <= now):
+            if key in caps:
+                delay = max(delay, 20)
+            continue
+        missing.discard(key)
+        if used >= caps.get(key, 100):
+            delay = max(delay, reset - now if reset else 20)
+    if missing or report.get("ordinary_usage_allowed") is False:
+        delay = max(delay, 20)
+    return delay or None
 
 
 class ModelMissing(Exception):
@@ -135,6 +163,12 @@ class Account:
             await ws.send('{"method":"initialized","params":{}}')
             return await call(2, method, params)
 
+    async def budget_delay(self, caps):
+        await self.refresh()
+        if not self.limits or not self.usage_report:
+            return 20
+        return quota_delay(caps, self.usage_report.model_dump())
+
     async def refresh(self, force=False):
         async with self.refresh_lock:
             if (
@@ -170,6 +204,7 @@ class Account:
             AttributeError,
         ):
             self.limits = None
+            self.usage_report = None
         self.checked = time.monotonic()
 
 
@@ -230,6 +265,10 @@ class Pool:
         )
         available = [models for models in catalogs if models is not None]
         return set().union(*available) if available else None
+
+    async def budget_delay(self, name, caps):
+        account = next((a for a in self.accounts if a.name == name), None)
+        return await account.budget_delay(caps) if account else 20
 
     async def acquire_direct(self, pin, model):
         # One named subscription has no alternatives to rank. Codex enforces

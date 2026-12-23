@@ -9662,6 +9662,31 @@
         "title": "SubmittedJob",
         "type": "object"
       },
+      "SubscriptionBudget": {
+        "additionalProperties": false,
+        "properties": {
+          "quota_caps": {
+            "additionalProperties": {
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxProperties": 32,
+            "title": "Quota Caps",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "quota_caps"
+        ],
+        "title": "SubscriptionBudget",
+        "type": "object"
+      },
       "Switch": {
         "additionalProperties": false,
         "properties": {
@@ -10961,6 +10986,19 @@
             "title": "Providers",
             "type": "object"
           },
+          "quota_caps": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              "maxProperties": 32,
+              "type": "object"
+            },
+            "title": "Quota Caps",
+            "type": "object"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -10996,6 +11034,7 @@
           }
         },
         "required": [
+          "quota_caps",
           "aliases",
           "feature_defaults",
           "features",
@@ -19154,6 +19193,56 @@
           }
         },
         "summary": "Switch"
+      }
+    },
+    "/api/workspace/providers/{name}/quota-budget": {
+      "put": {
+        "operationId": "setSubscriptionBudget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionBudget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Subscription Budget"
       }
     },
     "/api/workspace/providers/{name}/usage": {

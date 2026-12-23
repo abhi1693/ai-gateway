@@ -136,7 +136,7 @@ async def save(engine, user, name, home_id, preferences=None):
             del accounts[name]
         else:
             await db.clear_quota(session, row.id, name)
-            accounts[name] = {"auth": "chatgpt", "home_id": home_id}
+            accounts[name] = {**(previous or {}), "auth": "chatgpt", "home_id": home_id}
         row.config = {**row.config, "accounts": accounts}
         if preferences:
             db.set_preferences(row.config, name, preferences)

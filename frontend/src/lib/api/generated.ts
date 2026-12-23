@@ -2535,6 +2535,13 @@ export interface SubmittedJob {
   id: string;
 }
 
+export type SubscriptionBudgetQuotaCaps = {[key: string]: number};
+
+export interface SubscriptionBudget {
+  quota_caps: SubscriptionBudgetQuotaCaps;
+  revision: number;
+}
+
 export interface Switch {
   enabled: boolean;
   model: string;
@@ -2783,6 +2790,8 @@ export type WorkspaceInfoProjects = {[key: string]: string[]};
 
 export type WorkspaceInfoProviders = {[key: string]: ProviderInfo};
 
+export type WorkspaceInfoQuotaCaps = {[key: string]: {[key: string]: number}};
+
 export type WorkspaceInfoRules = {[key: string]: {[key: string]: boolean}};
 
 export interface WorkspaceInfo {
@@ -2801,6 +2810,7 @@ export interface WorkspaceInfo {
   projects: WorkspaceInfoProjects;
   provider_catalog: ProviderChoice[];
   providers: WorkspaceInfoProviders;
+  quota_caps: WorkspaceInfoQuotaCaps;
   revision: number;
   rules: WorkspaceInfoRules;
   searxng_configured?: boolean;
@@ -11681,6 +11691,79 @@ export const useSaveModelRule = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getSaveModelRuleMutationOptions(options), queryClient);
+    }
+
+export const getSetSubscriptionBudgetUrl = (name: string,) => {
+
+
+
+
+  return `/api/workspace/providers/${name}/quota-budget`
+}
+
+/**
+ * @summary Subscription Budget
+ */
+export const setSubscriptionBudget = async (name: string,
+    subscriptionBudget: SubscriptionBudget, options?: Parameters<typeof request>[1]): Promise<Revision> => {
+
+  return request<Revision>(getSetSubscriptionBudgetUrl(name),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(subscriptionBudget)
+  }
+);}
+
+
+
+
+
+export const getSetSubscriptionBudgetMutationKey = () => ['setSubscriptionBudget'] as const;
+
+export const getSetSubscriptionBudgetMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBudget>>, TError,SetSubscriptionBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+): UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBudget>>, TError,SetSubscriptionBudgetMutationVariables, TContext> => {
+
+const mutationKey = getSetSubscriptionBudgetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSubscriptionBudget>>, SetSubscriptionBudgetMutationVariables> = (props) => {
+          const {name,data} = props ?? {};
+
+          return  setSubscriptionBudget(name,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetSubscriptionBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof setSubscriptionBudget>>>
+    export type SetSubscriptionBudgetMutationBody = SubscriptionBudget
+    export type SetSubscriptionBudgetMutationError = HTTPValidationError
+    export type SetSubscriptionBudgetMutationVariables = {name: string;data: SubscriptionBudget}
+
+    /** @summary Subscription Budget */
+export const useSetSubscriptionBudget = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBudget>>, TError,SetSubscriptionBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setSubscriptionBudget>>,
+        TError,
+        SetSubscriptionBudgetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetSubscriptionBudgetMutationOptions(options), queryClient);
     }
 
 export const getGetProviderUsageUrl = (name: string,) => {

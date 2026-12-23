@@ -1,5 +1,5 @@
 import type { UsageWindow } from "@/lib/api/generated";
-function duration(minutes: number) {
+export function duration(minutes: number) {
   if (minutes === 10080) return "Weekly";
   if (minutes === 1440) return "Daily";
   return minutes % 60 === 0 ? minutes / 60 + "-hour" : minutes + "-minute";

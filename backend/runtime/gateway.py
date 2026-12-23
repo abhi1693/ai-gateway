@@ -18,6 +18,7 @@ import database
 import httpx
 import uvicorn
 from async_work import TLS, complete, decode, encode, file_io
+from catalog import WORKERS, worker_url
 from costs import messages as cost_messages
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
@@ -26,8 +27,6 @@ from settings import EncryptionSettings, RuntimeSettings
 from sqlalchemy.exc import SQLAlchemyError
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
-
-from catalog import WORKERS, worker_url
 
 CLI = "/usr/local/bin/codex"
 CONFIG = Path(__file__).with_name("config.toml")
@@ -113,7 +112,9 @@ def health(accounts, engine, stopping=None, observer=None):
     return api
 
 
-async def relay(client, upstream, pool, account, pin, blocked=(), *, costs=None):
+async def relay(
+    client, upstream, pool, account, pin, blocked=(), *, costs=None, quota_caps=None
+):
     listings = set()
     valid = getattr(client, "scope", {}).get("router_valid")
     threads = set()
@@ -188,13 +189,29 @@ async def relay(client, upstream, pool, account, pin, blocked=(), *, costs=None)
                     continue
                 if (
                     method == "turn/start"
+                    and quota_caps
+                    and (delay := await account.budget_delay(quota_caps))
+                ):
+                    await client.send_json(
+                        {
+                            "id": msg.get("id"),
+                            "error": {
+                                "code": -32000,
+                                "message": f"Subscription budget reached or usage unavailable. Retry in {delay}s.",
+                            },
+                        }
+                    )
+                    continue
+                if (
+                    method == "turn/start"
                     and msg.get("id") is not None
                     and isinstance(params.get("input"), list)
                     and params["input"]
                 ):
-                    await pool.before_turn(
-                        account, pin, meter=client.scope.get("token_meter")
-                    )
+                    if not quota_caps:
+                        await pool.before_turn(
+                            account, pin, meter=client.scope.get("token_meter")
+                        )
                     if valid and not await valid():
                         return
                 if method == "turn/start" and costs:
@@ -241,6 +258,8 @@ async def relay(client, upstream, pool, account, pin, blocked=(), *, costs=None)
                 if reply.get("method") == "turn/started":
                     console.signal("socket", "turn_started")
                 if reply.get("method") == "turn/completed":
+                    if quota_caps:
+                        account.checked = account.usage_until = 0
                     turn = (reply.get("params") or {}).get("turn") or {}
                     result = turn.get("status")
                     console.signal(
@@ -307,13 +326,23 @@ def gateway(
                 PlainTextResponse("Select a provider account with X-AI-Provider", 409)
             )
             return
-        pin = next(iter(routes)) if len(routes) == 1 else frozenset(routes)
+        pin = next(iter(routes))
         capacity = ws.scope.get("admission", None)
         ws_slots = capacity.websockets if capacity else slots
         if ws_slots.locked():
             await ws.send_denial_response(PlainTextResponse("", 503))
             return
         async with ws_slots:
+            caps = cfg.accounts[pin].quota_caps
+            if caps and (delay := await pool.budget_delay(pin, caps)):
+                await ws.send_denial_response(
+                    PlainTextResponse(
+                        "Subscription budget reached or usage unavailable",
+                        429,
+                        headers={"Retry-After": str(delay)},
+                    )
+                )
+                return
             account = await pool.acquire(pin)
             if account is None:
                 await ws.send_denial_response(PlainTextResponse("", 503))
@@ -349,6 +378,7 @@ def gateway(
                         pin,
                         (disabled or {}).get(account.name, []),
                         costs=costs,
+                        quota_caps=caps,
                     )
             except (
                 OSError,

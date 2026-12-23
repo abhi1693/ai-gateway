@@ -7,6 +7,7 @@ from settings import RetryCondition, Strict
 
 TRANSIENT = frozenset(get_args(RetryCondition))
 BUSY = {
+    "subscription_quota_limit",
     "provider_busy",
     "provider_cooling_down",
     "codex_unavailable",

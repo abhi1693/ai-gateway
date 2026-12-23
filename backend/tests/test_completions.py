@@ -1878,7 +1878,10 @@ async def test_codex_turn_failure_classification(
     assert b"partial answer" not in response.body
 
 
-async def test_named_subscription_skips_quota_without_reset(storage, monkeypatch):
+@pytest.mark.parametrize("capped", [False, True])
+async def test_named_subscription_only_refreshes_configured_budget(
+    storage, monkeypatch, capped
+):
     import time
     from unittest.mock import MagicMock
 
@@ -1889,10 +1892,23 @@ async def test_named_subscription_skips_quota_without_reset(storage, monkeypatch
     account = Account("a", "ws://test")
     account.cache.models = {"private-model"}
     account.cache.until = time.monotonic() + 60
-    account.rpc = AsyncMock(side_effect=AssertionError("unexpected account lookup"))
+    caps = {"300": 90} if capped else {}
+
+    def report(used):
+        return {
+            "rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": used}}
+        }
+
+    account.rpc = AsyncMock(
+        side_effect=[report(20), report(90), report(0)]
+        if capped
+        else AssertionError("unexpected account lookup")
+    )
     pool = Pool([account], None, False)
     pool.acquire = AsyncMock(side_effect=AssertionError("unexpected pool selection"))
-    cfg = Settings(accounts={"a": {}}, projects={"app": {"providers": ["codex"]}})
+    cfg = Settings(
+        accounts={"a": {"quota_caps": caps}}, projects={"app": {"providers": ["codex"]}}
+    )
     socket = MagicMock()
     ws = socket.__aenter__.return_value
     ws.send = AsyncMock()
@@ -1911,11 +1927,74 @@ async def test_named_subscription_skips_quota_without_reset(storage, monkeypatch
     monkeypatch.setattr(codex_chat, "connect", lambda *args, **kwargs: socket)
     monkeypatch.setattr(codex_chat, "_start_thread", AsyncMock(return_value="t"))
     with await metered(storage, cfg, pool=pool) as client:
-        for _ in range(2):
+        for index in range(2):
+            if capped and index:
+                response = client.post(CHAT, json={**DATA, "model": "a/private-model"})
+                assert response.status_code == 429, response.text
+                account.checked = 0  # next refresh sees the new window
             response = client.post(CHAT, json={**DATA, "model": "a/private-model"})
             assert response.status_code == 200, response.text
             assert response.json()["choices"][0]["message"]["content"] == "hello"
             assert account.active == 0
     assert ws.send.await_count == 2
-    account.rpc.assert_not_awaited()
-    assert account.limits is None
+    if capped:
+        assert account.rpc.await_count == 3
+    else:
+        account.rpc.assert_not_awaited()
+        assert account.limits is None
+
+
+async def test_subscription_budget_blocks_direct_and_skips_alias_target(storage):
+    import time
+
+    from pool import Account, Pool
+    from test_alias_execution import provider
+
+    account = Account("a", "ws://unused")
+    account.cache.models = {"m"}
+    account.cache.until = time.monotonic() + 60
+    account.rpc = AsyncMock(
+        return_value={
+            "rateLimits": {
+                "primary": {"windowDurationMins": 300, "usedPercent": 12},
+                "secondary": {
+                    "windowDurationMins": 10080,
+                    "usedPercent": 85,
+                    "resetsAt": int(time.time()) + 3600,
+                },
+            }
+        }
+    )
+    cfg = Settings(
+        accounts={"a": {"quota_caps": {"300": 90, "10080": 85}}},
+        providers={"b": {"base_url": "https://b.example/v1"}},
+        projects={"app": {"codex": True, "providers": ["codex", "b"]}},
+        aliases={
+            "team": {
+                "strategy": "failover",
+                "targets": [
+                    {"connection": "a", "model": "m"},
+                    {"connection": "b", "model": "m"},
+                ],
+            }
+        },
+    )
+    calls = []
+    with await metered(
+        storage, cfg, provider(calls), Pool([account], None, False)
+    ) as client:
+        response = client.post(CHAT, json={**DATA, "model": "a/m"})
+        assert response.status_code == 429, response.text
+        assert response.json()["error"]["code"] == "subscription_quota_limit"
+        assert 3550 < int(response.headers["Retry-After"]) <= 3600
+        assert not calls
+        response = client.post(CHAT, json={**DATA, "model": "team"})
+        assert response.status_code == 200, response.text
+        assert len(calls) == 1
+        assert account.active == 0
+        with (
+            pytest.raises(WebSocketDenialResponse) as denied,
+            client.websocket_connect("/", headers={"X-AI-Provider": "a"}),
+        ):
+            pytest.fail("Budget must reject the socket before connecting")
+        assert denied.value.status_code == 429

@@ -433,6 +433,8 @@ def account_key(owner, name, profile):
 def set_account(row, name, key=None):
     TypeAdapter(Name).validate_python(name)
     profile = {"auth": "chatgpt"}
+    if caps := row.config["accounts"].get(name, {}).get("quota_caps"):
+        profile["quota_caps"] = caps
     if key is not None:
         if not key or not key.isascii() or not key.isprintable() or " " in key:
             raise ValueError("Invalid account key")
@@ -485,6 +487,11 @@ async def describe(s, row):
             for name, provider in row.config["providers"].items()
         },
         "codex": bool(row.config["accounts"]),
+        "quota_caps": {
+            name: profile.get("quota_caps", {})
+            for name, profile in row.config["accounts"].items()
+            if profile.get("auth", "chatgpt") == "chatgpt"
+        },
         "subscriptions": [
             name
             for name, profile in row.config["accounts"].items()
@@ -776,6 +783,7 @@ async def mutate(
     key=None,
     method=None,
     projects=None,
+    quota_caps=None,
     feature_change=None,
     alias=None,
     defaults=None,
@@ -808,6 +816,12 @@ async def mutate(
                 await _delete_alias(s, owner, aliases, name)
             else:
                 await _save_alias(s, row, aliases, name, alias)
+        elif action == "quota_caps":
+            _check_revision(row, revision)
+            profile = raw["accounts"].get(name)
+            if profile is None or profile.get("auth", "chatgpt") != "chatgpt":
+                raise ValueError("Subscription required")
+            profile["quota_caps"] = quota_caps
         elif action == "features":
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")
