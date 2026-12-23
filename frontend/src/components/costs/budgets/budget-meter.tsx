@@ -14,6 +14,28 @@ export function BudgetMeter({
   // Base the meter on settled spend. In-flight reservations have a separate column.
   const used = Number(b.spent);
   const limit = Number(b.limit_usd);
+  return (
+    <UsageMeter
+      name={"Spend against " + name}
+      used={used}
+      limit={limit}
+      amount={usd(b.spent) + " / " + usd(b.limit_usd)}
+    />
+  );
+}
+export function UsageMeter({
+  name,
+  used,
+  limit,
+  amount,
+  quota = false,
+}: {
+  name: string;
+  used: number;
+  limit: number;
+  amount: string;
+  quota?: boolean;
+}) {
   const percent = Number(((100 * used) / limit).toFixed(9));
   const tone =
     used >= limit
@@ -23,13 +45,16 @@ export function BudgetMeter({
         : percent >= 80
           ? "warning"
           : "normal";
-  const amount = usd(b.spent) + " / " + usd(b.limit_usd);
+
   const pct = (n: number) =>
     n > 0 && n < 0.1
       ? "<0.1%"
       : n.toLocaleString(undefined, { maximumFractionDigits: 1 }) + "%";
-  const status =
-    used > limit
+  const status = quota
+    ? used >= limit
+      ? "At limit"
+      : ""
+    : used > limit
       ? pct(percent - 100) + " over"
       : used === limit
         ? "At limit"
@@ -43,10 +68,10 @@ export function BudgetMeter({
         <strong>{status}</strong>
       </div>
       <Progress
-        label={"Spend against " + name}
+        label={name}
         value={percent}
         tone={tone}
-        valueText={amount + ", " + status}
+        valueText={status ? amount + ", " + status : amount}
       />
     </div>
   );

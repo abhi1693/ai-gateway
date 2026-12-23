@@ -324,3 +324,11 @@
     padding: var(--space-4);
   }
 }
+
+.subscription-periods {
+  display: grid;
+  gap: var(--space-4);
+}
+.budget-form .subscription-periods .cost-pair {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}

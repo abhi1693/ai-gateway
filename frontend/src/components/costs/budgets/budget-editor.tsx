@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  subscriptionAccounts,
+  SubscriptionForm,
+  type WindowBudget,
+  changeWindow,
+} from "./subscription-budgets";
 import { AmountField } from "@/components/costs/amount-field";
 import { Dialog } from "@/ui/organisms/dialog";
 import { useState } from "react";
@@ -55,19 +61,25 @@ export function BudgetEditor({
   ctx,
   existing,
   controls,
+  subscription,
   close,
 }: {
   ctx: Scope;
   existing?: BudgetStatus;
   controls: CostControls;
+  subscription?: WindowBudget;
   close: () => void;
 }) {
+  const [selected, select] = useState(subscription?.subscription.name);
+  const [error, setError] = useState<string>();
+  const accounts = subscriptionAccounts(ctx);
+  const current = accounts.find((a) => a.name === selected);
   const scoped = "owner" in ctx.data;
   const [scope, setScope] = useState<Kind>(
     existing?.scope ?? (scoped ? "workspace" : "account"),
   );
   const [mode, setMode] = useState<BudgetPolicy["mode"]>(
-    existing?.mode ?? "track",
+    subscription?.mode ?? existing?.mode ?? "track",
   );
   const [counting, setCounting] = useState<Counting>(
     existing?.token_counting ?? "estimated",
@@ -104,211 +116,230 @@ export function BudgetEditor({
       : Object.entries(controls.subjects[scope] ?? {});
   const hidden = scope === "account" || (scoped && scope === "workspace");
   const unavailable = !existing && !hidden && choices.length === 0;
+  const target = (
+    <Field
+      label="Applies to"
+      hint={
+        !selected && scope === "workspace"
+          ? "Covers all metered requests in the selected workspace."
+          : undefined
+      }
+    >
+      {(props) => (
+        <Select
+          {...props}
+          value={selected ? "subscription" : scope}
+          onChange={(e) => {
+            if (e.target.value === "subscription") {
+              select(accounts[0]?.name);
+              return;
+            }
+            select(undefined);
+            setScope(e.target.value as Kind);
+            setProvider("");
+          }}
+          disabled={!!existing || !!subscription}
+        >
+          {(Object.keys(kinds) as Kind[])
+            .filter((k) => controls.subjects[k])
+            .map((k) => (
+              <option
+                key={k}
+                value={k}
+                disabled={
+                  k !== "model" && !Object.keys(controls.subjects[k]).length
+                }
+              >
+                {kinds[k]}
+              </option>
+            ))}
+          {accounts.length > 0 && (
+            <option value="subscription">Subscription</option>
+          )}
+        </Select>
+      )}
+    </Field>
+  );
   return (
     <Dialog
       className="workspace-form budget-form"
-      title={existing ? "Edit budget" : "New budget"}
-      busy={save.isPending}
+      title={subscription || existing ? "Edit budget" : "New budget"}
+      busy={save.isPending || ctx.busy}
       onDismiss={close}
     >
-      <Form
-        onSubmit={(values) => {
-          if (unavailable) return;
+      {current && !subscription ? (
+        <SubscriptionForm
+          ctx={ctx}
+          subscription={current}
+          select={select}
+          close={close}
+          scope={target}
+        />
+      ) : (
+        <Form
+          onSubmit={async (values) => {
+            if (subscription) {
+              const message = await changeWindow(ctx, subscription, {
+                mode,
+                limit: Number(values.get("amount")),
+              });
+              if (message) setError(message);
+              else close();
+              return;
+            }
+            if (unavailable) return;
 
-          save.mutate({
-            scope,
-            subject:
-              existing?.subject ??
-              (hidden ? choices[0][0] : String(values.get("subject")).trim()),
-            mode,
-            token_counting: counting,
-            safety_margin_pct:
-              mode === "enforce" && counting !== "estimated"
-                ? Number(margin)
-                : (existing?.safety_margin_pct ?? 10),
-            period,
-            period_count: count,
-            provider: scope === "model" && provider ? provider : null,
-            limit_usd: String(values.get("amount")).trim(),
-          });
-        }}
-      >
-        <Field
-          label="Applies to"
-          hint={
-            scope === "workspace"
-              ? "Covers all metered requests in the selected workspace."
-              : undefined
-          }
+            save.mutate({
+              scope,
+              subject:
+                existing?.subject ??
+                (hidden ? choices[0][0] : String(values.get("subject")).trim()),
+              mode,
+              token_counting: counting,
+              safety_margin_pct:
+                mode === "enforce" && counting !== "estimated"
+                  ? Number(margin)
+                  : (existing?.safety_margin_pct ?? 10),
+              period,
+              period_count: count,
+              provider: scope === "model" && provider ? provider : null,
+              limit_usd: String(values.get("amount")).trim(),
+            });
+          }}
         >
-          {(props) => (
-            <Select
-              {...props}
-              value={scope}
-              onChange={(e) => {
-                setScope(e.target.value as Kind);
-                setProvider("");
-              }}
-              disabled={!!existing}
-            >
-              {(Object.keys(kinds) as Kind[])
-                .filter((k) => controls.subjects[k])
-                .map((k) => (
-                  <option
-                    key={k}
-                    value={k}
-                    disabled={
-                      k !== "model" && !Object.keys(controls.subjects[k]).length
-                    }
-                  >
-                    {kinds[k]}
-                  </option>
-                ))}
-            </Select>
-          )}
-        </Field>
-        {scope === "model" && (
-          <Field label="Provider">
-            {(props) => (
-              <Select
-                {...props}
-                value={provider}
-                disabled={!!existing}
-                onChange={(e) => setProvider(e.target.value)}
-              >
-                <option value="">All providers</option>
-                {Object.entries(controls.subjects.provider ?? {}).map(
-                  ([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ),
-                )}
-              </Select>
-            )}
-          </Field>
-        )}
-        {!hidden && (
-          <Field
-            label={kinds[scope]}
-            hint={
-              unavailable && scope === "model"
-                ? "No models available. Refresh your provider catalog in Models or choose another provider."
-                : undefined
-            }
-          >
-            {(props) =>
-              existing ? (
-                <Input {...props} readOnly value={label(controls, existing)} />
-              ) : (
-                <Select
-                  {...props}
-                  key={scope + provider}
-                  name="subject"
-                  disabled={unavailable}
-                  required
-                  defaultValue=""
-                >
-                  <option value="" disabled>
-                    {unavailable
-                      ? "No choices available"
-                      : scope === "model"
-                        ? "Choose a model"
-                        : "Choose a target"}
-                  </option>
-                  {choices.map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                      {scope === "token" ? " · " + id.slice(0, 8) : ""}
-                    </option>
-                  ))}
-                </Select>
-              )
-            }
-          </Field>
-        )}
-        <div className="budget-amount">
-          <div className="cost-pair">
-            <AmountField
-              label="Limit in USD"
-              placeholder="50.00"
-              defaultValue={existing ? tidy(existing.limit_usd) : ""}
-            />
-            <Field label="Reset every">
-              {(props) => (
-                <div className="budget-interval">
-                  <Input
-                    {...props}
-                    type="number"
-                    min="1"
-                    max={maxCount[period]}
-                    aria-describedby="budget-next-reset"
-                    step="1"
-                    required
-                    inputMode="numeric"
-                    value={countText}
-                    onChange={(e) => setCount(e.target.value)}
-                  />
-                  <Select
-                    aria-label="Reset unit"
-                    aria-describedby="budget-next-reset"
-                    value={period}
-                    onChange={(e) => setPeriod(e.target.value as Unit)}
-                  >
-                    {(["hour", "day", "month"] as const).map((u) => (
-                      <option key={u} value={u}>
-                        {unitName(u, count)}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+          {target}
+          {subscription ? (
+            <SubscriptionFields row={subscription} />
+          ) : (
+            <>
+              {scope === "model" && (
+                <Field label="Provider">
+                  {(props) => (
+                    <Select
+                      {...props}
+                      value={provider}
+                      disabled={!!existing}
+                      onChange={(e) => setProvider(e.target.value)}
+                    >
+                      <option value="">All providers</option>
+                      {Object.entries(controls.subjects.provider ?? {}).map(
+                        ([id, name]) => (
+                          <option key={id} value={id}>
+                            {name}
+                          </option>
+                        ),
+                      )}
+                    </Select>
+                  )}
+                </Field>
               )}
-            </Field>
-          </div>
-          <small id="budget-next-reset" aria-live="polite">
-            <Icon icon={CalendarClock} />
-            {nextReset(period, count)}
-          </small>
-        </div>
-        <Field
-          label="When the limit is reached"
-          hint={
-            mode === "enforce"
-              ? "Block requests whose maximum cost is unknown or exceeds the remaining budget."
-              : "Keep serving requests after the limit is reached."
-          }
-        >
-          {(props) => (
-            <Select
-              {...props}
-              value={mode}
-              onChange={(e) => setMode(e.target.value as BudgetPolicy["mode"])}
-            >
-              {Object.entries(modes).map(([id, text]) => (
-                <option key={id} value={id}>
-                  {text}
-                </option>
-              ))}
-            </Select>
+              {!hidden && (
+                <Field
+                  label={kinds[scope]}
+                  hint={
+                    unavailable && scope === "model"
+                      ? "No models available. Refresh your provider catalog in Models or choose another provider."
+                      : undefined
+                  }
+                >
+                  {(props) =>
+                    existing ? (
+                      <Input
+                        {...props}
+                        readOnly
+                        value={label(controls, existing)}
+                      />
+                    ) : (
+                      <Select
+                        {...props}
+                        key={scope + provider}
+                        name="subject"
+                        disabled={unavailable}
+                        required
+                        defaultValue=""
+                      >
+                        <option value="" disabled>
+                          {unavailable
+                            ? "No choices available"
+                            : scope === "model"
+                              ? "Choose a model"
+                              : "Choose a target"}
+                        </option>
+                        {choices.map(([id, name]) => (
+                          <option key={id} value={id}>
+                            {name}
+                            {scope === "token" ? " · " + id.slice(0, 8) : ""}
+                          </option>
+                        ))}
+                      </Select>
+                    )
+                  }
+                </Field>
+              )}
+              <div className="budget-amount">
+                <div className="cost-pair">
+                  <AmountField
+                    label="Limit in USD"
+                    placeholder="50.00"
+                    defaultValue={existing ? tidy(existing.limit_usd) : ""}
+                  />
+                  <Field label="Reset every">
+                    {(props) => (
+                      <div className="budget-interval">
+                        <Input
+                          {...props}
+                          type="number"
+                          min="1"
+                          max={maxCount[period]}
+                          aria-describedby="budget-next-reset"
+                          step="1"
+                          required
+                          inputMode="numeric"
+                          value={countText}
+                          onChange={(e) => setCount(e.target.value)}
+                        />
+                        <Select
+                          aria-label="Reset unit"
+                          aria-describedby="budget-next-reset"
+                          value={period}
+                          onChange={(e) => setPeriod(e.target.value as Unit)}
+                        >
+                          {(["hour", "day", "month"] as const).map((u) => (
+                            <option key={u} value={u}>
+                              {unitName(u, count)}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                    )}
+                  </Field>
+                </div>
+                <small id="budget-next-reset" aria-live="polite">
+                  <Icon icon={CalendarClock} />
+                  {nextReset(period, count)}
+                </small>
+              </div>
+            </>
           )}
-        </Field>
-        {mode === "enforce" && (
           <Field
-            label="Input token counting"
+            label="When the limit is reached"
             hint={
-              countingHints[counting] +
-              (counting === "estimated"
-                ? ""
-                : " Available for OpenAI and Anthropic text calls. If counting is unavailable, the local estimate applies.")
+              mode === "enforce"
+                ? subscription
+                  ? "Stop direct requests and let aliases switch to another eligible account."
+                  : "Block requests whose maximum cost is unknown or exceeds the remaining budget."
+                : "Keep serving requests after the limit is reached."
             }
           >
             {(props) => (
               <Select
                 {...props}
-                value={counting}
-                onChange={(e) => setCounting(e.target.value as Counting)}
+                value={mode}
+                onChange={(e) =>
+                  setMode(e.target.value as BudgetPolicy["mode"])
+                }
               >
-                {Object.entries(countingModes).map(([id, text]) => (
+                {Object.entries(modes).map(([id, text]) => (
                   <option key={id} value={id}>
                     {text}
                   </option>
@@ -316,52 +347,127 @@ export function BudgetEditor({
               </Select>
             )}
           </Field>
+          {!subscription && mode === "enforce" && (
+            <Field
+              label="Input token counting"
+              hint={
+                countingHints[counting] +
+                (counting === "estimated"
+                  ? ""
+                  : " Available for OpenAI and Anthropic text calls. If counting is unavailable, the local estimate applies.")
+              }
+            >
+              {(props) => (
+                <Select
+                  {...props}
+                  value={counting}
+                  onChange={(e) => setCounting(e.target.value as Counting)}
+                >
+                  {Object.entries(countingModes).map(([id, text]) => (
+                    <option key={id} value={id}>
+                      {text}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+          {!subscription && mode === "enforce" && counting !== "estimated" && (
+            <Field
+              label="Safety margin (%)"
+              hint={
+                margin &&
+                Number.isInteger(Number(margin)) &&
+                Number(margin) >= 0 &&
+                Number(margin) <= 100
+                  ? `For 1,000 input tokens, reserve for ${(1000 + Number(margin) * 10).toLocaleString("en-US")} plus the full output limit. Billing uses actual usage.`
+                  : "Enter a whole percentage from 0 to 100."
+              }
+            >
+              {(props) => (
+                <Input
+                  {...props}
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  max="100"
+                  step="1"
+                  required
+                  value={margin}
+                  onChange={(e) => setMargin(e.target.value)}
+                />
+              )}
+            </Field>
+          )}
+          <Warning error={error ? new Error(error) : save.error} />
+          <div className="actions">
+            <Button
+              type="button"
+              disabled={save.isPending || ctx.busy}
+              onClick={close}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={save.isPending || ctx.busy || unavailable}
+            >
+              {save.isPending || ctx.busy
+                ? "Saving…"
+                : existing || subscription
+                  ? "Save changes"
+                  : "Create budget"}
+            </Button>
+          </div>
+        </Form>
+      )}
+    </Dialog>
+  );
+}
+
+function SubscriptionFields({ row }: { row: WindowBudget }) {
+  const minutes = Number(row.minutes);
+  const window =
+    minutes % 1440 === 0
+      ? minutes / 1440 + (minutes === 1440 ? " day" : " days")
+      : minutes % 60 === 0
+        ? minutes / 60 + (minutes === 60 ? " hour" : " hours")
+        : minutes + (minutes === 1 ? " minute" : " minutes");
+  return (
+    <>
+      <Field label="Provider account">
+        {(props) => (
+          <Input {...props} readOnly value={row.subscription.title} />
         )}
-        {mode === "enforce" && counting !== "estimated" && (
-          <Field
-            label="Safety margin (%)"
-            hint={
-              margin &&
-              Number.isInteger(Number(margin)) &&
-              Number(margin) >= 0 &&
-              Number(margin) <= 100
-                ? `For 1,000 input tokens, reserve for ${(1000 + Number(margin) * 10).toLocaleString("en-US")} plus the full output limit. Billing uses actual usage.`
-                : "Enter a whole percentage from 0 to 100."
-            }
-          >
+      </Field>
+      <div className="budget-amount">
+        <div className="cost-pair">
+          <Field label="Limit (%)">
             {(props) => (
               <Input
                 {...props}
                 type="number"
-                inputMode="numeric"
-                min="0"
-                max="100"
-                step="1"
+                name="amount"
                 required
-                value={margin}
-                onChange={(e) => setMargin(e.target.value)}
+                min={1}
+                max={100}
+                step={1}
+                inputMode="numeric"
+                defaultValue={row.limit}
               />
             )}
           </Field>
-        )}
-        <Warning error={save.error} />
-        <div className="actions">
-          <Button type="button" disabled={save.isPending} onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={save.isPending || unavailable}
-          >
-            {save.isPending
-              ? "Saving…"
-              : existing
-                ? "Save changes"
-                : "Create budget"}
-          </Button>
+          <Field label="Reset every">
+            {(props) => <Input {...props} readOnly value={window} />}
+          </Field>
         </div>
-      </Form>
-    </Dialog>
+        <small id="budget-next-reset">
+          <Icon icon={CalendarClock} />
+          {row.used == null ? "Usage unavailable" : row.used + "% used"}
+          {row.reset ? " · Next reset " + resetDate(row.reset) : ""}
+        </small>
+      </div>
+    </>
   );
 }

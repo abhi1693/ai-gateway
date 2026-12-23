@@ -9675,6 +9675,16 @@
             "title": "Quota Caps",
             "type": "object"
           },
+          "quota_tracking": {
+            "additionalProperties": {
+              "maximum": 100.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxProperties": 32,
+            "title": "Quota Tracking",
+            "type": "object"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -10999,6 +11009,19 @@
             "title": "Quota Caps",
             "type": "object"
           },
+          "quota_tracking": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              "maxProperties": 32,
+              "type": "object"
+            },
+            "title": "Quota Tracking",
+            "type": "object"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -11035,6 +11058,7 @@
         },
         "required": [
           "quota_caps",
+          "quota_tracking",
           "aliases",
           "feature_defaults",
           "features",

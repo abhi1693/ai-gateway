@@ -2537,8 +2537,11 @@ export interface SubmittedJob {
 
 export type SubscriptionBudgetQuotaCaps = {[key: string]: number};
 
+export type SubscriptionBudgetQuotaTracking = {[key: string]: number};
+
 export interface SubscriptionBudget {
   quota_caps: SubscriptionBudgetQuotaCaps;
+  quota_tracking?: SubscriptionBudgetQuotaTracking;
   revision: number;
 }
 
@@ -2792,6 +2795,8 @@ export type WorkspaceInfoProviders = {[key: string]: ProviderInfo};
 
 export type WorkspaceInfoQuotaCaps = {[key: string]: {[key: string]: number}};
 
+export type WorkspaceInfoQuotaTracking = {[key: string]: {[key: string]: number}};
+
 export type WorkspaceInfoRules = {[key: string]: {[key: string]: boolean}};
 
 export interface WorkspaceInfo {
@@ -2811,6 +2816,7 @@ export interface WorkspaceInfo {
   provider_catalog: ProviderChoice[];
   providers: WorkspaceInfoProviders;
   quota_caps: WorkspaceInfoQuotaCaps;
+  quota_tracking: WorkspaceInfoQuotaTracking;
   revision: number;
   rules: WorkspaceInfoRules;
   searxng_configured?: boolean;

@@ -2126,9 +2126,23 @@ async def test_provider_usage_scope_and_read_only_limits(storage):
                 ).status_code
                 == 422
             )
-        body = {"revision": revision, "quota_caps": {"300": 80, "10080": 95}}
+        body = {
+            "revision": revision,
+            "quota_caps": {"300": 80},
+            "quota_tracking": {"10080": 95},
+        }
+        for invalid in ({"300": 90}, {"45": 80}, {"10080": 101}):
+            assert (
+                c.put(
+                    budget, headers=headers, json={**body, "quota_tracking": invalid}
+                ).status_code
+                == 422
+            )
         saved = c.put(budget, headers=headers, json=body)
         assert saved.status_code == 200, saved.text
+        assert c.get("/api/workspace").json()["quota_tracking"] == {
+            "personal": {"10080": 95}
+        }
         assert c.get("/api/workspace").json()["quota_caps"] == {
             "personal": body["quota_caps"]
         }

@@ -435,6 +435,8 @@ def set_account(row, name, key=None):
     profile = {"auth": "chatgpt"}
     if caps := row.config["accounts"].get(name, {}).get("quota_caps"):
         profile["quota_caps"] = caps
+    if tracking := row.config["accounts"].get(name, {}).get("quota_tracking"):
+        profile["quota_tracking"] = tracking
     if key is not None:
         if not key or not key.isascii() or not key.isprintable() or " " in key:
             raise ValueError("Invalid account key")
@@ -487,6 +489,11 @@ async def describe(s, row):
             for name, provider in row.config["providers"].items()
         },
         "codex": bool(row.config["accounts"]),
+        "quota_tracking": {
+            name: profile["quota_tracking"]
+            for name, profile in row.config["accounts"].items()
+            if profile.get("quota_tracking")
+        },
         "quota_caps": {
             name: profile.get("quota_caps", {})
             for name, profile in row.config["accounts"].items()
@@ -784,6 +791,7 @@ async def mutate(
     method=None,
     projects=None,
     quota_caps=None,
+    quota_tracking=None,
     feature_change=None,
     alias=None,
     defaults=None,
@@ -822,6 +830,7 @@ async def mutate(
             if profile is None or profile.get("auth", "chatgpt") != "chatgpt":
                 raise ValueError("Subscription required")
             profile["quota_caps"] = quota_caps
+            profile["quota_tracking"] = quota_tracking or {}
         elif action == "features":
             if name not in providers and name not in raw["accounts"]:
                 raise ValueError("Unknown provider")

@@ -1878,9 +1878,9 @@ async def test_codex_turn_failure_classification(
     assert b"partial answer" not in response.body
 
 
-@pytest.mark.parametrize("capped", [False, True])
+@pytest.mark.parametrize("mode", ["none", "track", "enforce"])
 async def test_named_subscription_only_refreshes_configured_budget(
-    storage, monkeypatch, capped
+    storage, monkeypatch, mode
 ):
     import time
     from unittest.mock import MagicMock
@@ -1892,7 +1892,9 @@ async def test_named_subscription_only_refreshes_configured_budget(
     account = Account("a", "ws://test")
     account.cache.models = {"private-model"}
     account.cache.until = time.monotonic() + 60
+    capped = mode == "enforce"
     caps = {"300": 90} if capped else {}
+    tracking = {"300": 10} if mode == "track" else {}
 
     def report(used):
         return {
@@ -1907,7 +1909,8 @@ async def test_named_subscription_only_refreshes_configured_budget(
     pool = Pool([account], None, False)
     pool.acquire = AsyncMock(side_effect=AssertionError("unexpected pool selection"))
     cfg = Settings(
-        accounts={"a": {"quota_caps": caps}}, projects={"app": {"providers": ["codex"]}}
+        accounts={"a": {"quota_caps": caps, "quota_tracking": tracking}},
+        projects={"app": {"providers": ["codex"]}},
     )
     socket = MagicMock()
     ws = socket.__aenter__.return_value

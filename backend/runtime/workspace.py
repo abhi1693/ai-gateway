@@ -112,6 +112,7 @@ class AliasChange(Strict):
 
 class WorkspaceInfo(Strict):
     quota_caps: dict[str, QuotaCaps]
+    quota_tracking: dict[str, QuotaCaps]
     circuits: dict[str, list[Health]] = Field(default_factory=dict)
     searxng_configured: bool = False
     aliases: dict[str, Alias]
@@ -214,6 +215,7 @@ class Revision(Strict):
 
 class SubscriptionBudget(Revision):
     quota_caps: QuotaCaps
+    quota_tracking: QuotaCaps = Field(default_factory=dict)
 
 
 def workspace_app(
@@ -359,7 +361,10 @@ def workspace_app(
         response_model=Revision,
     )
     async def subscription_budget(name: Name, body: SubscriptionBudget, user=session):
-        if body.quota_caps:
+        if body.quota_caps.keys() & body.quota_tracking.keys():
+            raise HTTPException(422, "Choose one policy per window")
+        windows = body.quota_caps.keys() | body.quota_tracking.keys()
+        if windows:
             report = await get_usage(engine, pools, user["owner"], name)
             if not report.subscription or not report.quota:
                 raise HTTPException(422, "Subscription usage unavailable")
@@ -368,7 +373,7 @@ def workspace_app(
                 for w in report.quota.windows
                 if w.minutes and w.used_percent is not None
             }
-            if body.quota_caps.keys() - supported:
+            if windows - supported:
                 raise HTTPException(422, "Choose a reported subscription window")
         return await run(
             user,
@@ -376,6 +381,7 @@ def workspace_app(
             name=name,
             revision=body.revision,
             quota_caps=body.quota_caps,
+            quota_tracking=body.quota_tracking,
         )
 
     @api.get(

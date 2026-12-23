@@ -27,16 +27,25 @@ import {
   unitName,
   resetDate,
 } from "./policy";
-import { BudgetMeter } from "./budget-meter";
+import {
+  useSubscriptions,
+  changeWindow,
+  type WindowBudget,
+} from "./subscription-budgets";
+import { duration } from "@/components/quota";
+import { BudgetMeter, UsageMeter } from "./budget-meter";
 import { BudgetEditor } from "./budget-editor";
 
-function cadence(b: BudgetStatus) {
+type Row = BudgetStatus | WindowBudget;
+function cadence(b: Row) {
+  if ("subscription" in b) return duration(+b.minutes);
   const n = b.period_count ?? 1;
   return "Every " + (n === 1 ? "" : n + " ") + unitName(b.period, n);
 }
 
 export function BudgetPage({ ctx }: { ctx: Scope }) {
-  const [editing, edit] = useState<BudgetStatus | "new" | null>(null);
+  const [editing, edit] = useState<Row | "new" | null>(null);
+  const { rows } = useSubscriptions(ctx);
   const refresh = useRefreshCosts();
   const scoped = "owner" in ctx.data;
   const { data, error, isPending } = useControls(scoped, true, true);
@@ -49,7 +58,7 @@ export function BudgetPage({ ctx }: { ctx: Scope }) {
       ),
   });
   const close = () => edit(null);
-  const actions = (b: BudgetStatus, name: string) => (
+  const actions = (b: Row, name: string) => (
     <div className="actions">
       <IconButton
         label={"Edit budget for " + name + " · " + cadence(b)}
@@ -60,10 +69,17 @@ export function BudgetPage({ ctx }: { ctx: Scope }) {
       <Confirm
         compact
         label="Delete budget"
-        title={"Delete budget for " + name}
-        busy={remove.isPending}
+        title={
+          "Delete budget for " +
+          name +
+          ("subscription" in b ? " · " + cadence(b) : "")
+        }
+        busy={remove.isPending || ctx.busy}
         action={async () => {
           try {
+            if ("subscription" in b) {
+              return await changeWindow(ctx, b);
+            }
             await remove.mutateAsync(b);
             await refresh();
             return undefined;
@@ -72,8 +88,11 @@ export function BudgetPage({ ctx }: { ctx: Scope }) {
           }
         }}
       >
-        This removes the spending policy. Past calls and recorded charges stay
-        in your report.
+        {"subscription" in b
+          ? "Remove the " +
+            cadence(b) +
+            " limit for this subscription? Other limits stay in place."
+          : "This removes the spending policy. Past calls and recorded charges stay in your report."}
       </Confirm>
     </div>
   );
@@ -100,76 +119,130 @@ export function BudgetPage({ ctx }: { ctx: Scope }) {
       <Warning error={error} />
       {isPending && <p role="status">Loading budgets…</p>}
       {data && (
-        <Table<BudgetStatus>
-          rows={data.budgets}
-          rowId={(b) => b.id}
+        <Table<Row>
+          rows={[...data.budgets, ...rows]}
+          rowId={(b) =>
+            "subscription" in b
+              ? "quota:" + b.subscription.name + ":" + b.minutes
+              : b.id
+          }
+          compact={rows.length > 0}
           label="budgets"
           columns={[
             {
               label: "Target",
               value: (b) =>
-                [
-                  label(data, b),
-                  b.provider ? data.subjects.provider[b.provider] : "",
-                  kinds[b.scope],
-                  cadence(b),
-                ].join(" "),
-              render: (b) => (
-                <>
-                  <b>{label(data, b)}</b>
-                  <small>
-                    {kinds[b.scope]}
-                    {b.scope === "model" &&
-                      " · " +
-                        (b.provider
-                          ? (data.subjects.provider[b.provider] ?? b.provider)
-                          : "All providers")}
-                  </small>
-                </>
-              ),
+                "subscription" in b
+                  ? [b.subscription.title, b.description, cadence(b)].join(" ")
+                  : [
+                      label(data, b),
+                      b.provider ? data.subjects.provider[b.provider] : "",
+                      kinds[b.scope],
+                      cadence(b),
+                    ].join(" "),
+              render: (b) =>
+                "subscription" in b ? (
+                  <>
+                    <b>
+                      <Link href={b.subscription.url}>
+                        {b.subscription.title}
+                      </Link>
+                    </b>
+                    <small>{b.description}</small>
+                  </>
+                ) : (
+                  <>
+                    <b>{label(data, b)}</b>
+                    <small>
+                      {kinds[b.scope]}
+                      {b.scope === "model" &&
+                        " · " +
+                          (b.provider
+                            ? (data.subjects.provider[b.provider] ?? b.provider)
+                            : "All providers")}
+                    </small>
+                  </>
+                ),
             },
             { label: "Reset", value: cadence },
             {
               label: "Policy",
               value: (b) => modes[b.mode],
-              render: (b) => (
-                <>
-                  <span>{modes[b.mode]}</span>
-                  {b.mode === "enforce" && (
-                    <small>
-                      {countingModes[b.token_counting ?? "estimated"]}
-                      {b.token_counting &&
-                        b.token_counting !== "estimated" &&
-                        ` · +${b.safety_margin_pct ?? 10}%`}
-                    </small>
-                  )}
-                </>
-              ),
+              render: (b) =>
+                "subscription" in b ? (
+                  modes[b.mode]
+                ) : (
+                  <>
+                    <span>{modes[b.mode]}</span>
+                    {b.mode === "enforce" && (
+                      <small>
+                        {countingModes[b.token_counting ?? "estimated"]}
+                        {b.token_counting &&
+                          b.token_counting !== "estimated" &&
+                          ` · +${b.safety_margin_pct ?? 10}%`}
+                      </small>
+                    )}
+                  </>
+                ),
             },
             {
-              label: "Spend / limit",
-              value: (b) => Number(b.spent),
-              render: (b) => <BudgetMeter budget={b} name={label(data, b)} />,
+              label: rows.length ? "Usage / limit" : "Spend / limit",
+              value: (b) =>
+                "subscription" in b ? (b.used ?? -1) : Number(b.spent),
+              render: (b) =>
+                "subscription" in b ? (
+                  b.used == null ? (
+                    "Unknown / " + b.limit + "%"
+                  ) : (
+                    <UsageMeter
+                      quota
+                      name={b.subscription.title + " " + cadence(b)}
+                      used={b.used}
+                      limit={b.limit}
+                      amount={b.used + "% / " + b.limit + "%"}
+                    />
+                  )
+                ) : (
+                  <BudgetMeter budget={b} name={label(data, b)} />
+                ),
             },
-            {
-              label: "Reserved",
-              value: (b) => Number(b.reserved),
-              render: (b) => usd(b.reserved),
-            },
+            ...(data.budgets.length || !rows.length
+              ? [
+                  {
+                    label: "Reserved",
+                    value: (b: Row) =>
+                      "subscription" in b ? 0 : Number(b.reserved),
+                    render: (b: Row) =>
+                      "subscription" in b ? "—" : usd(b.reserved),
+                  },
+                ]
+              : []),
             {
               label: "Remaining",
-              value: (b) => Number(b.available),
-              render: (b) => usd(b.available),
+              value: (b) =>
+                "subscription" in b
+                  ? b.limit - (b.used ?? 0)
+                  : Number(b.available),
+              render: (b) =>
+                "subscription" in b
+                  ? b.used == null
+                    ? "—"
+                    : Math.max(0, b.limit - b.used) + "%"
+                  : usd(b.available),
             },
             {
               label: "Next reset",
-              value: (b) => b.reset,
-              render: (b) => resetDate(b.reset),
+              value: (b) => b.reset ?? 0,
+              render: (b) => (b.reset ? resetDate(b.reset) : "—"),
             },
             {
               label: "Actions",
               rowAction: true,
-              render: (b) => actions(b, label(data, b)),
+              render: (b) =>
+                actions(
+                  b,
+                  "subscription" in b ? b.subscription.title : label(data, b),
+                ),
             },
           ]}
           empty="No budgets set."
@@ -178,7 +251,12 @@ export function BudgetPage({ ctx }: { ctx: Scope }) {
       {data && editing && (
         <BudgetEditor
           ctx={ctx}
-          existing={editing === "new" ? undefined : editing}
+          existing={
+            editing === "new" || "subscription" in editing ? undefined : editing
+          }
+          subscription={
+            editing !== "new" && "subscription" in editing ? editing : undefined
+          }
           controls={data}
           close={close}
         />

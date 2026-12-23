@@ -38,6 +38,7 @@ QuotaCaps = Annotated[
 
 class Profile(Strict):
     quota_caps: QuotaCaps = Field(default_factory=dict)
+    quota_tracking: QuotaCaps = Field(default_factory=dict)
     auth: Literal["chatgpt", "api"] = "chatgpt"
     home_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     encrypted_key: str | None = Field(default=None, repr=False)
