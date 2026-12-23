@@ -2,7 +2,8 @@
 
 import json
 import time
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import database as db
 import measurements
@@ -15,12 +16,14 @@ from model_registry.schema import Price, offering_id
 from price_feeds import FEEDS, select_prices
 from price_feeds.rates import price_id
 from providers import ImageProfile
+from providers.transport import FactMap
 from pydantic import Field
 from settings import Strict
 from sqlalchemy import JSON, String, any_, cast, func, or_, text, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlmodel import select
+from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 import catalog
@@ -111,7 +114,27 @@ async def save_override(
         return row.revision
 
 
-def inventory_payload(items, facts):
+type InventoryFacts = dict[str, FactMap]
+type Snapshots = Mapping[str, db.InventorySnapshot]
+type Windows = Mapping[tuple[str, str], Mapping[str, Mapping[str, int | float]]]
+
+
+class RegistryHint(NamedTuple):
+    id: str
+    model_id: str
+    provider: str
+    channel: str
+    upstream_id: str
+    hints: dict[str, float | bool]
+    checked: int
+    prices: list[dict[str, Any]] | None
+    operation: str
+    protocols: list[str]
+
+
+def inventory_payload(
+    items: Sequence[catalog.InventoryItem], facts: InventoryFacts
+) -> str | None:
     snapshots = {}
     for item in items:
         if "models" not in item:
@@ -131,7 +154,13 @@ def inventory_payload(items, facts):
     )
 
 
-async def persist(engine, row, items, facts, now):
+async def persist(
+    engine: AsyncEngine,
+    row: db.Workspace,
+    items: Sequence[catalog.InventoryItem],
+    facts: InventoryFacts,
+    now: int,
+) -> None:
     # Serialize before checkout. One revision-guarded upsert updates the
     # successful catalogs, leaving concurrent newer snapshots untouched.
     payload = await compute(inventory_payload, items, facts)
@@ -153,7 +182,12 @@ async def persist(engine, row, items, facts, now):
         )
 
 
-async def reference_feeds(session, config, snapshots, ranking):
+async def reference_feeds(
+    session: AsyncSession,
+    config: Mapping[str, Any],
+    snapshots: Snapshots,
+    ranking: bool,
+) -> dict[str, Any]:
     """Project only trusted public keys. Never download feeds for private URLs."""
     models = set()
     prices = set()
@@ -169,7 +203,7 @@ async def reference_feeds(session, config, snapshots, ranking):
         feed = db.PublicFeed
         endpoints = ["endpoint/" + key for key in sorted(models)]
         rows = await session.exec(
-            select(feed).where(feed.key == any_(cast(endpoints, ARRAY(String))))
+            select(feed).where(col(feed.key) == any_(cast(endpoints, ARRAY(String))))
         )
         feeds.update((f.key, f) for f in rows)
     return feeds
@@ -183,35 +217,37 @@ async def projected_feeds(
     # These feeds are large JSON objects. Filter them in PostgreSQL before
     # transferring or deserializing them. Array binds keep query size bounded.
     feed = db.PublicFeed
-    entry = func.json_each(feed.data).table_valued("key", "value")
+    entry = func.json_each(col(feed.data)).table_valued("key", "value")
     filters = []
     if models:
         filters.append(
-            (feed.key == "openrouter")
+            (col(feed.key) == "openrouter")
             & (entry.c.key == any_(cast(sorted(models), ARRAY(String))))
         )
     if prices:
         filters.append(
-            feed.key.in_(tuple(FEEDS))
+            col(feed.key).in_(tuple(FEEDS))
             & (entry.c.key == any_(cast(sorted(prices), ARRAY(String))))
         )
     query = (
         select(
-            feed.key,
-            feed.checked,
+            col(feed.key),
+            col(feed.checked),
             func.json_object_agg(entry.c.key, entry.c.value, type_=JSON).label("data"),
         )
         .select_from(feed)
         .join(entry, true())
         .where(or_(*filters))
-        .group_by(feed.key, feed.checked)
+        .group_by(col(feed.key), col(feed.checked))
     )
     return {r[0]: r for r in await session.exec(query)}
 
 
-async def registry_hints(session, config, snapshots):
-    def keys():
-        ids = set()
+async def registry_hints(
+    session: AsyncSession, config: Mapping[str, Any], snapshots: Snapshots
+) -> dict[str, RegistryHint]:
+    def keys() -> list[str]:
+        ids: set[str] = set()
         for name, snap in snapshots.items():
             provider, sub = identity(config, name)
             if provider:
@@ -224,7 +260,8 @@ async def registry_hints(session, config, snapshots):
     ids = await compute(keys)
     if not ids:
         return {}
-    rows = await session.exec(
+    rows = await SQLAlchemySession.execute(
+        session,
         text("""
         SELECT id,model_id,provider,channel,upstream_id,hints,
             extract(epoch FROM reviewed::date::timestamp AT TIME ZONE 'UTC')::bigint AS checked,
@@ -234,7 +271,7 @@ async def registry_hints(session, config, snapshots):
     """),
         params={"ids": ids},
     )
-    return {r.id: r for r in rows}
+    return {r.id: RegistryHint(*r) for r in rows}
 
 
 async def enrich(
@@ -254,7 +291,7 @@ async def enrich(
         if (
             not ranking
             and await s.scalar(
-                select(db.Workspace.revision).where(db.Workspace.id == row.id)
+                select(col(db.Workspace.revision)).where(col(db.Workspace.id) == row.id)
             )
             != row.revision
         ):
@@ -263,8 +300,8 @@ async def enrich(
             x.name: x
             for x in await s.exec(
                 select(db.InventorySnapshot).where(
-                    db.InventorySnapshot.owner == row.id,
-                    db.InventorySnapshot.name.in_(names),
+                    col(db.InventorySnapshot.owner) == row.id,
+                    col(db.InventorySnapshot.name).in_(names),
                 )
             )
         }
@@ -272,7 +309,8 @@ async def enrich(
             (x.name, x.model): x
             for x in await s.exec(
                 select(db.ModelOverride).where(
-                    db.ModelOverride.owner == row.id, db.ModelOverride.name.in_(names)
+                    col(db.ModelOverride.owner) == row.id,
+                    col(db.ModelOverride.name).in_(names),
                 )
             )
         }
@@ -280,8 +318,8 @@ async def enrich(
             x.name: x.activity.get("quota")
             for x in await s.exec(
                 select(db.ConnectionUsage).where(
-                    db.ConnectionUsage.owner == row.id,
-                    db.ConnectionUsage.name.in_(names),
+                    col(db.ConnectionUsage.owner) == row.id,
+                    col(db.ConnectionUsage.name).in_(names),
                 )
             )
         }
@@ -353,23 +391,33 @@ async def enrich(
 class _Projection:
     """Track a model's selected values together with their source and freshness."""
 
-    def __init__(self, now, subscription, checked):
+    def __init__(self, now: int, subscription: bool, checked: int) -> None:
         self.now = now
         self.subscription = subscription
-        self.values = {}
-        self.sources = {}
+        self.values: dict[str, float | bool] = {}
+        self.sources: dict[str, str] = {}
         self.times = {"Provider": checked}
-        self.stale = []
-        self.expires = []
+        self.stale: list[str] = []
+        self.expires: list[int] = []
 
-    def _track(self, label, checked, expiry, failed=False):
+    def _track(
+        self, label: str, checked: int, expiry: int | None, failed: bool = False
+    ) -> None:
         self.times[label] = checked
         if expiry is not None:
             self.expires.append(expiry)
             if failed or self.now >= expiry:
                 self.stale.append(label)
 
-    def add(self, label, data, checked, ttl=None, *, failed=False):
+    def add(
+        self,
+        label: str,
+        data: Mapping[str, float | bool],
+        checked: int,
+        ttl: int | None = None,
+        *,
+        failed: bool = False,
+    ) -> None:
         if not data and label != "Provider":
             return
         self._track(label, checked, checked + ttl if ttl else None, failed)
@@ -383,14 +431,14 @@ class _Projection:
             self.values[key] = value
             self.sources[key] = label
 
-    def has_native_prices(self):
+    def has_native_prices(self) -> bool:
         return all(
             self.sources.get(key) in ("Provider", "OpenRouter")
             and self.sources[key] not in self.stale
             for key in ("input_usd", "output_usd")
         )
 
-    def add_public(self, public, checked):
+    def add_public(self, public: Mapping[str, Any], checked: int) -> None:
         source = public["source"]
         self._track(source, checked, public["expires"])
         for key in PRICES & self.sources.keys():
@@ -408,7 +456,14 @@ class _Projection:
                     self.values[key], self.sources[key] = rate["usd"], source
 
 
-def _public_prices(projection, provider, model, feeds, entry, ttl):
+def _public_prices(
+    projection: _Projection,
+    provider: str | None,
+    model: str,
+    feeds: dict[str, Any],
+    entry: RegistryHint | None,
+    ttl: int,
+) -> dict[str, Any] | None:
     operation = entry.operation if entry else "chat"
     if projection.subscription or operation not in ("chat", "decision", "image"):
         return None
@@ -433,22 +488,22 @@ def _public_prices(projection, provider, model, feeds, entry, ttl):
 
 
 def combine(
-    provider,
-    sub,
-    model,
-    native,
-    snap,
-    feeds,
-    overrides,
-    windows,
-    name,
-    now,
-    settings,
-    failed,
-):
+    provider: str | None,
+    sub: bool,
+    model: str,
+    native: dict[str, Any],
+    snap: db.InventorySnapshot,
+    feeds: dict[str, Any],
+    overrides: Mapping[tuple[str, str], db.ModelOverride],
+    windows: Windows,
+    name: str,
+    now: int,
+    settings: SyncSettings,
+    failed: bool,
+) -> dict[str, Any]:
     key = public_id(provider, model)
     projection = _Projection(now, sub, snap.checked)
-    entry = (
+    entry: RegistryHint | None = (
         feeds.get("registry", {}).get(offering_id(provider, sub, model))
         if provider
         else None
@@ -521,7 +576,7 @@ async def refresh(
     settings: SyncSettings | None = None,
     names: set[str] | None = None,
 ) -> list[dict[str, Any]] | None:
-    facts = {}
+    facts: InventoryFacts = {}
     now = int(time.time())
     cfg = await compute(db.configuration, row)
     if names is not None and not names <= (cfg.providers.keys() | cfg.accounts.keys()):
