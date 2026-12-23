@@ -32,6 +32,8 @@ from provider_errors import explanation
 from catalog import model_id
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from conversations import Conversation
     from fastapi import Request
     from settings import Alias, Settings
@@ -313,7 +315,7 @@ async def payload(
         return failure(400, "invalid_request")
 
 
-async def bounded_body(request, limit):
+async def bounded_body(request: "Request", limit: int) -> "AsyncGenerator[bytes,None]":
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
@@ -322,7 +324,7 @@ async def bounded_body(request, limit):
         yield chunk
 
 
-async def read_bounded_body(request, limit) -> bytes:
+async def read_bounded_body(request: "Request", limit: int) -> bytes:
     return b"".join([chunk async for chunk in bounded_body(request, limit)])
 
 

@@ -84,6 +84,8 @@ files = [
     "runtime/playground.py",
     "runtime/playground_store.py",
     "runtime/workspace_inference.py",
+    "runtime/batch_uploads.py",
+    "runtime/uploads.py",
     "runtime/export_openapi.py",
     "runtime/timeline.py",
 ]

@@ -27,12 +27,19 @@ async def test_multipart(storage):
         made = await c.post(PATH, json=META)
         assert made.status_code == 200, made.text
         path = PATH + "/" + made.json()["id"]
+        invalid_part = await c.post(path + "/parts", files={"data": (None, "text")})
+        assert invalid_part.status_code == 400
+        assert invalid_part.json()["error"]["code"] == "invalid_upload"
         ids = []
         for raw in [RAW[12:], RAW[:12]]:
             res = await c.post(path + "/parts", files={"data": ("part", raw)})
             assert res.status_code == 200, res.text
             ids.insert(0, res.json()["id"])
         for bad in [
+            {},
+            {"part_ids": None},
+            {"part_ids": ids[0]},
+            {"part_ids": [ids[0], {}]},
             {"part_ids": ids[:1]},
             {"part_ids": ids, "md5": "bad"},
             {"part_ids": [ids[0]] * 2},

@@ -6,7 +6,9 @@ import json
 import re
 import secrets
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import batch_store
 import database as db
@@ -19,35 +21,48 @@ from content_files import WIRE_LIMIT
 from contracts import unique_object
 from cryptography.fernet import InvalidToken
 from database import StoredResponse as Record
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func
-from sqlmodel import select
-from starlette.datastructures import UploadFile
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from starlette.datastructures import FormData, UploadFile
+
+if TYPE_CHECKING:
+    from token_policy import Meter
+
+type Payload = dict[str, Any]
+type Validate = Callable[[bytes], object]
+type Handler = Callable[..., Awaitable[Response]]
 
 PATH = "/v1/uploads"
 RESOURCE = PATH + "/{upload_id}"
 LIMIT = 65536
 
 
-def require(ok):
+def require(ok: object) -> None:
     if not ok:
         raise HTTPException(400, "invalid_upload")
 
 
-def result(data):
+def result(data: Payload) -> JSONResponse:
     return JSONResponse(data, headers=store.PRIVATE)
 
 
-def part_data(form):
+def part_data(form: FormData) -> bytes:
     part = form.get("data")
-    require(len(form.multi_items()) == 1 and isinstance(part, UploadFile))
+    if len(form.multi_items()) != 1 or not isinstance(part, UploadFile):
+        raise HTTPException(400, "invalid_upload")
     raw = part.file.read()
     require(raw)
     return raw
 
 
-async def read(request, *, part=False):
+@overload
+async def read(request: Request, *, part: Literal[False] = False) -> Payload: ...
+@overload
+async def read(request: Request, *, part: Literal[True]) -> bytes: ...
+async def read(request: Request, *, part: bool = False) -> Payload | bytes:
     try:
         async with asyncio.timeout(15):
             if part:
@@ -67,7 +82,8 @@ async def read(request, *, part=False):
             require(is_json_request(request))
             raw = await read_bounded_body(request, LIMIT)
             data = json.loads(raw, object_pairs_hook=unique_object)
-            require(isinstance(data, dict))
+            if not isinstance(data, dict):
+                raise HTTPException(400, "invalid_upload")
             return data
     except OverflowError:
         raise HTTPException(413, "request_too_large") from None
@@ -76,30 +92,41 @@ async def read(request, *, part=False):
 
 
 @asynccontextmanager
-async def transaction(meter):
+async def transaction(meter: "Meter") -> AsyncIterator[AsyncSession]:
     async with (
-        db.AsyncSession(meter.engine, expire_on_commit=False) as session,
+        AsyncSession(meter.engine, expire_on_commit=False) as session,
         session.begin(),
     ):
         await job_store.authorize(session, meter, read=False)
         yield session
 
 
-async def pending(session, meter, key):
+async def pending(
+    session: AsyncSession, meter: "Meter", key: str
+) -> tuple[Record, tuple[Payload, dict[str, int]]]:
     if not re.fullmatch("upload_[a-f0-9]{32}", key):
         raise HTTPException(404, "upload_not_found")
-    row = await session.scalar(
-        select(Record).where(*store.visible(meter, key)).with_for_update()
-    )
+    row = (
+        await session.exec(
+            select(Record).where(*store.visible(meter, key)).with_for_update()
+        )
+    ).one_or_none()
     if row is None:
         raise HTTPException(404, "upload_not_found")
     try:
-        return row, json.loads(store.decrypt(row))
+        view, parts = json.loads(store.decrypt(row))
+        return row, (view, parts)
     except InvalidToken:
         raise HTTPException(503, "upload_unavailable") from None
 
 
-def assemble(rows, ids, expected, checksum, validate):
+def assemble(
+    rows: Sequence[Record],
+    ids: list[str],
+    expected: int,
+    checksum: object,
+    validate: Validate,
+) -> bytes:
     try:
         chunks = {row.id: store.decrypt(row) for row in rows}
     except InvalidToken:
@@ -119,10 +146,12 @@ def assemble(rows, ids, expected, checksum, validate):
     return raw
 
 
-def install(api, endpoint, validate):
+def install(
+    api: FastAPI, endpoint: Callable[[Handler], Handler], validate: Validate
+) -> None:
     @api.post(PATH, max_body_size=LIMIT)
     @endpoint
-    async def create(request: Request):
+    async def create(request: Request) -> JSONResponse:
         data = await read(request)
         require(
             data.keys() == {"filename", "purpose", "bytes", "mime_type"}
@@ -149,7 +178,7 @@ def install(api, endpoint, validate):
         row = store.new_row(meter, "upload_" + secrets.token_hex(16))
         now = int(time.time())
         row.expires = now + 3600
-        view = {
+        view: Payload = {
             "id": row.id,
             "object": "upload",
             "created_at": now,
@@ -161,15 +190,17 @@ def install(api, endpoint, validate):
         }
         row.payload = store.encrypt(row, [view, {}])
         async with transaction(meter) as session:
-            count = await session.scalar(
-                select(func.count())
-                .select_from(Record)
-                .where(
-                    Record.owner == meter.owner,
-                    Record.id.startswith("upload_", autoescape=True),
-                    Record.expires > now,
+            count = (
+                await session.exec(
+                    select(func.count())
+                    .select_from(Record)
+                    .where(
+                        col(Record.owner) == meter.owner,
+                        col(Record.id).startswith("upload_", autoescape=True),
+                        col(Record.expires) > now,
+                    )
                 )
-            )
+            ).one()
             if count >= 20:
                 raise HTTPException(429, "upload_limit")
             session.add(row)
@@ -177,7 +208,7 @@ def install(api, endpoint, validate):
 
     @api.post(RESOURCE + "/parts", max_body_size=WIRE_LIMIT)
     @endpoint
-    async def add_part(request: Request, upload_id: str):
+    async def add_part(request: Request, upload_id: str) -> JSONResponse:
         raw = await read(request, part=True)
         meter = request.scope["token_meter"]
         part = store.new_row(meter, "part_" + secrets.token_hex(16))
@@ -203,24 +234,25 @@ def install(api, endpoint, validate):
     @api.post(RESOURCE + "/complete", max_body_size=LIMIT)
     @api.post(RESOURCE + "/cancel", max_body_size=LIMIT)
     @endpoint
-    async def finish(request: Request, upload_id: str):
+    async def finish(request: Request, upload_id: str) -> JSONResponse:
         cancel = request.url.path.endswith("/cancel")
         data = None if cancel else await read(request)
         meter = request.scope["token_meter"]
         async with transaction(meter) as session:
             row, (view, parts) = await pending(session, meter, upload_id)
-            if not cancel:
+            if data is not None:
                 ids = data.get("part_ids")
-                require(
-                    not data.keys() - {"part_ids", "md5"}
-                    and isinstance(ids, list)
-                    and len(ids) == len(parts)
-                    and all(isinstance(i, str) for i in ids)
-                    and set(ids) == parts.keys()
-                )
+                if (
+                    data.keys() - {"part_ids", "md5"}
+                    or not isinstance(ids, list)
+                    or len(ids) != len(parts)
+                    or not all(isinstance(i, str) for i in ids)
+                    or set(ids) != parts.keys()
+                ):
+                    raise HTTPException(400, "invalid_upload")
                 rows = (
                     await session.exec(
-                        select(Record).where(Record.id.in_(parts.keys()))
+                        select(Record).where(col(Record.id).in_(parts.keys()))
                     )
                 ).all()
                 raw = await compute(
@@ -228,6 +260,8 @@ def install(api, endpoint, validate):
                 )
                 file = await batch_store.add_file(session, meter, raw)
                 view["file"] = batch_store.describe_file(file, len(raw))
-            await session.exec(delete(Record).where(Record.id.in_([row.id, *parts])))
+            await session.exec(
+                delete(Record).where(col(Record.id).in_([row.id, *parts]))
+            )
             view["status"] = "cancelled" if cancel else "completed"
         return result(view)

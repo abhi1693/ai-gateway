@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import time
+from typing import TYPE_CHECKING, Any
 
 import database as db
 import job_store as store
@@ -21,8 +22,11 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import SelectOfScalar
 
+if TYPE_CHECKING:
+    from token_policy import Meter
 
-def file_binding(row):
+
+def file_binding(row: BatchInput) -> bytes:
     return json.dumps([row.id, row.scope, row.owner, row.token_id]).encode() + b"\n"
 
 
@@ -35,7 +39,7 @@ async def save_file(meter, raw):
         return await add_file(session, meter, raw)
 
 
-async def add_file(session, meter, raw):
+async def add_file(session: AsyncSession, meter: "Meter", raw: bytes) -> BatchInput:
     row = BatchInput(
         size_bytes=len(raw),
         id="file-" + secrets.token_hex(16),
@@ -45,14 +49,16 @@ async def add_file(session, meter, raw):
         created=time.time(),
     )
     row.payload = await compute(db.cipher().encrypt, file_binding(row) + raw)
-    count = await session.scalar(
-        select(func.count())
-        .select_from(BatchInput)
-        .where(
-            BatchInput.owner == meter.owner,
-            BatchInput.created > time.time() - store.RETENTION_SECONDS,
+    count = (
+        await session.exec(
+            select(func.count())
+            .select_from(BatchInput)
+            .where(
+                col(BatchInput.owner) == meter.owner,
+                col(BatchInput.created) > time.time() - store.RETENTION_SECONDS,
+            )
         )
-    )
+    ).one()
     if count >= 20:
         raise HTTPException(429, "batch_file_limit")
     session.add(row)
@@ -83,7 +89,7 @@ async def find_file(session, query, identifier):
     return row
 
 
-def describe_file(row, size):
+def describe_file(row: BatchInput, size: int) -> dict[str, Any]:
     return {
         "id": row.id,
         "object": "file",

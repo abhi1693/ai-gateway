@@ -21,10 +21,11 @@ from protocols.history import PREFIXES, generated_items, history
 from router_json import render
 from sqlalchemy import delete, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import select
+from sqlmodel import col, select
 
 if TYPE_CHECKING:
     from conversations import Conversation
+    from sqlalchemy import ColumnElement
     from token_policy import Meter
 
 PRIVATE = {"Cache-Control": "no-store", "X-Should-Retry": "false"}
@@ -34,18 +35,18 @@ def identifier() -> str:
     return "resp_" + secrets.token_hex(16)
 
 
-def prefix(row):
+def prefix(row: StoredResponse) -> bytes:
     return (
         json.dumps(["response", row.id, row.owner, row.token_id, row.scope]).encode()
         + b"\n"
     )
 
 
-def encrypt(row, body):
+def encrypt(row: StoredResponse, body: object) -> bytes:
     return db.cipher().encrypt(prefix(row) + render(body))
 
 
-def decrypt(row):
+def decrypt(row: StoredResponse) -> bytes:
     data = db.cipher().decrypt(row.payload)
     tag = prefix(row)
     if not data.startswith(tag):
@@ -53,7 +54,7 @@ def decrypt(row):
     return data[len(tag) :]
 
 
-def new_row(meter, key):
+def new_row(meter: "Meter", key: str) -> StoredResponse:
     return StoredResponse(
         id=key,
         owner=meter.owner,
@@ -140,16 +141,16 @@ async def save(
     return None
 
 
-def visible(meter, response_id):
-    return (StoredResponse.id == response_id, *scope_filters(meter))
+def visible(meter: "Meter", response_id: str) -> "tuple[ColumnElement[bool],...]":
+    return (col(StoredResponse.id) == response_id, *scope_filters(meter))
 
 
-def scope_filters(meter):
+def scope_filters(meter: "Meter") -> "tuple[ColumnElement[bool],...]":
     return (
-        StoredResponse.owner == meter.owner,
-        StoredResponse.token_id == meter.identifier,
-        StoredResponse.scope == journal.scope(meter),
-        StoredResponse.expires > time.time(),
+        col(StoredResponse.owner) == meter.owner,
+        col(StoredResponse.token_id) == meter.identifier,
+        col(StoredResponse.scope) == journal.scope(meter),
+        col(StoredResponse.expires) > time.time(),
     )
 
 

@@ -1,7 +1,10 @@
 """Shared in-memory multipart parser for bounded gateway uploads."""
 
+from collections.abc import AsyncGenerator, Callable
+
 import content_files
 from async_work import compute
+from starlette.datastructures import FormData, Headers
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 
@@ -10,11 +13,17 @@ class UploadParser(MultiPartParser):
     spool_max_size = content_files.WIRE_LIMIT
     complete = False
 
-    def on_end(self):
+    def on_end(self) -> None:
         self.complete = True
 
 
-async def multipart(headers, stream, fields, *, max_files=content_files.MAX_FILES):
+async def multipart[T](
+    headers: Headers,
+    stream: AsyncGenerator[bytes, None],
+    fields: Callable[[FormData], T],
+    *,
+    max_files: int = content_files.MAX_FILES,
+) -> T:
     parser = UploadParser(
         headers,
         stream,
