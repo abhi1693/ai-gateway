@@ -192,6 +192,8 @@ def failure(
         message = "Use a direct connection for this provider. Prefix the model with the connection name or set X-AI-Provider."
     if code == "invalid_token_count_request":
         message = "Supply a direct model and inline input or messages. Omit output token limits, streaming, sampling and storage options when counting tokens."
+    if code == "unsupported_compaction_input":
+        message = "Automatic compaction supports plain text history without tool calls, media or per-request routing limits."
     if code == "invalid_background_request":
         message = "Background responses require non-streaming inline input. Omit conversation and set store to true or omit it."
     if code == "invalid_native_request":
@@ -365,6 +367,10 @@ async def _read_payload(request, decision, allow_tools):
                     decode_input, body, request.scope.get("token_meter")
                 )
                 if protocol == "responses":
+                    if "context_management" in body:
+                        from auto_compaction import options
+
+                        options(body, request.scope)
                     background = body.pop("background", False)
                     if type(background) is not bool:
                         raise ValueError
@@ -457,6 +463,10 @@ def parse(body, decision=False, allow_tools=False, *, meter=None, scope=None):
         from compaction import restore
 
         restore(data.get("messages"), meter)
+        if scope is not None and "context_management" in data:
+            from auto_compaction import options
+
+            options(data, scope)
         save = data.pop("store", False)
         if type(save) is not bool:
             raise ValueError

@@ -199,16 +199,24 @@ class Router:
             return await deny(scope, receive, send, 401, "invalid_api_key")
         await self.dispatch(scope, receive, send, *result)
 
-    async def auxiliary(self, token, row, path, payload, parent, role):
+    async def internal_post(self, token, row, path, payload, **context):
         async def direct(scope, receive, send):
-            scope["parent_execution"] = parent
-            scope["auxiliary_role"] = role
+            scope.update(context)
             await self.dispatch(scope, receive, send, token, row)
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=direct), base_url="http://internal"
         ) as client:
-            response = await client.post(path, json=payload)
+            if isinstance(payload, bytes):
+                return await client.post(
+                    path, content=payload, headers={"content-type": "application/json"}
+                )
+            return await client.post(path, json=payload)
+
+    async def auxiliary(self, token, row, path, payload, parent, role):
+        response = await self.internal_post(
+            token, row, path, payload, parent_execution=parent, auxiliary_role=role
+        )
         if response.status_code != 200:
             detail = (await decode(response.content)).get("error", {})
             error = detail.get("code")
@@ -311,6 +319,15 @@ class Router:
                 )
                 return intent.verdict(result)
 
+            async def summarize(payload, key):
+                from compaction import PATH
+
+                context = {"auto_summary": True, "job_dedupe": key}
+                if claim:
+                    context["job_claim"] = claim
+                return await self.internal_post(token, row, PATH, payload, **context)
+
+            scope["summarize"] = summarize
             scope["review"] = review
             scope["assess"] = assess
             policy = Policy.model_validate(token.policy)

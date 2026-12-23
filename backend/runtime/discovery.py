@@ -511,7 +511,7 @@ def install(
                 **contract,
                 parameters=sorted(
                     (FIELDS - {"provider"} if restricted else FIELDS)
-                    | {"store", "metadata"}
+                    | {"store", "metadata", "context_management"}
                 ),
                 model_patterns=["<alias>"]
                 if restricted

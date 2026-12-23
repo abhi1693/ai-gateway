@@ -108,7 +108,12 @@ class JobSubmission:
             ):
                 raise HTTPException(403, "decision_model_not_granted")
             return model, alias
-        return self.direct_target(project, policy, headers, body), None
+        target = self.direct_target(project, policy, headers, body)
+        if native := request.scope.get("native_request"):
+            provider = cfg.providers.get(target.split("/", 1)[0])
+            if not provider or not native.matches(provider):
+                raise HTTPException(400, "native_connection_required")
+        return target, None
 
     def direct_target(self, project, policy, headers, body):
         if policy.aliases is not None:
@@ -256,16 +261,16 @@ class JobSubmission:
             return failure(503, "job_queue_stopping")
         target, _ = self.target(request, request.headers, data)
         native = request.scope["native_request"]
-        provider = self.cfg.providers.get(target.split("/", 1)[0])
-        if not provider or not native.matches(provider):
-            return failure(400, "native_connection_required")
         headers = forwarded(request.headers)
         headers["__responses"] = True
         if native.previous_id:
             headers["__previous_id"] = native.previous_id
-        view = await self.schedule(
-            request, {**native.body, "store": False}, headers, target, background=True
-        )
+        body = {**native.body, "store": False}
+        if threshold := request.scope.get("compact_threshold"):
+            body["context_management"] = [
+                {"type": "compaction", "compact_threshold": threshold}
+            ]
+        view = await self.schedule(request, body, headers, target, background=True)
         return await background_responses.resource(request, "resp_bg_" + view["id"])
 
     async def create(self, request, body, headers, *, restart_of=None):

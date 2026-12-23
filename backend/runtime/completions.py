@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from functools import partial
 
+import auto_compaction
 import circuits
 import codex_chat
 import compaction
@@ -678,6 +679,13 @@ def install(
             if target not in services or services[target].id != "anthropic":
                 raise HTTPException(400, "unsupported_tools")
         scope = request.scope
+        if scope.get("compact_threshold"):
+            if data.keys() & (
+                policies.LIMIT_FIELDS
+                | {"output_file", "tools", "task_id", "routing_task"}
+            ) or data.get("modalities", ["text"]) != ["text"]:
+                raise HTTPException(400, "unsupported_compaction_input")
+            normalize_chat_options(data.copy(), routed=routed)
         scope["execution_start"] = started
         alias = cfg.published(model) if routed else None
         policies.check_specialist(alias, policies.specialist(data))
@@ -686,6 +694,7 @@ def install(
             or decision
             or preview
             or native
+            or scope.get("compact_threshold")
             or scope.get("compact_request")
             or scope.get("rerank_request")
             or scope.get("moderation_request")
@@ -723,7 +732,12 @@ def install(
         nested = request.scope.get("parent_execution") is not None
         async with AsyncExitStack() as stack:
             retry_after = admission.reserve_project(
-                stack, name, project, now, preview=preview, nested=nested
+                stack,
+                name,
+                project,
+                now,
+                preview=preview,
+                nested=nested or request.scope.get("auto_summary", False),
             )
             if retry_after is not None:
                 return failure(429, "project_limit", retry_after)
@@ -758,6 +772,10 @@ def install(
                 routed=routed,
             )
             response = await _watch_inference(request, stack, operation)
+            if status := request.scope.get("compaction_status"):
+                response.headers["X-AI-Compaction"] = status
+                if (usage := request.scope.get("compaction_usage")) is not None:
+                    response.headers["X-AI-Compaction-Tokens"] = str(usage)
             snapshot = request.scope.get("chat_snapshot")
             if snapshot and not preview and response.status_code == 200:
                 return await stored_chats.save(request, snapshot, response)
@@ -1011,6 +1029,10 @@ def install(
         *,
         routed,
     ):
+        if request.scope.get("compact_threshold"):
+            target, _ = submission.target(request, request.headers, data)
+            if error := await auto_compaction.run(request, data, target, preview):
+                return error
         if not decision:
             if policies.specialist(data) != "chat":
                 if "_speech" in data or "_moderation" in data:

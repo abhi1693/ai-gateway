@@ -331,6 +331,32 @@ With `stream: true`, each chunk carries the same gateway completion ID. Wait for
 
 Both lists default to oldest first. Use `order=desc` for newest first, `limit` (1–100, default 20), and `after` with the previous page’s `last_id`. Large records can shorten a page. Follow `has_more` to continue. Use the original token with unchanged permissions and workspace revision. Reads, updates and deletion do not call a provider or extend the expiry.
 
+### Automatic context compaction
+
+Opt in on `POST /v1/responses` or `POST /v1/chat/completions` by adding a single `context_management` rule. Set `compact_threshold` to a positive integer below the model’s context window. Leave room for the summary prompt and output. Check `context_length` on the catalog entry when available.
+
+```json
+{
+  "model": "research",
+  "context_management": [{"type": "compaction", "compact_threshold": 24000}],
+  "messages": [
+    {"role": "user", "content": "Plan a trip to Lisbon."},
+    {"role": "assistant", "content": "Here is a two-day plan."},
+    {"role": "user", "content": "Make it three days."}
+  ]
+}
+```
+
+This short example stays below the threshold. For Chat Completions, use an authorized text model or alias. For Responses, use a direct Responses model and supply `input` instead of `messages`. You can use `previous_response_id` or a gateway conversation to supply history. A background Responses request evaluates the rule when its worker runs.
+
+The gateway checks its conservative routing estimate once before generation. The estimate uses serialized bytes plus allowances for message overhead and can exceed the provider's actual token count. When the threshold is reached, the gateway sends older turns through [the compaction route](#compact-conversation-history) using the same model or alias. It preserves user text, system and developer instructions, and the latest user turn. It applies the summary only if the estimated input shrinks. The original history must fit the summarizer’s limits. No mid-stream compaction events are emitted.
+
+**Cost and latency.** A triggered summary is a separate inference request with its own usage, limits and budget checks. An alias can select different providers for the summary and answer. If summarization fails, the gateway returns that error without generating an answer. Validation requests never run a summary. Requests with a rule bypass response caching. Omit the field to disable this behavior.
+
+For synchronous requests, `X-AI-Compaction` reports `skipped`, `applied`, `unchanged` or `failed`. When available, `X-AI-Compaction-Tokens` reports the summary's total token usage separately from the answer. The gateway keeps the original conversation intact. Saved foreground Responses capture the input used for generation.
+
+Use plain text history. Media, function calls, tool definitions, output files, task routing overrides and per-request routing limits are unsupported with this option. For explicit control over the summary or a reusable encrypted item, use the endpoint below.
+
 ### Compact conversation history
 
 Use `POST /v1/responses/compact` with a text model or alias advertised by the catalog. Supply a `model` and choose the history to summarize.
