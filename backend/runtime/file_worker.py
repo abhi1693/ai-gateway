@@ -12,7 +12,38 @@ import re
 import resource
 import sys
 import zipfile
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 from xml.sax.saxutils import escape
+
+if TYPE_CHECKING:
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.platypus import SimpleDocTemplate
+    from reportlab.platypus.flowables import Flowable
+
+type Dimensions = tuple[int, int]
+type Bounds = tuple[int, int]
+type Cell = str | int | float | bool | None
+type Rows = list[list[Cell]]
+
+
+class AnimationOptions(TypedDict, total=False):
+    duration: float
+    aspect_ratio: str
+
+
+class ImageInputs(TypedDict):
+    parts: list[None]
+    source_size: str
+    source_opaque: bool
+    dimensions: list[Dimensions]
+
+
+class ImageResult(TypedDict):
+    ok: bool
+    ext: str
+    data: NotRequired[str]
+
 
 MAX_TEXT = 512 * 1024
 MAX_CELLS = 50000
@@ -25,7 +56,7 @@ class Invalid(ValueError):
     pass
 
 
-def text_limit(text):
+def text_limit(text: str) -> str:
     if len(text.encode()) > MAX_TEXT:
         raise Invalid("document_too_large")
     if any(ord(c) < 32 and c not in "\t\n\r" for c in text):
@@ -35,7 +66,7 @@ def text_limit(text):
     return text
 
 
-def check_office(raw):
+def check_office(raw: bytes) -> None:
     # Check before any office library sees the archive. Never extract its paths.
     from defusedxml import ElementTree as XML
 
@@ -86,12 +117,12 @@ def check_office(raw):
             raise Invalid("invalid_file")
 
 
-def word_text(raw):
+def word_text(raw: bytes) -> str:
     from defusedxml import ElementTree as XML
 
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         body = XML.fromstring(archive.read("word/document.xml"), forbid_dtd=True)
-    tags = {"t": None, "tab": "\t", "br": "\n", "p": "\n"}
+    tags = {"t": "", "tab": "\t", "br": "\n", "p": "\n"}
     lines = []
     for node in body.iter():
         tag = node.tag.rsplit("}", 1)[-1]
@@ -100,7 +131,7 @@ def word_text(raw):
     return "".join(lines).strip()
 
 
-def workbook_text(raw):
+def workbook_text(raw: bytes) -> str:
     from openpyxl import load_workbook
 
     book = load_workbook(
@@ -138,7 +169,7 @@ def workbook_text(raw):
     return output.getvalue()
 
 
-def pdf_text(raw):
+def pdf_text(raw: bytes) -> str:
     from pypdf import PdfReader
 
     pdf = PdfReader(io.BytesIO(raw), strict=True)
@@ -170,7 +201,7 @@ SVG_ATTRIBUTES = frozenset(
 )
 
 
-def check_svg(raw):
+def check_svg(raw: bytes) -> tuple[float, float]:
     """Accept static SVG geometry only. Preserve the original verified UTF-8 bytes."""
     from defusedxml.ElementTree import fromstring
 
@@ -204,9 +235,9 @@ def check_svg(raw):
     if (
         "width" in root.attrib
         and "height" in root.attrib
-        and "%" not in root.get("width") + root.get("height")
+        and "%" not in root.attrib["width"] + root.attrib["height"]
     ):
-        dims = [root.get(k).removesuffix("px") for k in ("width", "height")]
+        dims = [root.attrib[k].removesuffix("px") for k in ("width", "height")]
     else:
         _, _, *dims = root.get("viewBox", "").replace(",", " ").split()
     width, height = map(float, dims)
@@ -215,16 +246,25 @@ def check_svg(raw):
     return width, height
 
 
-def check_image(raw, ext, *, size=None, still=False, mask_for=None, preserve=False):
+def check_image(
+    raw: bytes,
+    ext: str,
+    *,
+    size: str | None = None,
+    still: bool = False,
+    mask_for: Dimensions | None = None,
+    preserve: bool = False,
+) -> tuple[Dimensions, bool]:
     from PIL import Image
 
     formats = {"png": "PNG", "jpg": "JPEG", "gif": "GIF", "webp": "WEBP"}
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
         if pic.width * pic.height > 32 * 1024**2:
             raise Invalid("image_pixels_exceeded" if still else "file_too_large")
-        if getattr(pic, "n_frames", 1) > 128:
+        frames: int = getattr(pic, "n_frames", 1)
+        if frames > 128:
             raise Invalid("file_too_large")
-        if still and getattr(pic, "n_frames", 1) != 1:
+        if still and frames != 1:
             raise Invalid("invalid_image_input")
         if size and size != "auto" and size != f"{pic.width}x{pic.height}":
             raise Invalid("image_size_mismatch")
@@ -233,9 +273,9 @@ def check_image(raw, ext, *, size=None, still=False, mask_for=None, preserve=Fal
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
         pic.load()
         if ext == "gif" and not still:
-            if pic.n_frames * pic.width * pic.height > 64 * 1024**2:
+            if frames * pic.width * pic.height > 64 * 1024**2:
                 raise Invalid("file_too_large")
-            for frame in range(1, pic.n_frames):
+            for frame in range(1, frames):
                 pic.seek(frame)
                 pic.load()
         if preserve and (
@@ -245,16 +285,18 @@ def check_image(raw, ext, *, size=None, still=False, mask_for=None, preserve=Fal
         if mask_for:
             if pic.size != mask_for:
                 raise Invalid("image_mask_size_mismatch")
-            if "A" not in pic.getbands() or pic.getextrema()[-1][0] != 0:
+            if "A" not in pic.getbands() or pic.getchannel("A").getextrema()[0] != 0:
                 raise Invalid("invalid_image_mask")
         opaque = False
         if preserve and not mask_for:
             # A PNG can also encode transparency via a palette or tRNS.
-            opaque = pic.convert("RGBA").getchannel("A").getextrema()[0] == 255
+            opaque = pic.convert("RGBA").getchannel("A").getextrema() == (255, 255)
         return pic.size, opaque
 
 
-def check_image_inputs(files, mask, preserve):
+def check_image_inputs(
+    files: Sequence[tuple[str, str]], mask: tuple[str, str] | None, preserve: bool
+) -> ImageInputs:
     # Decode every input in the resource-limited process. Never trust MIME or
     # file extensions alone. The mask applies to image 1, never a reference.
     source = None
@@ -274,6 +316,8 @@ def check_image_inputs(files, mask, preserve):
         raise
     except (OSError, ValueError, SyntaxError, EOFError):
         raise Invalid("invalid_image_input") from None
+    if source is None:
+        raise Invalid("invalid_image_input")
     if mask:
         try:
             raw = base64.b64decode(mask[1], validate=True)
@@ -295,11 +339,11 @@ def check_image_inputs(files, mask, preserve):
     }
 
 
-def preserve_pixels(raw, preserve):
+def preserve_pixels(raw: bytes, preserve: tuple[str, str]) -> str:
     """Use the real provider edit inside the mask and restore the protected pixels."""
     from PIL import Image, ImageChops, ImageFilter, ImageStat
 
-    def read_png(data, channel=None):
+    def read_png(data: bytes, channel: str | None = None) -> Image.Image:
         with Image.open(io.BytesIO(data), formats=["PNG"]) as pic:
             return pic.getchannel(channel) if channel else pic.convert("RGBA")
 
@@ -312,10 +356,9 @@ def preserve_pixels(raw, preserve):
     # A translucent replacement on a flat, opaque canvas would show through
     # to the page or to the old object. Only use a matte when every protected
     # pixel on the boundary agrees. Otherwise retain the provider's alpha.
-    if (
-        original.getchannel("A").getextrema()[0] == 255
-        and generated.getchannel("A").getextrema()[0] < 255
-    ):
+    if original.getchannel("A").getextrema() == (255, 255) and generated.getchannel(
+        "A"
+    ).getextrema() != (255, 255):
         protected = alpha.point([0] * 255 + [255])
         border = ImageChops.subtract(
             protected, protected.filter(ImageFilter.MinFilter(3))
@@ -336,7 +379,7 @@ def preserve_pixels(raw, preserve):
     return base64.b64encode(out.getvalue()).decode("ascii")
 
 
-def mp4_boxes(raw, offset, end):
+def mp4_boxes(raw: bytes, offset: int, end: int) -> Iterator[tuple[bytes, int, int]]:
     while offset < end:
         if offset + 8 > end:
             raise Invalid("invalid_file")
@@ -352,17 +395,19 @@ def mp4_boxes(raw, offset, end):
         offset += size
 
 
-def check_animation(raw, first, last, options):
+def check_animation(
+    raw: bytes, first: int, last: int, options: AnimationOptions
+) -> int:
     """Check the unfragmented AVC track requested from the hosted renderer."""
 
-    def box(bounds, tag, skip=0):
+    def box(bounds: Bounds, tag: bytes, skip: int = 0) -> Bounds:
         start, end = bounds
         for name, a, b in mp4_boxes(raw, start + skip, end):
             if name == tag:
                 return a, b
         raise Invalid("invalid_file")
 
-    def number(bounds, offset, length=4):
+    def number(bounds: Bounds, offset: int, length: int = 4) -> int:
         start, end = bounds
         start += offset
         if start + length > end:
@@ -406,7 +451,7 @@ def check_animation(raw, first, last, options):
     return total
 
 
-def check_video(raw, *, animation=None):
+def check_video(raw: bytes, *, animation: AnimationOptions | None = None) -> None:
     # Require an inline video track and media payload, not just an ISO file header.
     ftyp = video = False
     media = required = 0
@@ -438,7 +483,7 @@ def check_video(raw, *, animation=None):
         raise Invalid("invalid_file")
 
 
-def check_audio(raw, ext):
+def check_audio(raw: bytes, ext: str) -> None:
     if ext == "wav":
         import wave
 
@@ -483,15 +528,17 @@ def check_audio(raw, ext):
             raise Invalid("invalid_file")
 
 
-def extract(ext, encoded):
+def extract(ext: str, encoded: str) -> str | None:
     raw = base64.b64decode(encoded, validate=True)
     if ext in ("png", "jpg", "gif", "webp"):
         check_image(raw, ext)
         return None
     if ext in ("wav", "mp3"):
-        return check_audio(raw, ext)
+        check_audio(raw, ext)
+        return None
     if ext == "mp4":
-        return check_video(raw)
+        check_video(raw)
+        return None
     if ext in ("docx", "xlsx"):
         check_office(raw)
         return text_limit(word_text(raw) if ext == "docx" else workbook_text(raw))
@@ -503,20 +550,20 @@ def extract(ext, encoded):
     return value
 
 
-def unfence(value):
+def unfence(value: str) -> str:
     clean = value.strip()
     if clean.startswith("```") and clean.endswith("```") and "\n" in clean:
         return clean.split("\n", 1)[1][:-3].strip()
     return clean
 
 
-def table(text):
+def table(text: str) -> Rows:
     raw = unfence(text)
     try:
         data = json.loads(raw)
     except ValueError:
         data = None
-    rows = []
+    rows: list[Sequence[object]] = []
     if isinstance(data, dict):
         if isinstance(data.get("rows"), list):
             headers = data.get("headers", data.get("columns"))
@@ -566,17 +613,19 @@ def table(text):
         or len(rows) * cols > MAX_CELLS
     ):
         raise Invalid("document_too_large")
-    return [
-        [
-            json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else v
-            for v in row
-        ]
-        for row in rows
-    ]
+    return [[cell_value(v) for v in row] for row in rows]
 
 
-def csv_file(rows, delimiter):
-    def safe(value):
+def cell_value(value: object) -> Cell:
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False)
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    raise Invalid("invalid_file")
+
+
+def csv_file(rows: Rows, delimiter: str) -> bytes:
+    def safe(value: Cell) -> Cell:
         if isinstance(value, str) and (
             value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))
             or value.startswith(("\t", "\r", "\n"))
@@ -590,7 +639,7 @@ def csv_file(rows, delimiter):
     return out.getvalue().encode("utf-8-sig")
 
 
-def excel_file(rows, out):
+def excel_file(rows: Rows, out: io.BytesIO) -> None:
     import xlsxwriter
 
     # Do not spill plaintext worksheets to a shared temporary directory.
@@ -602,7 +651,7 @@ def excel_file(rows, out):
         header = book.add_format(
             {"bold": True, "bg_color": "#096655", "font_color": "white"}
         )
-        widths = {}
+        widths: dict[int, int] = {}
         for i, row in enumerate(rows):
             for j, value in enumerate(row):
                 if len(str(value)) > 32767:
@@ -620,7 +669,7 @@ def excel_file(rows, out):
         sheet.set_row(0, 22)
 
 
-def blocks(text):
+def blocks(text: str) -> Iterator[tuple[int, str]]:
     for line in text.splitlines():
         if not line.strip():
             continue
@@ -632,7 +681,7 @@ def blocks(text):
             yield 0, line
 
 
-def inline(text):
+def inline(text: str) -> Iterator[tuple[str, bool]]:
     """Preserve plain strings and bold spans without allowing arbitrary markup."""
     start = 0
     for match in re.finditer(r"\*\*([^*\n]+)\*\*", text):
@@ -644,7 +693,7 @@ def inline(text):
         yield text[start:], False
 
 
-def docx_file(text, out):
+def docx_file(text: str, out: io.BytesIO) -> None:
     from docx import Document
 
     doc = Document()
@@ -662,10 +711,11 @@ def docx_file(text, out):
     doc.save(out)
 
 
-def pdf_file(text, out):
+def pdf_file(text: str, out: io.BytesIO) -> None:
     from pathlib import Path
 
     import reportlab
+    from reportlab.lib.colors import HexColor
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.pdfbase import pdfmetrics
@@ -697,20 +747,20 @@ def pdf_file(text, out):
             spaceBefore=8 if i > 0 else 0,
             spaceAfter=6,
             leftIndent=10 if i < 0 else 0,
-            textColor="#124C43" if i > 0 else "#1C2827",
+            textColor=HexColor("#124C43" if i > 0 else "#1C2827"),
         )
         for i, sz in [(-1, 11), (0, 11), (1, 20), (2, 16), (3, 13)]
     }
     pdfmetrics.registerFontFamily("Body", normal="Body", bold="Heading")
     pdfmetrics.registerFontFamily("Heading", normal="Heading", bold="Heading")
-    items = []
+    items: list[Flowable] = []
     for level, line in blocks(text):
         markup = "".join(
             f"<b>{escape(v)}</b>" if strong else escape(v) for v, strong in inline(line)
         )
         items.append(Paragraph(("• " if level < 0 else "") + markup, styles[level]))
 
-    def footer(canvas, doc):
+    def footer(canvas: "Canvas", doc: "SimpleDocTemplate") -> None:
         if doc.page > MAX_PAGES:
             raise Invalid("document_too_large")
         canvas.setFont("Body", 9)
@@ -729,7 +779,7 @@ def pdf_file(text, out):
     doc.build(items, onFirstPage=footer, onLaterPages=footer)
 
 
-def export(ext, text):
+def export(ext: str, text: str) -> bytes:
     text = text_limit(text)
     if ext in ("txt", "md"):
         return text.encode()
@@ -754,13 +804,14 @@ def export(ext, text):
     return out.getvalue()
 
 
-def main():
+def main() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (10, 11))
     resource.setrlimit(resource.RLIMIT_AS, (384 * 1024**2, 384 * 1024**2))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
     try:
         request = json.load(sys.stdin)
+        response: ImageInputs | ImageResult | dict[str, object]
         if request["op"] == "extract":
             parts = []
             size = 0
@@ -803,9 +854,10 @@ def main():
                 # Aspect-only models round to their own pixel grids.
                 if abs(width * h / (height * w) - 1) > 0.05:
                     raise Invalid("image_ratio_mismatch")
-            response = {"ok": True, "ext": ext}
+            image: ImageResult = {"ok": True, "ext": ext}
             if request.get("preserve"):
-                response["data"] = preserve_pixels(raw, request["preserve"])
+                image["data"] = preserve_pixels(raw, request["preserve"])
+            response = image
         elif request["op"] == "check_video":
             check_video(
                 base64.b64decode(request["data"], validate=True),
