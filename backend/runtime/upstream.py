@@ -129,7 +129,7 @@ class ProviderCall:
             if self.meter:
                 self.meter.observation.status = 502
                 self.meter.observation.success = False
-            return failure(502, str(exc))
+            return failure(502, content_files.problem_code(exc))
         if self.native:
             translated = native_output.translate(body, self.native, self.public_model)
         if self.meter:
@@ -381,7 +381,26 @@ class ProviderCall:
         try:
             body = await openai_batch.generate(client, headers, meter, data)
         except openai_batch.BatchError as exc:
-            return self._job_failure(str(exc))
+            code = next(
+                (
+                    known
+                    for known in (
+                        "invalid_batch_response",
+                        "batch_rejected",
+                        "batch_failed",
+                        "batch_expired",
+                        "batch_cancelled",
+                        "invalid_api_key",
+                        "workspace_changed",
+                        "execution_expired",
+                        "token_budget_exhausted",
+                        "token_budget_pending",
+                    )
+                    if exc.args == (known,)
+                ),
+                "batch_failed",
+            )
+            return self._job_failure(code)
         usage = capture_usage(body, meter)
         answer = public_result(body, self.model, usage=usage)
         return await self.result(answer, len(await compute(json.dumps, body)))
@@ -770,5 +789,5 @@ class ProviderCall:
             if meter:
                 meter.observation.status = 502
                 meter.observation.success = False
-            return failure(502, str(exc))
+            return failure(502, content_files.problem_code(exc))
         return await self._media_result("images", picture, usage, size)
