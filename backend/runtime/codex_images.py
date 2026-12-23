@@ -6,7 +6,10 @@ import os
 import re
 import stat
 import struct
+from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
+from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import content_files
@@ -16,7 +19,7 @@ OUTPUT_LIMIT = 8 * 1024**2
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
-def _data_url(value):
+def _data_url(value: str) -> str:
     # A provider-supplied path, URL, SVG or HTML must never become an image link.
     raw = base64.b64decode(value, validate=True)
     if (
@@ -40,19 +43,19 @@ def _data_url(value):
 
 
 @contextmanager
-def _directory(home, thread):
+def _directory(home: Path, thread: str) -> Iterator[tuple[int, int]]:
     # Pin every directory component before accessing the worker's transient copy.
     with ExitStack() as stack:
-        fd = None
-        for component in (home, "generated_images"):
-            fd = os.open(component, _DIRECTORY, dir_fd=fd)
-            stack.callback(os.close, fd)
+        root = os.open(home, _DIRECTORY)
+        stack.callback(os.close, root)
+        fd = os.open("generated_images", _DIRECTORY, dir_fd=root)
+        stack.callback(os.close, fd)
         folder = os.open(thread, _DIRECTORY, dir_fd=fd)
         stack.callback(os.close, folder)
         yield fd, folder
 
 
-def _read(home, thread, name):
+def _read(home: Path, thread: str, name: str) -> str:
     with _directory(home, thread) as (_, fd):
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(name, flags, dir_fd=fd), "rb") as source:
@@ -66,17 +69,17 @@ def _read(home, thread, name):
 
 
 class TurnImages:
-    def __init__(self, home, thread):
+    def __init__(self, home: Path | None, thread: str) -> None:
         self.home = home
         self.thread = thread
-        self.ids = set()
-        self.files = set()
-        self.urls = []
+        self.ids: set[str] = set()
+        self.files: set[str] = set()
+        self.urls: list[str] = []
         self.size = 0
         self.attempted = False
         self.unusable = False
 
-    def _local_name(self, item):
+    def _local_name(self, item: dict[str, Any]) -> str | None:
         # The CLI uses the thread UUID and sanitized tool ID. Compare the full
         # path, then use only our own derived basename for I/O.
         path = item.get("savedPath")
@@ -89,7 +92,7 @@ class TurnImages:
                 return name
         return None
 
-    async def capture(self, item):
+    async def capture(self, item: dict[str, Any]) -> None:
         self.attempted = True
         try:
             await self._capture(item)
@@ -98,7 +101,7 @@ class TurnImages:
             # partial set of attachments when a completed image is unusable.
             self.unusable = True
 
-    async def _capture(self, item):
+    async def _capture(self, item: dict[str, Any]) -> None:
         identifier = item.get("id")
         if not isinstance(identifier, str) or not 0 < len(identifier) <= 512:
             raise ValueError
@@ -113,7 +116,7 @@ class TurnImages:
         if name:
             self.files.add(name)
         value = item.get("result")
-        if not value and name and item.get("fileId"):
+        if not value and name and self.home and item.get("fileId"):
             value = await file_io(_read, self.home, self.thread, name)
         if (
             not isinstance(value, str)
@@ -129,7 +132,9 @@ class TurnImages:
         self.size += len(url)
         self.urls.append(url)
 
-    def cleanup(self):
+    def cleanup(self) -> None:
+        if self.home is None:
+            return
         # Retention is controlled by the encrypted job result. Do not leave a
         # second unencrypted copy in the persistent subscription home.
         try:

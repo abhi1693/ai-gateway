@@ -19,6 +19,7 @@ import catalog
 
 if TYPE_CHECKING:
     from connection_usage import Quota
+    from token_policy import Meter
 
 CONSUME = "account/rateLimitResetCredit/consume"
 READ = "account/rateLimits/read"
@@ -294,11 +295,15 @@ class Pool:
             return None
         return self._reserve(account)
 
-    async def acquire(self, pin, model=None):
+    async def acquire(
+        self, pin: str | frozenset[str] | None, model: str | None = None
+    ) -> Account | None:
         with console.phase("pool_selection"):
             return await self._acquire(pin, model)
 
-    async def _acquire(self, pin, model):
+    async def _acquire(
+        self, pin: str | frozenset[str] | None, model: str | None
+    ) -> Account | None:
         eligible = self._eligible(pin)
         if model is not None:
             supported = await asyncio.gather(*(a.supports(model) for a in eligible))
@@ -327,12 +332,18 @@ class Pool:
         return self._reserve(account)
 
     @staticmethod
-    def _reserve(account):
+    def _reserve(account: Account) -> Account:
         account.active += 1
         account.last = time.monotonic()
         return account
 
-    async def before_turn(self, account, pin, *, meter=None):
+    async def before_turn(
+        self,
+        account: Account,
+        pin: str | frozenset[str] | None,
+        *,
+        meter: "Meter | None" = None,
+    ) -> None:
         if account.api or not self.auto_reset:
             return
         await account.refresh()

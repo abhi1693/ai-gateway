@@ -4,14 +4,14 @@ import asyncio
 import json
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx
 from async_work import decode
 
 if TYPE_CHECKING:
-    from typing import Any
+    from token_policy import Meter
 
 RESERVE = 8192
 OPTION = {"provider": "searxng"}
@@ -167,7 +167,7 @@ def augment(data, suffix):
     return result
 
 
-def evidence(meter):
+def evidence(meter: "Meter | None") -> dict[str, Any]:
     if meter and getattr(meter, "searxng", False):
         return {
             "web_search_calls": 1,

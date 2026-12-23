@@ -207,7 +207,7 @@ def label(value: object) -> str:
     return "-"
 
 
-def dispatch(role):
+def dispatch(role: str) -> None:
     context = _context.get()
     if context:
         event(logging.INFO, event="dispatch", id=context[0].id, role=role)

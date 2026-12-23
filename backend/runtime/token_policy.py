@@ -251,7 +251,7 @@ class Meter:
         self.owner = token.owner
         self.identity = token.issued_to
         self.revision = revision
-        self.connection = None
+        self.connection: str | None = None
         self.report = None
         self.engine = engine
         self.digest = token.digest
@@ -268,7 +268,7 @@ class Meter:
         self.capacity = None
         self.run = None
         self.role = "answer"
-        self.operations = {}
+        self.operations: dict[str, str] = {}
         self.searches = set()
         self.searxng: dict[str, Any] | None = None
         self.include_search_query = True
@@ -510,7 +510,7 @@ class Meter:
             if self.run:
                 self.run.timeline.mark("admission", start)
 
-    def dispatch(self):
+    def dispatch(self) -> None:
         self.sent = True
         if self.run and self.run.reuse:
             self.run.reuse.dispatched()

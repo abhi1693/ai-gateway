@@ -266,7 +266,7 @@ class ProviderCall:
         except codex_chat.ERRORS:
             return self._codex_failure(502, "codex_turn_failed", "invalid_response")
 
-    def _codex_failure(self, status: int, code: str, cause: str) -> Response:
+    def _codex_failure(self, status: int, code: str, cause: str | None) -> Response:
         meter = self.meter
         if meter:
             meter.observation.status = status
@@ -277,8 +277,8 @@ class ProviderCall:
 
     async def _codex_result(
         self,
-        first: str | dict[str, Any],
-        source: AsyncIterator[str | dict[str, Any]],
+        first: codex_chat.Fragment,
+        source: AsyncIterator[codex_chat.Fragment],
         meta: dict[str, Any],
         usage: dict[str, Any],
         searches: set[str],

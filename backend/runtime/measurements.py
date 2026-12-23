@@ -33,7 +33,7 @@ class Observation:
         self.length = 0
         self.finished = None
 
-    def dispatch(self):
+    def dispatch(self) -> None:
         self.dispatched = time.monotonic()
 
     def token(self) -> None:

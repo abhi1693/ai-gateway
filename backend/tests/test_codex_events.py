@@ -20,6 +20,35 @@ def started(turn_id="u"):
     return json.dumps({"id": 3, "result": {"turn": {"id": turn_id}}})
 
 
+@pytest.mark.parametrize("payload", [None, [], "event"])
+async def test_non_object_worker_message_is_rejected(payload):
+    ws = AsyncMock()
+    ws.recv.return_value = json.dumps(payload)
+    with pytest.raises(TypeError):
+        await codex_chat.receive(ws)
+    ws.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("thread_id", ["", None, 42])
+async def test_invalid_thread_id_stops_before_turn_start(thread_id):
+    ws = AsyncMock()
+    result = {
+        "activePermissionProfile": {"id": "restricted"},
+        "thread": {"id": thread_id},
+    }
+    ws.recv.side_effect = [
+        json.dumps({"id": 1, "result": {}}),
+        json.dumps({"id": 2, "result": result}),
+    ]
+    with pytest.raises(ValueError):
+        await codex_chat._start_thread(ws, {"permissions": "restricted"})
+
+
+async def test_missing_pool_is_unavailable():
+    with pytest.raises(codex_chat.Unavailable):
+        await anext(codex_chat.generate(None, None, {"model": "m"}, {}, {}, set()))
+
+
 async def test_early_events_keep_order_and_foreign_completion_does_not_end_turn():
     ws = AsyncMock()
     ws.recv.side_effect = [
@@ -41,7 +70,10 @@ async def test_early_events_keep_order_and_foreign_completion_does_not_end_turn(
     ws.send.assert_not_awaited()
 
 
-@pytest.mark.parametrize("messages", [[started("")], [event("early")] * 129])
+@pytest.mark.parametrize(
+    "messages",
+    [[started("")], [started(42)], [started(["invalid"])], [event("early")] * 129],
+)
 async def test_invalid_start_does_not_interrupt_an_unidentified_turn(messages):
     ws = AsyncMock()
     ws.recv.side_effect = messages

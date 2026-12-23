@@ -5,7 +5,9 @@ import json
 import time
 import uuid
 from collections import deque
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, suppress
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 import content_files
 import failover
@@ -17,6 +19,26 @@ from codex_images import OUTPUT_LIMIT, TurnImages
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.frames import CloseCode
+
+if TYPE_CHECKING:
+    from pool import Account, Pool
+    from token_policy import Meter
+    from websockets.asyncio.client import ClientConnection
+
+
+class ImageURL(TypedDict):
+    url: str
+
+
+class ImagePart(TypedDict):
+    type: Literal["image_url"]
+    image_url: ImageURL
+
+
+type Fragment = str | ImagePart
+type Payload = dict[str, Any]
+type Pin = str | frozenset[str] | None
+
 
 ERRORS = (
     OSError,
@@ -46,12 +68,12 @@ ERROR_MESSAGES = {
 
 
 class Rejection(Exception):
-    def __init__(self, status, code, cause=None):
+    def __init__(self, status: int, code: str, cause: str | None = None) -> None:
         self.status = status
         self.code = code
         self.cause = "rate_limit" if code == "codex_rate_limited" else cause
 
-    def public(self):
+    def public(self) -> dict[str, str]:
         return {
             "message": ERROR_MESSAGES.get(self.code)
             or content_files.FILE_ERRORS[self.code],
@@ -60,7 +82,7 @@ class Rejection(Exception):
         }
 
 
-def rejection(error):
+def rejection(error: object) -> Rejection:
     """Only fixed public messages may leave the adapter, never provider text."""
     if isinstance(error, dict):
         text = " ".join(
@@ -114,7 +136,7 @@ class Unavailable(Exception):
     pass
 
 
-def output_schema(schema):
+def output_schema(schema: object) -> object:
     """Drop only the unsupported URI annotation, never literal JSON values."""
     if not isinstance(schema, dict):
         return schema
@@ -170,7 +192,7 @@ FIELDS = {
 }
 
 
-def translate(data, model):
+def translate(data: Payload, model: str) -> tuple[Payload, Payload]:
     if data.keys() - FIELDS:
         raise ValueError("Unsupported Codex option")
     instructions = []
@@ -221,7 +243,7 @@ def translate(data, model):
         )
     )
     profile = "router-" + uuid.uuid4().hex
-    thread = {
+    thread: Payload = {
         "model": model,
         "ephemeral": True,
         "allowProviderModelFallback": False,
@@ -244,7 +266,7 @@ def translate(data, model):
     }
     if instructions:
         thread["developerInstructions"] = "\n\n".join(instructions)
-    turn = {"input": [{"type": "text", "text": text}, *images]}
+    turn: Payload = {"input": [{"type": "text", "text": text}, *images]}
     if "reasoning_effort" in data:
         if data["reasoning_effort"] not in (
             "none",
@@ -272,8 +294,10 @@ def translate(data, model):
     return thread, turn
 
 
-async def receive(ws):
+async def receive(ws: "ClientConnection") -> Payload:
     msg = await decode(await ws.recv())
+    if not isinstance(msg, dict):
+        raise TypeError
     if "method" in msg and "id" in msg:
         # Never grant approvals, permissions, or interactive tool requests.
         await ws.send(
@@ -285,7 +309,9 @@ async def receive(ws):
     return msg
 
 
-async def rpc(ws, seq, method, params):
+async def rpc(
+    ws: "ClientConnection", seq: int, method: str, params: Payload
+) -> Payload:
     await ws.send(json.dumps({"id": seq, "method": method, "params": params}))
     async with asyncio.timeout(30):
         while True:
@@ -293,10 +319,13 @@ async def rpc(ws, seq, method, params):
             if msg.get("id") == seq:
                 if "error" in msg:
                     raise rejection(msg["error"])
-                return msg["result"]
+                result = msg["result"]
+                if not isinstance(result, dict):
+                    raise TypeError
+                return result
 
 
-async def confirm(meter):
+async def confirm(meter: "Meter") -> None:
     # Permission changes while connecting or waiting on quota must be visible
     # before starting a billable turn.
     from fastapi import HTTPException
@@ -305,14 +334,14 @@ async def confirm(meter):
         raise HTTPException(409 if error == "workspace_changed" else 401, error)
 
 
-def check_output_size(text_bytes, image_bytes):
+def check_output_size(text_bytes: int, image_bytes: int) -> None:
     if text_bytes + image_bytes > OUTPUT_LIMIT:
         if image_bytes:
             raise Rejection(502, "codex_image_unavailable")
         raise ValueError
 
 
-def _record_usage(stats, usage, meter):
+def _record_usage(stats: dict[str, int], usage: Payload, meter: "Meter | None") -> None:
     # Worker updates are cumulative totals, not increments.
     usage.update(
         prompt_tokens=stats["inputTokens"],
@@ -342,7 +371,7 @@ def _record_usage(stats, usage, meter):
             raise Rejection(429, "alias_token_limit")
 
 
-def _count_web_operation(meter, identifier, kind):
+def _count_web_operation(meter: "Meter", identifier: str, kind: object) -> None:
     job = meter.run
     alias = job.alias if job else None
     operations = meter.operations
@@ -361,7 +390,11 @@ def _count_web_operation(meter, identifier, kind):
 
     # An unknown start reserves one search until a non-search is confirmed.
     previous = operations.get(identifier)
-    action = kind if kind in ("search", "openPage", "findInPage") else "unknown"
+    action = (
+        kind
+        if isinstance(kind, str) and kind in ("search", "openPage", "findInPage")
+        else "unknown"
+    )
     if previous == "search" or (previous and action == "unknown"):
         action = previous
     operations[identifier] = action
@@ -376,7 +409,9 @@ def _count_web_operation(meter, identifier, kind):
             raise Rejection(429, "search_limit")
 
 
-def _record_web_item(item, completed, searches, meter):
+def _record_web_item(
+    item: Payload, completed: bool, searches: set[str], meter: "Meter | None"
+) -> None:
     identifier = item.get("id")
     if not isinstance(identifier, str) or not identifier:
         alias = meter.run.alias if meter and meter.run else None
@@ -393,7 +428,7 @@ def _record_web_item(item, completed, searches, meter):
         searches.add(identifier)
 
 
-async def _start_thread(ws, thread):
+async def _start_thread(ws: "ClientConnection", thread: Payload) -> str:
     await rpc(
         ws,
         1,
@@ -411,10 +446,19 @@ async def _start_thread(ws, thread):
         or permissions.get("extends") is not None
     ):
         raise ValueError
-    return result["thread"]["id"]
+    thread_id = result["thread"]["id"]
+    if not isinstance(thread_id, str) or not thread_id:
+        raise ValueError
+    return thread_id
 
 
-async def _admit_turn(pool, account, pin, meter, quota_caps=None):
+async def _admit_turn(
+    pool: "Pool",
+    account: "Account",
+    pin: Pin,
+    meter: "Meter | None",
+    quota_caps: dict[str, int] | None = None,
+) -> None:
     if quota_caps and (delay := await account.budget_delay(quota_caps)):
         if meter:
             meter.retry_after = delay
@@ -450,13 +494,16 @@ async def _admit_turn(pool, account, pin, meter, quota_caps=None):
 class _TurnText:
     """Track streamed prefixes per answer and the byte limit across the turn."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.size = 0
-        self.pending = {}
+        self.pending: dict[str, list[str]] = {}
 
-    def fragment(self, method, params, image_bytes):
+    def fragment(self, method: str, params: Payload, image_bytes: int) -> str | None:
         if method == "item/agentMessage/delta":
-            parts = self.pending.get(params.get("itemId"))
+            item_id = params.get("itemId")
+            if not isinstance(item_id, str):
+                return None
+            parts = self.pending.get(item_id)
             if parts is None:
                 return None
             content = params["delta"]
@@ -480,6 +527,8 @@ class _TurnText:
         else:
             return None
 
+        if not isinstance(content, str):
+            raise TypeError
         size = self.size + len(content.encode())
         check_output_size(size, image_bytes)
         self.size = size
@@ -488,7 +537,14 @@ class _TurnText:
         return content
 
 
-async def _finish_turn(turn, turn_error, text_bytes, images, image_block, meter):
+async def _finish_turn(
+    turn: Payload,
+    turn_error: object,
+    text_bytes: int,
+    images: TurnImages,
+    image_block: str | None,
+    meter: "Meter | None",
+) -> None:
     """Validate all output before marking the turn complete or releasing images."""
     problem = turn.get("error") or turn_error
     if turn["status"] != "completed":
@@ -516,15 +572,17 @@ async def _finish_turn(turn, turn_error, text_bytes, images, image_block, meter)
 class _TurnEvents:
     """Buffer early notifications and deliver only events for the active turn."""
 
-    def __init__(self, ws, thread_id, deadline):
+    def __init__(
+        self, ws: "ClientConnection", thread_id: str, deadline: float | None
+    ) -> None:
         self.ws = ws
         self.thread_id = thread_id
         self.deadline = deadline
-        self.turn_id = None
-        self.pending = deque()
+        self.turn_id: str | None = None
+        self.pending: deque[Payload] = deque()
         self.complete = False
 
-    async def wait_for_start(self, meter):
+    async def wait_for_start(self, meter: "Meter | None") -> None:
         async with asyncio.timeout_at(self.deadline):
             while True:
                 msg = await receive(self.ws)
@@ -533,21 +591,24 @@ class _TurnEvents:
                         if meter:
                             meter.sent = False
                         raise rejection(msg["error"])
-                    self.turn_id = msg["result"]["turn"]["id"]
-                    if not self.turn_id:
+                    turn_id = msg["result"]["turn"]["id"]
+                    if not isinstance(turn_id, str) or not turn_id:
                         raise ValueError
+                    self.turn_id = turn_id
                     return
                 if len(self.pending) >= 128:
                     raise ValueError
                 self.pending.append(msg)
 
-    async def next_event(self, account):
+    async def next_event(self, account: "Account") -> tuple[str, Payload]:
         async with asyncio.timeout_at(self.deadline):
             while True:
                 msg = self.pending.popleft() if self.pending else await receive(self.ws)
                 method = msg.get("method")
                 params = msg.get("params") or {}
                 # Quota updates apply to the account, even outside this thread.
+                if not isinstance(method, str):
+                    continue
                 if method == "account/rateLimits/updated":
                     account.checked = 0
                     account.usage_until = 0
@@ -561,7 +622,7 @@ class _TurnEvents:
                     continue
                 return method, params
 
-    async def interrupt_if_active(self):
+    async def interrupt_if_active(self) -> None:
         if not self.turn_id or self.complete:
             return
         with suppress(OSError, WebSocketException):
@@ -576,7 +637,14 @@ class _TurnEvents:
             )
 
 
-async def _item_fragment(method, params, text, images, searches, meter):
+async def _item_fragment(
+    method: str,
+    params: Payload,
+    text: _TurnText,
+    images: TurnImages,
+    searches: set[str],
+    meter: "Meter | None",
+) -> str | None:
     if method in ("item/started", "item/completed"):
         item = params["item"]
         completed = method == "item/completed"
@@ -597,7 +665,14 @@ async def _item_fragment(method, params, text, images, searches, meter):
     return content
 
 
-async def _turn_output(events, account, usage, searches, meter, image_block):
+async def _turn_output(
+    events: _TurnEvents,
+    account: "Account",
+    usage: Payload,
+    searches: set[str],
+    meter: "Meter | None",
+    image_block: str | None,
+) -> AsyncGenerator[Fragment, None]:
     turn_error = None
     text = _TurnText()
     images = TurnImages(account.home, events.thread_id)
@@ -638,19 +713,21 @@ async def _turn_output(events, account, usage, searches, meter, image_block):
 
 
 async def generate(
-    pool,
-    pin,
-    thread,
-    turn,
-    usage,
-    searches,
-    meter=None,
+    pool: "Pool | None",
+    pin: Pin,
+    thread: Payload,
+    turn: Payload,
+    usage: Payload,
+    searches: set[str],
+    meter: "Meter | None" = None,
     *,
-    image_blocks=None,
-    quota_caps=None,
-):
+    image_blocks: dict[str, str] | None = None,
+    quota_caps: dict[str, int] | None = None,
+) -> AsyncGenerator[Fragment, None]:
+    if pool is None:
+        raise Unavailable
     deadline = asyncio.get_running_loop().time() + 180
-    selected = getattr(meter, "selected_account", None)
+    selected: Account | None = getattr(meter, "selected_account", None)
     account = selected or await pool.acquire(pin, thread["model"])
     if account is None:
         raise Unavailable
@@ -692,9 +769,22 @@ async def generate(
             account.active -= 1
 
 
-async def stream(first, source, meta, usage, include_usage, searches, meter=None):
-    async def chunk(part=None, *, initial=False, finish=None):
-        delta = {"role": "assistant"} if initial else {}
+async def stream(
+    first: Fragment,
+    source: AsyncIterator[Fragment],
+    meta: Payload,
+    usage: Payload,
+    include_usage: bool,
+    searches: set[str],
+    meter: "Meter | None" = None,
+) -> AsyncGenerator[str, None]:
+    async def chunk(
+        part: Fragment | None = None,
+        *,
+        initial: bool = False,
+        finish: str | None = None,
+    ) -> str:
+        delta: Payload = {"role": "assistant"} if initial else {}
         size = 0
         if isinstance(part, str):
             delta["content"] = part

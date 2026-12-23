@@ -1,7 +1,7 @@
 """Only classify recognized provider signals. Never persist raw error text."""
 
 import re
-from typing import TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
 from settings import RetryCondition, Strict
 
@@ -50,19 +50,19 @@ _REJECTION_TERMS = (
 )
 
 
-def error_fields(body):
+def error_fields(body: object) -> dict[str, Any]:
     error = body.get("error", body) if isinstance(body, dict) else None
     if isinstance(error, str):
         return {"message": error}
     return error if isinstance(error, dict) else {}
 
 
-def classify(status, body=None):
+def classify(status: int, body: object = None) -> str:
     """Recognize availability errors without retrying ordinary 4xx rejections."""
     return _classify(status, error_fields(body))
 
 
-def _classify(status, error):
+def _classify(status: int, error: dict[str, Any]) -> str:
     if status in (401, 403):
         return "authentication" if status == 401 else "forbidden"
     fields = (error.get(k) for k in ("code", "type", "message"))

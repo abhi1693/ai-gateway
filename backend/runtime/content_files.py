@@ -495,7 +495,7 @@ def contract():
     }
 
 
-async def cleanup(process):
+async def cleanup(process: asyncio.subprocess.Process) -> None:
     try:
         process.kill()
     except ProcessLookupError:
@@ -504,7 +504,7 @@ async def cleanup(process):
     await process.communicate()
 
 
-async def worker(task):
+async def worker(task: dict[str, Any]) -> dict[str, Any]:
     """Run one bounded batch with a clean environment. Never log parser data."""
     try:
         async with asyncio.timeout(15), limits()["documents"]:
@@ -527,7 +527,7 @@ async def worker(task):
                     await complete(cleanup(process))
             if process.returncode or len(raw) > WIRE_LIMIT:
                 raise FileProblem("file_processing_failed")
-            response = await decode(raw)
+            response: dict[str, Any] = await decode(raw)
     except (TimeoutError, OSError, ValueError, RecursionError) as exc:
         if isinstance(exc, FileProblem):
             raise
