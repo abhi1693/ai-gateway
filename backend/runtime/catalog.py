@@ -4,10 +4,11 @@
 import argparse
 import asyncio
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from contextvars import Context
 from pathlib import Path
-from typing import TYPE_CHECKING
+from ssl import SSLContext
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 import database
 import httpx
@@ -20,17 +21,28 @@ from providers.base import image_facts, model_id
 from providers.registry import catalog_adapter
 from providers.transport import ERRORS, CatalogError, collect_pages
 from settings import DEFAULT_CATALOG_MINUTES
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-    from ssl import SSLContext
-
     from httpx import AsyncBaseTransport
     from model_registry.resolve import Binding
     from pool import Account as WorkerAccount
     from providers import Capabilities
-    from settings import Provider
+    from providers.transport import FactMap, Page, Payload
+    from settings import Provider, Settings
     from sqlalchemy.ext.asyncio import AsyncEngine
+
+type Headers = dict[str, str] | Callable[[], Awaitable[dict[str, str]]]
+type Credentials = tuple[Headers, SSLContext]
+type Listing = dict[str, str]
+
+
+class InventoryItem(TypedDict):
+    source: str
+    models: NotRequired[Listing]
+    defaults: NotRequired[list[str]]
+    error: NotRequired[str]
+
 
 WORKERS = Path("/run/codex/workers.json")
 
@@ -42,7 +54,7 @@ def worker_url(index: int) -> str:
 def connection(
     provider: "Provider",
     key: "str | Callable[[], Awaitable[dict[str, str]]] | None" = None,
-) -> "tuple[dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext]":
+) -> Credentials:
     headers = {"Accept-Encoding": "identity"}
     if key is not None and not provider.base_url.startswith("https://"):
         raise ValueError("Provider credentials require HTTPS")
@@ -55,7 +67,7 @@ def connection(
     return headers, TLS
 
 
-def _codex_page(result, facts):
+def _codex_page(result: "Payload", facts: "FactMap | None") -> "Page":
     rows = result["data"]
     if not isinstance(rows, list):
         raise TypeError
@@ -82,8 +94,10 @@ def _codex_page(result, facts):
     return models, result.get("nextCursor")
 
 
-async def codex_models(account, facts=None):
-    async def fetch(cursor):
+async def codex_models(
+    account: "WorkerAccount", facts: "FactMap | None" = None
+) -> Listing:
+    async def fetch(cursor: str | None) -> "Page":
         result = await account.rpc(
             "model/list", {"includeHidden": True, "cursor": cursor}
         )
@@ -93,21 +107,21 @@ async def codex_models(account, facts=None):
         return await collect_pages(fetch)
 
 
-async def resolve_headers(headers):
+async def resolve_headers(headers: Headers) -> dict[str, str]:
     if callable(headers):
         return await headers()
     return headers
 
 
 async def http_models(
-    provider,
-    transport=None,
-    credentials=None,
-    capabilities=None,
-    facts=None,
+    provider: "Provider",
+    transport: "AsyncBaseTransport | None" = None,
+    credentials: Credentials | None = None,
+    capabilities: "dict[str, Capabilities] | None" = None,
+    facts: "FactMap | None" = None,
     *,
-    purpose="chat",
-):
+    purpose: str = "chat",
+) -> Listing:
     item = catalog_adapter(provider)
     headers, tls = credentials or connection(provider)
     async with (
@@ -127,7 +141,9 @@ async def http_models(
         if purpose == "transcription":
             return await item.list_transcriptions(client, provider)
         if purpose == "speech":
-            return await item.list_speech(client, provider, capabilities)
+            return await item.list_speech(
+                client, provider, capabilities if capabilities is not None else {}
+            )
         if purpose == "embedding":
             return await item.list_embeddings(client, provider)
         return await item.list_models(
@@ -151,13 +167,13 @@ class Cache:
     GRACE_SECONDS = 30
     RETRY_SECONDS = 5
 
-    def __init__(self, minutes=DEFAULT_CATALOG_MINUTES):
+    def __init__(self, minutes: int = DEFAULT_CATALOG_MINUTES) -> None:
         self.minutes = minutes
-        self.miss_after = 0
+        self.miss_after: float = 0
         self.lock = asyncio.Lock()
-        self.until = 0
+        self.until: float = 0
         self.models: set[str] | None = None
-        self.pending = None
+        self.pending: asyncio.Task[set[str] | None] | None = None
 
     async def get(
         self,
@@ -191,7 +207,7 @@ class Cache:
             return self.models
         return await self._refresh(lookup)
 
-    def _finished(self, task):
+    def _finished(self, task: asyncio.Task[set[str] | None]) -> None:
         self.pending = None
         if not task.cancelled() and task.exception() is not None:
             task.get_loop().call_exception_handler(
@@ -234,7 +250,7 @@ class OperationCatalog:
         self,
         provider: "Provider",
         transport: "AsyncBaseTransport | None",
-        credentials: "tuple[dict[str, str] | Callable[[], Awaitable[dict[str, str]]], SSLContext]",
+        credentials: Credentials,
         capabilities: "dict[str, Capabilities]",
         binding: "Binding | None",
         minutes: int,
@@ -269,7 +285,7 @@ class OperationCatalog:
             Cache(minutes) if self.adapter.dedicated_embeddings(provider) else None
         )
 
-    async def refresh(self):
+    async def refresh(self) -> Listing:
         models = await http_models(
             self.provider, self.transport, self.credentials, self.capabilities
         )
@@ -313,7 +329,7 @@ class OperationCatalog:
             {m: state for m, state in models.items() if m not in ids} if ids else models
         )
 
-    async def _speech_models(self):
+    async def _speech_models(self) -> Listing:
         return await http_models(
             self.provider,
             self.transport,
@@ -372,28 +388,30 @@ class OperationCatalog:
             return chat - (self.embedding_catalog.models - self.dual)
         return chat
 
-    async def _rerank_models(self):
+    async def _rerank_models(self) -> Listing:
         return await http_models(
             self.provider, self.transport, self.credentials, purpose="rerank"
         )
 
-    async def _translation_models(self):
+    async def _translation_models(self) -> Listing:
         return await http_models(
             self.provider, self.transport, self.credentials, purpose="translation"
         )
 
-    async def _transcription_models(self):
+    async def _transcription_models(self) -> Listing:
         return await http_models(
             self.provider, self.transport, self.credentials, purpose="transcription"
         )
 
-    async def _embedding_models(self):
+    async def _embedding_models(self) -> Listing:
         return await http_models(
             self.provider, self.transport, self.credentials, purpose="embedding"
         )
 
 
-def _describe(source, models, binding, disabled):
+def _describe(
+    source: str, models: Listing, binding: "Binding | None", disabled: Collection[str]
+) -> InventoryItem:
     defaults = []
     statuses = {}
     for model, status in models.items():
@@ -407,7 +425,12 @@ def _describe(source, models, binding, disabled):
     return {"source": source, "models": statuses, "defaults": defaults}
 
 
-async def _check(source, lookup, binding, disabled):
+async def _check(
+    source: str,
+    lookup: Awaitable[Listing],
+    binding: "Binding | None",
+    disabled: Collection[str],
+) -> InventoryItem:
     try:
         return await compute(_describe, source, await lookup, binding, disabled)
     except CatalogError as exc:
@@ -416,14 +439,26 @@ async def _check(source, lookup, binding, disabled):
         return {"source": source, "error": "catalog unavailable"}
 
 
-def _connections(providers, engine, row):
+def _connections(
+    providers: Mapping[str, "Provider"],
+    engine: "AsyncEngine | None",
+    row: database.Workspace,
+) -> dict[str, Credentials]:
     return {
         name: connection(p, credential(engine, row, name))
         for name, p in providers.items()
     }
 
 
-async def inventory(cfg, row=None, accounts=(), engine=None, facts=None, *, names=None):
+async def inventory(
+    cfg: "Settings",
+    row: database.Workspace | None = None,
+    accounts: Iterable["WorkerAccount"] = (),
+    engine: "AsyncEngine | None" = None,
+    facts: "dict[str, FactMap] | None" = None,
+    *,
+    names: Collection[str] | None = None,
+) -> list[InventoryItem]:
     # Scope before resolving credentials or contacting any upstream.
     providers = {
         name: p for name, p in cfg.providers.items() if names is None or name in names
@@ -432,18 +467,20 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None, *, name
     if names is not None:
         subscriptions.intersection_update(names)
     keys = await compute(_connections, providers, engine, row) if row else {}
-    registered = {}
+    registered: dict[str, Binding] = {}
     if row and engine is not None:
         from model_registry.resolve import bindings
 
-        async with database.AsyncSession(engine) as session:
+        async with AsyncSession(engine) as session:
             registered = await bindings(session, row)
 
-    def check(kind, name, lookup):
+    def check(
+        kind: str, name: str, lookup: Awaitable[Listing]
+    ) -> Awaitable[InventoryItem]:
         disabled = frozenset(row.disabled.get(name, ())) if row else ()
         return _check(f"{kind}/{name}", lookup, registered.get(name), disabled)
 
-    def details(name):
+    def details(name: str) -> "FactMap | None":
         return facts.setdefault(name, {}) if facts is not None else None
 
     jobs = []
@@ -468,7 +505,7 @@ async def inventory(cfg, row=None, accounts=(), engine=None, facts=None, *, name
     return results
 
 
-async def main():
+async def main() -> int:
     from pool import Account
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -492,7 +529,7 @@ async def listing(
     parser: argparse.ArgumentParser,
     Account: "type[WorkerAccount]",
 ) -> int:
-    async with database.AsyncSession(engine) as session:
+    async with AsyncSession(engine) as session:
         row = await session.get(database.Workspace, args.workspace)
         if not row or not row.identity or row.registered_at is None:
             parser.error("Unknown workspace")

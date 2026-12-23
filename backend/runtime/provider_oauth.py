@@ -200,10 +200,12 @@ def tokens(
 
 
 def credential(
-    engine: AsyncEngine, row: db.Workspace, name: str
+    engine: AsyncEngine | None, row: db.Workspace, name: str
 ) -> str | Callable[[], Awaitable[dict[str, str]]] | None:
     kind = row.config["providers"][name].get("oauth")
     if kind:
+        if engine is None:
+            raise ValueError("OAuth credentials require a database engine")
         return partial(oauth_headers, engine, row.id, row.revision, name, kind)
     key = db.read_key(row, name)
     if isinstance(key, dict):

@@ -44,7 +44,7 @@ AUTHORS = {
 PRICES = {"input_usd", "output_usd", "cache_read_usd", "cache_write_usd", "request_usd"}
 
 
-def native(row, provider):
+def native(row: dict[str, Any], provider: str) -> dict[str, object]:
     item = builtin(provider)
     return item.model_facts(row) if item else common_facts(row)
 

@@ -92,6 +92,7 @@ files = [
     "runtime/auth.py",
     "runtime/upstream.py",
     "runtime/token_policy.py",
+    "runtime/catalog.py",
     "runtime/openai_batch.py",
     "runtime/scoring.py",
     "runtime/speech.py",

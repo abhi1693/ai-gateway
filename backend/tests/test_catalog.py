@@ -510,3 +510,16 @@ def test_subscription_catalog_interval_is_workspace_local():
     first.configure_catalog(10)
     assert a.cache is not original and a.cache.minutes == 10
     assert b.cache.minutes == 15
+
+
+async def test_speech_listing_without_capability_cache():
+    provider = Provider(base_url=OPENROUTER_BASE, provider_id="openrouter")
+
+    def handler(request):
+        assert str(request.url) == OPENROUTER_BASE + "/audio/speech/models"
+        return httpx.Response(200, json={"data": [{"id": "vendor/voice"}]})
+
+    models = await catalog.http_models(
+        provider, httpx.MockTransport(handler), purpose="speech"
+    )
+    assert models == {"vendor/voice": "listed"}

@@ -532,5 +532,11 @@ async def refresh(
         quotas = {
             a.name: a.usage_report for a in accounts if getattr(a, "usage_report", None)
         }
-        return await enrich(engine, row, items, quotas, settings or SyncSettings())
+        return await enrich(
+            engine,
+            row,
+            [dict(item) for item in items],
+            quotas,
+            settings or SyncSettings(),
+        )
     return None

@@ -148,13 +148,15 @@ class Account:
             return None
         return hashlib.sha256(identity.encode()).hexdigest()
 
-    async def rpc(self, method, params=None):
+    async def rpc(
+        self, method: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         async with (
             asyncio.timeout(8),
             connect(self.url, proxy=None, close_timeout=1) as ws,
         ):
 
-            async def call(i, name, data):
+            async def call(i: int, name: str, data: dict[str, Any] | None) -> object:
                 await ws.send(json.dumps({"id": i, "method": name, "params": data}))
                 async for frame in ws:
                     msg = await decode(frame)
@@ -168,7 +170,10 @@ class Account:
                 {"clientInfo": {"name": "codex-router", "version": "1"}},
             )
             await ws.send('{"method":"initialized","params":{}}')
-            return await call(2, method, params)
+            result = await call(2, method, params)
+            if not isinstance(result, dict):
+                raise OSError("Expected an object from the worker")
+            return result
 
     async def budget_delay(self, caps: dict[str, int]) -> int | None:
         await self.refresh()

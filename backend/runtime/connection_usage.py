@@ -8,11 +8,10 @@ from typing import TYPE_CHECKING, Any, Literal
 import database as db
 from fastapi import HTTPException
 from pool import READ
+from providers.transport import ERRORS
 from settings import Strict
 from sqlalchemy.ext.asyncio import AsyncEngine
 from token_policy import update_usage, usage
-
-import catalog
 
 if TYPE_CHECKING:
     from pool import Pool
@@ -133,7 +132,7 @@ async def read_quota(account):
         if time.monotonic() >= account.usage_until:
             try:
                 report = subscription_quota(await account.rpc(READ))
-            except catalog.ERRORS:
+            except ERRORS:
                 report = None
             cache_quota(account, report)
         return account.usage_report
