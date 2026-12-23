@@ -1,6 +1,7 @@
 import asyncio
+import json
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import database
 import pytest
@@ -360,3 +361,64 @@ async def test_device_login_without_home_discarded(storage, tmp_path, monkeypatc
     assert expiry.cancelled()
     assert not manager.pending
     stop.assert_awaited_once_with(account)
+
+
+async def test_device_login_requires_home_before_connecting(monkeypatch):
+    import subscriptions
+
+    connect = Mock()
+    monkeypatch.setattr(subscriptions, "connect", connect)
+    challenge = asyncio.get_running_loop().create_future()
+    with pytest.raises(ValueError, match="account home"):
+        await subscriptions.authorize(Account("a", "ws://local"), challenge)
+    connect.assert_not_called()
+    assert not challenge.done()
+
+
+@pytest.mark.parametrize("invalid", [None, "login", "account"])
+async def test_device_login_worker_replies(tmp_path, monkeypatch, invalid):
+    import subscriptions
+
+    worker = AsyncMock()
+    monkeypatch.setattr(subscriptions, "connect", Mock(return_value=worker))
+    socket = worker.__aenter__.return_value
+    url = "https://auth.openai.com/codex/device"
+    login = {
+        "loginId": "current",
+        "userCode": "FAKE-1234",
+        "verificationUrl": url,
+        "type": "chatgptDeviceCode",
+    }
+    socket.recv.side_effect = [
+        json.dumps(message)
+        for message in (
+            {"id": 1, "result": {}},
+            {"id": 2, "result": [] if invalid == "login" else login},
+            {
+                "method": "account/login/completed",
+                "params": {"loginId": "other", "success": False},
+            },
+            {
+                "method": "account/login/completed",
+                "params": {"loginId": "current", "success": True},
+            },
+            {
+                "id": 3,
+                "result": {
+                    "account": [] if invalid == "account" else {"type": "chatgpt"}
+                },
+            },
+        )
+    ]
+    (tmp_path / "auth.json").write_text("{}")
+    account = Account("a", "ws://local", home=tmp_path)
+    challenge = asyncio.get_running_loop().create_future()
+    if invalid:
+        with pytest.raises(TypeError, match="Invalid"):
+            await subscriptions.authorize(account, challenge)
+    else:
+        await subscriptions.authorize(account, challenge)
+    if invalid == "login":
+        assert not challenge.done()
+    else:
+        assert challenge.result() == (url, "FAKE-1234")

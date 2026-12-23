@@ -98,6 +98,7 @@ files = [
     "runtime/accounts.py",
     "runtime/activity.py",
     "runtime/metadata_worker.py",
+    "runtime/subscriptions.py",
     "runtime/measurements.py",
     "runtime/model_facts.py",
     "runtime/rollups.py",

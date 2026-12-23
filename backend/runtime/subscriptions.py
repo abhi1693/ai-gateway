@@ -5,7 +5,7 @@ import json
 import secrets
 import shutil
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, Unpack
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Unpack, overload
 from weakref import WeakValueDictionary
 
 import database as db
@@ -39,22 +39,28 @@ class Pending:
     session: str
     attempt: str
     account: Account
-    login: asyncio.Task
+    login: asyncio.Task[None]
     expiry: asyncio.TimerHandle
     preferences: AccountDefaults | None = None
 
 
-async def authorize(account, challenge):
+async def authorize(
+    account: Account, challenge: asyncio.Future[tuple[str, str]]
+) -> None:
+    if account.home is None:
+        raise ValueError("Device sign-in requires an account home")
     # Keep the notification channel alive until the matching login completes.
     async with connect(account.url, proxy=None, open_timeout=5, close_timeout=1) as ws:
 
-        async def send(method, params, identifier=None):
-            body = {"method": method, "params": params}
+        async def send(
+            method: str, params: dict[str, Any], identifier: int | None = None
+        ) -> None:
+            body: dict[str, Any] = {"method": method, "params": params}
             if identifier is not None:
                 body["id"] = identifier
             await ws.send(json.dumps(body))
 
-        async def result(identifier):
+        async def result(identifier: int) -> object:
             while True:
                 event = await decode(await ws.recv())
                 if event.get("id") == identifier and "method" not in event:
@@ -67,6 +73,8 @@ async def authorize(account, challenge):
         await send("initialized", {})
         await send("account/login/start", {"type": "chatgptDeviceCode"}, 2)
         data = await result(2)
+        if not isinstance(data, dict):
+            raise TypeError("Invalid device response")
         login_id = data["loginId"]
         code = data["userCode"]
         url = data["verificationUrl"]
@@ -91,14 +99,22 @@ async def authorize(account, challenge):
                 raise ValueError("Device login refused")
             break
         await send("account/read", {"refreshToken": False}, 3)
-        account_info = (await result(3)).get("account") or {}
+        reply = await result(3)
+        if not isinstance(reply, dict) or not isinstance(reply.get("account"), dict):
+            raise TypeError("Invalid account response")
+        account_info = reply["account"]
         if account_info.get("type") != "chatgpt" or not await file_io(
             (account.home / "auth.json").is_file
         ):
             raise ValueError("Subscription sign-in incomplete")
 
 
-async def check_capacity(engine, user, name, preferences=None):
+async def check_capacity(
+    engine: AsyncEngine,
+    user: dict[str, Any],
+    name: str,
+    preferences: AccountDefaults | None = None,
+) -> None:
     async with AsyncSession(engine) as session:
         row = await session.get(db.Workspace, user["owner"])
         if not row or row.identity != user["identity"] or row.registered_at is None:
@@ -117,7 +133,13 @@ async def check_capacity(engine, user, name, preferences=None):
             raise HTTPException(409, "Workspace account limit reached.")
 
 
-async def save(engine, user, name, home_id, preferences=None):
+async def save(
+    engine: AsyncEngine,
+    user: dict[str, Any],
+    name: str,
+    home_id: str | None,
+    preferences: AccountDefaults | None = None,
+) -> bool:
     async with AsyncSession(engine) as session, session.begin():
         row = await session.get(db.Workspace, user["owner"], with_for_update=True)
         if not row or row.identity != user["identity"] or row.registered_at is None:
@@ -180,12 +202,12 @@ class Subscriptions:
         if pending.account.home is not None:
             await file_io(shutil.rmtree, pending.account.home, True)
 
-    def schedule_expiry(self, owner, attempt):
+    def schedule_expiry(self, owner: str, attempt: str) -> None:
         task = asyncio.create_task(self.expire(owner, attempt))
         self.expirations.add(task)
         task.add_done_callback(self.expirations.discard)
 
-    async def expire(self, owner, attempt):
+    async def expire(self, owner: str, attempt: str) -> None:
         async with self.lock(owner):
             pending = self.pending.get(owner)
             if pending and pending.attempt == attempt:
@@ -197,7 +219,12 @@ class Subscriptions:
             await self.discard(item)
         self.pending.clear()
 
-    async def begin(self, user, name, preferences=None):
+    async def begin(
+        self,
+        user: dict[str, Any],
+        name: str,
+        preferences: AccountDefaults | None = None,
+    ) -> Challenge:
         owner = user["owner"]
         async with self.lock(owner):
             await check_capacity(self.engine, user, name, preferences)
@@ -212,7 +239,7 @@ class Subscriptions:
                 raise HTTPException(429, "Too many pending sign-ins. Try again later.")
             self.starting.add(owner)
             loop = asyncio.get_running_loop()
-            challenge = loop.create_future()
+            challenge: asyncio.Future[tuple[str, str]] = loop.create_future()
             attempt = secrets.token_hex(16)
             account = None
             login = None
@@ -223,7 +250,7 @@ class Subscriptions:
                     )
                     login = asyncio.create_task(authorize(account, challenge))
                     await asyncio.wait(
-                        [challenge, login], return_when=asyncio.FIRST_COMPLETED
+                        (challenge, login), return_when=asyncio.FIRST_COMPLETED
                     )
                     if login.done():
                         login.result()
@@ -250,7 +277,19 @@ class Subscriptions:
             finally:
                 self.starting.discard(owner)
 
-    async def poll(self, user, attempt, cancel=False):
+    @overload
+    async def poll(
+        self, user: dict[str, Any], attempt: str, cancel: Literal[False] = False
+    ) -> Progress: ...
+
+    @overload
+    async def poll(
+        self, user: dict[str, Any], attempt: str, cancel: Literal[True]
+    ) -> None: ...
+
+    async def poll(
+        self, user: dict[str, Any], attempt: str, cancel: bool = False
+    ) -> Progress | None:
         owner = user["owner"]
         async with self.lock(owner):
             item = self.pending.get(owner)
@@ -258,7 +297,7 @@ class Subscriptions:
                 raise HTTPException(404, "Device sign-in expired. Start again.")
             if cancel:
                 await self.discard(self.pending.pop(owner))
-                return
+                return None
             if not item.login.done():
                 return Progress(status="waiting")
             if (
@@ -327,7 +366,7 @@ class Subscriptions:
                 await self.workers.publish()
             return result
 
-    async def disconnect(self, user, name):
+    async def disconnect(self, user: dict[str, Any], name: str) -> None:
         owner = user["owner"]
         async with self.lock(owner):
             if owner in self.pending and self.pending[owner].name == name:
@@ -339,7 +378,7 @@ class Subscriptions:
 def routes(
     api: FastAPI, session: params.Depends, subscriptions: Subscriptions | None
 ) -> None:
-    def manager():
+    def manager() -> Subscriptions:
         if subscriptions is None:
             raise HTTPException(503, "Device login unavailable")
         return subscriptions
@@ -350,8 +389,10 @@ def routes(
         response_model=Challenge,
     )
     async def begin(
-        name: Name, preferences: AccountDefaults | None = None, user=session
-    ):
+        name: Name,
+        user: Annotated[dict[str, Any], session],
+        preferences: AccountDefaults | None = None,
+    ) -> JSONResponse:
         challenge = await manager().begin(user, name, preferences)
         return JSONResponse(
             challenge.model_dump(), headers={"Cache-Control": "no-store"}
@@ -362,7 +403,7 @@ def routes(
         operation_id="checkSubscription",
         response_model=Progress,
     )
-    async def poll(attempt: Name, user=session):
+    async def poll(attempt: Name, user: Annotated[dict[str, Any], session]) -> Progress:
         return await manager().poll(user, attempt)
 
     @api.delete(
@@ -370,7 +411,7 @@ def routes(
         operation_id="cancelSubscription",
         status_code=204,
     )
-    async def cancel(attempt: Name, user=session):
+    async def cancel(attempt: Name, user: Annotated[dict[str, Any], session]) -> None:
         await manager().poll(user, attempt, True)
 
     @api.delete(
@@ -378,5 +419,5 @@ def routes(
         operation_id="disconnectSubscription",
         status_code=204,
     )
-    async def disconnect(name: Name, user=session):
+    async def disconnect(name: Name, user: Annotated[dict[str, Any], session]) -> None:
         await manager().disconnect(user, name)
