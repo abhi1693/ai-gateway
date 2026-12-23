@@ -1,20 +1,28 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
 from .base import ListDefinition
 
 
 @dataclass(frozen=True)
 class Together(ListDefinition):
-    responses_api = True
+    responses_api: ClassVar[bool] = True
     id: str = "together"
     name: str = "Together AI"
     url: str = "https://api.together.ai/v1"
-    rerank_models = ("mixedbread-ai/mxbai-rerank-large-v2",)
-    translation_models = ("openai/whisper-large-v3",)
-    transcription_models = ("openai/whisper-large-v3", "mistralai/Voxtral-Mini-3B-2507")
-    speech_prefixes = ("hexgrad/Kokoro-", "canopylabs/orpheus-", "cartesia/sonic-")
+    rerank_models: ClassVar[tuple[str, ...]] = ("mixedbread-ai/mxbai-rerank-large-v2",)
+    translation_models: ClassVar[tuple[str, ...]] = ("openai/whisper-large-v3",)
+    transcription_models: ClassVar[tuple[str, ...]] = (
+        "openai/whisper-large-v3",
+        "mistralai/Voxtral-Mini-3B-2507",
+    )
+    speech_prefixes: ClassVar[tuple[str, ...]] = (
+        "hexgrad/Kokoro-",
+        "canopylabs/orpheus-",
+        "cartesia/sonic-",
+    )
 
-    def preset_voices(self, model):
+    def preset_voices(self, model) -> tuple[str, ...]:
         if model == "hexgrad/Kokoro-82M":
             return (
                 "af_heart",

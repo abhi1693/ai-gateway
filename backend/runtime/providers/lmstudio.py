@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
 from .embedding import metadata
 from .local_embeddings import LocalDefinition
@@ -6,13 +7,13 @@ from .local_embeddings import LocalDefinition
 
 @dataclass(frozen=True)
 class LMStudio(LocalDefinition):
-    responses_api = True
+    responses_api: ClassVar[bool] = True
     id: str = "lmstudio"
     name: str = "LM Studio"
     url: str = "http://host.docker.internal:1234/v1"
     local: bool = True
 
-    text_inputs_only = True
+    text_inputs_only: ClassVar[bool] = True
 
     async def vector_names(self, client, base, models):
         rows = await metadata(client, "GET", base + "/api/v1/models")

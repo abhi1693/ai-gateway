@@ -5,7 +5,7 @@ from typing import ClassVar
 
 class TranscriptionAdapter:
     transcription_models: ClassVar[tuple[str, ...]] = ()
-    transcription_path = "/audio/transcriptions"
+    transcription_path: ClassVar[str] = "/audio/transcriptions"
 
     translation_models: ClassVar[tuple[str, ...]] = ()
 

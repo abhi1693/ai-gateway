@@ -1,11 +1,12 @@
 import asyncio
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import ClassVar, Literal
 
 import openrouter_images
 import openrouter_video
 from async_work import compute, decode
 from costs.rates import decimal
+from models import Model
 from models.capabilities import Capabilities, modalities
 from models.openrouter import OpenRouterModel
 from settings import OPENROUTER_BASE
@@ -17,20 +18,20 @@ from .transport import ERRORS, bounded
 
 @dataclass(frozen=True)
 class OpenRouter(Definition, ReportedBilling):
-    realtime_path = "/api/alpha/realtime"
-    responses_api = True
+    realtime_path: ClassVar[str | None] = "/api/alpha/realtime"
+    responses_api: ClassVar[bool] = True
     id: str = "openrouter"
     name: str = "OpenRouter"
     url: str = OPENROUTER_BASE
 
     oauth: Literal["pkce"] = "pkce"
-    oauth_description = "Authorize a new key on OpenRouter"
+    oauth_description: ClassVar[str | None] = "Authorize a new key on OpenRouter"
     models_path: str = "/models/user"
-    embedding_models_path = "/embeddings/models"
+    embedding_models_path: ClassVar[str] = "/embeddings/models"
 
-    model_type = OpenRouterModel
+    model_type: ClassVar[type[Model]] = OpenRouterModel
 
-    charge_basis = "OpenRouter credits"
+    charge_basis: ClassVar[str] = "OpenRouter credits"
 
     def dedicated_transcriptions(self, provider):
         return provider.openrouter_api

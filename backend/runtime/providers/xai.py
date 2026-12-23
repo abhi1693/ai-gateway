@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Literal
+from typing import ClassVar, Literal
 
+from models import Model
 from models.capabilities import Capabilities
 from models.responses import ResponsesModel
 
@@ -13,26 +14,26 @@ GROK_PROXY = "https://cli-chat-proxy.grok.com/v1"
 
 @dataclass(frozen=True)
 class XAI(Definition, ReportedBilling):
-    realtime_path = "/realtime"
-    responses_api = True
+    realtime_path: ClassVar[str | None] = "/realtime"
+    responses_api: ClassVar[bool] = True
     id: str = "xai"
     name: str = "xAI (Grok)"
     url: str = "https://api.x.ai/v1"
-    transcription_path = "/stt"
-    transcription_models = (
+    transcription_path: ClassVar[str] = "/stt"
+    transcription_models: ClassVar[tuple[str, ...]] = (
         "grok-voice-transcribe-2.0",
         "grok-voice-transcribe",
         "grok-stt",
     )
-    speech_prefixes = ("grok-tts",)
+    speech_prefixes: ClassVar[tuple[str, ...]] = ("grok-tts",)
 
     oauth: Literal["device"] = "device"
-    oauth_description = "Use your Grok subscription"
+    oauth_description: ClassVar[str | None] = "Use your Grok subscription"
 
-    oauth_url = GROK_PROXY
-    subscription_model = ResponsesModel
+    oauth_url: ClassVar[str | None] = GROK_PROXY
+    subscription_model: ClassVar[type[Model] | None] = ResponsesModel
 
-    charge_basis = "xAI usage"
+    charge_basis: ClassVar[str] = "xAI usage"
 
     def preset_voices(self, model):
         return (

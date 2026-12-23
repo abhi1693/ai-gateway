@@ -304,6 +304,10 @@ async def bounded_body(request, limit):
         yield chunk
 
 
+async def read_bounded_body(request, limit) -> bytes:
+    return b"".join([chunk async for chunk in bounded_body(request, limit)])
+
+
 def image_payload(body, endpoint):
     if isinstance(body, dict):
         size = len(json.dumps(body, ensure_ascii=False).encode())

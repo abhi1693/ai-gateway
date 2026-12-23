@@ -66,7 +66,7 @@ export function useSubscriptions(ctx: Scope, selected?: string) {
     const quota = reports.get(subscription.name)?.data?.quota;
     const plan = quota?.plan
       ?.trim()
-      .replace(/_/g, " ")
+      .replaceAll("_", " ")
       .replace(/\b\w/g, (c) => c.toUpperCase());
     const description = ["ChatGPT", plan, "subscription"]
       .filter(Boolean)
@@ -96,8 +96,9 @@ function usage(windows: UsageWindow[] | undefined, minutes: string) {
     )
   )
     return {};
-  const highest = matches.reduce((a, b) =>
-    Number(a.used_percent) >= Number(b.used_percent) ? a : b,
+  const highest = matches.reduce(
+    (a, b) => (Number(a.used_percent) >= Number(b.used_percent) ? a : b),
+    matches[0],
   );
   return {
     used: highest.used_percent ?? undefined,

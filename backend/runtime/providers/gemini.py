@@ -3,7 +3,7 @@ import base64
 import json
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 from urllib.parse import quote
 
 from async_work import compute, decode
@@ -18,16 +18,18 @@ class Gemini(Definition):
     id: str = "gemini"
     name: str = "Google Gemini"
     url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
-    speech_protocols = ("generate-content",)
-    speech_formats = ("wav",)
+    speech_protocols: ClassVar[tuple[str, ...]] = ("generate-content",)
+    speech_formats: ClassVar[tuple[str, ...]] = ("wav",)
 
     oauth: Literal["google"] = "google"
-    requires_oauth_client = True
-    oauth_description = "Sign in with Google using your Cloud project"
+    requires_oauth_client: ClassVar[bool] = True
+    oauth_description: ClassVar[str | None] = (
+        "Sign in with Google using your Cloud project"
+    )
 
-    embedding_protocols = ("embed-content", "embeddings")
-    text_inputs_only = True
-    separate_vector_ids = True
+    embedding_protocols: ClassVar[tuple[str, ...]] = ("embed-content", "embeddings")
+    text_inputs_only: ClassVar[bool] = True
+    separate_vector_ids: ClassVar[bool] = True
 
     def preset_voices(self, model):
         return (

@@ -99,7 +99,7 @@ async def test_shipyard_research_validation_and_search_escalation(
     answers = []
 
     async def generate(
-        pool, pin, thread, turn, usage, searches, meter, *, image_blocks
+        pool, pin, thread, turn, usage, searches, meter, *, image_blocks, quota_caps
     ):
         assert not image_blocks
         assert thread["config"]["web_search"] == "live"

@@ -11,7 +11,7 @@ import content_files
 import queue_pages
 import response_store as store
 from async_work import compute
-from chat_protocol import bounded_body, is_json_request
+from chat_protocol import is_json_request, read_bounded_body
 from contracts import unique_object
 from database import StoredResponse
 from fastapi import HTTPException, Request
@@ -94,9 +94,7 @@ async def read(request, *, optional=False):
 
 async def read_body(request, optional):
     async with asyncio.timeout(15):
-        raw = b"".join(
-            [p async for p in bounded_body(request, content_files.TEXT_LIMIT)]
-        )
+        raw = await read_bounded_body(request, content_files.TEXT_LIMIT)
     if not raw and optional:
         return {}
     check(is_json_request(request))

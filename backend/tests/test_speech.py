@@ -300,3 +300,7 @@ def test_streaming_wav_skips_metadata_and_rejects_partial_frames():
         finalize_wav(raw[:-1])
     with pytest.raises(ValueError):
         finalize_wav(raw[:44])
+    with pytest.raises(ValueError):
+        finalize_wav(raw[:12] + raw[36:])  # No fmt chunk.
+    with pytest.raises(ValueError):
+        finalize_wav(raw[:32] + bytes(2) + raw[34:])  # Zero block alignment.

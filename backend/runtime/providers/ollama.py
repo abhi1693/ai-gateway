@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
 from .embedding import metadata
 from .local_embeddings import LocalDefinition
@@ -6,13 +7,13 @@ from .local_embeddings import LocalDefinition
 
 @dataclass(frozen=True)
 class Ollama(LocalDefinition):
-    responses_api = True
+    responses_api: ClassVar[bool] = True
     id: str = "ollama"
     name: str = "Ollama"
     url: str = "http://ollama:11434/v1"
     local: bool = True
 
-    text_inputs_only = True
+    text_inputs_only: ClassVar[bool] = True
 
     async def vector_names(self, client, base, models):
         import asyncio

@@ -1,24 +1,25 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
 from .base import Definition
 
 
 @dataclass(frozen=True)
 class Mistral(Definition):
-    realtime_path = "/audio/transcriptions/realtime"
-    responses_api = True
+    realtime_path: ClassVar[str | None] = "/audio/transcriptions/realtime"
+    responses_api: ClassVar[bool] = True
     id: str = "mistral"
     name: str = "Mistral AI"
     url: str = "https://api.mistral.ai/v1"
-    text_inputs_only = True
-    moderation_prefixes = ("mistral-moderation-",)
-    transcription_models = (
+    text_inputs_only: ClassVar[bool] = True
+    moderation_prefixes: ClassVar[tuple[str, ...]] = ("mistral-moderation-",)
+    transcription_models: ClassVar[tuple[str, ...]] = (
         "voxtral-mini-latest",
         "voxtral-mini-2507",
         "voxtral-mini-2602",
         "voxtral-mini-transcribe-26-02",
     )
-    speech_prefixes = ("voxtral-mini-tts",)
+    speech_prefixes: ClassVar[tuple[str, ...]] = ("voxtral-mini-tts",)
 
     def preset_voices(self, model):
         return (

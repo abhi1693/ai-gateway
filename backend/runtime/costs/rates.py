@@ -214,7 +214,7 @@ def rates_for(rows, day, inputs, options):
 MEDIA_COUNTS = {"image": "images", "audio": "audio", "video": "video"}
 
 
-def token_sides(operation, prices):
+def token_sides(operation, prices) -> tuple[str, ...]:
     if operation == "embedding":
         return ("input",)
     # A decision can be input-only. An ambiguous output rate still needs checking.

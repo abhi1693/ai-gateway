@@ -14,7 +14,7 @@ import job_store
 import response_store as store
 import uploads
 from async_work import compute
-from chat_protocol import bounded_body, is_json_request
+from chat_protocol import bounded_body, is_json_request, read_bounded_body
 from content_files import WIRE_LIMIT
 from contracts import unique_object
 from cryptography.fernet import InvalidToken
@@ -65,7 +65,7 @@ async def read(request, *, part=False):
                     max_files=1,
                 )
             require(is_json_request(request))
-            raw = b"".join([chunk async for chunk in bounded_body(request, LIMIT)])
+            raw = await read_bounded_body(request, LIMIT)
             data = json.loads(raw, object_pairs_hook=unique_object)
             require(isinstance(data, dict))
             return data

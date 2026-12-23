@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
+from models import Model
 from models.decision import DecisionModel
 
 from .base import Definition, model_id
@@ -11,9 +13,9 @@ class TypeSafe(Definition):
     name: str = "TypeSafe"
     url: str = "https://api.typesafe.ai/v1"
 
-    decision_only = True
+    decision_only: ClassVar[bool] = True
 
-    model_type = DecisionModel
+    model_type: ClassVar[type[Model]] = DecisionModel
 
     def parse_page(self, data, provider, discovered, facts):
         rows = data["models"]

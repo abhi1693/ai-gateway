@@ -5,7 +5,6 @@ import os
 import runpy
 import secrets
 import sys
-from pathlib import Path
 
 sys.path.insert(0, "/opt/codex")
 import database
@@ -17,7 +16,7 @@ os.environ.setdefault(
 )
 # Seed the disposable fixture with a synthetic owner and project credential.
 engine = database.engine()
-token = Path("/tmp/token").read_text()
+token = os.environ.pop("FIXTURE_API_TOKEN")
 
 
 async def seed():

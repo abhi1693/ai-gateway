@@ -10,7 +10,13 @@ import job_store
 import message_batches
 import uploads
 from async_work import compute
-from chat_protocol import bounded_body, failure, is_json_request, parse
+from chat_protocol import (
+    bounded_body,
+    failure,
+    is_json_request,
+    parse,
+    read_bounded_body,
+)
 from contracts import unique_object
 from execution import dedupe_key
 from fastapi import HTTPException, Request
@@ -184,14 +190,7 @@ def install(api, submission, endpoint, result):
             return failure(415, "expected_json")
         try:
             async with asyncio.timeout(15):
-                raw = b"".join(
-                    [
-                        chunk
-                        async for chunk in bounded_body(
-                            request, content_files.WIRE_LIMIT
-                        )
-                    ]
-                )
+                raw = await read_bounded_body(request, content_files.WIRE_LIMIT)
             messages = request.url.path.endswith(message_batches.PATH)
             data = await compute(envelope, raw, messages=messages)
             file_id = data.get("input_file_id")

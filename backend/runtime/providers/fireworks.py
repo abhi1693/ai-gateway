@@ -1,16 +1,17 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
 from .base import ListDefinition
 
 
 @dataclass(frozen=True)
 class Fireworks(ListDefinition):
-    responses_api = True
+    responses_api: ClassVar[bool] = True
     id: str = "fireworks"
     name: str = "Fireworks AI"
     url: str = "https://api.fireworks.ai/inference/v1"
 
-    rerank_models = tuple(
+    rerank_models: ClassVar[tuple[str, ...]] = tuple(
         prefix + name
         for prefix in ("accounts/fireworks/models/", "fireworks/")
         for name in (

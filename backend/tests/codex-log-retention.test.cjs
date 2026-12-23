@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -68,4 +69,13 @@ test("maintenance preserves authentication and other state", async (t) => {
   for (const name of preserved) {
     assert.equal(fs.readFileSync(path.join(directory, name), "utf8"), "preserve exactly");
   }
+});
+
+test("the retention CLI rejects an arbitrary absolute directory", (t) => {
+  const { directory } = fixture(t);
+  const script = require.resolve("../runtime/codex-log-retention.cjs");
+  const result = spawnSync(process.execPath, [script, directory], { encoding: "utf8", timeout: 5000 });
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Expected the gateway worker directory/);
 });

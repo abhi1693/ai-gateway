@@ -9,7 +9,6 @@ import time
 from contextlib import asynccontextmanager
 from decimal import Decimal
 
-import catalog
 import database as db
 import httpx
 import job_store
@@ -33,6 +32,8 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+import catalog
 
 REFRESH_ERRORS = (
     httpx.HTTPError,

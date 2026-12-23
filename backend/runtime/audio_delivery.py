@@ -28,7 +28,7 @@ def finalize_wav(raw):
     if raw[:12] != b"RIFF" + unknown + b"WAVE":
         return raw
     offset = 12
-    alignment = 0
+    alignment = None
     while offset + 8 <= len(raw):
         kind = raw[offset : offset + 4]
         length = raw[offset + 4 : offset + 8]
@@ -36,12 +36,9 @@ def finalize_wav(raw):
         size = int.from_bytes(length, "little")
         if kind == b"data":
             remaining = len(raw) - start
-            if (
-                length != unknown
-                or not alignment
-                or not remaining
-                or remaining % alignment
-            ):
+            if alignment is None or alignment <= 0:
+                raise ValueError
+            if length != unknown or not remaining or remaining % alignment:
                 raise ValueError
             return b"".join(
                 (

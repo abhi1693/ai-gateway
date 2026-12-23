@@ -9,11 +9,12 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import catalog
 import console
 from async_work import decode, file_io
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
+
+import catalog
 
 CONSUME = "account/rateLimitResetCredit/consume"
 READ = "account/rateLimits/read"

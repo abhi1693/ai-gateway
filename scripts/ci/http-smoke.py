@@ -4,7 +4,6 @@ import asyncio
 import os
 import secrets
 import socket
-from pathlib import Path
 
 import httpx
 import uvicorn
@@ -15,7 +14,6 @@ calls = []
 entered, release = asyncio.Event(), asyncio.Event()
 os.environ["CREDENTIAL_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 token = "air_" + secrets.token_hex(32)
-Path("/tmp/token").write_text(token)
 fixture = FastAPI()
 
 
@@ -184,6 +182,7 @@ async def main():
                 "/opt/codex/.venv/bin/python",
                 "/smoke/fixture-router.py",
                 str(sock.getsockname()[1]),
+                env={**os.environ, "FIXTURE_API_TOKEN": token},
             )
             inflight, completed = await exercise(proc)
             # Restart the unmodified entry point against the same database.

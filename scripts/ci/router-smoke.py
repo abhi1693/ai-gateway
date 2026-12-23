@@ -2,15 +2,13 @@
 
 import asyncio
 import json
+import os
 import secrets
-from pathlib import Path
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
-root = Path("/tmp")
 token = "air_" + secrets.token_hex(32)
-(root / "token").write_text(token)
 
 
 async def check(server):
@@ -71,7 +69,9 @@ async def check(server):
 
 async def main():
     server = await asyncio.create_subprocess_exec(
-        "/opt/codex/.venv/bin/python", "/smoke/fixture-router.py"
+        "/opt/codex/.venv/bin/python",
+        "/smoke/fixture-router.py",
+        env={**os.environ, "FIXTURE_API_TOKEN": token},
     )
     try:
         await asyncio.wait_for(check(server), 30)

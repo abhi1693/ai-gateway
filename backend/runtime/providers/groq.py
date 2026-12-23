@@ -1,22 +1,23 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
 from .base import Definition
 
 
 @dataclass(frozen=True)
 class Groq(Definition):
-    responses_api = True
+    responses_api: ClassVar[bool] = True
     id: str = "groq"
     name: str = "Groq"
     url: str = "https://api.groq.com/openai/v1"
-    translation_models = ("whisper-large-v3",)
-    transcription_models = (
+    translation_models: ClassVar[tuple[str, ...]] = ("whisper-large-v3",)
+    transcription_models: ClassVar[tuple[str, ...]] = (
         "whisper-large-v3",
         "whisper-large-v3-turbo",
         "distil-whisper-large-v3-en",
     )
-    speech_prefixes = ("canopylabs/orpheus-",)
-    speech_formats = ("wav",)
+    speech_prefixes: ClassVar[tuple[str, ...]] = ("canopylabs/orpheus-",)
+    speech_formats: ClassVar[tuple[str, ...]] = ("wav",)
 
     token_field: str = "max_completion_tokens"
 

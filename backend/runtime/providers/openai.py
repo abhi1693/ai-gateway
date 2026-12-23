@@ -1,6 +1,6 @@
 import re
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import ClassVar, Literal
 
 from models import Model
 from models.astra import Astra
@@ -16,36 +16,44 @@ from .base import Definition
 
 @dataclass(frozen=True)
 class OpenAI(Definition):
-    realtime_path = "/realtime"
-    responses_api = True
+    realtime_path: ClassVar[str | None] = "/realtime"
+    responses_api: ClassVar[bool] = True
     id: str = "openai"
     name: str = "OpenAI"
     url: str = OPENAI_BASE
-    moderation_prefixes = ("omni-moderation-", "text-moderation-")
+    moderation_prefixes: ClassVar[tuple[str, ...]] = (
+        "omni-moderation-",
+        "text-moderation-",
+    )
 
     def moderation_inputs(self, row):
         if isinstance(row["id"], str) and row["id"].startswith("omni-moderation-"):
             return ("text", "image")
         return super().moderation_inputs(row)
 
-    translation_models = ("whisper-1",)
-    transcription_models = (
+    translation_models: ClassVar[tuple[str, ...]] = ("whisper-1",)
+    transcription_models: ClassVar[tuple[str, ...]] = (
         "whisper-1",
         "gpt-transcribe",
         "gpt-4o-transcribe",
         "gpt-4o-mini-transcribe",
         "gpt-4o-transcribe-diarize",
     )
-    speech_prefixes = ("tts-1", "gpt-4o-mini-tts")
-    speech_options = ("instructions", "speed")
+    speech_prefixes: ClassVar[tuple[str, ...]] = ("tts-1", "gpt-4o-mini-tts")
+    speech_options: ClassVar[tuple[str, ...]] = ("instructions", "speed")
 
     oauth: Literal["subscription"] = "subscription"
-    oauth_description = "Use your ChatGPT subscription"
+    oauth_description: ClassVar[str | None] = "Use your ChatGPT subscription"
     token_field: str = "max_completion_tokens"
 
-    model_type = GPT
-    model_families = (GPTImage, Astra, SearchGPT, GPT55Pro)
-    subscription_model = CodexModel
+    model_type: ClassVar[type[Model]] = GPT
+    model_families: ClassVar[tuple[type[Model], ...]] = (
+        GPTImage,
+        Astra,
+        SearchGPT,
+        GPT55Pro,
+    )
+    subscription_model: ClassVar[type[Model] | None] = CodexModel
 
     def is_transcription(self, row):
 

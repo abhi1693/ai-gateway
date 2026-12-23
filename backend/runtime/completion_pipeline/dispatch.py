@@ -17,7 +17,6 @@ import rerank
 import searxng
 import speech
 from async_work import compute
-from catalog import resolve_headers
 from chat_protocol import (
     denied_feature,
     failure,
@@ -30,6 +29,8 @@ from providers.embedding import EmbeddingExchange
 from providers.registry import catalog_adapter
 from settings import FeaturePolicy, Settings
 from upstream import ProviderCall
+
+from catalog import resolve_headers
 
 from . import counting
 from .admission import CallAdmission

@@ -2,10 +2,11 @@
 
 from abc import ABC, abstractmethod
 from decimal import Decimal
+from typing import ClassVar
 
 
 class ReportedBilling(ABC):
-    charge_basis: str
+    charge_basis: ClassVar[str]
 
     @abstractmethod
     def reported_usd(self, usage: dict, options: dict) -> Decimal | None:

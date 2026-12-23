@@ -9,7 +9,7 @@ FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d2
 WORKDIR /frontend
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY frontend/package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY frontend/next.config.ts frontend/tsconfig.json ./
 COPY frontend/src/ ./src/
 RUN npm run build

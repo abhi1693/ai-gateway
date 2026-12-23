@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
+from models import Model
 from models.claude import Claude
 from settings import ANTHROPIC_BASE
 
@@ -14,9 +15,9 @@ class Anthropic(Definition):
     id: str = "anthropic"
     name: str = "Anthropic (Claude)"
     url: str = ANTHROPIC_BASE
-    model_type = Claude
-    embeddings = False
-    cursor_param = "after_id"
+    model_type: ClassVar[type[Model]] = Claude
+    embeddings: ClassVar[bool] = False
+    cursor_param: ClassVar[str] = "after_id"
     catalog_headers: ClassVar = {"anthropic-version": "2026-10-21"}
 
     def supports_chat(self, row):

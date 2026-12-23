@@ -103,8 +103,11 @@ async function run(directory) {
 if (!isMainThread) {
   parentPort.postMessage(trim(workerData.filename, workerData.now));
 } else if (require.main === module) {
-  const directory = process.argv[2];
-  if (!directory || !path.isAbsolute(directory)) throw new Error("An absolute worker directory is required");
+  // Only the gateway's disposable worker tree may be pruned.
+  const directory = "/run/codex/workers";
+  if (process.argv[2] !== directory || require("node:fs").realpathSync(directory) !== directory) {
+    throw new Error("Expected the gateway worker directory");
+  }
   run(directory);
 }
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import ClassVar
 
 from .embedding import metadata
 from .local_embeddings import LocalDefinition
@@ -7,8 +8,8 @@ from .transport import ERRORS
 
 @dataclass(frozen=True)
 class VLLM(LocalDefinition):
-    realtime_path = "/realtime"
-    responses_api = True
+    realtime_path: ClassVar[str | None] = "/realtime"
+    responses_api: ClassVar[bool] = True
     id: str = "vllm"
     name: str = "vLLM"
     url: str = "http://vllm:8000/v1"

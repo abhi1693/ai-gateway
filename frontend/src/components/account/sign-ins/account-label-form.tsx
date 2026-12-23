@@ -25,7 +25,8 @@ export function AccountLabelForm({
     <Form
       className="account-label-form"
       onSubmit={(values) => {
-        const label = String(values.get("label") ?? "");
+        const label = values.get("label");
+        if (typeof label !== "string") return;
         void actions.label(account.id, label, () => saved(label));
       }}
     >

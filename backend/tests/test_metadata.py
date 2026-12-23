@@ -392,9 +392,10 @@ def test_schema_validation_is_local_and_bounded():
 
 
 async def test_google_resource_names_stay_intact():
-    from catalog import connection, http_models
     from model_facts import public_id, reference_id
     from settings import Provider
+
+    from catalog import connection, http_models
 
     p = Provider(
         provider_id="gemini",

@@ -27,6 +27,7 @@ async def test_attempt_cleanup_order(mode):
 
     pipeline = CompletionPipeline(Mock(), AsyncMock(), AsyncMock(), Mock())
     run = Mock(
+        native=False,
         buffered=mode == "review",
         report={"attempts": [{}]},
         budget_error=Mock(return_value=None),

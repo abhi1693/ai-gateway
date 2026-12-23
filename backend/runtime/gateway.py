@@ -18,7 +18,6 @@ import database
 import httpx
 import uvicorn
 from async_work import TLS, complete, decode, encode, file_io
-from catalog import WORKERS, worker_url
 from costs import messages as cost_messages
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
@@ -27,6 +26,8 @@ from settings import EncryptionSettings, RuntimeSettings
 from sqlalchemy.exc import SQLAlchemyError
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
+
+from catalog import WORKERS, worker_url
 
 CLI = "/usr/local/bin/codex"
 CONFIG = Path(__file__).with_name("config.toml")
