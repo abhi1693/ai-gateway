@@ -3,9 +3,13 @@
 import json
 import math
 import uuid
+from typing import TYPE_CHECKING
 
 import content_files
 from contracts import unique_object
+
+if TYPE_CHECKING:
+    from models.discovery import RequestProfile
 
 PATH = "/v1/rerank"
 PARAMETERS = ("model", "query", "documents", "top_n", "return_documents")
@@ -96,7 +100,7 @@ def normalize(body, data, call):
     }
 
 
-def profile():
+def profile() -> "RequestProfile":
     from models.discovery import RequestProfile
 
     return RequestProfile(

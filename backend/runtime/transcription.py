@@ -1,6 +1,7 @@
 """Bounded speech-to-text uploads. Audio never enters chat messages or trace data."""
 
 import re
+from typing import TYPE_CHECKING
 
 import content_files
 from async_work import decode, json_response
@@ -8,6 +9,9 @@ from contracts import unique_object
 from fastapi.responses import Response
 from providers.transport import bounded
 from starlette.datastructures import UploadFile
+
+if TYPE_CHECKING:
+    from models.discovery import RequestProfile
 
 PATH = "/v1/audio/transcriptions"
 TRANSLATIONS = "/v1/audio/translations"
@@ -96,7 +100,7 @@ async def receive(upstream, mime, call):
     return await json_response({"text": text}, headers=headers, size=len(raw))
 
 
-def profile(translation=False):
+def profile(translation: bool = False) -> "RequestProfile":
     from models.discovery import RequestProfile
 
     return RequestProfile(

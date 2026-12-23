@@ -44,7 +44,7 @@ def specialist(data: "dict[str, Any]") -> str:
     return "chat"
 
 
-def non_chat_compatible(alias, purpose):
+def non_chat_compatible(alias: Alias, purpose: str) -> bool:
     # A non-chat result cannot be used as a generated answer or sent to a text evaluator.
     return not (
         (
@@ -270,7 +270,9 @@ def validator(alias: Alias | None, schema: dict[str, Any] | None) -> LocalValida
     return compile_schema(schema)
 
 
-def enforcement(alias, data, schema):
+def enforcement(
+    alias: Alias | None, data: dict[str, Any], schema: dict[str, Any] | None
+) -> list[LocalValidator]:
     # Python container equality conflates JSON true with 1 and false with 0.
     # Deduplicate by JSON representation so distinct constraints still apply.
     schemas = {}
@@ -289,7 +291,7 @@ def enforcement(alias, data, schema):
     return [validator(alias, s) for s in schemas.values()]
 
 
-def observe_limits(alias):
+def observe_limits(alias: Alias | None) -> bool:
     return bool(
         alias
         and (
@@ -301,7 +303,9 @@ def observe_limits(alias):
     )
 
 
-def compatibility(alias, data, schema):
+def compatibility(
+    alias: Alias | None, data: dict[str, Any], schema: dict[str, Any] | None
+) -> dict[str, Any]:
     fmt = data.get("response_format", {})
     kind = fmt.get("type", "text") if isinstance(fmt, dict) else "invalid"
     issue = None
@@ -348,7 +352,7 @@ def compatibility(alias, data, schema):
     }
 
 
-def limits(alias):
+def limits(alias: Alias | None) -> dict[str, int | float | bool | None]:
     if not alias:
         return {}
     return {

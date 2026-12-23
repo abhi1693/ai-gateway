@@ -203,8 +203,11 @@ async def test_speech_alias_and_sdk(storage):
 
     with TestClient(make(storage, send), headers=AUTH) as c:
         rows = c.get("/v1/models?purpose=speech").json()["data"]
-        assert next(row["voices"] for row in rows if row["id"] == "test") == ["shared"]
-        assert {row["id"] for row in rows} == {"a/m", "b/m", "test"}
+        assert {row["id"]: row["voices"] for row in rows} == {
+            "a/m": ["a.example", "shared"],
+            "b/m": ["b.example", "shared"],
+            "test": ["shared"],
+        }
         assert "a/m" not in {r["id"] for r in c.get("/v1/models").json()["data"]}
         sdk = OpenAI(
             api_key=AUTH["Authorization"].split()[1],

@@ -70,7 +70,7 @@ FIELDS = {
 }
 
 
-def qualified_model(connection, model):
+def qualified_model(connection: str, model: str) -> str:
     return f"{connection}/{model}"
 
 

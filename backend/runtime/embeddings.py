@@ -4,12 +4,15 @@ import base64
 import json
 import math
 import struct
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from async_work import compute, decode, json_response
 from contracts import unique_object
 from providers.transport import bounded
 from usage import valid_count
+
+if TYPE_CHECKING:
+    from models.discovery import RequestProfile
 
 PATH = "/v1/embeddings"
 FIELDS = {"model", "input", "dimensions", "encoding_format", "user"}
@@ -179,7 +182,7 @@ async def receive(upstream, mime, data, call):
     return await json_response(result, size=len(raw))
 
 
-def profile():
+def profile() -> "RequestProfile":
     from models.discovery import RequestProfile
 
     return RequestProfile(

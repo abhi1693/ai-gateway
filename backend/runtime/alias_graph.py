@@ -5,7 +5,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 
-from settings import MAX_DEPTH, MAX_LEAVES, ROTATING, Alias, RequestLimits
+from settings import MAX_DEPTH, MAX_LEAVES, ROTATING, Alias, RequestLimits, Settings
 
 # Inference and validation share one clock and one running usage count.
 # No branch can reset an ancestor's ceilings.
@@ -78,7 +78,7 @@ def validate(aliases):
         _visit(aliases, sizes, name, ())
 
 
-def combine(parent, child):
+def combine(parent: Alias, child: Alias) -> Alias:
     updates = {}
     for fields, op in ((CEILINGS, min), (FLOORS, max)):
         for field in fields:
@@ -145,17 +145,25 @@ class Leaf:
     model: str | None
     policy: Alias
 
-    def allows(self, model):
+    def allows(self, model: str) -> bool:
         return self.model is None or self.model == model
 
 
 class _Expansion:
-    def __init__(self, cfg, include_disabled):
+    def __init__(self, cfg: Settings, include_disabled: bool) -> None:
         self.cfg = cfg
         self.include_disabled = include_disabled
-        self.found = []
+        self.found: list[Leaf] = []
 
-    def walk(self, node, path, positions, policy, model, effort):
+    def walk(
+        self,
+        node: Alias,
+        path: tuple[str, ...],
+        positions: tuple[int, ...],
+        policy: Alias,
+        model: str | None,
+        effort: str | None,
+    ) -> None:
         if not self.include_disabled and not node.enabled:
             return
         for i, target in enumerate(node.targets):
@@ -189,12 +197,15 @@ class _Expansion:
                     if required != policy.reasoning_effort
                     else policy
                 )
+                assert target.connection is not None
                 self.found.append(Leaf(path, loc, target.connection, pin, effective))
                 if len(self.found) > MAX_LEAVES:
                     raise GraphError("Too many expanded alias targets")
 
 
-def leaves(cfg, root, name="", *, include_disabled=False):
+def leaves(
+    cfg: Settings, root: Alias, name: str = "", *, include_disabled: bool = False
+) -> list[Leaf]:
     """Expand account/model pairs exactly. A parent pin can only narrow a child."""
     expansion = _Expansion(cfg, include_disabled)
     expansion.walk(root, (name,), (), root, None, None)

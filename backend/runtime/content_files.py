@@ -468,7 +468,7 @@ def history(messages, data=None):
     return result
 
 
-def contract():
+def contract() -> dict[str, Any]:
     return {
         "max_body_bytes": WIRE_LIMIT,
         "max_text_bytes": TEXT_LIMIT,

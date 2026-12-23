@@ -3,9 +3,13 @@
 import json
 import re
 import uuid
+from typing import TYPE_CHECKING
 
 import content_files
 from contracts import unique_object
+
+if TYPE_CHECKING:
+    from models.discovery import RequestProfile
 
 PATH = "/v1/moderations"
 
@@ -120,7 +124,7 @@ def normalize(body, data, call):
     }
 
 
-def profile(inputs):
+def profile(inputs: tuple[str, ...]) -> "RequestProfile":
     from models.discovery import RequestProfile
 
     return RequestProfile(

@@ -47,17 +47,32 @@ from settings import DecisionModel, FeaturePolicy
 type Catalogs = dict[str, dict[str, list[str]]]
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Collection, Sequence
+    from collections.abc import (
+        Awaitable,
+        Callable,
+        Collection,
+        Iterable,
+        Iterator,
+        Sequence,
+    )
     from typing import Any, Protocol
 
+    from costs.quotes import QuoteCalculator
     from execution import Execution
     from fastapi import FastAPI
     from model_registry.resolve import Binding
+    from models.discovery import RequestProfile
     from pool import Pool
     from providers import Capabilities
     from routing import Candidate, Snapshots
-    from settings import Alias, Project, Settings
+    from settings import Alias, Project, Provider, Settings
     from token_policy import Policy
+
+    type Facts = dict[str, Any]
+    type Details = dict[str, dict[str, Any]]
+    type PathProfile = tuple[RequestProfile, Facts, Alias | None]
+    type PricedProfile = tuple[RequestProfile, Facts, Alias | None, QuoteCalculator]
+    type Target = tuple[str, alias_graph.Leaf | None]
 
     class Discover(Protocol):
         async def __call__(
@@ -92,7 +107,14 @@ async def lookup_catalogs(
     return dict(zip(sources, results, strict=True))
 
 
-async def alias_catalogs(names, lookup, *, decision, evaluator, preview):
+async def alias_catalogs(
+    names: "Collection[str]",
+    lookup: "Callable[[str], Awaitable[set[str] | None]]",
+    *,
+    decision: DecisionModel | None,
+    evaluator: DecisionModel | None,
+    preview: bool,
+) -> dict[str, set[str] | None]:
     auxiliary = [target for target in (decision, evaluator) if target]
     sources = sorted(set(names) | {target.connection for target in auxiliary})
     catalogs = await lookup_catalogs(sources, lookup)
@@ -158,14 +180,14 @@ async def alias_sources(
     return AliasSources(names, catalogs, accounts, decision, prompt)
 
 
-def describe(method, **fields):
+def describe(method: str, **fields: object) -> JSONResponse:
     return JSONResponse(
         {"object": "capabilities", "method": method, **fields},
         headers={"Allow": f"{method}, OPTIONS", "Cache-Control": "no-store"},
     )
 
 
-def video_metadata(profile):
+def video_metadata(profile: "RequestProfile") -> dict[str, object]:
     backend = profile.video_backend
     return {
         "video_aspect_ratios": profile.video_ratios,
@@ -174,7 +196,7 @@ def video_metadata(profile):
     }
 
 
-def summarize(profiles):
+def summarize(profiles: "Counter[RequestProfile]") -> dict[str, object]:
     """Keep combinations together. Union alone can suggest impossible requests."""
     common = None
     levels = None
@@ -215,7 +237,9 @@ def summarize(profiles):
     }
 
 
-def model_endpoints(variants, purpose, provider):
+def model_endpoints(
+    variants: "list[dict[str, Any]]", purpose: str, provider: "Provider | None"
+) -> list[str]:
     if not variants:
         return []
     if purpose == "rerank":
@@ -256,9 +280,14 @@ def model_endpoints(variants, purpose, provider):
     return paths
 
 
-def model_metadata(profiles, limit, purpose, provider):
+def model_metadata(
+    profiles: "Iterable[PricedProfile]",
+    limit: int,
+    purpose: str,
+    provider: "Provider | None",
+) -> dict[str, object]:
     """Only publish request-facing fields. Collapse indistinguishable paths."""
-    variants = {}
+    variants: dict[str, dict[str, Any]] = {}
     for shape, facts, policy, book in profiles:
         if policy and routing.limit_issue(policy, facts, 0, 0):
             continue
@@ -279,7 +308,7 @@ def model_metadata(profiles, limit, purpose, provider):
                 ("web_search", "web_search_options"),
             )
         }
-        variant = {
+        variant: dict[str, Any] = {
             "context_window": context,
             "max_output_tokens": None if purpose in SPECIALISTS else output,
             "input_modalities": shape.input_modalities,
@@ -321,7 +350,7 @@ def model_metadata(profiles, limit, purpose, provider):
     # Canonical order keeps fallback priority private.
     choices = [variants[key] for key in sorted(variants)]
 
-    def common(key):
+    def common(key: str) -> object:
         if choices and all(v[key] == choices[0][key] for v in choices):
             return choices[0][key]
         return None
@@ -419,7 +448,7 @@ def install(
     """Use the same catalogs, metadata cache and allowed members as inference."""
     default_policy = FeaturePolicy()
 
-    def visible(alias, name):
+    def visible(alias: "Alias", name: str) -> "Iterator[alias_graph.Leaf]":
         for t in alias_graph.leaves(cfg, alias, name):
             if (
                 alias.strategy == "canary"
@@ -436,9 +465,11 @@ def install(
                 continue
             yield t
 
-    def advertised_efforts(model, members):
+    def advertised_efforts(
+        model: str, members: "Collection[str]"
+    ) -> dict[str, list[str]]:
         # Only advertise the union of known levels for this authorized path.
-        levels = {}
+        levels: dict[str, None] = {}
         known = False
         for member in members:
             efforts = support_for(member, model).efforts
@@ -452,8 +483,16 @@ def install(
         return {"reasoning_efforts": list(levels)} if known else {}
 
     def candidate_profile(
-        n, mid, policy, alias, facts, *, media=None, limit=None, search_provider=None
-    ):
+        n: str,
+        mid: str,
+        policy: "Policy | None",
+        alias: "Alias | None",
+        facts: "Facts",
+        *,
+        media: str | None = None,
+        limit: int | None = None,
+        search_provider: str | None = None,
+    ) -> "RequestProfile | None":
         """Keep filtered discovery and individual OPTIONS checks in sync."""
         return discover_profile(
             support_for(n, mid),
@@ -469,13 +508,21 @@ def install(
         )
 
     def path_profiles(
-        n, model, leaf, details, policy, project, search_provider, purpose="chat"
-    ):
+        n: str,
+        model: str,
+        leaf: alias_graph.Leaf | None,
+        details: "Details",
+        policy: "Policy | None",
+        project: "Project",
+        search_provider: str | None,
+        purpose: str = "chat",
+    ) -> "Iterator[PathProfile]":
         facts = routing.current_values(
             details.get(n, {}).get("insights", {}).get(model, {})
         )
         effective = leaf.policy if leaf else None
         caps = support_for(n, model)
+        modes: list[str | None]
         if purpose in ("image", "video"):
             modes = [purpose]
         else:
@@ -498,7 +545,7 @@ def install(
                 yield shape, facts, effective
 
     @api.options("/v1/models")
-    async def model_options(request: Request):
+    async def model_options(request: Request) -> JSONResponse:
         if request.scope.get("router_project") is None:
             return failure(401, "invalid_api_key")
         policy = request.scope.get("token_policy")
@@ -514,7 +561,7 @@ def install(
         )
 
     @api.options("/v1/systemone")
-    async def decision_options(request: Request):
+    async def decision_options(request: Request) -> JSONResponse:
         if request.scope.get("router_project") is None:
             return failure(401, "invalid_api_key")
         if (policy := request.scope.get("token_policy")) and policy.aliases is not None:
@@ -529,7 +576,7 @@ def install(
         )
 
     @api.options("/v1/chat/completions")
-    async def chat_options(request: Request):
+    async def chat_options(request: Request) -> JSONResponse:
         name = request.scope.get("router_project")
         if name is None:
             return failure(401, "invalid_api_key")
@@ -589,8 +636,9 @@ def install(
             or not restricted.allows_alias(model)
         ):
             return failure(403, "alias_required")
+        targets: list[Target]
         alias = None
-        details = {}
+        details: Details = {}
         if is_alias(cfg, model, request.headers):
             if "x-ai-provider" in request.headers:
                 return failure(400, "invalid_or_conflicting_routing_target")
@@ -629,10 +677,10 @@ def install(
         if catalog is None:
             return failure(503, "model_catalog_unavailable")
 
-        def options():
+        def options() -> JSONResponse:
             search_provider = policies.api_search_provider(request.scope, cfg, alias)
-            profiles = Counter()
-            paths = defaultdict(list)
+            profiles: Counter[RequestProfile] = Counter()
+            paths: defaultdict[str, list[alias_graph.Leaf | None]] = defaultdict(list)
             for n, t in targets:
                 paths[n].append(t)
             for mid, sources in catalog.items():
@@ -701,7 +749,7 @@ def install(
 
     @api.get("/v1/models/{model_id:path}")
     @api.get("/v1/models")
-    async def models(request: Request):
+    async def models(request: Request) -> JSONResponse:
         model_id = request.path_params.get("model_id")
         name = request.scope.get("router_project")
         if name is None:
@@ -745,22 +793,22 @@ def install(
         if catalogs is None:
             return failure(503, "model_catalog_unavailable")
 
-        def accessible(key, item):
+        def accessible(key: str, item: "Alias") -> bool:
             return (
                 purpose != "decision"
                 and "x-ai-provider" not in request.headers
-                and cfg.published(key)
+                and cfg.published(key) is not None
                 and (not policy or policy.allows_alias(key))
                 and intent.permitted(
                     item, routing.grants(cfg, project), policy, disabled
                 )
             )
 
-        details = {}
+        details: Details = {}
         alias = cfg.aliases.get(model_id) if model_id else None
         source, _, direct_model = (model_id or "").partition("/")
-        paths = []
-        if alias and accessible(model_id, alias):
+        paths: list[Target] = []
+        if model_id and alias and accessible(model_id, alias):
             paths = [
                 (t.connection, t)
                 for t in visible(alias, model_id)
@@ -774,7 +822,7 @@ def install(
             except HTTPException:
                 return failure(409, "workspace_changed")
 
-        def priced_paths():
+        def priced_paths() -> "Iterator[PricedProfile]":
             search = policies.api_search_provider(request.scope, cfg, alias)
             at = time.time()
             for name, leaf in paths:
@@ -831,8 +879,8 @@ def install(
                     ):
                         yield (*profile, book)
 
-        def listing():
-            def eligible(name, model, alias=None):
+        def listing() -> JSONResponse:
+            def eligible(name: str, model: str, alias: "Alias | None" = None) -> bool:
                 if purpose in SPECIALISTS:
                     return not alias or policies.non_chat_compatible(alias, purpose)
                 if purpose not in ("image", "video"):
@@ -850,7 +898,7 @@ def install(
                     is not None
                 )
 
-            def alias_models(key, alias):
+            def alias_models(key: str, alias: "Alias") -> "Iterator[tuple[str, str]]":
                 for leaf in visible(alias, key):
                     for model, sources in catalogs.items():
                         if (
@@ -860,9 +908,9 @@ def install(
                         ):
                             yield leaf.connection, model
 
-            def voices_for(members):
+            def voices_for(members: "Iterable[tuple[str, str]]") -> list[str]:
                 # A failover alias can send the same voice ID to any candidate.
-                shared = None
+                shared: set[str] | None = None
                 for name, model in members:
                     voices = (
                         support_for(name, model)
@@ -876,7 +924,7 @@ def install(
                         break
                 return sorted(shared or ())
 
-            entries = [
+            entries: list[dict[str, Any]] = [
                 {
                     "id": qualified_model(source, model),
                     "created": 0,
@@ -913,12 +961,13 @@ def install(
             if purpose == "speech":
                 for entry in entries:
                     key = entry["id"]
-                    members = (
-                        alias_models(key, cfg.aliases[key])
-                        if entry["is_alias"]
-                        else [key.split("/", 1)]
-                    )
-                    entry["voices"] = voices_for(members)
+                    if entry["is_alias"]:
+                        entry["voices"] = voices_for(
+                            alias_models(key, cfg.aliases[key])
+                        )
+                    else:
+                        connection, _, model = key.partition("/")
+                        entry["voices"] = voices_for([(connection, model)])
             headers = {"Cache-Control": "no-store"}
             if model_id is None:
                 return JSONResponse(

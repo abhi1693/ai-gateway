@@ -441,7 +441,7 @@ def quota_retry_after(report, model, reserve, reset=None):
     return max(resets) - now if resets else 20
 
 
-def current_values(info):
+def current_values(info: dict[str, Any]) -> dict[str, Any]:
     return {
         k: v
         for k, v in info.get("values", {}).items()
@@ -468,7 +468,9 @@ def _feature_issue(data, flags, values):
     return ""
 
 
-def limit_issue(alias, values, inputs, outputs):
+def limit_issue(
+    alias: "Alias", values: dict[str, Any], inputs: int, outputs: int
+) -> str:
     if (
         alias.min_quality is not None
         and values.get("intelligence_index", -1) < alias.min_quality

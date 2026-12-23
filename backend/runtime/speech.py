@@ -2,6 +2,7 @@
 
 import base64
 import json
+from typing import TYPE_CHECKING
 
 import content_files
 from async_work import compute
@@ -9,6 +10,10 @@ from audio_delivery import finalize_wav
 from contracts import unique_object
 from fastapi.responses import Response
 from providers.transport import bounded
+
+if TYPE_CHECKING:
+    from models.capabilities import Capabilities
+    from models.discovery import RequestProfile
 
 PATH = "/v1/audio/speech"
 
@@ -84,7 +89,7 @@ async def receive(upstream, mime, call):
     )
 
 
-def profile(caps):
+def profile(caps: "Capabilities") -> "RequestProfile":
     from models.discovery import RequestProfile
 
     return RequestProfile(
