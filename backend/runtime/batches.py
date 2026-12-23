@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import batch_store as store
+import batch_uploads
 import content_files
 import job_store
 import message_batches
@@ -116,6 +117,8 @@ def output_line(item, raw):
 
 
 def install(api, submission, endpoint, result):
+    batch_uploads.install(api, endpoint, lines)
+
     @api.post("/v1/files", max_body_size=content_files.WIRE_LIMIT)
     @endpoint
     async def create_file(request: Request):

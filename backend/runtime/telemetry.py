@@ -449,7 +449,13 @@ class Observer:
         elif scope["path"].startswith("/v1/models/"):
             operation = "models"
         elif (scope["path"] + "/").startswith(
-            ("/v1/jobs/", "/v1/batches/", "/v1/files/", "/v1/messages/batches/")
+            (
+                "/v1/jobs/",
+                "/v1/batches/",
+                "/v1/files/",
+                "/v1/uploads/",
+                "/v1/messages/batches/",
+            )
         ):
             operation = "queue"
         self.signals.requests.labels(operation, f"{status // 100}xx").inc()

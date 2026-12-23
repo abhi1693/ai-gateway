@@ -26,6 +26,15 @@ def file_binding(row):
 
 
 async def save_file(meter, raw):
+    async with (
+        AsyncSession(meter.engine, expire_on_commit=False) as session,
+        session.begin(),
+    ):
+        await store.authorize(session, meter, read=False)
+        return await add_file(session, meter, raw)
+
+
+async def add_file(session, meter, raw):
     row = BatchInput(
         size_bytes=len(raw),
         id="file-" + secrets.token_hex(16),
@@ -35,22 +44,17 @@ async def save_file(meter, raw):
         created=time.time(),
     )
     row.payload = await compute(db.cipher().encrypt, file_binding(row) + raw)
-    async with (
-        AsyncSession(meter.engine, expire_on_commit=False) as session,
-        session.begin(),
-    ):
-        await store.authorize(session, meter, read=False)
-        count = await session.scalar(
-            select(func.count())
-            .select_from(BatchInput)
-            .where(
-                BatchInput.owner == meter.owner,
-                BatchInput.created > time.time() - store.RETENTION_SECONDS,
-            )
+    count = await session.scalar(
+        select(func.count())
+        .select_from(BatchInput)
+        .where(
+            BatchInput.owner == meter.owner,
+            BatchInput.created > time.time() - store.RETENTION_SECONDS,
         )
-        if count >= 20:
-            raise HTTPException(429, "batch_file_limit")
-        session.add(row)
+    )
+    if count >= 20:
+        raise HTTPException(429, "batch_file_limit")
+    session.add(row)
     return row
 
 

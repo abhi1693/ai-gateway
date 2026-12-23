@@ -19,6 +19,7 @@ Supply one workspace API token in `Authorization: Bearer …`. Anthropic Message
 | `POST /v1/audio/transcriptions` | Transcribe one multipart audio file using a permitted model or alias. Returns JSON or plain text. |
 | `POST /v1/audio/speech` | Synthesize text and return a binary MP3 or WAV file. |
 | `POST /v1/messages/batches` | Queue [Message Batches](#message-batches) across authorized chat models and aliases. |
+| `POST /v1/uploads` | [Upload a batch file in parts](#multipart-batch-uploads). |
 | `POST /v1/batches` | Queue a group of non-streaming Chat Completions requests. See [bulk inference](#bulk-inference). |
 | `POST /v1/rerank` | Rank text documents against a query and return their original indices and relevance scores. |
 | `POST /v1/moderations` | Classify text or supported inline images and return category decisions and scores. |
@@ -708,6 +709,36 @@ Use the same workspace token for all operations. Poll the returned `Location` un
 | `POST /v1/messages/batches/{id}/cancel` | Request cancellation of unfinished jobs and keep completed results |
 | `GET /v1/messages/batches/{id}/results` | Stream JSONL once processing ends, otherwise return 409 |
 | `DELETE /v1/messages/batches/{id}` | Remove an ended batch and its payloads while preserving accounting records, otherwise return 409 for active work |
+
+## Multipart batch uploads
+
+Use the [Uploads API](https://developers.openai.com/api/reference/resources/uploads/methods/create) to send a JSONL batch in chunks. The gateway stores encrypted parts locally for up to one hour. Each workspace can have 20 pending uploads. The final file must fit the gateway batch limits of 8 MiB and 100 JSONL records. Split files near 8 MiB into smaller parts to leave space for multipart headers.
+
+| Operation | Request |
+| --- | --- |
+| `POST /v1/uploads` | Send JSON with `purpose: "batch"`, a `.jsonl` filename, `mime_type` such as `application/jsonl`, and the exact total `bytes`. |
+| `POST /v1/uploads/{id}/parts` | Send a multipart file named `data`. Save the returned part ID. Up to 100 nonempty parts per upload. |
+| `POST /v1/uploads/{id}/complete` | Send all `part_ids` once each in file order and optionally the hex `md5` checksum. |
+| `POST /v1/uploads/{id}/cancel` | Discard the pending upload and its parts. |
+
+Use the same gateway token throughout. Completion returns a file with the same 24-hour lifetime and normalized filename (`batch.jsonl`) as a direct file upload. Custom file expiry and other file purposes are unsupported. Each line can target a different authorized chat model or alias. Inference starts only after you submit the file to [bulk inference](#bulk-inference).
+
+```python
+from pathlib import Path
+
+path = Path("requests.jsonl")
+upload = client.uploads.create(
+    filename=path.name, bytes=path.stat().st_size,
+    mime_type="application/jsonl", purpose="batch",
+)
+with path.open("rb") as source:
+    parts = [
+        client.uploads.parts.create(upload.id, data=chunk).id
+        for chunk in iter(lambda: source.read(1024 * 1024), b"")
+    ]
+completed = client.uploads.complete(upload.id, part_ids=parts)
+print(completed.file.id)
+```
 
 ## Bulk inference
 
