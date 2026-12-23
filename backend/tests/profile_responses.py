@@ -5,7 +5,7 @@ import json
 import math
 import os
 from contextvars import ContextVar
-from time import perf_counter
+from time import monotonic, perf_counter
 
 import database as db
 import httpx
@@ -17,10 +17,44 @@ from test_aliases import A, B
 from test_native_api import OPENAI, RESP, events, output, upstream
 from test_response_streaming import sse
 from test_routing import seed, update_alias
+from timeline import Timeline
 from token_policy import Policy
 
+POOL_PRE_PING = os.getenv("PROFILE_PRE_PING", "1") != "0"
 
-async def test_profile_responses(storage):
+
+async def test_profile_responses(storage, monkeypatch):
+    phases = {
+        name: []
+        for name in (
+            "admission_checkout",
+            "settlement_checkout",
+            "authorization_query",
+            "admission",
+            "after_checkout",
+        )
+    }
+    mark = Timeline.mark
+    checked_out = {}
+
+    def observe_phase(self, name, start, end=None):
+        finish = monotonic() if end is None else end
+        phase = name
+        # This profile admits and settles exactly one provider call per request.
+        if name == "database_checkout":
+            if self.id in checked_out:
+                phase = "settlement_checkout"
+                del checked_out[self.id]
+            else:
+                phase = "admission_checkout"
+                checked_out[self.id] = finish
+        elif name == "admission":
+            phases["after_checkout"].append((finish - checked_out[self.id]) * 1000)
+        if phase in phases:
+            phases[phase].append((finish - start) * 1000)
+        mark(self, name, start, end)
+
+    monkeypatch.setattr(Timeline, "mark", observe_phase)
     count = int(os.getenv("PROFILE_REQUESTS", "100"))
     assert 1 <= count <= 1000
     await seed(storage, Policy())
@@ -95,6 +129,8 @@ async def test_profile_responses(storage):
                     for _ in range(5):
                         await one(body)
                     samples = []
+                    for values in phases.values():
+                        values.clear()
                     calls = reads = 0
                     start = perf_counter()
                     for offset in range(0, count, concurrency):
@@ -110,6 +146,8 @@ async def test_profile_responses(storage):
                     assert calls == count
                     if model == "test":
                         assert 0 < reads <= count
+                    assert not checked_out
+                    assert all(len(values) == count for values in phases.values())
                     times, first = map(sorted, zip(*samples, strict=True))
 
                     def percentile(values, p):
@@ -123,6 +161,11 @@ async def test_profile_responses(storage):
                                 "concurrency": concurrency,
                                 "requests": count,
                                 "availability_queries": reads,
+                                "pool_pre_ping": POOL_PRE_PING,
+                                "phase_p50_ms": {
+                                    name: percentile(sorted(values), 0.5)
+                                    for name, values in phases.items()
+                                },
                                 "p50": percentile(times, 0.5),
                                 "p95": percentile(times, 0.95),
                                 "ttft": percentile(first, 0.5) if stream else None,

@@ -118,6 +118,27 @@ Compared with `bc54b17`, the pooled PostgreSQL 17 profile alternated versions ev
 
 Four concurrent callers issued 44.25% fewer availability statements across both modes. Latency changes were mixed in this run, including slower single-caller streaming.
 
+### Admission and database checkout
+
+The Responses profile now enables SQLAlchemy's connection health check on checkout, matching the gateway. Earlier profiles omitted it. Set `PROFILE_PRE_PING=0` for a diagnostic run with the check disabled in the test pool only.
+
+The profiler reports `phase_p50_ms` using monotonic timings. Admission includes setup, checkout and the work after checkout through commit and cleanup. Authorization is part of that work and includes registration, lock waits and client scheduling. Settlement checks out a connection later. The columns overlap and their medians should not be added.
+
+At `25792e6`, four runs used 160 timed requests per case, a shared test token, separate schemas on PostgreSQL 17 and CPUs 2–5. Health checks ran off, on, on, off. Each value is the mean of two run-level medians in milliseconds. Only the last column disables health checks.
+
+| Target | Callers | Mode | Admission checkout | Authorization | After checkout | Admission total | Settlement checkout | Response | Response without check |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct | 1 | JSON | 0.66 | 2.36 | 3.54 | 4.66 | 0.63 | 13.95 | 13.46 |
+| Direct | 1 | Stream | 0.64 | 2.39 | 3.55 | 4.58 | 0.64 | 13.72 | 12.73 |
+| Alias | 1 | JSON | 0.56 | 2.34 | 3.39 | 4.39 | 0.56 | 15.52 | 14.47 |
+| Alias | 1 | Stream | 0.59 | 2.44 | 3.52 | 4.54 | 0.59 | 16.88 | 14.82 |
+| Direct | 4 | JSON | 1.43 | 6.42 | 8.36 | 10.59 | 0.75 | 27.83 | 26.61 |
+| Direct | 4 | Stream | 1.38 | 6.43 | 8.17 | 10.21 | 0.78 | 26.72 | 25.94 |
+| Alias | 4 | JSON | 1.49 | 6.70 | 8.69 | 11.13 | 0.75 | 36.69 | 31.29 |
+| Alias | 4 | Stream | 1.44 | 7.35 | 9.66 | 12.36 | 0.98 | 38.77 | 32.24 |
+
+The diagnostic changes every checkout in the test pool. Response differences also include scheduling and contention effects. To isolate lock waits, compare simultaneous requests sharing a token with requests using independent tokens under the same project and provider limits.
+
 ### Async request path
 
 Three runs per mode used a fresh PostgreSQL 18 instance per run and 200 timed requests per case. The table shows the median of the three run-level p95 measurements for the validated route. This measures inline requests. Background jobs also wait for queue capacity.
