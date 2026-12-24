@@ -218,13 +218,11 @@ async def test_registration_capacity_locks(storage, project, provider, expected)
     # Isolate capacity locks from concurrent creation of the first hourly
     # monitoring marker. Include the next hour for boundary crossings.
     async with AsyncSession(storage) as session, session.begin():
-        await session.exec(
-            text("""
+        await session.exec(text("""
             INSERT INTO monitorhour(owner, bucket)
             SELECT 'local', floor(extract(epoch FROM now()) / 3600)::bigint * 3600 + delta
             FROM (VALUES (0), (3600)) AS offsets(delta)
-        """)
-        )
+        """))
     async with AsyncSession(storage) as reader, asyncio.TaskGroup() as tasks:
         token = await reader.get(db.ApiToken, db.digest("air_test"))
         workspace = await reader.get(db.Workspace, "local")

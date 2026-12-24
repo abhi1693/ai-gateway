@@ -59,9 +59,9 @@ def parse(raw: bytes | bytearray | str) -> dict[str, Any]:
         "messages": [
             {"role": "user", "content": item} for item in (items if batch else [items])
         ],
-        "_moderation": "batch"
-        if batch and isinstance(body["input"], list)
-        else "single",
+        "_moderation": (
+            "batch" if batch and isinstance(body["input"], list) else "single"
+        ),
     }
     content_files.validate(data, len(raw))
     return data

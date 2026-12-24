@@ -153,9 +153,9 @@ def prepare(
         owner=meter.owner,
         token_id=meter.identifier,
         target=target,
-        video_options=body.get("video", {})
-        if "video" in body.get("modalities", ())
-        else None,
+        video_options=(
+            body.get("video", {}) if "video" in body.get("modalities", ()) else None
+        ),
         batch=headers.get("x-ai-processing") == "batch",
         restart_of=restart_of,
         scope=journal.scope(meter),

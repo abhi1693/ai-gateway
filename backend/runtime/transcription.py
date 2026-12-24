@@ -115,9 +115,11 @@ def profile(translation: bool = False) -> "RequestProfile":
     from models.discovery import RequestProfile
 
     return RequestProfile(
-        ("model", "file", "response_format")
-        if translation
-        else ("model", "file", "language", "response_format"),
+        (
+            ("model", "file", "response_format")
+            if translation
+            else ("model", "file", "language", "response_format")
+        ),
         (),
         False,
         False,

@@ -295,11 +295,8 @@ class Check(Strict):
             in {"equals_field", "matches_input", "grounded_in", "subset_of"}
         ) != (self.source is not None):
             raise ValueError("Select a source pointer for a comparison")
-        if (
-            isinstance(self.value, str)
-            and len(self.value) > 256
-            or isinstance(self.value, float)
-            and not isfinite(self.value)
+        if (isinstance(self.value, str) and len(self.value) > 256) or (
+            isinstance(self.value, float) and not isfinite(self.value)
         ):
             raise ValueError("Invalid comparison value")
         return self
@@ -494,10 +491,8 @@ class Alias(RequestLimits):
             self.output_schema is not None or self.checks
         ):
             raise ValueError("Allow structured output to enable JSON checks")
-        if (
-            self.web_search == "deny"
-            and self.require_search
-            or (self.max_web_operations == 0 or self.max_searches == 0)
+        if (self.web_search == "deny" and self.require_search) or (
+            (self.max_web_operations == 0 or self.max_searches == 0)
             and (self.require_search or self.web_search == "enable")
         ):
             raise ValueError("Search policy conflict")

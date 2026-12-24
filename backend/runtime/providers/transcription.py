@@ -19,14 +19,15 @@ class TranscriptionAdapter:
         caps = row.get("capabilities")
         return (
             row["id"] in self.translation_models
-            or isinstance(paths, list)
-            and any(
-                isinstance(path, str)
-                and path.rstrip("/").endswith("/audio/translations")
-                for path in paths
+            or (
+                isinstance(paths, list)
+                and any(
+                    isinstance(path, str)
+                    and path.rstrip("/").endswith("/audio/translations")
+                    for path in paths
+                )
             )
-            or isinstance(caps, dict)
-            and caps.get("audio_translation") is True
+            or (isinstance(caps, dict) and caps.get("audio_translation") is True)
             or row.get("type") == "audio_translation"
         )
 

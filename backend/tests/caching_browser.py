@@ -118,9 +118,9 @@ async def test_caching_controls(storage, monkeypatch):
             and calls[-1]["messages"][-1]["content"] == "More results 4"
         ):
             body = reply.json()
-            body["choices"][0]["message"]["content"] = (
-                "<b>Plain text</b> & **Markdown**"
-            )
+            body["choices"][0]["message"][
+                "content"
+            ] = "<b>Plain text</b> & **Markdown**"
             return httpx.Response(200, json=body)
         return reply
 

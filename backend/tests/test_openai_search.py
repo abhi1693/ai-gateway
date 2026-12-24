@@ -66,17 +66,19 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
         text = {
             "type": "output_text",
             "text": "Example",
-            "annotations": [
-                {
-                    "type": "url_citation",
-                    "url": "https://example.org",
-                    "title": "Source",
-                    "start_index": 0,
-                    "end_index": 7,
-                }
-            ]
-            if retrieved
-            else [],
+            "annotations": (
+                [
+                    {
+                        "type": "url_citation",
+                        "url": "https://example.org",
+                        "title": "Source",
+                        "start_index": 0,
+                        "end_index": 7,
+                    }
+                ]
+                if retrieved
+                else []
+            ),
         }
         output = {"type": "message", "content": [text]}
         result = {
@@ -116,9 +118,9 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
         assert calls == [CHAT, "/v1/responses"]
         data = (
             next(
-                json.loads(l[6:])
-                for l in r.text.splitlines()
-                if "web_search_provider" in l
+                json.loads(line[6:])
+                for line in r.text.splitlines()
+                if "web_search_provider" in line
             )
             if stream
             else r.json()

@@ -178,9 +178,9 @@ async def test_native(storage, path, data, headers, stream):
         assert result.status_code == 200, result.text
         if stream:
             assert [
-                json.loads(l[6:])
-                for l in result.text.splitlines()
-                if l.startswith("data: ")
+                json.loads(line[6:])
+                for line in result.text.splitlines()
+                if line.startswith("data: ")
             ] == events(path == CLAUDE)
         else:
             assert result.json() == output(path == CLAUDE)
@@ -439,9 +439,10 @@ async def test_counts_consume_rate_slots_without_generation_holds(storage):
         a = client.post(ANTHROPIC_COUNT, json=COUNT_MSG, headers=KEY)
         assert a.json() == {"input_tokens": 7}, a.text
         o = client.post(OPENAI_COUNT, json=COUNT_RESP, headers=AUTH)
-        assert o.json() == {"object": "response.input_tokens", "input_tokens": 11}, (
-            o.text
-        )
+        assert o.json() == {
+            "object": "response.input_tokens",
+            "input_tokens": 11,
+        }, o.text
         assert a.headers["cache-control"] == o.headers["cache-control"] == "no-store"
         blocked = client.post(OPENAI_COUNT, json=COUNT_RESP, headers=AUTH)
         assert blocked.status_code == 429

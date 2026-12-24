@@ -211,12 +211,14 @@ def spend(c: Metrics, *, whole: bool = True) -> Spend:
     )
     result.update(
         mean_ms=round(c["duration"] / c["samples"]) if c["samples"] else None,
-        per_completed=money(usd(Decimal(c["known"]) / c["completed"]))
-        if complete
-        else None,
-        per_accepted=money(usd(Decimal(c["known"]) / c["accepted"]))
-        if complete and c["accepted"] and c["rated"] == c["completed"]
-        else None,
+        per_completed=(
+            money(usd(Decimal(c["known"]) / c["completed"])) if complete else None
+        ),
+        per_accepted=(
+            money(usd(Decimal(c["known"]) / c["accepted"]))
+            if complete and c["accepted"] and c["rated"] == c["completed"]
+            else None
+        ),
     )
     return Spend(**result)
 
@@ -266,7 +268,7 @@ def build(
         or end > now + DAY
         or (
             start < raw_since
-            and (f.detail() or start % DAY != 0 or end < raw_since and end % DAY != 0)
+            and (f.detail() or start % DAY != 0 or (end < raw_since and end % DAY != 0))
         )
     )
     whole = not incomplete and not any(
@@ -302,9 +304,9 @@ def build(
                 id=key,
                 name=name,
                 current=spend(groups[key], whole=full),
-                previous=spend(prior[key], whole=full)
-                if previous is not None
-                else None,
+                previous=(
+                    spend(prior[key], whole=full) if previous is not None else None
+                ),
             )
         )
     rows.sort(key=lambda g: (-Decimal(g.current.known), -g.current.calls, g.name, g.id))
@@ -494,9 +496,11 @@ async def refresh(engine: AsyncEngine, now: int | None = None, limit: int = 128)
     async with engine.begin() as connection:
         # Keep whole raw days until their final summary is durable.
         await connection.execute(
-            text("""DELETE FROM costcall c WHERE c.created<:raw AND (
+            text(
+                """DELETE FROM costcall c WHERE c.created<:raw AND (
            c.created<:cutoff OR EXISTS(SELECT 1 FROM costbucket b WHERE b.owner=c.owner
-             AND b.span=86400 AND b.bucket=floor(c.created/86400)::bigint*86400 AND b.data IS NOT NULL))"""),
+             AND b.span=86400 AND b.bucket=floor(c.created/86400)::bigint*86400 AND b.data IS NOT NULL))"""
+            ),
             parameters={
                 "raw": now // DAY * DAY - RAW_DAYS * DAY,
                 "cutoff": calendar_floor(now),

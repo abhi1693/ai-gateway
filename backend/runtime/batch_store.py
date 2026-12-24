@@ -303,9 +303,11 @@ def describe(rows: Sequence[Job]) -> Payload:
         "created_at": int(min(j.created for j in rows)),
         "request_counts": {"total": total, "completed": completed, "failed": failed},
         "output_file_id": "file-out-" + group if not pending and completed else None,
-        "error_file_id": "file-err-" + group
-        if not pending and any("error" in i for i in items)
-        else None,
+        "error_file_id": (
+            "file-err-" + group
+            if not pending and any("error" in i for i in items)
+            else None
+        ),
         "items": items,
     }
 

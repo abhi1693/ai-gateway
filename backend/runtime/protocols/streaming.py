@@ -300,9 +300,11 @@ async def verified_events(
         yield state.event(
             "output_item.added",
             output_index=index,
-            item={**item, "status": "in_progress", "content": []}
-            if item["type"] == "message"
-            else item,
+            item=(
+                {**item, "status": "in_progress", "content": []}
+                if item["type"] == "message"
+                else item
+            ),
         )
         if item["type"] == "message":
             for at, part in enumerate(item["content"]):

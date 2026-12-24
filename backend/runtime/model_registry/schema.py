@@ -85,7 +85,9 @@ class Price(Strict):
     @model_validator(mode="after")
     def constraints(self) -> Self:
         for stamp in (self.starts, self.ends):
-            if stamp and date.fromisoformat(stamp).isoformat() != stamp or stamp == "":
+            if (
+                stamp and date.fromisoformat(stamp).isoformat() != stamp
+            ) or stamp == "":
                 raise ValueError("Use an ISO date")
         if self.starts and self.ends and self.starts >= self.ends:
             raise ValueError("Rate ends before it starts")

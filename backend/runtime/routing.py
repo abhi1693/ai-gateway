@@ -423,10 +423,12 @@ def _check_quota_exclusions(
                 details[c.connection].get("quota"),
                 c.model,
                 reserve,
-                limits.reset
-                if c.connection in accounts
-                and (limits := accounts[c.connection].limits)
-                else None,
+                (
+                    limits.reset
+                    if c.connection in accounts
+                    and (limits := accounts[c.connection].limits)
+                    else None
+                ),
             )
             for c in blocked_quota
         )
@@ -855,7 +857,11 @@ def _primary_required(
     return any(
         node.require_primary and position != (next_step if depth == 0 else 0)
         for depth, (node, position) in enumerate(
-            zip((alias, *(cfg.aliases[k] for k in leaf.path[1:])), leaf.positions)
+            zip(
+                (alias, *(cfg.aliases[k] for k in leaf.path[1:])),
+                leaf.positions,
+                strict=True,
+            )
         )
     )
 
@@ -963,9 +969,11 @@ class _Ranking:
                     context.assessment,
                     eligibility.registered.get(name),
                     context.financial,
-                    context.protocol_for(name, model, options_data)
-                    if context.protocol_for
-                    else None,
+                    (
+                        context.protocol_for(name, model, options_data)
+                        if context.protocol_for
+                        else None
+                    ),
                     replay=context.replay is not None,
                 )
             if reason:
@@ -994,9 +1002,11 @@ def rank(
         catalogs,
         context.registered or {},
         context.disabled or {},
-        set(context.policy.models)
-        if context.policy and context.policy.models is not None
-        else None,
+        (
+            set(context.policy.models)
+            if context.policy and context.policy.models is not None
+            else None
+        ),
         context.attempted,
         context.next_step,
     )

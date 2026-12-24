@@ -1,0 +1,16 @@
+target-version = "py312"
+extend-exclude = ["backend/runtime/migrations"]
+
+[lint]
+# isort owns import grouping and ordering.
+ignore = ["I001"]
+# Keep Ruff's defaults and add bugbear, comprehensions, import conventions,
+# modernization, boolean precedence and security checks.
+extend-select = [
+    "B", "C4", "ICN", "PIE", "PLE", "UP", "RUF021",
+    "S102", "S103", "S106", "S107", "S108", "S11", "S2", "S3", "S5", "S61", "S7",
+]
+
+[lint.per-file-ignores]
+# Test fixtures use synthetic token IDs and token-counting settings.
+"backend/tests/**" = ["S106"]

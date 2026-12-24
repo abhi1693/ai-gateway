@@ -125,9 +125,11 @@ async def alias_catalogs(
             raise HTTPException(400, "auxiliary_model_unavailable")
         raise HTTPException(
             503,
-            "evaluator_unavailable"
-            if target is evaluator
-            else "decision_model_unavailable",
+            (
+                "evaluator_unavailable"
+                if target is evaluator
+                else "decision_model_unavailable"
+            ),
         )
     return catalogs
 
@@ -459,7 +461,9 @@ def install(
             if any(
                 n.require_primary and i
                 for n, i in zip(
-                    (alias, *(cfg.aliases[key] for key in t.path[1:])), t.positions
+                    (alias, *(cfg.aliases[key] for key in t.path[1:])),
+                    t.positions,
+                    strict=True,
                 )
             ):
                 continue
@@ -613,12 +617,14 @@ def install(
                     (FIELDS - {"provider"} if restricted else FIELDS)
                     | {"store", "metadata", "context_management"}
                 ),
-                model_patterns=["<alias>"]
-                if restricted
-                else [
-                    "<connection>/<model>",
-                    "<alias>",
-                ],
+                model_patterns=(
+                    ["<alias>"]
+                    if restricted
+                    else [
+                        "<connection>/<model>",
+                        "<alias>",
+                    ]
+                ),
                 query=["model"],
                 optional_headers=[
                     "X-AI-Session",

@@ -7,7 +7,7 @@ Use this guide when integrating a worker, deploying AI Gateway or deciding wheth
 Run the [checkout test commands](../README.md#deployment-and-tests) with Docker, Chrome, Node, uv and Python available. Keep the candidate image tag separate from any running development stack. The PostgreSQL suite creates a disposable container on loopback and a fresh schema per test. The image checks run with synthetic credentials and an offline provider. Neither check requires a user token.
 
 ```sh
-uv run --project backend --locked ruff format --check backend/runtime scripts backend/tests
+bash scripts/check-python.sh
 shellcheck backend/runtime/*.sh scripts/*.sh scripts/ci/*.sh
 bash scripts/check-monitoring.sh
 docker compose --env-file .env.example config --quiet

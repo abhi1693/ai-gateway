@@ -317,14 +317,16 @@ def compatibility(
         issue = e.detail
     requires = bool(
         schema is not None
-        or alias
-        and (
-            alias.validate_output
-            or alias.output_schema is not None
-            or alias.checks
-            or alias.structured_output == "require"
-            or alias.require_search
-            or alias.evaluator
+        or (
+            alias
+            and (
+                alias.validate_output
+                or alias.output_schema is not None
+                or alias.checks
+                or alias.structured_output == "require"
+                or alias.require_search
+                or alias.evaluator
+            )
         )
     )
     buffered = requires or observe_limits(alias)

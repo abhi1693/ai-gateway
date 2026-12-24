@@ -49,9 +49,9 @@ async def test_admission_rechecks_identity_after_discovery(storage, change):
                 elif change == "identity":
                     owner.identity = "different-owner"
                 else:
-                    (
-                        await s.get(db.ApiToken, db.digest("air_test"))
-                    ).issued_to = "another"
+                    (await s.get(db.ApiToken, db.digest("air_test"))).issued_to = (
+                        "another"
+                    )
         return send(request)
 
     with TestClient(make(storage, changed)) as c:
@@ -139,9 +139,9 @@ async def test_idempotency_and_history_are_private_across_workspaces(storage):
         sample = await s.get(db.Workspace, "local")
         raw = copy.deepcopy(sample.config)
         for provider_id in ("a", "b"):
-            raw["providers"][provider_id]["base_url"] = (
-                f"https://{provider_id}.other.example/v1"
-            )
+            raw["providers"][provider_id][
+                "base_url"
+            ] = f"https://{provider_id}.other.example/v1"
         s.add(
             db.Workspace(id="other", identity="other-user", registered_at=1, config=raw)
         )
@@ -741,9 +741,9 @@ async def reset_during_refresh(storage, ledger, change):
             if len(actions) == 1:
                 async with AsyncSession(storage) as s, s.begin():
                     if change == "pause":
-                        (
-                            await s.get(db.ApiToken, db.digest("air_test"))
-                        ).policy = Policy(paused=True).model_dump()
+                        (await s.get(db.ApiToken, db.digest("air_test"))).policy = (
+                            Policy(paused=True).model_dump()
+                        )
                     if change == "revision":
                         (await s.get(db.Workspace, "local")).revision += 1
             return quota()

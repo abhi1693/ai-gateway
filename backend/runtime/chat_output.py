@@ -190,7 +190,7 @@ def _public_choices(
         if type(index) is not int or index < 0 or index in indices:
             raise ValueError
         allow_calls = translated and (
-            finish == "tool_calls" or streaming and finish is None
+            finish == "tool_calls" or (streaming and finish is None)
         )
         if not allow_calls and finish not in _FINISH_REASONS:
             raise ValueError

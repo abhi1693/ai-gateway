@@ -271,9 +271,9 @@ def diagnostic(
     request_id = headers.get("x-request-id", "")
     return (
         ProviderError(
-            request_id=request_id
-            if openai and re.fullmatch(REQUEST_ID, request_id)
-            else None,
+            request_id=(
+                request_id if openai and re.fullmatch(REQUEST_ID, request_id) else None
+            ),
             code=code,
             param=param,
             reason=reason,

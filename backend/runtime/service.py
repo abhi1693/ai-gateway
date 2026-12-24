@@ -29,8 +29,9 @@ from model_registry.resolve import Binding, bindings
 from pool import Pool
 from provider_oauth import credential
 from settings import DecisionModel, Evaluator, Settings
-from sqlalchemy import Row, Select, bindparam, literal_column, text
+from sqlalchemy import Row, Select, bindparam, literal_column
 from sqlalchemy import select as select_columns
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.ext.asyncio import AsyncSession as SQLAlchemySession
@@ -66,7 +67,7 @@ AUTHORIZATION = (
         select(CostBudget.id)
         .where(
             CostBudget.identity == db.Workspace.identity,
-            (CostBudget.owner == None) | (CostBudget.owner == db.Workspace.id),
+            col(CostBudget.owner).is_(None) | (CostBudget.owner == db.Workspace.id),
             CostBudget.mode == "enforce",
         )
         .exists()
@@ -315,9 +316,11 @@ class Router:
                 raise HTTPException(response.status_code, error, headers=headers)
             raise ProviderRejection(
                 response.status_code,
-                "evaluator_unavailable"
-                if role == "evaluator"
-                else "decision_model_unavailable",
+                (
+                    "evaluator_unavailable"
+                    if role == "evaluator"
+                    else "decision_model_unavailable"
+                ),
                 provider_status=detail.get("provider_status"),
                 provider_error=detail.get("provider_error"),
                 headers=headers,

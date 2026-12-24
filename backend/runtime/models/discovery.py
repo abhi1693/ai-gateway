@@ -154,8 +154,7 @@ def _search_engines(
 def _allows_media(alias: Alias, caps: Capabilities) -> bool:
     return not (
         alias.evaluator
-        or alias.validate_output
-        and alias.output_schema
+        or (alias.validate_output and alias.output_schema)
         or alias.checks
         or alias.reasoning_effort
         or (

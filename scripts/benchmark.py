@@ -122,9 +122,11 @@ async def trial(client, arm, case, *, preflight=False):
                 "valid": response.is_success
                 and body.get("valid") is True
                 and not body.get("error"),
-                "error": (body.get("error") or {}).get("code")
-                if not response.is_success
-                else body.get("error"),
+                "error": (
+                    (body.get("error") or {}).get("code")
+                    if not response.is_success
+                    else body.get("error")
+                ),
                 "eligible": body.get("eligible_candidates"),
                 "measurement": body.get("measurement", {}).get("supported"),
             }
@@ -232,16 +234,20 @@ async def replay(client, suite, repeats):
             "retries": sum(r["retries"] for r in group),
             "p99_ms": latency[math.ceil(len(valid) * 0.99) - 1] if valid else None,
             "tokens": None if unknown else sum(r["tokens"] for r in group),
-            "usd_per_accepted": sum(r["usage_estimate_usd"] for r in group) / len(valid)
-            if priced and valid
-            else None,
+            "usd_per_accepted": (
+                sum(r["usage_estimate_usd"] for r in group) / len(valid)
+                if priced and valid
+                else None
+            ),
             "acceptance_pct": round(100 * len(valid) / len(group), 2),
             "accepted": len(valid),
             "total": len(group),
             "unknown_usage": unknown,
-            "tokens_per_accepted": sum(r["tokens"] for r in group) / len(valid)
-            if valid and not unknown
-            else None,
+            "tokens_per_accepted": (
+                sum(r["tokens"] for r in group) / len(valid)
+                if valid and not unknown
+                else None
+            ),
             "median_ms": median(latency) if valid else None,
             "p95_ms": latency[math.ceil(len(valid) * 0.95) - 1] if valid else None,
             "paired_count": len(paired),

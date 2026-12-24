@@ -212,10 +212,8 @@ def wire_request(data: dict[str, Any]) -> bytes:
             )
         ):
             raise ValueError
-        if (
-            type(data.get("background", False)) is not bool
-            or data.get("background")
-            and data.get("stream")
+        if type(data.get("background", False)) is not bool or (
+            data.get("background") and data.get("stream")
         ):
             raise ValueError
         chat_protocol._native_payload(
@@ -404,12 +402,14 @@ class GatewayResponse(Response):
                         request_id,
                         response,
                         status=status,
-                        http_status=delivery.header["status"]
-                        if delivery.header
-                        else None,
-                        duration_ms=None
-                        if status == "running"
-                        else round((time.monotonic() - start) * 1000),
+                        http_status=(
+                            delivery.header["status"] if delivery.header else None
+                        ),
+                        duration_ms=(
+                            None
+                            if status == "running"
+                            else round((time.monotonic() - start) * 1000)
+                        ),
                         first_token_ms=delivery.first_token_ms,
                         trace_id=delivery.trace_id,
                     )

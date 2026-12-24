@@ -771,14 +771,10 @@ class Observer:
             signals.worker.labels("heartbeat").set(worker[0] if worker else 0)
             signals.worker.labels("cleanup").set(worker[1] if worker else 0)
             signals.recovered.set(worker[2] if worker else 0)
-            registry = (
-                await conn.execute(
-                    text("""
+            registry = (await conn.execute(text("""
                 SELECT s.checked, s.failed IS NOT NULL, r.offering_count
                 FROM catalogstate s JOIN catalogrevision r ON r.id=s.revision
-            """)
-                )
-            ).one()
+            """))).one()
             signals.worker.labels("catalog").set(registry[0])
             signals.catalog_failed.set(int(registry[1]))
             signals.catalog_offerings.set(registry[2])

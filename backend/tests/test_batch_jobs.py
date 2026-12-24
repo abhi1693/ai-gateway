@@ -55,9 +55,9 @@ async def test_batch_job(storage, monkeypatch, payload, wrong):
         elif path == "/v1/files":
             line.update(
                 next(
-                    json.loads(l)
-                    for l in req.content.splitlines()
-                    if l.startswith(b"{")
+                    json.loads(line)
+                    for line in req.content.splitlines()
+                    if line.startswith(b"{")
                 )
             )
             assert line["url"] == "/v1/chat/completions"

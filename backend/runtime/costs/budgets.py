@@ -60,7 +60,7 @@ def applicable(who: str, owner: str | None) -> SelectOfScalar[CostBudget]:
         select(CostBudget)
         .where(
             CostBudget.identity == who,
-            or_(col(CostBudget.owner) == None, col(CostBudget.owner) == owner),
+            or_(col(CostBudget.owner).is_(None), col(CostBudget.owner) == owner),
         )
         .order_by(CostBudget.id)
     )
@@ -74,8 +74,7 @@ def matches(b: CostBudget, call: CostCall | SimpleNamespace) -> bool:
         and (
             field is None
             or getattr(call, field) == b.subject
-            or field == "alias"
-            and b.subject in call.alias_path
+            or (field == "alias" and b.subject in call.alias_path)
         )
     )
 
@@ -215,7 +214,7 @@ async def change(
     reserved: Decimal = ZERO,
 ) -> None:
     """Lock before mutating. A budget created mid-flight already includes the hold."""
-    for b, p in await locked(s, who, call):
+    for _, p in await locked(s, who, call):
         p.spent += (amount or ZERO) - (call.usd or ZERO)
         p.reserved += reserved - call.reserved
         p.unresolved += int(state in INCOMPLETE) - int(call.state in INCOMPLETE)

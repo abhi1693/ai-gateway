@@ -31,8 +31,13 @@ dependencies = [
 [dependency-groups]
 dev = [
     "anthropic>=2.25.0",
+    "black>=26.12.0",
+    "coverage==7.13.4",
+    "flake8>=7.5.0",
+    "isort>=9.0.2",
     "mypy>=2.5.0",
     "openai>=3.73.0",
+    "pre-commit>=4.7.0",
     "pytest",
     "pytest-asyncio",
     "ruff",
@@ -60,3 +65,15 @@ files = ["runtime"]
 [[tool.mypy.overrides]]
 module = "xlsxwriter.*"
 follow_untyped_imports = true
+
+[tool.black]
+target-version = ["py312"]
+line-length = 88
+force-exclude = '/runtime/migrations/'
+
+[tool.isort]
+profile = "black"
+py_version = 312
+line_length = 88
+src_paths = [".."]
+extend_skip_glob = ["*/runtime/migrations/*"]

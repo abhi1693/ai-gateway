@@ -23,9 +23,7 @@ jobs:
       postgres-image: postgres:18-alpine
       timeout-minutes: 30
       sync-command: uv sync --project backend --locked
-      lint-command: |
-        uv run --project backend --locked ruff check backend/runtime scripts backend/tests .github/scripts .github/tests
-        uv run --project backend --locked ruff format --check backend/runtime scripts backend/tests .github/scripts .github/tests
+      lint-command: bash scripts/check-python.sh
       test-command: bash .github/scripts/test-backend.sh
       validation-command: |
         PYTHONPATH=backend/runtime uv run --project backend --locked python -m model_registry check

@@ -149,9 +149,11 @@ async def test_account_browser(storage, monkeypatch):
                     success=success,
                     status=200 if success else 502,
                     tokens=41 if success else None,
-                    usage={"prompt_tokens": 25, "completion_tokens": 16}
-                    if success
-                    else None,
+                    usage=(
+                        {"prompt_tokens": 25, "completion_tokens": 16}
+                        if success
+                        else None
+                    ),
                 )
             # Keep the spend fixture in this calendar month even on the first day.
             session.add(
@@ -162,20 +164,24 @@ async def test_account_browser(storage, monkeypatch):
                     created=max(interval("month", now)[0], now - i * 3600 - 30),
                     ordinal=0,
                     role="answer",
-                    provider="ollama"
-                    if model == LOCAL
-                    else ("openai", "gemini", "xai")[i % 3],
+                    provider=(
+                        "ollama"
+                        if model == LOCAL
+                        else ("openai", "gemini", "xai")[i % 3]
+                    ),
                     model=model,
                     operation="chat",
                     source="api",
                     channel="local" if model == LOCAL else "api",
-                    state="local"
-                    if model == LOCAL
-                    else "unknown"
-                    if cost is None
-                    else "reported"
-                    if i % 2
-                    else "estimated",
+                    state=(
+                        "local"
+                        if model == LOCAL
+                        else (
+                            "unknown"
+                            if cost is None
+                            else "reported" if i % 2 else "estimated"
+                        )
+                    ),
                     usd=Decimal(str(cost)) if cost is not None else None,
                     success=success,
                     outcome="completed" if success else "failed",
@@ -196,9 +202,11 @@ async def test_account_browser(storage, monkeypatch):
                             {
                                 "index": 0,
                                 "role": "answer",
-                                "connection": "lab"
-                                if model == LOCAL
-                                else ("primary", "studio", "xai")[i % 3],
+                                "connection": (
+                                    "lab"
+                                    if model == LOCAL
+                                    else ("primary", "studio", "xai")[i % 3]
+                                ),
                                 "start_ms": 12,
                             }
                         ],

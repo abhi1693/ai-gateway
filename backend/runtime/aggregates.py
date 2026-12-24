@@ -322,15 +322,17 @@ class Aggregate:
                         "interrupted",
                     )
                 },
-                "tokens_per_accepted": c["tokens"] / c["accepted"]
-                if complete
-                else None,
-                "usd_per_accepted": price / c["accepted"]
-                if complete
-                and price is not None
-                and not c["unknown_prices"]
-                and not c["unmetered"]
-                else None,
+                "tokens_per_accepted": (
+                    c["tokens"] / c["accepted"] if complete else None
+                ),
+                "usd_per_accepted": (
+                    price / c["accepted"]
+                    if complete
+                    and price is not None
+                    and not c["unknown_prices"]
+                    and not c["unmetered"]
+                    else None
+                ),
                 "usage_estimate_usd": price,
             }
         )

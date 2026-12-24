@@ -60,9 +60,11 @@ def make(storage, handler, logging=False):
         "/",
         Router(
             storage,
-            transport=handler
-            if isinstance(handler, httpx.MockTransport)
-            else httpx.MockTransport(handler),
+            transport=(
+                handler
+                if isinstance(handler, httpx.MockTransport)
+                else httpx.MockTransport(handler)
+            ),
         ),
     )
     return app

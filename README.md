@@ -944,6 +944,10 @@ Keep one router supervisor for Codex worker homes. PostgreSQL leases coordinate 
 
 Render the Kubernetes base with `kubectl kustomize deploy`. Supply the same environment values via the `ai-gateway-env` Secret, with PGHOST pointing to the external PostgreSQL service. The migration init container waits for PostgreSQL. The router listens on port 4501. Internal port 4502 serves `/livez` for process liveness and `/readyz` for database schema and worker readiness. Pin the same image digest for the migration, router and metadata worker containers.
 
+Run `bash scripts/check-python.sh --fix` to apply safe Ruff fixes, sort imports with isort and format Python with Black. The script then runs the same checks as CI, including Flake8 and Ruff. Omit `--fix` to check without editing files.
+
+To run these checks before each Python commit, install the optional hook with `uv run --project backend --locked pre-commit install`. Strict mypy runs separately on the runtime package. Migrations are excluded.
+
 ```sh
 uv sync --project backend --locked --python 3.14
 npm --prefix frontend ci
@@ -954,7 +958,7 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run test:workspace
 bash scripts/test-postgres.sh
 bash scripts/test-postgres.sh --browser
-uv run --project backend --locked ruff check backend/runtime scripts backend/tests
+bash scripts/check-python.sh
 npm --prefix backend test
 version=$(node -p "require('./backend/package.json').version")
 docker build --build-arg APP_VERSION="$version" -t ai-gateway:check .

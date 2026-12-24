@@ -384,11 +384,15 @@ def classifier(calls, *, invalid=False, revoke=None):
         if request.method == "GET":
             return httpx.Response(
                 200,
-                json={"models": [{"name": "jev-latest"}]}
-                if jev
-                else {
-                    "data": [{"id": "classifier" if host == "judge.example" else "m"}]
-                },
+                json=(
+                    {"models": [{"name": "jev-latest"}]}
+                    if jev
+                    else {
+                        "data": [
+                            {"id": "classifier" if host == "judge.example" else "m"}
+                        ]
+                    }
+                ),
             )
         body = json.loads(request.content)
         calls.append(host)
@@ -997,9 +1001,9 @@ async def test_escalation_boundaries(storage, case, expected):
             json={
                 "choices": [
                     {
-                        "finish_reason": "content_filter"
-                        if case == "refusal"
-                        else "length",
+                        "finish_reason": (
+                            "content_filter" if case == "refusal" else "length"
+                        ),
                         "message": {"content": "partial"},
                     }
                 ],

@@ -116,9 +116,10 @@ async def test_provider_vectors(storage, service, fields):
 
     with TestClient(make(storage, send), headers=AUTH) as client:
         listing = client.get("/v1/models?purpose=embedding")
-        assert {m["id"] for m in listing.json()["data"]} == {"a/m", "test"}, (
-            listing.text
-        )
+        assert {m["id"] for m in listing.json()["data"]} == {
+            "a/m",
+            "test",
+        }, listing.text
         assert client.get("/v1/models/a/m?purpose=embedding").json()[
             "supported_endpoints"
         ] == [PATH]

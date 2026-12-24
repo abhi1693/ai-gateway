@@ -1960,9 +1960,11 @@ async def test_named_subscription_only_refreshes_configured_budget(
         }
 
     account.rpc = AsyncMock(
-        side_effect=[report(20), report(90), report(0)]
-        if capped
-        else AssertionError("unexpected account lookup")
+        side_effect=(
+            [report(20), report(90), report(0)]
+            if capped
+            else AssertionError("unexpected account lookup")
+        )
     )
     pool = Pool([account], None, False)
     pool.acquire = AsyncMock(side_effect=AssertionError("unexpected pool selection"))

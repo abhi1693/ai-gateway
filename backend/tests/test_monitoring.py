@@ -271,12 +271,16 @@ async def test_upgrade_backfills_existing_requests_without_inventing_delivery(
 
         await conn.run_sync(upgrade)
         await conn.execute(
-            text("""INSERT INTO workspace (id,identity,registered_at,revision,config,rules,credentials)
-            VALUES ('local','owner',42,2,'{"providers":{},"accounts":{},"projects":{}}','{}','{}')""")
+            text(
+                """INSERT INTO workspace (id,identity,registered_at,revision,config,rules,credentials)
+            VALUES ('local','owner',42,2,'{"providers":{},"accounts":{},"projects":{}}','{}','{}')"""
+            )
         )
         await conn.execute(
-            text("""INSERT INTO apitoken (digest,id,owner,issued_to,label,project,created)
-            VALUES ('digest','existing','local','owner','before','app',42)""")
+            text(
+                """INSERT INTO apitoken (digest,id,owner,issued_to,label,project,created)
+            VALUES ('digest','existing','local','owner','before','app',42)"""
+            )
         )
         data = {
             "requested": "provider/a/m",
@@ -289,8 +293,10 @@ async def test_upgrade_backfills_existing_requests_without_inventing_delivery(
             ],
         }
         await conn.execute(
-            text("""INSERT INTO requestlog(trace_id,owner,token_id,scope,requested,created,data)
-            VALUES (:id,'local','existing','before','provider/a/m',:ts,:data)"""),
+            text(
+                """INSERT INTO requestlog(trace_id,owner,token_id,scope,requested,created,data)
+            VALUES (:id,'local','existing','before','provider/a/m',:ts,:data)"""
+            ),
             {"id": trace, "ts": now - 7200, "data": json.dumps(data)},
         )
     await db.bootstrap(storage)

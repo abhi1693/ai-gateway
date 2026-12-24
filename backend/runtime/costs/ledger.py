@@ -52,7 +52,7 @@ def calculator(
     at: float,
 ) -> Pricing:
     contract = binding.resolve(model) if binding else None
-    if binding and binding.subscription or info.get("subscription"):
+    if (binding and binding.subscription) or info.get("subscription"):
         channel = "subscription"
     else:
         channel = "local" if binding and binding.local else "api"

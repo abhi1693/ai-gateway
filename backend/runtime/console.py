@@ -21,9 +21,9 @@ if TYPE_CHECKING:
     from telemetry import Observer
 
 log = logging.getLogger("router")
-_context: "ContextVar[tuple[Timeline, dict[str, str | int], Observer | None] | None]" = ContextVar(
-    "request_log", default=None
-)
+_context: (
+    "ContextVar[tuple[Timeline, dict[str, str | int], Observer | None] | None]"
+) = ContextVar("request_log", default=None)
 _API_PATHS = {
     "/v1/models",
     "/v1/rerank",
@@ -327,7 +327,8 @@ class RequestLog:
                     sent = False
                 try:
                     self.observer.finish(scope, status, sent, first, clock.error)
-                except Exception as exc:  # noqa: BLE001 - isolate monitoring from paid requests
+                # isolate monitoring from paid requests
+                except Exception as exc:  # noqa: BLE001
                     # A broken exporter must never turn a paid answer into an SDK retry.
                     self.observer.signals.dropped.labels("observer").inc()
                     log.warning("Monitoring sample dropped (%s)", type(exc).__name__)
@@ -341,9 +342,11 @@ class RequestLog:
                 elif scope["path"] in _API_PATHS:
                     template = scope["path"]
                 event(
-                    logging.INFO
-                    if status < 400 and not clock.error
-                    else logging.WARNING,
+                    (
+                        logging.INFO
+                        if status < 400 and not clock.error
+                        else logging.WARNING
+                    ),
                     event="request",
                     method=label(scope["method"]),
                     path=template,

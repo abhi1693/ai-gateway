@@ -116,7 +116,7 @@ def where(f: CostFilters, params: dict[str, Any], *, raw: bool) -> str:
         if key == "alias_path":
             continue
         value = getattr(f, "workspace_id" if key == "workspace" else key)
-        if value is None or key == "traffic" and value == "all":
+        if value is None or (key == "traffic" and value == "all"):
             continue
         field = f"({expr})" if raw else f'"{key}"'
         clauses.append(_predicate(key, field, value, params))

@@ -135,9 +135,9 @@ def describe(rows: Sequence[InferenceJob]) -> Payload:
         "processing_status": processing_status,
         "request_counts": counts,
         "created_at": timestamp(min(j.created for j in rows)),
-        "ended_at": timestamp(max(j.finished or j.deadline for j in rows))
-        if ended
-        else None,
+        "ended_at": (
+            timestamp(max(j.finished or j.deadline for j in rows)) if ended else None
+        ),
         "expires_at": timestamp(min(j.expires or j.deadline for j in rows)),
         "cancel_initiated_at": timestamp(min(canceled, default=None)),
         "archived_at": None,
@@ -186,9 +186,11 @@ def result_line(entry: Payload, response: Response | None) -> bytes:
         result["error"] = {
             "type": "error",
             "error": {
-                "type": "invalid_request_error"
-                if error.get("status") == 400
-                else "api_error",
+                "type": (
+                    "invalid_request_error"
+                    if error.get("status") == 400
+                    else "api_error"
+                ),
                 "message": error.get("code", "job_result_unavailable"),
             },
         }

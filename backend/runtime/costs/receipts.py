@@ -126,11 +126,9 @@ class _UsageCharges:
     def add_tokens(self) -> None:
         # Some native media endpoints charge per result, without token charges.
         native = (
-            self.operation == "transcription"
-            and ("audio", "input") in self.prices
+            (self.operation == "transcription" and ("audio", "input") in self.prices)
             or self.options.get("native_image")
-            or self.operation == "video"
-            and not self.options.get("hosted")
+            or (self.operation == "video" and not self.options.get("hosted"))
         )
         text_priced = any(
             k[0] == "text" and k[1] in ("input", "output") for k in self.prices

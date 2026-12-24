@@ -32,7 +32,8 @@ BASE = {"input_mtok": 2, "output_mtok": 10}
 
 def dataset(*models, slug="openai"):
     units = {
-        name + "_tokens": {
+        name
+        + "_tokens": {
             "price_key": name + "_mtok",
             "per": 1_000_000,
             "dimensions": {"family": "tokens", "direction": name},

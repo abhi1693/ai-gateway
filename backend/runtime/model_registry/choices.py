@@ -46,12 +46,10 @@ async def model_choices(
         if provider := services.get((wid, name)):
             found.setdefault(provider, set()).add(model)
     conn = await s.connection()
-    public = await conn.execute(
-        text("""
+    public = await conn.execute(text("""
         SELECT DISTINCT provider,upstream_id FROM catalogoffering
         WHERE revision=(SELECT revision FROM catalogstate)
-    """)
-    )
+    """))
     for provider, model in public:
         found.setdefault(provider, set()).add(model)
     return {p: sorted(ids) for p, ids in found.items()}

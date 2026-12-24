@@ -44,8 +44,10 @@ class GPTImage(Model):
             return replace(
                 OPENAI_IMAGE,
                 image_qualities=openai_images.EXTENDED_QUALITIES,
-                image_output_formats=(*OPENAI_IMAGE.image_output_formats, "gif", "svg")
-                if self.id.startswith("gpt-image-2.6-")
-                else OPENAI_IMAGE.image_output_formats,
+                image_output_formats=(
+                    (*OPENAI_IMAGE.image_output_formats, "gif", "svg")
+                    if self.id.startswith("gpt-image-2.6-")
+                    else OPENAI_IMAGE.image_output_formats
+                ),
             )
         return OPENAI_IMAGE

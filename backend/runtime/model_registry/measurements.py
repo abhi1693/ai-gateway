@@ -151,15 +151,11 @@ async def consolidate(engine: AsyncEngine, now: int, cutoff: int, limit: int) ->
                 text("DELETE FROM cataloghour WHERE bucket=:hour"), params
             )
             await conn.execute(
-                text(
-                    """
+                text("""
                 INSERT INTO cataloghour
                 SELECT :hour,provider,model_id,offering,operation,role,
                        calls,successes,duration_ms,histogram,:now
-                FROM ("""
-                    + grouped("h.bucket=:hour")
-                    + ") AS combined"
-                ),
+                FROM (""" + grouped("h.bucket=:hour") + ") AS combined"),
                 params,
             )
             await conn.execute(
@@ -169,7 +165,8 @@ async def consolidate(engine: AsyncEngine, now: int, cutoff: int, limit: int) ->
 
 def upper_bound(histogram: Sequence[int]) -> int | None:
     left = ceil(sum(histogram) * 0.95)
-    for upper, n in zip(BOUNDS, histogram):
+    # The overflow bucket has no finite upper bound.
+    for upper, n in zip(BOUNDS, histogram, strict=False):
         left -= n
         if left <= 0:
             return upper

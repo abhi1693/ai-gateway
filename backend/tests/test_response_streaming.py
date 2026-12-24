@@ -88,9 +88,9 @@ async def test_retry_boundary(storage, claude, partial):
         items = frames(reply)
         assert "private" not in reply.text
         assert len(sent) == (1 if partial else 2), reply.text
-        assert items[-1]["type"] == ("error" if partial else "response.completed"), (
-            reply.text
-        )
+        assert items[-1]["type"] == (
+            "error" if partial else "response.completed"
+        ), reply.text
         ids = {e["response"]["id"] for e in items if "response" in e}
         assert len(ids) == 1
         assert all(e["response"]["model"] == "test" for e in items if "response" in e)

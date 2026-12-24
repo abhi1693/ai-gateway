@@ -19,7 +19,6 @@ from xml.sax.saxutils import escape
 if TYPE_CHECKING:
     from PIL import Image
     from reportlab.pdfgen.canvas import Canvas
-    from reportlab.platypus import SimpleDocTemplate
     from reportlab.platypus.flowables import Flowable
 
 type Dimensions = tuple[int, int]
@@ -847,7 +846,7 @@ def pdf_file(text: str, out: io.BytesIO) -> None:
         )
         items.append(Paragraph(("• " if level < 0 else "") + markup, styles[level]))
 
-    def footer(canvas: "Canvas", doc: "SimpleDocTemplate") -> None:
+    def footer(canvas: "Canvas", doc: SimpleDocTemplate) -> None:
         if doc.page > MAX_PAGES:
             raise Invalid("document_too_large")
         canvas.setFont("Body", 9)
@@ -970,7 +969,8 @@ def main() -> None:
         response = {"error": str(e)}
     except MemoryError:
         response = {"error": "document_too_large"}
-    except Exception:  # noqa: BLE001 - never return parser exceptions or document content
+    # never return parser exceptions or document content
+    except Exception:  # noqa: BLE001
         response = {"error": "invalid_file"}
     json.dump(response, sys.stdout, ensure_ascii=False)
 

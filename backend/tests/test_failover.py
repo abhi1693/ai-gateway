@@ -843,9 +843,9 @@ async def test_responses_stream_failover(storage, monkeypatch, case):
             "response": {
                 "model": model,
                 "status": "completed",
-                "output": [{"type": "message", "content": list(parts)}]
-                if parts
-                else [],
+                "output": (
+                    [{"type": "message", "content": list(parts)}] if parts else []
+                ),
             },
         }
 

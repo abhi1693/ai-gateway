@@ -273,9 +273,9 @@ async def report(
         as_of=now,
         start=start,
         current=usage_model(Usage, result.current),
-        previous=usage_model(Usage, result.previous)
-        if result.previous["requests"]
-        else None,
+        previous=(
+            usage_model(Usage, result.previous) if result.previous["requests"] else None
+        ),
         trend=[
             usage_model(UsagePoint, result.trend[b], start=b) for b in result.buckets
         ],

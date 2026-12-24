@@ -50,9 +50,9 @@ class GPT(Model):
             caps,
             inputs=inputs,
             outputs=outputs,
-            image=self.image_tool
-            if flags.get("image_generation") is not False
-            else None,
+            image=(
+                self.image_tool if flags.get("image_generation") is not False else None
+            ),
             video=HOSTED_VIDEO if shell and video_enabled else None,
         )
 

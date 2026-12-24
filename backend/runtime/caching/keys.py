@@ -93,9 +93,11 @@ def _normalized(value: object) -> object:
     if isinstance(value, dict):
         # The schema controls the visible order of generated properties.
         return {
-            k: value[k]
-            if k in ("schema", "validation_schema")
-            else _normalized(value[k])
+            k: (
+                value[k]
+                if k in ("schema", "validation_schema")
+                else _normalized(value[k])
+            )
             for k in sorted(value)
         }
     return value
@@ -133,9 +135,11 @@ def lookup_key(
         meter.project,
         meter.policy,
         snapshot.version,
-        snapshot.workspace.default_epoch
-        if not (run.alias and run.alias.cache.response.connection_id)
-        else None,
+        (
+            snapshot.workspace.default_epoch
+            if not (run.alias and run.alias.cache.response.connection_id)
+            else None
+        ),
         catalog_revision,
         run.source,
         "/v1/chat/completions",

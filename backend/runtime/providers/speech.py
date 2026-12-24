@@ -46,13 +46,19 @@ class SpeechAdapter(SpeechDecoder):
         caps = row.get("capabilities")
         return (
             row["id"].startswith(self.speech_prefixes)
-            or isinstance(endpoints, list)
-            and any(
-                isinstance(v, str) and v.rstrip("/").endswith("/audio/speech")
-                for v in endpoints
+            or (
+                isinstance(endpoints, list)
+                and any(
+                    isinstance(v, str) and v.rstrip("/").endswith("/audio/speech")
+                    for v in endpoints
+                )
             )
-            or isinstance(caps, dict)
-            and any(caps.get(k) is True for k in ("speech", "tts", "text_to_speech"))
+            or (
+                isinstance(caps, dict)
+                and any(
+                    caps.get(k) is True for k in ("speech", "tts", "text_to_speech")
+                )
+            )
             or any(
                 str(row.get(k, "")).lower()
                 in ("speech", "tts", "text-to-speech", "text_to_speech")

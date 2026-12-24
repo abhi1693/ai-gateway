@@ -438,9 +438,11 @@ async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
             {"config": json.dumps(config)},
         )
         await conn.execute(
-            text("""
+            text(
+                """
             INSERT INTO apitoken (digest,id,owner,issued_to,label,project,created,policy)
-            VALUES ('digest','original','local','owner','before','app',42,CAST(:policy AS json))"""),
+            VALUES ('digest','original','local','owner','before','app',42,CAST(:policy AS json))"""
+            ),
             {
                 "policy": json.dumps(
                     {
@@ -457,8 +459,7 @@ async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
             VALUES ('local','shared',8,42,CAST(:old AS json))"""),
             {"old": json.dumps(previous)},
         )
-        await conn.execute(
-            text("""
+        await conn.execute(text("""
             INSERT INTO costcall (id,owner,trace_id,ordinal,role,created,token_id,channel,model,
             operation,route,pool,source,state,usd,details)
             VALUES ('call','local','trace',1,'answer',42,'original','api','m','chat','shared','shared','api','priced',1.25,'{}');
@@ -466,8 +467,7 @@ async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
             VALUES ('b1','owner','local','pool','shared','month','enforce',5),
               ('b2','owner','local','route','shared','month','enforce',5);
             INSERT INTO costperiod (budget_id,start,spent,reserved,unresolved) VALUES ('b1',0,1.25,0,0),('b2',0,1.25,0,0);
-        """)
-        )
+        """))
     await db.bootstrap(empty_database)
     await db.bootstrap(empty_database)
     async with AsyncSession(empty_database) as s:
@@ -504,11 +504,16 @@ async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
         assert call.alias_path == ["shared", "shared-1"]
         assert call.usd == 1.25
         assert (
-            await s.exec(
-                text("""SELECT b.subject,p.spent FROM costbudget b JOIN costperiod p ON p.budget_id=b.id
-            WHERE b.scope='alias' ORDER BY b.subject""")
-            )
-        ).all() == [("shared", 1.25), ("shared-1", 1.25)]
+            (
+                await s.exec(
+                    text(
+                        """SELECT b.subject,p.spent FROM costbudget b JOIN costperiod p ON p.budget_id=b.id
+            WHERE b.scope='alias' ORDER BY b.subject"""
+                    )
+                )
+            ).all()
+            == [("shared", 1.25), ("shared-1", 1.25)]
+        )
 
 
 async def test_invalid_alias_edit_rolls_back_history_and_revision(storage):

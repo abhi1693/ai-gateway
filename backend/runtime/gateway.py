@@ -295,9 +295,11 @@ async def relay(
                     result = turn.get("status")
                     console.signal(
                         "socket",
-                        "turn_" + result
-                        if result in ("completed", "failed", "interrupted")
-                        else "turn_ended",
+                        (
+                            "turn_" + result
+                            if result in ("completed", "failed", "interrupted")
+                            else "turn_ended"
+                        ),
                     )
                 if "method" not in reply and reply.get("id") in starts:
                     model = starts.pop(reply["id"])

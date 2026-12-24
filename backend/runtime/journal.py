@@ -371,9 +371,9 @@ async def register(
         "lease_seconds": run.lease_seconds,
         "scope": job_scope,
         "dedupe": run.dedupe,
-        "circuit_model": meter.circuit_key[2]
-        if meter.breaker and meter.breaker.enabled
-        else None,
+        "circuit_model": (
+            meter.circuit_key[2] if meter.breaker and meter.breaker.enabled else None
+        ),
     }
     params = {
         "request": request,

@@ -248,20 +248,22 @@ def rejection(exc: "HTTPException") -> "JSONResponse":
     wait = (exc.headers or {}).get("Retry-After")
     return failure(
         exc.status_code,
-        "workspace_changed"
-        if exc.status_code == 409
-        and exc.detail
-        not in {"duplicate_request", "execution_expired", "trace_not_completed"}
-        else exc.detail,
+        (
+            "workspace_changed"
+            if exc.status_code == 409
+            and exc.detail
+            not in {"duplicate_request", "execution_expired", "trace_not_completed"}
+            else exc.detail
+        ),
         int(wait) if wait and wait.isdecimal() and len(wait) <= 10 else None,
         cost_reason=getattr(exc, "cost_reason", None),
         reset_at=getattr(exc, "reset_at", None),
-        provider_error=exc.provider_error
-        if isinstance(exc, ProviderRejection)
-        else None,
-        provider_status=exc.provider_status
-        if isinstance(exc, ProviderRejection)
-        else None,
+        provider_error=(
+            exc.provider_error if isinstance(exc, ProviderRejection) else None
+        ),
+        provider_status=(
+            exc.provider_status if isinstance(exc, ProviderRejection) else None
+        ),
     )
 
 
@@ -679,7 +681,7 @@ def _disabled_feature(
             name + "_disabled"
             for name, used in requested.items()
             if used
-            and (not flags[name] or alias is not None and not getattr(alias, name))
+            and (not flags[name] or (alias is not None and not getattr(alias, name)))
         ),
         None,
     )

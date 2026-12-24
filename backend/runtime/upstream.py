@@ -540,7 +540,7 @@ class ProviderCall:
             if meter:
                 meter.observation.status = status
                 meter.observation.failure = "connection_error"
-                if not (image or video or self.run and self.run.batch):
+                if not (image or video or (self.run and self.run.batch)):
                     meter.sent = False
             return failure(
                 status, "provider_timeout" if status == 504 else "provider_unavailable"
@@ -675,9 +675,11 @@ class ProviderCall:
                 meter.observation.failure = "invalid_response"
             return failure(
                 502,
-                "invalid_provider_stream"
-                if data.get("stream")
-                else "invalid_provider_response",
+                (
+                    "invalid_provider_stream"
+                    if data.get("stream")
+                    else "invalid_provider_response"
+                ),
             )
         return await self._receive_json(
             upstream, data, decision, protocol, image, openai
@@ -699,9 +701,11 @@ class ProviderCall:
             return failure(
                 status,
                 "provider_rejected_request",
-                int(delay)
-                if status == 429 and re.fullmatch(r"(?a)\d{1,8}", delay)
-                else None,
+                (
+                    int(delay)
+                    if status == 429 and re.fullmatch(r"(?a)\d{1,8}", delay)
+                    else None
+                ),
                 provider_status=status,
                 provider_error=detail,
             )

@@ -265,9 +265,11 @@ def install(
             + ("/systemone" if decision else "/chat/completions"),
             headers,
             tls,
-            services[provider_name].token_field
-            if provider.openai_api
-            else provider.token_field,
+            (
+                services[provider_name].token_field
+                if provider.openai_api
+                else provider.token_field
+            ),
         )
 
     default_policy = FeaturePolicy()
@@ -413,11 +415,14 @@ def install(
         limit = data.get(
             "max_tokens", data.get("max_completion_tokens", project.max_tokens)
         )
-        return price.quote(
-            inputs if inputs is not None else ledger.input_bound(data),
-            limit,
-            unbounded=proto == "codex",
-        ), price.issue
+        return (
+            price.quote(
+                inputs if inputs is not None else ledger.input_bound(data),
+                limit,
+                unbounded=proto == "codex",
+            ),
+            price.issue,
+        )
 
     def budget_error(denials: list[Blocked]) -> Blocked:
         # Alternatives only need one candidate to become available.
@@ -455,10 +460,10 @@ def install(
         meter: Meter | None,
         admission: Admission,
         data: dict[str, Any],
-        assess: Callable[
-            [Settings, DecisionModel, str, Execution], Awaitable[Assessment]
-        ]
-        | None,
+        assess: (
+            Callable[[Settings, DecisionModel, str, Execution], Awaitable[Assessment]]
+            | None
+        ),
         run: Execution,
         *,
         preview: bool = False,
@@ -493,9 +498,11 @@ def install(
             # Take snapshots on the loop before scoring. Admission still
             # rechecks the winning connection after the asynchronous work.
             active = {
-                name: sources.accounts[name].active
-                if name in sources.accounts
-                else admission.providers[name]
+                name: (
+                    sources.accounts[name].active
+                    if name in sources.accounts
+                    else admission.providers[name]
+                )
                 for name in sources.names
             }
             limits = {name: a.limits for name, a in sources.accounts.items()}
@@ -543,10 +550,15 @@ def install(
                 details,
                 data,
                 run.input_tokens,
-                0
-                if "_embedding" in data or "_moderation" in data or "_rerank" in data
-                else data.get(
-                    "max_tokens", data.get("max_completion_tokens", project.max_tokens)
+                (
+                    0
+                    if "_embedding" in data
+                    or "_moderation" in data
+                    or "_rerank" in data
+                    else data.get(
+                        "max_tokens",
+                        data.get("max_completion_tokens", project.max_tokens),
+                    )
                 ),
                 context=routing.RankingContext(
                     assessment=assessment,

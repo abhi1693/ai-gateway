@@ -82,9 +82,10 @@ class Gemini(Definition):
     def transcription_request(
         self, provider: Provider, body: Payload
     ) -> tuple[str, Payload]:
-        return provider.base_url.rstrip("/").removesuffix(
-            OPENAI_SUFFIX
-        ) + "/interactions", body
+        return (
+            provider.base_url.rstrip("/").removesuffix(OPENAI_SUFFIX) + "/interactions",
+            body,
+        )
 
     def transcription_options(
         self,

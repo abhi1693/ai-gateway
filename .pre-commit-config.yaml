@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: python-quality
+        name: Python quality checks
+        entry: bash scripts/check-python.sh
+        language: system
+        pass_filenames: false
+        files: ^((backend/(runtime|tests)|scripts|\.github/(scripts|tests))/.*\.py|backend/(pyproject\.toml|uv\.lock)|\.flake8|ruff\.toml|scripts/check-python\.sh|\.pre-commit-config\.yaml)$
+        exclude: ^backend/runtime/migrations/

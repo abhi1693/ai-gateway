@@ -20,16 +20,14 @@ from .sources import CatalogSettings
 
 async def history(engine: AsyncEngine) -> list[dict[str, object]]:
     async with engine.connect() as conn:
-        result = await conn.execute(
-            text("""
+        result = await conn.execute(text("""
             SELECT r.id,r.published,r.model_count,r.offering_count,
                    s.revision=r.id AS active,s.pinned AND s.revision=r.id AS pinned,
                    CASE WHEN s.revision=r.id THEN s.checked END AS checked,
                    CASE WHEN s.revision=r.id THEN s.failed END AS failed
             FROM catalogrevision r CROSS JOIN catalogstate s
             ORDER BY r.published DESC,r.id
-        """)
-        )
+        """))
         return [dict(row) for row in result.mappings()]
 
 

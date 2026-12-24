@@ -42,10 +42,12 @@ if TYPE_CHECKING:
             meter: Meter,
             admission: Admission,
             data: Payload,
-            assess: Callable[
-                [Settings, DecisionModel, str, Execution], Awaitable[Assessment]
-            ]
-            | None,
+            assess: (
+                Callable[
+                    [Settings, DecisionModel, str, Execution], Awaitable[Assessment]
+                ]
+                | None
+            ),
             run: Execution,
             /,
             *,

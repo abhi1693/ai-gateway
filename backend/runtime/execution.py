@@ -786,9 +786,11 @@ class Execution:
         console.annotate(
             attempts=len(self.report["attempts"]),
             outcome=self.report["outcome"],
-            tokens=self.report["total_tokens"]
-            if self.report["total_tokens"] is not None
-            else "unknown",
+            tokens=(
+                self.report["total_tokens"]
+                if self.report["total_tokens"] is not None
+                else "unknown"
+            ),
         )
 
     async def decorate(self, response: "Response") -> "Response":

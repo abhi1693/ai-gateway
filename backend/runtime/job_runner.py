@@ -185,7 +185,8 @@ class JobRunner:
                 await watch
         except LostClaim:
             pass
-        except Exception as exc:  # noqa: BLE001 - isolate a failed job from the consumer
+        # isolate a failed job from the consumer
+        except Exception as exc:  # noqa: BLE001
             self.failure("job")
             console.log.warning("Job execution stopped (%s)", type(exc).__name__)
         finally:

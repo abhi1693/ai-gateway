@@ -135,9 +135,9 @@ def install(api: FastAPI, endpoint: store.Endpoint) -> None:
             "object": "conversation",
             "created_at": int(time.time()),
             "metadata": metadata(data.get("metadata")),
-            "items": items(data["items"])
-            if data.get("items") not in (None, [])
-            else [],
+            "items": (
+                items(data["items"]) if data.get("items") not in (None, []) else []
+            ),
         }
         conv = Conversation(store.new_row(meter, key), doc)
         await store.commit(meter, conversation=conv)

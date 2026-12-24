@@ -163,13 +163,9 @@ async def snapshot(session: AsyncSession) -> Row[str, int]:
     await conn.execute(
         text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
     )
-    return (
-        await conn.execute(
-            text("""
+    return (await conn.execute(text("""
         SELECT id,published FROM catalogrevision WHERE id=(SELECT revision FROM catalogstate)
-    """)
-        )
-    ).one()
+    """))).one()
 
 
 def _account_models(

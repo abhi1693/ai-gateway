@@ -221,13 +221,11 @@ async def _due_feeds(
     if (
         not settings.grok_client_version
         and times.get(GROK_FEED, 0) <= now - 6 * 3600
-        and await conn.scalar(
-            text("""
+        and await conn.scalar(text("""
             SELECT 1 FROM workspace
             WHERE jsonb_path_exists(config::jsonb, '$.providers.* ? (@.oauth == "xai")')
             LIMIT 1
-        """)
-        )
+        """))
     ):
         jobs.append((GROK_FEED, GROK_STABLE, grok_version))
     if times.get("openrouter", 0) <= now - settings.metadata_catalog_seconds:

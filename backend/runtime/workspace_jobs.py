@@ -104,9 +104,11 @@ def summary(
         error_code=error.get("code"),
         http_status=error.get("status"),
         provider_status=job.provider_status,
-        provider_error=ProviderError.model_validate(job.provider_error)
-        if job.provider_error is not None
-        else None,
+        provider_error=(
+            ProviderError.model_validate(job.provider_error)
+            if job.provider_error is not None
+            else None
+        ),
         provider_hint=error.get("message")
         or content_files.FILE_ERRORS.get(error.get("code"))
         or (

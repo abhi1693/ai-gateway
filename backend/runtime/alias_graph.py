@@ -125,10 +125,8 @@ def combine(parent: Alias, child: Alias) -> Alias:
         if a != "allow" and b != "allow" and a != b:
             raise GraphError("Conflicting alias permissions")
         updates[key] = a if a != "allow" else b
-    if (
-        updates["require_search"]
-        and updates["web_search"] == "deny"
-        or (updates["require_search"] or updates["web_search"] == "enable")
+    if (updates["require_search"] and updates["web_search"] == "deny") or (
+        (updates["require_search"] or updates["web_search"] == "enable")
         and (updates["max_web_operations"] == 0 or updates["max_searches"] == 0)
     ):
         raise GraphError("Conflicting alias search requirements")

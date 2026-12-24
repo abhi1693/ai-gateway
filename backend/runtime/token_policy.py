@@ -114,8 +114,9 @@ class Policy(Strict):
                         aux
                         and (
                             aux.connection not in names
-                            or self.models is not None
-                            and aux.model not in self.models
+                            or (
+                                self.models is not None and aux.model not in self.models
+                            )
                         )
                         for aux in (alias.decision, alias.evaluator)
                     )

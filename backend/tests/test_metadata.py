@@ -203,12 +203,13 @@ async def test_empty_public_endpoints_are_cached_but_invalid_replies_keep_eviden
         return httpx.Response(200, json={"data": payload})
 
     transport = httpx.MockTransport(respond)
-    for payload in (
+    for invalid_payload in (
         {"id": "other/model", "endpoints": []},
         {"id": KEY, "endpoints": {}},
         {"id": KEY, "endpoints": [{"name": None}]},
         {"id": KEY},
     ):
+        payload = invalid_payload
         await worker.sync(storage, CONFIG, transport)
         async with AsyncSession(storage) as s:
             previous = await s.get(db.PublicFeed, endpoint)
@@ -350,9 +351,11 @@ async def test_telemetry_windows_isolation_and_retention(storage):
                     owner=owner,
                     observation=obs,
                     connection="one",
-                    stats={"prompt_tokens": 7, "completion_tokens": 4}
-                    if status == 200
-                    else {},
+                    stats=(
+                        {"prompt_tokens": 7, "completion_tokens": 4}
+                        if status == 200
+                        else {}
+                    ),
                 ),
             )
     now = int(time.time())

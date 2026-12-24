@@ -73,7 +73,7 @@ def test_shipyard_order_and_permissions(config, task):
     assert data["reasoning_effort"] == effort
     catalogs = {name: {LUNA, TERRA, ASTRA} for name in config.accounts}
     for index, expected in enumerate([*order, None]):
-        blocked = {name: order[:index] for name in catalogs}
+        blocked = dict.fromkeys(catalogs, order[:index])
         rows = routing.rank(
             alias,
             config,

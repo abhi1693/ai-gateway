@@ -286,16 +286,18 @@ def test_messages_stream(tool, include, interrupted):
         {
             "type": "content_block_start",
             "index": 1,
-            "content_block": {**TOOL, "input": {}}
-            if tool
-            else {"type": "text", "text": ""},
+            "content_block": (
+                {**TOOL, "input": {}} if tool else {"type": "text", "text": ""}
+            ),
         },
         {
             "type": "content_block_delta",
             "index": 1,
-            "delta": {"type": "input_json_delta", "partial_json": "{}"}
-            if tool
-            else {"type": "text_delta", "text": "hello"},
+            "delta": (
+                {"type": "input_json_delta", "partial_json": "{}"}
+                if tool
+                else {"type": "text_delta", "text": "hello"}
+            ),
         },
         {"type": "content_block_stop", "index": 1},
         {

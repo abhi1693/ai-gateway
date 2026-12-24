@@ -185,7 +185,7 @@ def read_url(url: object, expected: str | None = None) -> tuple[str, str]:
         raise FileProblem("invalid_attachment")
     mime = header[5:-7].lower()
     ext = next((ext for ext, m in MIME.items() if m == mime), None)
-    if ext is None or expected and mime.split("/")[0] != expected:
+    if ext is None or (expected and mime.split("/")[0] != expected):
         raise FileProblem("unsupported_file_type")
     return ext, encoded
 

@@ -376,8 +376,10 @@ async def test_account_upgrade_preserves_registered_owner_and_secret(empty_datab
     async with empty_database.begin() as conn:
         await conn.run_sync(before)
         await conn.execute(
-            text("""INSERT INTO workspace (id,identity,registered_at,revision,config,rules,credentials)
-            VALUES (:id,:who,42,7,'{"providers":{},"accounts":{},"projects":{}}','{}','{}')"""),
+            text(
+                """INSERT INTO workspace (id,identity,registered_at,revision,config,rules,credentials)
+            VALUES (:id,:who,42,7,'{"providers":{},"accounts":{},"projects":{}}','{}','{}')"""
+            ),
             {"who": who, "id": owner},
         )
         await conn.execute(
@@ -416,14 +418,16 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
                 "dispatched": True,
                 "model": model,
                 "tokens": 100,
-                "usage": {
-                    "prompt_tokens": 80,
-                    "completion_tokens": 20,
-                    "prompt_tokens_details": {"cached_tokens": 30},
-                    "completion_tokens_details": None,
-                }
-                if details
-                else None,
+                "usage": (
+                    {
+                        "prompt_tokens": 80,
+                        "completion_tokens": 20,
+                        "prompt_tokens_details": {"cached_tokens": 30},
+                        "completion_tokens_details": None,
+                    }
+                    if details
+                    else None
+                ),
                 "usage_estimate_usd": cost,
                 "latency_ms": 450,
                 "success": True,

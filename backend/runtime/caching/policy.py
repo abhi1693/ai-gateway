@@ -72,13 +72,11 @@ def resolve(
     prompt = inherited(operator.prompt_cache_policy, account.prompt, workspace.prompt)
     reuse = response != "off" and (
         entry.response.policy == "on"
-        or entry.response.policy == "inherit"
-        and response == "on"
+        or (entry.response.policy == "inherit" and response == "on")
     )
     hint = prompt != "off" and (
         entry.prompt.policy == "on"
-        or entry.prompt.policy == "inherit"
-        and prompt == "on"
+        or (entry.prompt.policy == "inherit" and prompt == "on")
     )
     writes = entry.prompt.allow_explicit_writes is True
     mode = (

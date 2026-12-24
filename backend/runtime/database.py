@@ -546,9 +546,11 @@ async def describe(s: AsyncSession, row: Workspace) -> dict[str, Any]:
             name: {
                 "base_url": provider["base_url"],
                 "provider_id": provider.get("provider_id"),
-                "video_generation": provider.get("video_generation", False)
-                if Provider.model_validate(provider).video_available
-                else None,
+                "video_generation": (
+                    provider.get("video_generation", False)
+                    if Provider.model_validate(provider).video_available
+                    else None
+                ),
                 "concurrency": provider["concurrency"],
                 "token_field": provider["token_field"],
                 "has_key": name in row.credentials and not provider.get("oauth"),
@@ -647,9 +649,9 @@ def set_preferences(
 
 
 def set_breaker(raw: dict[str, Any], name: str, breaker: CircuitBreaker) -> None:
-    raw.setdefault("features", {}).setdefault(name, {})["circuit_breaker"] = (
-        breaker.model_dump()
-    )
+    raw.setdefault("features", {}).setdefault(name, {})[
+        "circuit_breaker"
+    ] = breaker.model_dump()
 
 
 def set_features(

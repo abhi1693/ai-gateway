@@ -436,9 +436,11 @@ async def capacity(
             Capacity(
                 name=name,
                 active=max(active.get(name, 0), account.active if account else 0),
-                limit=config.providers[name].concurrency
-                if name in config.providers
-                else None,
+                limit=(
+                    config.providers[name].concurrency
+                    if name in config.providers
+                    else None
+                ),
                 quota=quota,
                 exhausted=is_exhausted(quota, now),
             )
@@ -512,9 +514,11 @@ async def overview(
         available_since=registered,
         latency=current.total.latencies(),
         current=current.total.totals(),
-        previous=previous.total.totals()
-        if previous and previous.total.counts["requests"]
-        else None,
+        previous=(
+            previous.total.totals()
+            if previous and previous.total.counts["requests"]
+            else None
+        ),
         trend=trend,
         targets=changes(current.targets, previous.targets if previous else {}),
         connections=changes(
@@ -589,9 +593,11 @@ def entry(log: db.RequestLog, label: str) -> Job:
         model=last.get("reported_model") or last.get("model"),
         connection=last_connection(monitor),
         effort=last.get("effort"),
-        duration_ms=delivery.get("elapsed_ms", data.get("elapsed_ms"))
-        if outcome != "pending"
-        else None,
+        duration_ms=(
+            delivery.get("elapsed_ms", data.get("elapsed_ms"))
+            if outcome != "pending"
+            else None
+        ),
         tokens=data.get("total_tokens"),
         estimated_usd=data.get("usage_estimate_usd"),
         attempts=sum(bool(call.get("dispatched")) for call in answers),
@@ -637,12 +643,14 @@ def call_details(row: db.RequestLog) -> list[Call]:
                     target=link.get("target"),
                     alias_path=link.get("alias_path", item.get("alias_path", [])),
                     start_ms=start + offset if start is not None else None,
-                    duration_ms=max(0, duration - offset)
-                    if duration is not None
-                    else None,
-                    first_token_ms=max(0, item["first_ms"] - offset)
-                    if "first_ms" in item
-                    else None,
+                    duration_ms=(
+                        max(0, duration - offset) if duration is not None else None
+                    ),
+                    first_token_ms=(
+                        max(0, item["first_ms"] - offset)
+                        if "first_ms" in item
+                        else None
+                    ),
                     dispatched=bool(item.get("dispatched")),
                     success=item.get("success"),
                     status=item.get("status"),

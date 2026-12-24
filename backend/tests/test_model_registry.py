@@ -117,19 +117,14 @@ def test_manifest_forward_reference_and_override_precedence(tmp_path):
 reviewed: "2025-01-01"
 source: https://example.org/models
 """
-    (models / "a.yaml").write_text(
-        header
-        + """provider: openrouter
+    (models / "a.yaml").write_text(header + """provider: openrouter
 defaults: {name: Default, protocols: [embeddings]}
 models:
   - extends: example/vector
     omit: [family]
     description: Custom description.
-"""
-    )
-    (models / "b.yaml").write_text(
-        header
-        + """provider: openai
+""")
+    (models / "b.yaml").write_text(header + """provider: openai
 models:
   - model: example/vector
     name: Original
@@ -140,8 +135,7 @@ models:
     inputs: [text]
     outputs: [embedding]
     context: 8192
-"""
-    )
+""")
     _, items = read_catalog(tmp_path)
     facts = {item.provider: item.facts for item in items}
     proxy = facts["openrouter"]
@@ -156,8 +150,7 @@ models:
 def test_manifest_validation_reports_entry_and_field_without_input(tmp_path):
     shutil.copy(ROOT / "providers.yaml", tmp_path)
     (tmp_path / "models").mkdir()
-    (tmp_path / "models" / "bad.yaml").write_text(
-        """schema: 1
+    (tmp_path / "models" / "bad.yaml").write_text("""schema: 1
 provider: openai
 reviewed: "2025-01-01"
 source: https://example.org/models
@@ -170,8 +163,7 @@ models:
     inputs: [text]
     outputs: [embedding]
     prices: [{direction: input, usd: sensitive-placeholder}]
-"""
-    )
+""")
     with pytest.raises(ValueError, match="bad.yaml entry 1") as error:
         read_catalog(tmp_path)
     assert "prices.0.usd" in str(error.value)
@@ -387,9 +379,9 @@ async def test_local_catalog_follows_owned_workspaces_and_current_rules(storage)
                             checked=123,
                             data={
                                 "models": {
-                                    model
-                                    if owner != other
-                                    else "foreign-model": "listed",
+                                    (
+                                        model if owner != other else "foreign-model"
+                                    ): "listed",
                                     "invisible": "hidden",
                                 },
                                 "facts": {

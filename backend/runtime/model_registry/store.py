@@ -114,15 +114,11 @@ async def provider_profiles(
 ) -> Sequence[Row[str, str, dict[str, object]]]:
     """Read only the active, reviewed provider profiles, without model listings."""
     conn = await session.connection()
-    return (
-        await conn.execute(
-            text("""
+    return (await conn.execute(text("""
         SELECT p.id, p.name, p.profile
         FROM catalogprovider p JOIN catalogstate s ON s.revision = p.revision
         ORDER BY lower(p.name)
-    """)
-        )
-    ).all()
+    """))).all()
 
 
 async def publish(
@@ -133,14 +129,10 @@ async def publish(
     expected: str | None = None,
     allow_removals: bool = False,
 ) -> bool:
-    state = (
-        await conn.execute(
-            text("""
+    state = (await conn.execute(text("""
         SELECT s.revision,s.pinned,r.offering_count FROM catalogstate s
         JOIN catalogrevision r ON s.revision=r.id FOR UPDATE OF s
-    """)
-        )
-    ).first()
+    """))).first()
     if state and (
         state.pinned or (expected is not None and state.revision != expected)
     ):

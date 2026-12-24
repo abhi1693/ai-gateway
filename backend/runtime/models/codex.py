@@ -17,9 +17,11 @@ class CodexModel(Model):
     def account_capabilities(self, account: "Account | None") -> Capabilities:
         return Capabilities(
             efforts=account.efforts.get(self.id) if account else None,
-            inputs=account.input_modes.get(self.id, ("text", "image"))
-            if account
-            else ("text", "image"),
+            inputs=(
+                account.input_modes.get(self.id, ("text", "image"))
+                if account
+                else ("text", "image")
+            ),
             outputs=("text", "image"),
         )
 

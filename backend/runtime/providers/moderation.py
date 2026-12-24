@@ -16,14 +16,15 @@ class ModerationAdapter:
         if not (
             row["id"].startswith(self.moderation_prefixes)
             or row.get("type") == "moderation"
-            or isinstance(caps, dict)
-            and caps.get("moderation") is True
-            or isinstance(paths, list)
-            and any(
-                isinstance(path, str)
-                and path.rstrip("/").endswith("/moderations")
-                and not path.rstrip("/").endswith("/chat/moderations")
-                for path in paths
+            or (isinstance(caps, dict) and caps.get("moderation") is True)
+            or (
+                isinstance(paths, list)
+                and any(
+                    isinstance(path, str)
+                    and path.rstrip("/").endswith("/moderations")
+                    and not path.rstrip("/").endswith("/chat/moderations")
+                    for path in paths
+                )
             )
         ):
             return ()

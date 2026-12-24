@@ -93,6 +93,7 @@ def parse(
         else json.loads(raw, object_pairs_hook=unique_object)
     )
     view = adapter.view(body, version, count_only)
-    return Native(
-        adapter.name, body, version, count_only, conversation, previous_id
-    ), view
+    return (
+        Native(adapter.name, body, version, count_only, conversation, previous_id),
+        view,
+    )

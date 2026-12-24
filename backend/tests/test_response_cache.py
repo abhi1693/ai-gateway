@@ -282,9 +282,9 @@ async def test_response_cache_sse_replay_and_partial(storage):
 
         def frames(response):
             return [
-                json.loads(l[6:])
-                for l in response.text.splitlines()
-                if l and "[DONE]" not in l
+                json.loads(line[6:])
+                for line in response.text.splitlines()
+                if line and "[DONE]" not in line
             ]
 
         got = frames(replay)

@@ -379,8 +379,7 @@ def auth_routes(
         prompt = "login"
         if register and (
             cfg.registration_prompt == "create"
-            or cfg.registration_prompt == "auto"
-            and "create" in supported
+            or (cfg.registration_prompt == "auto" and "create" in supported)
         ):
             prompt = "create"
         elif previous and "select_account" in supported:
@@ -464,8 +463,7 @@ def auth_routes(
                 or flow.get("origin") != origin
                 or q.getlist("state") != [flow["state"]]
                 or q.get("iss", cfg.issuer) != cfg.issuer
-                or previous
-                and previous != sessions.session_key(request, origin)
+                or (previous and previous != sessions.session_key(request, origin))
             ):
                 raise ValueError
             if previous and "error" in q:
@@ -545,13 +543,17 @@ def auth_routes(
             profiles[key] = {
                 "identity": who,
                 "label": prior.get("label") if prior else None,
-                "name": claims["name"][:120]
-                if isinstance(claims.get("name"), str)
-                else None,
-                "email": claims["email"][:254]
-                if claims.get("email_verified") is True
-                and isinstance(claims.get("email"), str)
-                else None,
+                "name": (
+                    claims["name"][:120]
+                    if isinstance(claims.get("name"), str)
+                    else None
+                ),
+                "email": (
+                    claims["email"][:254]
+                    if claims.get("email_verified") is True
+                    and isinstance(claims.get("email"), str)
+                    else None
+                ),
                 "expires": until,
             }
             response = redirect(

@@ -60,9 +60,7 @@ async def install(
             "base_url": (
                 "https://custom.test/v1"
                 if custom
-                else OPENAI_BASE
-                if openai
-                else OPENROUTER_BASE
+                else OPENAI_BASE if openai else OPENROUTER_BASE
             ),
             "provider_id": "openai" if openai else "openrouter",
         }

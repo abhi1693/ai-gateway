@@ -104,7 +104,8 @@ def record(
     prior = run.report["attempts"]
     nodes = [root, *(cfg.aliases[n] for n in choice.alias_path[1:])]
     backup = any(
-        n.strategy == "failover" and i > 0 for n, i in zip(nodes, choice.positions)
+        n.strategy == "failover" and i > 0
+        for n, i in zip(nodes, choice.positions, strict=True)
     )
     run.pin_target = (
         target(choice)

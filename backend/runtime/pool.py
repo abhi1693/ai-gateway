@@ -270,7 +270,7 @@ class Pool:
             return {}
         return {
             a: identity
-            for a, identity in zip(eligible, identities)
+            for a, identity in zip(eligible, identities, strict=True)
             if a.limits
             and a.limits.credits >= 2
             and identity
@@ -325,7 +325,7 @@ class Pool:
                 if None in supported:
                     return None
                 raise ModelMissing
-            eligible = [a for a, ok in zip(eligible, supported) if ok]
+            eligible = [a for a, ok in zip(eligible, supported, strict=True) if ok]
         # Each account coalesces its own refresh. No pool-wide lock spans I/O.
         await asyncio.gather(*(a.refresh() for a in eligible))
         resettable = await self.candidates(eligible)

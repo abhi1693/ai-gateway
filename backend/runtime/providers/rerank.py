@@ -28,10 +28,12 @@ class RerankAdapter:
                 row.get(key) in ("rerank", "reranker", "reranking", "text-ranking")
                 for key in ("type", "task", "kind", "pipeline_tag")
             )
-            or isinstance(caps, dict)
-            and caps.get("rerank") is True
-            or isinstance(paths, list)
-            and any(
-                isinstance(p, str) and p.rstrip("/").endswith("/rerank") for p in paths
+            or (isinstance(caps, dict) and caps.get("rerank") is True)
+            or (
+                isinstance(paths, list)
+                and any(
+                    isinstance(p, str) and p.rstrip("/").endswith("/rerank")
+                    for p in paths
+                )
             )
         )
