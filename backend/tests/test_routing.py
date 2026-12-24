@@ -68,7 +68,7 @@ def scores(cfg, **kw):
         DATA,
         100,
         100,
-        **kw,
+        context=routing.RankingContext(**kw),
     )
 
 
@@ -639,8 +639,7 @@ def test_email_subscription_tie():
             DATA,
             256,
             4096,
-            assessment=result,
-            disabled={"a": disabled},
+            context=routing.RankingContext(assessment=result, disabled={"a": disabled}),
         )
 
     assert rank()[0].score == 45
@@ -1304,3 +1303,35 @@ def test_shared_root_options_keep_effort_and_grants_local(monkeypatch):
     assert "max_tokens" not in DATA
     scores(cfg, project=cfg.projects["app"])
     assert applied == [None, "high", None, "high"]
+
+
+def test_quota_retry_waits_for_last_blocking_window(monkeypatch):
+    monkeypatch.setattr(routing.time, "time", lambda: 1000)
+    report = {
+        "model": "m",
+        "windows": [
+            {"used_percent": 90, "resets_at": 1050},
+            {"remaining": 1, "limit": 10, "resets_at": 1080},
+            {"remaining": 2, "limit": 10, "resets_at": 1100},
+            {"used_percent": 100, "resets_at": 990},
+        ],
+    }
+    assert routing.quota_retry_after(report, "m", 10, reset=1030) == 80
+    assert routing.quota_retry_after(report, "m", 10, reset=1120) == 120
+    assert routing.quota_retry_after(report, "other", 10) == 20
+
+
+def test_media_estimate_reserves_per_attachment_without_counting_base64():
+    text = {"messages": [{"role": "user", "content": "describe"}], "image": {}}
+    image = {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64," + "a" * 5000},
+    }
+    parts = [{"type": "text", "text": "describe"}, image, image]
+    request = {
+        "messages": [{"role": "user", "content": parts}],
+        "image": {"mask": "mask"},
+    }
+    assert routing.input_estimate(request) == routing.input_estimate(text) + 3 * 4096
+    assert request["messages"][0]["content"] == parts
+    assert request["image"]["mask"] == "mask"

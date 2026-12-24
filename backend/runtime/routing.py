@@ -400,29 +400,12 @@ async def select_candidate(
     return selected
 
 
-def check_exclusions(
+def _check_quota_exclusions(
     rows: list[Candidate],
-    cooling: dict[tuple[str, str], int],
     details: dict[str, dict[str, Any]],
     accounts: dict[str, Account],
     reserve: float,
-    *,
-    catalogs: Iterable[set[str] | None],
 ) -> None:
-    """Report the highest-priority exclusion before the first dispatch."""
-    if all(models is None for models in catalogs):
-        raise HTTPException(503, "model_catalog_unavailable")
-    if any(c.reason == CONNECTION_COOLING_DOWN for c in rows):
-        delay = min(
-            cooling.get((c.connection, c.model)) or cooling[(c.connection, "")]
-            for c in rows
-            if c.reason == CONNECTION_COOLING_DOWN
-        )
-        raise HTTPException(
-            503, "provider_cooling_down", headers={"Retry-After": str(delay)}
-        )
-    if any(c.reason == "Connection busy" for c in rows):
-        raise HTTPException(429, "provider_busy")
     blocked_quota = [
         c
         for c in rows
@@ -450,6 +433,32 @@ def check_exclusions(
         raise HTTPException(
             429, "quota_unavailable", headers={"Retry-After": str(delay)}
         )
+
+
+def check_exclusions(
+    rows: list[Candidate],
+    cooling: dict[tuple[str, str], int],
+    details: dict[str, dict[str, Any]],
+    accounts: dict[str, Account],
+    reserve: float,
+    *,
+    catalogs: Iterable[set[str] | None],
+) -> None:
+    """Report the highest-priority exclusion before the first dispatch."""
+    if all(models is None for models in catalogs):
+        raise HTTPException(503, "model_catalog_unavailable")
+    if any(c.reason == CONNECTION_COOLING_DOWN for c in rows):
+        delay = min(
+            cooling.get((c.connection, c.model)) or cooling[(c.connection, "")]
+            for c in rows
+            if c.reason == CONNECTION_COOLING_DOWN
+        )
+        raise HTTPException(
+            503, "provider_cooling_down", headers={"Retry-After": str(delay)}
+        )
+    if any(c.reason == "Connection busy" for c in rows):
+        raise HTTPException(429, "provider_busy")
+    _check_quota_exclusions(rows, details, accounts, reserve)
     if any(c.reason == UNSUPPORTED_REASONING for c in rows):
         raise HTTPException(400, "unsupported_reasoning_effort")
     for candidate in rows:
@@ -458,6 +467,14 @@ def check_exclusions(
         if candidate.reason in content_files.FILE_ERRORS:
             status = 403 if candidate.reason.endswith("_disabled") else 400
             raise HTTPException(status, candidate.reason)
+
+
+def _window_blocks(w: dict[str, Any], reserve: float) -> bool:
+    used = w.get("used_percent")
+    remaining = w.get("remaining")
+    return (used is not None and 100 - used <= reserve) or (
+        remaining is not None and 100 * remaining <= reserve * (w.get("limit") or 0)
+    )
 
 
 def quota_retry_after(
@@ -471,12 +488,7 @@ def quota_retry_after(
             end = w.get("resets_at") or 0
             if end <= now:
                 continue
-            used = w.get("used_percent")
-            remaining = w.get("remaining")
-            if (used is not None and 100 - used <= reserve) or (
-                remaining is not None
-                and 100 * remaining <= reserve * (w.get("limit") or 0)
-            ):
+            if _window_blocks(w, reserve):
                 resets.append(end)
     return max(resets) - now if resets else 20
 
@@ -590,6 +602,41 @@ def _cost_issue(
     return ""
 
 
+def _quota_issue(
+    c: Candidate, alias: Alias, cfg: Settings, item: dict[str, Any]
+) -> str:
+    model = c.model
+    if (profile := cfg.accounts.get(c.connection)) and profile.quota_caps:
+        c.budget_delay = quota_delay(profile.quota_caps, item.get("quota"))
+        if c.budget_delay:
+            return SUBSCRIPTION_BUDGET_UNAVAILABLE
+    if not available_quota(item.get("quota"), model):
+        return QUOTA_EXHAUSTED
+    if not reserve_available(item.get("quota"), model, alias.quota_reserve_pct):
+        return "Quota below reserve or unknown"
+    return ""
+
+
+def _requires_search(
+    alias: Alias,
+    cfg: Settings,
+    c: Candidate,
+    data: dict[str, Any],
+    protocol: str | None,
+) -> bool:
+    codex = c.connection in cfg.accounts
+    return (
+        alias.require_search
+        and not searxng.requested(data)
+        and not (
+            protocol == "responses"
+            and c.connection in cfg.providers
+            and cfg.providers[c.connection].openai_api
+        )
+        and (not codex or "web_search_options" not in data)
+    )
+
+
 def evaluate(
     c: Candidate,
     alias: Alias,
@@ -607,20 +654,8 @@ def evaluate(
     replay: bool = False,
 ) -> str:
     model = c.model
-    if (
-        not replay
-        and (profile := cfg.accounts.get(c.connection))
-        and profile.quota_caps
-    ):
-        c.budget_delay = quota_delay(profile.quota_caps, item.get("quota"))
-        if c.budget_delay:
-            return SUBSCRIPTION_BUDGET_UNAVAILABLE
-    if not replay and not available_quota(item.get("quota"), model):
-        return QUOTA_EXHAUSTED
-    if not replay and not reserve_available(
-        item.get("quota"), model, alias.quota_reserve_pct
-    ):
-        return "Quota below reserve or unknown"
+    if not replay and (issue := _quota_issue(c, alias, cfg, item)):
+        return issue
     if (
         (alias.max_web_operations or alias.max_searches)
         and "web_search_options" in data
@@ -633,16 +668,7 @@ def evaluate(
     if issue := _feature_issue(data, flags, values):
         return issue
     codex = c.connection in cfg.accounts
-    if (
-        alias.require_search
-        and not searxng.requested(data)
-        and not (
-            protocol == "responses"
-            and c.connection in cfg.providers
-            and cfg.providers[c.connection].openai_api
-        )
-        and (not codex or "web_search_options" not in data)
-    ):
+    if _requires_search(alias, cfg, c, data, protocol):
         return "Requires a verifiable web search"
     # Context limits apply per vector. Cost and budget checks cover the batch.
     length = inputs
@@ -702,6 +728,14 @@ class _RequestOptions:
     root_validates: bool
     schema_valid: bool | None = None
 
+    def _validate_schema(self, effective: Alias, schema: dict[str, Any]) -> None:
+        if self.schema_valid is None:
+            try:
+                policies.validator(effective, schema)
+                self.schema_valid = True
+            except (ValueError, TypeError, RecursionError, ArithmeticError):
+                self.schema_valid = False
+
     def prepare(
         self,
         effective: Alias,
@@ -732,12 +766,7 @@ class _RequestOptions:
             and (schema := policies.generation_schema(data.get("response_format")))
             is not None
         ):
-            if self.schema_valid is None:
-                try:
-                    policies.validator(effective, schema)
-                    self.schema_valid = True
-                except (ValueError, TypeError, RecursionError, ArithmeticError):
-                    self.schema_valid = False
+            self._validate_schema(effective, schema)
             if not self.schema_valid:
                 issue = "unsupported_validation_schema"
         if effort and options_data.setdefault("reasoning_effort", effort) != effort:
@@ -831,74 +860,76 @@ def _primary_required(
     )
 
 
-def rank(
-    alias: Alias,
-    cfg: Settings,
-    catalogs: Mapping[str, set[str] | None],
-    details: dict[str, dict[str, Any]],
-    data: dict[str, Any],
-    inputs: int,
-    outputs: int,
-    *,
-    assessment: Assessment | None = None,
-    disabled: dict[str, list[str]] | None = None,
-    policy: Policy | None = None,
-    next_step: int = 0,
-    capacity: Callable[[str], int] | None = None,
-    capabilities: Capabilities | None = None,
-    registered: dict[str, Binding] | None = None,
-    financial: Financial | None = None,
-    protocol_for: Callable[[str, str, dict[str, Any]], str] | None = None,
-    alias_name: str = "",
-    attempted: Container[tuple[str, str, str | None]] = (),
-    search_provider: str | None = None,
-    project: Project | None = None,
-    replay: Candidate | None = None,
-) -> list[Candidate]:
-    rows = []
-    leaves = alias_graph.leaves(cfg, alias, alias_name)
-    codex_error = _codex_error(leaves, cfg, catalogs, data)
-    request = _RequestOptions(
-        alias.validate_output or alias.structured_output == "require"
-    )
-    eligibility = _Eligibility(
-        catalogs,
-        registered or {},
-        disabled or {},
-        set(policy.models) if policy and policy.models is not None else None,
-        attempted,
-        next_step,
-    )
-    root_options = None
-    for leaf in leaves:
-        name = leaf.connection
-        eligible, options = eligibility.models_for(leaf, replay)
-        if not options:
-            continue
-        effective = leaf.policy
-        item = details.get(name, {})
-        index = leaf.positions[0]
+@dataclass(frozen=True, kw_only=True)
+class RankingContext:
+    assessment: Assessment | None = None
+    disabled: dict[str, list[str]] | None = None
+    policy: Policy | None = None
+    next_step: int = 0
+    capacity: Callable[[str], int] | None = None
+    capabilities: Capabilities | None = None
+    registered: dict[str, Binding] | None = None
+    financial: Financial | None = None
+    protocol_for: Callable[[str, str, dict[str, Any]], str] | None = None
+    alias_name: str = ""
+    attempted: Container[tuple[str, str, str | None]] = ()
+    search_provider: str | None = None
+    project: Project | None = None
+    replay: Candidate | None = None
+
+
+@dataclass
+class _Ranking:
+    alias: Alias
+    cfg: Settings
+    details: dict[str, dict[str, Any]]
+    data: dict[str, Any]
+    inputs: int
+    outputs: int
+    context: RankingContext
+    eligibility: _Eligibility
+    request: _RequestOptions
+    codex_error: bool
+    root_options: tuple[dict[str, Any], str | None, int] | None = None
+
+    def _leaf_options(
+        self, leaf: alias_graph.Leaf
+    ) -> tuple[dict[str, Any], str | None, int, bool, int]:
+        alias, cfg, context = self.alias, self.cfg, self.context
+        effective, name = leaf.policy, leaf.connection
         # Leaves without child policies or effort overrides share the same
         # read-only request options. Eligibility and costs remain per model.
-        if effective is alias and root_options is not None:
-            options_data, issue, reserve = root_options
+        if effective is alias and self.root_options is not None:
+            options_data, issue, reserve = self.root_options
         else:
-            options_data, issue, reserve = request.prepare(
-                effective, data, project, search_provider
+            options_data, issue, reserve = self.request.prepare(
+                effective, self.data, context.project, context.search_provider
             )
             if effective is alias:
-                root_options = options_data, issue, reserve
-        if _primary_required(alias, cfg, leaf, next_step):
+                self.root_options = options_data, issue, reserve
+        if _primary_required(alias, cfg, leaf, context.next_step):
             issue = "Primary required"
         codex_unsupported = name in cfg.accounts and (
-            codex_error or bool(options_data.keys() - codex_chat.FIELDS)
+            self.codex_error or bool(options_data.keys() - codex_chat.FIELDS)
         )
         out = options_data.get(
-            "max_tokens", options_data.get("max_completion_tokens", outputs)
+            "max_tokens", options_data.get("max_completion_tokens", self.outputs)
         )
+        return options_data, issue, reserve, codex_unsupported, out
+
+    def add_leaf(self, leaf: alias_graph.Leaf, rows: list[Candidate]) -> None:
+        context = self.context
+        eligibility = self.eligibility
+        name = leaf.connection
+        eligible, options = eligibility.models_for(leaf, context.replay)
+        if not options:
+            return
+        effective = leaf.policy
+        item = self.details.get(name, {})
+        options_data, issue, reserve, codex_unsupported, out = self._leaf_options(leaf)
         for model in options:
             c = Candidate(
-                step=index if alias.strategy in SEQUENTIAL else None,
+                step=leaf.positions[0] if self.alias.strategy in SEQUENTIAL else None,
                 positions=list(leaf.positions),
                 alias_path=list(leaf.path),
                 reasoning_effort=options_data.get("reasoning_effort"),
@@ -914,7 +945,7 @@ def rank(
                 c,
                 eligible,
                 issue,
-                capabilities,
+                context.capabilities,
                 options_data,
                 effective,
                 codex_unsupported,
@@ -923,24 +954,69 @@ def rank(
                 reason = evaluate(
                     c,
                     effective,
-                    cfg,
+                    self.cfg,
                     item,
                     item.get("insights", {}).get(model, {}),
                     options_data,
-                    inputs + reserve,
+                    self.inputs + reserve,
                     out,
-                    assessment,
+                    context.assessment,
                     eligibility.registered.get(name),
-                    financial,
-                    protocol_for(name, model, options_data) if protocol_for else None,
-                    replay=replay is not None,
+                    context.financial,
+                    context.protocol_for(name, model, options_data)
+                    if context.protocol_for
+                    else None,
+                    replay=context.replay is not None,
                 )
             if reason:
                 c.reason = reason
                 c.status = "excluded"
-    if replay:
+
+
+def rank(
+    alias: Alias,
+    cfg: Settings,
+    catalogs: Mapping[str, set[str] | None],
+    details: dict[str, dict[str, Any]],
+    data: dict[str, Any],
+    inputs: int,
+    outputs: int,
+    *,
+    context: RankingContext = RankingContext(),
+) -> list[Candidate]:
+    rows: list[Candidate] = []
+    leaves = alias_graph.leaves(cfg, alias, context.alias_name)
+    codex_error = _codex_error(leaves, cfg, catalogs, data)
+    request = _RequestOptions(
+        alias.validate_output or alias.structured_output == "require"
+    )
+    eligibility = _Eligibility(
+        catalogs,
+        context.registered or {},
+        context.disabled or {},
+        set(context.policy.models)
+        if context.policy and context.policy.models is not None
+        else None,
+        context.attempted,
+        context.next_step,
+    )
+    ranking = _Ranking(
+        alias,
+        cfg,
+        details,
+        data,
+        inputs,
+        outputs,
+        context,
+        eligibility,
+        request,
+        codex_error,
+    )
+    for leaf in leaves:
+        ranking.add_leaf(leaf, rows)
+    if context.replay:
         return rows
-    ordered = order(alias, cfg, rows, assessment, capacity)
+    ordered = order(alias, cfg, rows, context.assessment, context.capacity)
     if ordered and ordered[0].status == "eligible":
         ordered[0].status = "selected"
     return ordered
@@ -990,6 +1066,18 @@ def _ordered_targets(
     return result
 
 
+def _propagate_branch_status(head: Candidate, group: list[Candidate]) -> None:
+    if head.performance_fallback:
+        # Rotation within this branch can select another child.
+        for item in group[1:]:
+            item.performance_fallback = True
+    if head.status == "excluded" and len(group) > 1:
+        for item in group[1:]:
+            if item.status == "eligible":
+                item.status = "excluded"
+                item.reason = head.reason
+
+
 def _ranked_targets(
     alias: Alias,
     branches: dict[int, list[Candidate]],
@@ -1012,15 +1100,7 @@ def _ranked_targets(
             result.append(head)
             continue
         group = branches[index]
-        if head.performance_fallback:
-            # Rotation within this branch can select another child.
-            for item in group[1:]:
-                item.performance_fallback = True
-        if head.status == "excluded" and len(group) > 1:
-            for item in group[1:]:
-                if item.status == "eligible":
-                    item.status = "excluded"
-                    item.reason = head.reason
+        _propagate_branch_status(head, group)
         result.extend(group)
     return result
 
@@ -1041,12 +1121,19 @@ def _apply_metric_requirement(alias: Alias, rows: list[Candidate]) -> bool:
     return use_fallback
 
 
-def _score_metrics(valid: list[Candidate], weights: Mapping[str, float]) -> None:
+def _metric_bounds(
+    valid: list[Candidate], weights: Mapping[str, float]
+) -> dict[str, tuple[float, float]]:
     bounds = {}
     for k in weights:
         values = [c.metrics[k] for c in valid if k in c.metrics]
         if values:
             bounds[k] = (min(values), max(values))
+    return bounds
+
+
+def _score_metrics(valid: list[Candidate], weights: Mapping[str, float]) -> None:
+    bounds = _metric_bounds(valid, weights)
     for c in valid:
         score = 0.0
         for k, weight in weights.items():
@@ -1062,13 +1149,9 @@ def _score_metrics(valid: list[Candidate], weights: Mapping[str, float]) -> None
         c.reason = "Missing " + ", ".join(missing) if missing else "Meets limits"
 
 
-def score(
-    alias: Alias,
-    rows: list[Candidate],
-    assessment: Assessment | None,
-    capacity: Callable[[str], int] | None,
-) -> None:
-    use_fallback = _apply_metric_requirement(alias, rows)
+def _ranking_weights(
+    alias: Alias, assessment: Assessment | None
+) -> Mapping[str, float]:
     if alias.weights:
         weights = alias.weights.model_dump()
     else:
@@ -1077,6 +1160,17 @@ def score(
         )
     if assessment:
         weights = assessment.weights.model_dump()
+    return weights
+
+
+def score(
+    alias: Alias,
+    rows: list[Candidate],
+    assessment: Assessment | None,
+    capacity: Callable[[str], int] | None,
+) -> None:
+    use_fallback = _apply_metric_requirement(alias, rows)
+    weights = _ranking_weights(alias, assessment)
     valid = [c for c in rows if c.status == "eligible"]
     if not use_fallback:
         _score_metrics(valid, weights)
@@ -1102,19 +1196,18 @@ def score(
             c.model,
         )
     )
-    if valid:
+    if valid and routine:
         winner = rows[0]
-        if routine:
-            tied = {c.model for c in valid if priority(c) == priority(winner)}
-            if len(tied) > 1:
-                rule = (
-                    "Your routine preference"
-                    if winner.model == preferred
-                    else "Alphabetical target, connection and model order"
-                )
-                winner.reason = (
-                    f"{len(tied)} models tied. {rule} broke the tie. {winner.reason}"
-                )
+        tied = {c.model for c in valid if priority(c) == priority(winner)}
+        if len(tied) > 1:
+            rule = (
+                "Your routine preference"
+                if winner.model == preferred
+                else "Alphabetical target, connection and model order"
+            )
+            winner.reason = (
+                f"{len(tied)} models tied. {rule} broke the tie. {winner.reason}"
+            )
 
 
 def reports(pool: Pool | None) -> dict[str, dict[str, Any]]:
@@ -1123,6 +1216,24 @@ def reports(pool: Pool | None) -> dict[str, dict[str, Any]]:
         if pool
         else {}
     )
+
+
+def _text_messages(data: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    reserve = 0
+    messages = []
+    for m in data["messages"]:
+        content = m["content"]
+        if isinstance(content, list):
+            text = []
+            for part in content:
+                if part["type"] == "text":
+                    text.append(part["text"])
+                else:
+                    reserve += 4096
+            content = "\n".join(text)
+        messages.append({**m, "content": content})
+    data = {**data, "messages": messages}
+    return data, reserve
 
 
 def input_estimate(data: dict[str, Any]) -> int:
@@ -1141,19 +1252,8 @@ def input_estimate(data: dict[str, Any]) -> int:
         }
         reserve += 4096
     if any(isinstance(m["content"], list) for m in data["messages"]):
-        messages = []
-        for m in data["messages"]:
-            content = m["content"]
-            if isinstance(content, list):
-                text = []
-                for part in content:
-                    if part["type"] == "text":
-                        text.append(part["text"])
-                    else:
-                        reserve += 4096
-                content = "\n".join(text)
-            messages.append({**m, "content": content})
-        data = {**data, "messages": messages}
+        data, media_reserve = _text_messages(data)
+        reserve += media_reserve
     return (
         reserve
         + len(json.dumps(data, ensure_ascii=False).encode())

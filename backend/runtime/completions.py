@@ -548,41 +548,43 @@ def install(
                 else data.get(
                     "max_tokens", data.get("max_completion_tokens", project.max_tokens)
                 ),
-                assessment=assessment,
-                search_provider=run.search_provider,
-                capabilities=checks.blocked,
-                registered=registered,
-                protocol_for=lambda n, m, d: (
-                    "openai_batch"
-                    if run.batch
-                    else support_for(n, m).for_request(d).protocol
-                ),
-                financial=ledger.candidate_filter(
-                    rules,
-                    meter,
-                    registered,
-                    run.report["requested"],
-                    additional,
-                    denials,
-                    can_count=lambda c: (
-                        not preview
-                        and not run.batch
-                        and counting.supported(
-                            cfg.providers.get(c.connection),
-                            support_for(c.connection, c.model)
-                            .for_request(data)
-                            .protocol,
-                            data,
-                        )
+                context=routing.RankingContext(
+                    assessment=assessment,
+                    search_provider=run.search_provider,
+                    capabilities=checks.blocked,
+                    registered=registered,
+                    protocol_for=lambda n, m, d: (
+                        "openai_batch"
+                        if run.batch
+                        else support_for(n, m).for_request(d).protocol
                     ),
+                    financial=ledger.candidate_filter(
+                        rules,
+                        meter,
+                        registered,
+                        run.report["requested"],
+                        additional,
+                        denials,
+                        can_count=lambda c: (
+                            not preview
+                            and not run.batch
+                            and counting.supported(
+                                cfg.providers.get(c.connection),
+                                support_for(c.connection, c.model)
+                                .for_request(data)
+                                .protocol,
+                                data,
+                            )
+                        ),
+                    ),
+                    next_step=run.next_step,
+                    attempted=run.attempted,
+                    project=project,
+                    alias_name=run.report["requested"],
+                    capacity=lambda name: checks.active.get(name, 0),
+                    policy=policy,
+                    disabled=disabled,
                 ),
-                next_step=run.next_step,
-                attempted=run.attempted,
-                project=project,
-                alias_name=run.report["requested"],
-                capacity=lambda name: checks.active.get(name, 0),
-                policy=policy,
-                disabled=disabled,
             )
 
         classify = None
@@ -916,13 +918,15 @@ def install(
             data,
             run.input_tokens,
             run.project.max_tokens,
-            replay=route,
-            policy=policy,
-            disabled=disabled,
-            registered=registered,
-            alias_name=run.report["requested"],
-            project=run.project,
-            search_provider=run.search_provider,
+            context=routing.RankingContext(
+                replay=route,
+                policy=policy,
+                disabled=disabled,
+                registered=registered,
+                alias_name=run.report["requested"],
+                project=run.project,
+                search_provider=run.search_provider,
+            ),
         )
         if not rows or rows[0].status == "excluded":
             return None

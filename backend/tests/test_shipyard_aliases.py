@@ -75,7 +75,14 @@ def test_shipyard_order_and_permissions(config, task):
     for index, expected in enumerate([*order, None]):
         blocked = {name: order[:index] for name in catalogs}
         rows = routing.rank(
-            alias, config, catalogs, {}, data, 500, 4096, disabled=blocked
+            alias,
+            config,
+            catalogs,
+            {},
+            data,
+            500,
+            4096,
+            context=routing.RankingContext(disabled=blocked),
         )
         winners = [c.model for c in rows if c.status == "selected"]
         assert winners == ([expected] if expected else [])
