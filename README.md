@@ -932,14 +932,13 @@ docker compose up --build --watch
 
 ## Deployment and tests
 
-Run the backend typing checks from the repository root. Use `HEAD` for uncommitted edits or replace it with the base commit of your branch.
+CI runs strict mypy for Python 3.14 and 3.12 on all Python modules under `backend/runtime/`, including new modules. Alembic files under `backend/runtime/migrations/` are excluded.
+
+Run both checks from the repository root with the following command.
 
 ```sh
-(cd backend && uv run --locked mypy && uv run --locked mypy --python-version 3.12)
-uv run --project backend --locked python .github/scripts/check_typing.py HEAD
+(cd backend && uv run --locked --no-build mypy && uv run --locked --no-build mypy --python-version 3.12)
 ```
-
-The modules listed in `backend/pyproject.toml` must pass strict mypy on both targets. CI also checks every runtime module against the base revision using Python 3.14. New diagnostics fail the build, including existing errors on lines you edit. Add modules to the strict list as you finish typing them.
 
 Keep one router supervisor for Codex worker homes. PostgreSQL leases coordinate project, alias and HTTP provider capacity across concurrent requests and router processes. This does not distribute ownership of Codex homes. A crashed process leaves a bounded lease until the request deadline plus one minute. Unsettled budgeted requests remain blocked for the budget period when usage is unknown.
 

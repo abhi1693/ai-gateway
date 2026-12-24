@@ -1,10 +1,11 @@
 """LLM Prices vendor names and paired context suffixes."""
 
 import re
-from typing import ClassVar
+from collections.abc import Iterator
+from typing import Any, ClassVar
 
 from .base import PairedFeed
-from .rates import amount, rate
+from .rates import Part, amount, rate
 
 
 class LLMPrices(PairedFeed):
@@ -24,7 +25,7 @@ class LLMPrices(PairedFeed):
         "typesafe": "typesafe",
     }
 
-    def parts(self, body):
+    def parts(self, body: dict[str, Any]) -> Iterator[Part]:
         for row in body["prices"]:
             if row.get("vendor") not in self.vendors:
                 continue

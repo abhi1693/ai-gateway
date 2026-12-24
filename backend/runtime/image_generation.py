@@ -24,7 +24,7 @@ FIELDS = {
 }
 
 
-def parse(data, *, endpoint):
+def parse(data: object, *, endpoint: str) -> dict[str, Any]:
     edit = endpoint in image_edits.SOURCE_PATHS
     if endpoint == image_edits.VARIATIONS and isinstance(data, dict):
         data = image_edits.variation(data)
@@ -58,7 +58,7 @@ def parse(data, *, endpoint):
     }
 
 
-def project(body):
+def project(body: dict[str, Any]) -> dict[str, Any]:
     # Delivery has already validated the inline media and rejected missing images.
     url = body["choices"][0]["message"]["images"][0]["image_url"]["url"]
     header, _, encoded = url.partition(",")

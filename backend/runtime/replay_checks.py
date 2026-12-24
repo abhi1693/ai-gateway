@@ -1,11 +1,16 @@
 """Apply the same case-level acceptance criteria to an alias and a direct baseline."""
 
+from typing import TYPE_CHECKING, Any
+
 from content_files import read_url, size_of
-from contracts import Issue, compile_schema, document
+from contracts import Issue, LocalValidator, compile_schema, document
 from policies import canonical, generation_schema
 
+if TYPE_CHECKING:
+    from evaluation import Trial
 
-def compile_checks(request):
+
+def compile_checks(request: dict[str, Any]) -> list[LocalValidator]:
     fmt = request.get("response_format", {"type": "text"})
     if not isinstance(fmt, dict) or fmt.get("type") not in (
         "text",
@@ -21,7 +26,9 @@ def compile_checks(request):
     return schemas
 
 
-def accepted(body, case, schemas):
+def accepted(
+    body: dict[str, Any], case: "Trial", schemas: list[LocalValidator]
+) -> bool:
     try:
         if (
             "error" in body

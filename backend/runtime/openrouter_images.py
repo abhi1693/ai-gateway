@@ -1,6 +1,7 @@
 """OpenRouter's dedicated Images API. Catalog entries never supply a request URL."""
 
 from collections.abc import Mapping
+from typing import Any
 
 import content_files
 import image_inputs
@@ -84,7 +85,9 @@ def capability(row: Mapping[str, object]) -> Capabilities | None:
     )
 
 
-def translate(request, support):
+def translate(
+    request: dict[str, Any], support: Capabilities
+) -> tuple[str, dict[str, Any]]:
     prompt, urls = image_inputs.prompt_and_urls(request)
     data = {"model": request["model"], "prompt": prompt, "response_format": "b64_json"}
     options = request.get("image", {})

@@ -1,5 +1,7 @@
 """Native OpenAI image generation. Only the official API key adapter uses this."""
 
+from typing import Any
+
 import content_files
 import image_inputs
 from settings import OPENAI_BASE
@@ -20,7 +22,9 @@ QUALITIES = ("low", "medium", "high")
 EXTENDED_QUALITIES = (*QUALITIES, "xhigh", "max")
 
 
-def translate(request, limit, *, responses, opaque=False):
+def translate(
+    request: dict[str, Any], limit: int | None, *, responses: bool, opaque: bool = False
+) -> tuple[str, dict[str, Any]]:
     prompt, urls = image_inputs.prompt_and_urls(request)
     config = request.get("image", {})
     options = {"output_format": config.get("output_format", "png")}
@@ -71,7 +75,7 @@ def translate(request, limit, *, responses, opaque=False):
     }
 
 
-def tool_result(body):
+def tool_result(body: dict[str, Any]) -> object:
     if body.get("status") == "incomplete":
         raise content_files.FileProblem("image_generation_incomplete")
     output = body.get("output")

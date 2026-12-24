@@ -1,9 +1,10 @@
 """Models.dev model tables with explicit context tiers."""
 
-from typing import ClassVar
+from collections.abc import Iterator
+from typing import Any, ClassVar
 
 from .base import Feed
-from .rates import context_rates
+from .rates import Block, Entry, context_rates
 
 MODEL_FIELDS = {
     "input": ("text", "input"),
@@ -16,7 +17,7 @@ MODEL_FIELDS = {
 }
 
 
-def model_table(cost):
+def model_table(cost: dict[str, Any]) -> list[Block]:
     prices = cost.keys() & MODEL_FIELDS.keys()
     if cost.keys() - prices - {"tiers", "context_over_200k"}:
         return []
@@ -58,7 +59,7 @@ class ModelsDev(Feed):
         "openrouter": "openrouter",
     }
 
-    def entries(self, body):
+    def entries(self, body: dict[str, Any]) -> Iterator[Entry]:
         return (
             (provider, model, model_table(cost))
             for provider, slug in self.providers.items()

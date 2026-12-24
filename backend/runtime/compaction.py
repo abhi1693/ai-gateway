@@ -3,7 +3,7 @@
 import json
 import secrets
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import content_files
 import database as db
@@ -37,7 +37,7 @@ def binding(meter: "Meter", key: str) -> bytes:
     )
 
 
-def decode_input(raw, meter):
+def decode_input(raw: bytes | bytearray, meter: "Meter|None") -> dict[str, Any]:
     body = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(body, dict):
         raise TypeError
@@ -45,7 +45,7 @@ def decode_input(raw, meter):
     return body
 
 
-def restore(values: object, meter: "Meter") -> None:
+def restore(values: object, meter: "Meter|None") -> None:
     """Replace a gateway item before validation, pricing and dispatch."""
     if not isinstance(values, list):
         return
@@ -86,7 +86,7 @@ def restore(values: object, meter: "Meter") -> None:
                     }
 
 
-def prepare(body):
+def prepare(body: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if body.keys() - {"model", "input", "instructions"}:
         raise ValueError
     source = body.get("input")
@@ -116,7 +116,7 @@ def prepare(body):
     return users, parse(render(chat))
 
 
-async def read(request, raw):
+async def read(request: "Request", raw: bytes | bytearray) -> "dict[str,Any]|Response":
     from conversations import load
     from response_store import expand_previous
 
@@ -143,7 +143,9 @@ async def read(request, raw):
         return failure(400, "invalid_compaction_request")
 
 
-def compact(result, users, meter):
+def compact(
+    result: dict[str, Any], users: list[dict[str, Any]], meter: "Meter"
+) -> dict[str, Any]:
     choice = result["choices"][0]
     summary = choice["message"]["content"]
     if (

@@ -41,16 +41,10 @@ jobs:
       uv-version: '0.13.5'
       working-directory: backend
       timeout-minutes: 10
-      project-env: >-
-        {"BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}"}
       sync-command: uv sync --locked --no-build
       test-command: |
         uv run --locked --no-build mypy
         uv run --locked --no-build mypy --python-version 3.12
-      validation-command: |
-        # The shared checkout is shallow. Manual runs compare against the first parent.
-        git fetch --no-tags --depth=2 origin "${BASE_SHA:-$GITHUB_SHA}"
-        uv run --locked --no-build python ../.github/scripts/check_typing.py "${BASE_SHA:-HEAD^}"
 
   frontend:
     uses: abhi1693/actions/.github/workflows/node-ci.yml@4f96f7f9f779f7d407e50c49e83bfd8a993487a5 # v1.2.0

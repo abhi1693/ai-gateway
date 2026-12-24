@@ -15,7 +15,9 @@ if TYPE_CHECKING:
     from typing import Any
 
     from fastapi import Request
+    from protocols.registry import Native
     from starlette.types import Scope
+    from token_policy import Meter
 
 
 def options(body: "dict[str,Any]", scope: "Scope") -> None:
@@ -38,7 +40,9 @@ def options(body: "dict[str,Any]", scope: "Scope") -> None:
     scope["compact_threshold"] = threshold
 
 
-def plan(data, threshold, native):
+def plan(
+    data: "dict[str,Any]", threshold: int, native: "Native|None"
+) -> tuple[int, int] | None:
     messages = data["messages"]
     if any(
         not isinstance(m.get("content"), str) or m.keys() - {"role", "content"}
@@ -67,7 +71,13 @@ def plan(data, threshold, native):
     return start, end
 
 
-def apply(data, native, span, items, meter):
+def apply(
+    data: "dict[str,Any]",
+    native: "Native|None",
+    span: tuple[int, int],
+    items: "list[dict[str,Any]]",
+    meter: "Meter",
+) -> bool:
     compaction.restore(items, meter)
     start, end = span
     original = data["messages"]

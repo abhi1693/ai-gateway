@@ -28,8 +28,7 @@ from fastapi.responses import JSONResponse
 from protocols import registry
 from protocols.base import MAX_MESSAGES
 from provider_errors import explanation
-
-from catalog import model_id
+from providers.base import model_id
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -97,7 +96,7 @@ def is_alias(
 class AliasOptions(NamedTuple):
     task_id: str | None
     task: str | None
-    schema: dict | None
+    schema: dict[str, Any] | None
 
 
 def normalize_chat_options(data: "dict[str, Any]", *, routed: bool) -> "AliasOptions":
@@ -334,7 +333,9 @@ async def read_bounded_body(request: "Request", limit: int) -> bytes:
     return b"".join([chunk async for chunk in bounded_body(request, limit)])
 
 
-def image_payload(body, endpoint):
+def image_payload(
+    body: dict[str, Any] | bytes | bytearray, endpoint: str
+) -> dict[str, Any]:
     if isinstance(body, dict):
         size = len(json.dumps(body, ensure_ascii=False).encode())
     else:
@@ -375,6 +376,7 @@ async def _read_payload(
             async for chunk in stream:
                 body.extend(chunk)
     if edit is not None:
+        assert endpoint is not None
         return await compute(image_payload, edit, endpoint)
     if request.scope.get("compact_request"):
         import compaction
@@ -398,39 +400,40 @@ async def _read_payload(
             size = len(body)
             conversation = None
             previous_id = request.scope.get("job_previous_id")
+            native_body: bytearray | dict[str, Any] = body
             if protocol in ("responses", "responses/input_tokens"):
                 from compaction import decode_input
                 from conversations import load
 
-                body = await sized_compute(
+                native_body = await sized_compute(
                     size, decode_input, body, request.scope.get("token_meter")
                 )
                 if protocol == "responses":
-                    if "context_management" in body:
+                    if "context_management" in native_body:
                         from auto_compaction import options
 
-                        options(body, request.scope)
-                    background = body.pop("background", False)
+                        options(native_body, request.scope)
+                    background = native_body.pop("background", False)
                     if type(background) is not bool:
                         raise ValueError
                     if background:
                         if (
-                            body.get("stream")
-                            or "conversation" in body
-                            or body.get("store", True) is not True
+                            native_body.get("stream")
+                            or "conversation" in native_body
+                            or native_body.get("store", True) is not True
                         ):
                             return failure(400, "invalid_background_request")
                         request.scope["background_response"] = True
-                if "previous_response_id" in body:
+                if "previous_response_id" in native_body:
                     from response_store import expand_previous
 
-                    previous_id = body.pop("previous_response_id")
+                    previous_id = native_body.pop("previous_response_id")
                     if previous_id is not None:
                         size = await expand_previous(
-                            request.scope["token_meter"], previous_id, body
+                            request.scope["token_meter"], previous_id, native_body
                         )
-                if "conversation" in body:
-                    key = body.pop("conversation")
+                if "conversation" in native_body:
+                    key = native_body.pop("conversation")
                     if isinstance(key, dict) and set(key) == {"id"}:
                         key = key["id"]
                     conversation = await load(request.scope["token_meter"], key)
@@ -438,7 +441,7 @@ async def _read_payload(
             native, view = await sized_compute(
                 None if conversation else size,
                 _native_payload,
-                body,
+                native_body,
                 protocol,
                 request.headers.get("anthropic-version"),
                 conversation,

@@ -9,7 +9,7 @@ from .litellm import LiteLLM
 from .llm_prices import LLMPrices
 from .models_dev import ModelsDev
 from .portkey import PROVIDERS, Portkey
-from .rates import effective
+from .rates import Block, Rate, effective
 
 FEEDS: dict[str, Feed] = {
     "genai-prices": GenAIPrices(),
@@ -20,7 +20,9 @@ FEEDS: dict[str, Feed] = {
 }
 
 
-def covers_variable_prices(blocks, rates, reviewed):
+def covers_variable_prices(
+    blocks: list[Block], rates: list[Rate], reviewed: Sequence[dict[str, Any]]
+) -> bool:
     if any("date" in b or "window" in b for b in blocks if "tier" not in b):
         return True
     # A context tier on a different unit (e.g. cached input) cannot

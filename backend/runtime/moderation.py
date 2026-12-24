@@ -10,11 +10,12 @@ from contracts import unique_object
 
 if TYPE_CHECKING:
     from models.discovery import RequestProfile
+    from upstream import ProviderCall
 
 PATH = "/v1/moderations"
 
 
-def parse(raw):
+def parse(raw: bytes | bytearray | str) -> dict[str, Any]:
     body = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(body, dict) or set(body) != {"model", "input"}:
         raise content_files.FileProblem("invalid_moderation")
@@ -71,7 +72,7 @@ def outbound(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def result(row):
+def result(row: object) -> dict[str, Any]:
     if not isinstance(row, dict):
         raise TypeError
     labels = row.get("categories")
@@ -111,7 +112,9 @@ def result(row):
     return clean
 
 
-def normalize(body, data, call):
+def normalize(
+    body: dict[str, Any], data: dict[str, Any], call: "ProviderCall"
+) -> dict[str, Any]:
     items = data["input"]
     count = len(items) if isinstance(items, list) and isinstance(items[0], str) else 1
     rows = body.get("results")

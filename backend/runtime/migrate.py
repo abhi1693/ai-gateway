@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 
-async def main():
+async def main() -> None:
     engine = database.engine()
     try:
         deadline = time.monotonic() + 60
