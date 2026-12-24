@@ -159,3 +159,49 @@ async def test_stream_releases_account_and_interrupts_only_active_turns(
     else:
         assert [msg["method"] for msg in sent] == ["turn/start", "turn/interrupt"]
         assert sent[-1]["params"] == {"threadId": "t", "turnId": "u"}
+
+
+def test_final_answer_counts_only_new_utf8_bytes():
+    text = codex_chat._TurnText()
+    item = {"type": "agentMessage", "id": "a", "phase": "final_answer"}
+    assert text.fragment("item/started", {"item": item}, 0) is None
+    assert (
+        text.fragment("item/agentMessage/delta", {"itemId": "a", "delta": "é"}, 0)
+        == "é"
+    )
+    completed = {"item": {**item, "text": "éclair"}}
+    assert text.fragment("item/completed", completed, 0) == "clair"
+    assert text.size == len("éclair".encode())
+    assert not text.pending
+
+
+def test_changed_streamed_prefix_is_rejected():
+    text = codex_chat._TurnText()
+    item = {"type": "agentMessage", "id": "a", "phase": "final_answer"}
+    text.fragment("item/started", {"item": item}, 0)
+    text.fragment("item/agentMessage/delta", {"itemId": "a", "delta": "first"}, 0)
+    with pytest.raises(ValueError):
+        text.fragment("item/completed", {"item": {**item, "text": "second"}}, 0)
+
+
+def test_web_operation_reclassification_preserves_search_count():
+    job = SimpleNamespace(alias=None, operations=0, search_attempts=0)
+    meter = SimpleNamespace(run=job, operations={})
+    codex_chat._count_web_operation(meter, "page", None)
+    assert job.search_attempts == 1
+    codex_chat._count_web_operation(meter, "page", "openPage")
+    assert job.search_attempts == 0
+    codex_chat._count_web_operation(meter, "query", "search")
+    codex_chat._count_web_operation(meter, "query", None)
+    assert job.search_attempts == 1
+    assert job.operations == 2
+
+
+async def test_cleanup_failure_still_interrupts_active_turn():
+    images = SimpleNamespace(
+        files=["temporary"], cleanup=MagicMock(side_effect=OSError)
+    )
+    events = AsyncMock()
+    with pytest.raises(OSError):
+        await codex_chat._cleanup_turn(images, events)
+    events.interrupt_if_active.assert_awaited_once()

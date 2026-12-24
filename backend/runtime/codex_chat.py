@@ -85,54 +85,59 @@ class Rejection(Exception):
         }
 
 
+def _failure_status(error: Payload, text: str) -> int:
+    status = error.get("status") or error.get("status_code")
+    if type(status) is not int:
+        status = (
+            503
+            if any(
+                term in text
+                for term in (
+                    "serveroverloaded",
+                    "server_overloaded",
+                    "internal server error",
+                    "service unavailable",
+                    "server_error",
+                    "internalservererror",
+                )
+            )
+            else 400
+        )
+    return status
+
+
 def rejection(error: object) -> Rejection:
     """Only fixed public messages may leave the adapter, never provider text."""
-    if isinstance(error, dict):
-        text = " ".join(
-            str(error.get(k, ""))
-            for k in ("code", "message", "codexErrorInfo", "additionalDetails", "data")
-        ).lower()
-        if (
-            "reasoning_effort" in text
-            or "reasoning.effort" in text
-            or "reasoning effort" in text
-        ) and ("unsupported" in text or "not supported" in text):
-            return Rejection(400, "unsupported_reasoning_effort")
-        if "invalid_json_schema" in text or "invalid schema" in text:
-            return Rejection(400, "unsupported_output_schema")
-        if "contextwindowexceeded" in text or "context_length_exceeded" in text:
-            return Rejection(400, "context_length_exceeded")
-        if any(
-            code in text
-            for code in (
-                "ratelimitexceeded",
-                "usagelimitexceeded",
-                "rate_limit_exceeded",
-                "usage_limit_reached",
-            )
-        ):
-            return Rejection(429, "codex_rate_limited")
-        status = error.get("status") or error.get("status_code")
-        if type(status) is not int:
-            status = (
-                503
-                if any(
-                    term in text
-                    for term in (
-                        "serveroverloaded",
-                        "server_overloaded",
-                        "internal server error",
-                        "service unavailable",
-                        "server_error",
-                        "internalservererror",
-                    )
-                )
-                else 400
-            )
-        return Rejection(
-            502, "codex_turn_failed", failover.classify(status, {"message": text})
+    if not isinstance(error, dict):
+        return Rejection(502, "codex_turn_failed", "rejected")
+    text = " ".join(
+        str(error.get(k, ""))
+        for k in ("code", "message", "codexErrorInfo", "additionalDetails", "data")
+    ).lower()
+    if (
+        "reasoning_effort" in text
+        or "reasoning.effort" in text
+        or "reasoning effort" in text
+    ) and ("unsupported" in text or "not supported" in text):
+        return Rejection(400, "unsupported_reasoning_effort")
+    if "invalid_json_schema" in text or "invalid schema" in text:
+        return Rejection(400, "unsupported_output_schema")
+    if "contextwindowexceeded" in text or "context_length_exceeded" in text:
+        return Rejection(400, "context_length_exceeded")
+    if any(
+        code in text
+        for code in (
+            "ratelimitexceeded",
+            "usagelimitexceeded",
+            "rate_limit_exceeded",
+            "usage_limit_reached",
         )
-    return Rejection(502, "codex_turn_failed", "rejected")
+    ):
+        return Rejection(429, "codex_rate_limited")
+    status = _failure_status(error, text)
+    return Rejection(
+        502, "codex_turn_failed", failover.classify(status, {"message": text})
+    )
 
 
 class Unavailable(Exception):
@@ -195,34 +200,26 @@ FIELDS = {
 }
 
 
-def translate(data: Payload, model: str) -> tuple[Payload, Payload]:
-    if data.keys() - FIELDS:
-        raise ValueError("Unsupported Codex option")
-    instructions = []
-    conversation = []
-    images = []
-    if "image" in data.get("modalities", ()):
-        instructions.append(
-            "Use image generation to return a finished image for this request."
-        )
-        if data.get("image", {}).keys() - {"action"}:
-            raise ValueError("Unsupported Codex image settings")
-        if guidance := image_inputs.require_layout(data).instructions():
-            instructions.append(guidance)
+def _user_message(msg: Payload, images: list[Payload]) -> Payload:
+    parts = []
+    for part in msg["content"]:
+        if part["type"] == "text":
+            parts.append(part["text"])
+        elif part["type"] == "image_url":
+            images.append({"type": "image", "url": part["image_url"]["url"]})
+            parts.append(f"[Image {len(images)}]")
+        else:
+            raise ValueError
+    return {**msg, "content": "\n".join(parts)}
+
+
+def _conversation(data: Payload, instructions: list[str], images: list[Payload]) -> str:
+    conversation: list[Payload] = []
     for msg in data["messages"]:
         if msg.keys() - {"role", "content"}:
             raise ValueError
         if msg["role"] == "user" and isinstance(msg["content"], list):
-            parts = []
-            for part in msg["content"]:
-                if part["type"] == "text":
-                    parts.append(part["text"])
-                elif part["type"] == "image_url":
-                    images.append({"type": "image", "url": part["image_url"]["url"]})
-                    parts.append(f"[Image {len(images)}]")
-                else:
-                    raise ValueError
-            msg = {**msg, "content": "\n".join(parts)}
+            msg = _user_message(msg, images)
         if not isinstance(msg["content"], str):
             raise TypeError
         if msg["role"] in ("system", "developer"):
@@ -237,7 +234,7 @@ def translate(data: Payload, model: str) -> tuple[Payload, Payload]:
         or not conversation[-1]["content"].strip()
     ):
         raise ValueError
-    text = (
+    return (
         conversation[0]["content"]
         if len(conversation) == 1
         else (
@@ -245,6 +242,49 @@ def translate(data: Payload, model: str) -> tuple[Payload, Payload]:
             + json.dumps(conversation, ensure_ascii=False)
         )
     )
+
+
+def _turn_options(data: Payload, turn: Payload) -> None:
+    if "reasoning_effort" in data:
+        if data["reasoning_effort"] not in (
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra",
+            "persistent",
+        ):
+            raise ValueError
+        turn["effort"] = data["reasoning_effort"]
+    fmt = data.get("response_format", {"type": "text"})
+    if not isinstance(fmt, dict):
+        raise TypeError
+    if fmt.get("type") == "json_schema":
+        spec = fmt.get("json_schema")
+        if not isinstance(spec, dict) or not isinstance(spec.get("schema"), dict):
+            raise ValueError
+        turn["outputSchema"] = output_schema(spec["schema"])
+    elif fmt.get("type") != "text":
+        raise ValueError
+
+
+def translate(data: Payload, model: str) -> tuple[Payload, Payload]:
+    if data.keys() - FIELDS:
+        raise ValueError("Unsupported Codex option")
+    instructions = []
+    images: list[Payload] = []
+    if "image" in data.get("modalities", ()):
+        instructions.append(
+            "Use image generation to return a finished image for this request."
+        )
+        if data.get("image", {}).keys() - {"action"}:
+            raise ValueError("Unsupported Codex image settings")
+        if guidance := image_inputs.require_layout(data).instructions():
+            instructions.append(guidance)
+    text = _conversation(data, instructions, images)
     profile = "router-" + uuid.uuid4().hex
     thread: Payload = {
         "model": model,
@@ -270,30 +310,7 @@ def translate(data: Payload, model: str) -> tuple[Payload, Payload]:
     if instructions:
         thread["developerInstructions"] = "\n\n".join(instructions)
     turn: Payload = {"input": [{"type": "text", "text": text}, *images]}
-    if "reasoning_effort" in data:
-        if data["reasoning_effort"] not in (
-            "none",
-            "minimal",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max",
-            "ultra",
-            "persistent",
-        ):
-            raise ValueError
-        turn["effort"] = data["reasoning_effort"]
-    fmt = data.get("response_format", {"type": "text"})
-    if not isinstance(fmt, dict):
-        raise TypeError
-    if fmt.get("type") == "json_schema":
-        spec = fmt.get("json_schema")
-        if not isinstance(spec, dict) or not isinstance(spec.get("schema"), dict):
-            raise ValueError
-        turn["outputSchema"] = output_schema(spec["schema"])
-    elif fmt.get("type") != "text":
-        raise ValueError
+    _turn_options(data, turn)
     return thread, turn
 
 
@@ -374,7 +391,7 @@ def _record_usage(stats: dict[str, int], usage: Payload, meter: "Meter | None") 
             raise Rejection(429, "alias_token_limit")
 
 
-def _count_web_operation(meter: "Meter", identifier: str, kind: object) -> None:
+def _reserve_web_operation(meter: "Meter", identifier: str) -> None:
     job = meter.run
     alias = job.alias if job else None
     operations = meter.operations
@@ -391,6 +408,12 @@ def _count_web_operation(meter: "Meter", identifier: str, kind: object) -> None:
                 operations[identifier] = "excess"
                 raise Rejection(429, "web_operation_limit")
 
+
+def _count_web_operation(meter: "Meter", identifier: str, kind: object) -> None:
+    job = meter.run
+    alias = job.alias if job else None
+    operations = meter.operations
+    _reserve_web_operation(meter, identifier)
     # An unknown start reserves one search until a non-search is confirmed.
     previous = operations.get(identifier)
     action = (
@@ -455,6 +478,22 @@ async def _start_thread(ws: "ClientConnection", thread: Payload) -> str:
     return thread_id
 
 
+def _check_turn_limits(
+    account: "Account", meter: "Meter | None", *, direct: bool
+) -> None:
+    if not account.limits:
+        if direct:
+            return
+        raise Unavailable
+    if account.limits.exhausted:
+        if meter:
+            meter.retry_after = max(
+                1,
+                (account.limits.reset or int(time.time()) + 20) - int(time.time()),
+            )
+        raise Rejection(429, "codex_rate_limited")
+
+
 async def _admit_turn(
     pool: "Pool",
     account: "Account",
@@ -481,17 +520,7 @@ async def _admit_turn(
         await pool.before_turn(account, pin, meter=meter)
     if meter:
         await confirm(meter)
-    if not account.limits:
-        if direct:
-            return
-        raise Unavailable
-    if account.limits.exhausted:
-        if meter:
-            meter.retry_after = max(
-                1,
-                (account.limits.reset or int(time.time()) + 20) - int(time.time()),
-            )
-        raise Rejection(429, "codex_rate_limited")
+    _check_turn_limits(account, meter, direct=bool(direct))
 
 
 class _TurnText:
@@ -500,6 +529,25 @@ class _TurnText:
     def __init__(self) -> None:
         self.size = 0
         self.pending: dict[str, list[str]] = {}
+
+    def _message(self, method: str, item: Payload) -> str | None:
+        if item["type"] != "agentMessage":
+            return None
+        if method == ITEM_STARTED:
+            if item.get("phase") == "final_answer":
+                self.pending.setdefault(item["id"], [])
+            return None
+        if item.get("phase") == "commentary":
+            return None
+        # A worker can send the whole answer only at completion, or repeat
+        # a streamed prefix followed by the remaining text.
+        prior = "".join(self.pending.pop(item["id"], []))
+        text = item["text"]
+        if not isinstance(text, str):
+            raise TypeError
+        if not text.startswith(prior):
+            raise ValueError
+        return text[len(prior) :]
 
     def fragment(self, method: str, params: Payload, image_bytes: int) -> str | None:
         if method == "item/agentMessage/delta":
@@ -511,21 +559,9 @@ class _TurnText:
                 return None
             content = params["delta"]
         elif method in (ITEM_STARTED, ITEM_COMPLETED):
-            item = params["item"]
-            if item["type"] != "agentMessage":
+            content = self._message(method, params["item"])
+            if content is None:
                 return None
-            if method == ITEM_STARTED:
-                if item.get("phase") == "final_answer":
-                    self.pending.setdefault(item["id"], [])
-                return None
-            if item.get("phase") == "commentary":
-                return None
-            # A worker can send the whole answer only at completion, or repeat
-            # a streamed prefix followed by the remaining text.
-            prior = "".join(self.pending.pop(item["id"], []))
-            if not item["text"].startswith(prior):
-                raise ValueError
-            content = item["text"][len(prior) :]
             parts = None
         else:
             return None
@@ -538,6 +574,20 @@ class _TurnText:
         if parts is not None and content:
             parts.append(content)
         return content
+
+
+async def _collect_images(
+    turn: Payload, images: TurnImages, image_block: str | None
+) -> None:
+    # Workers may repeat images already received through item/completed.
+    # TurnImages deduplicates both sources by item ID.
+    for item in turn.get("items") or ():
+        if item.get("type") == "imageGeneration":
+            await images.capture(item)
+    if image_block and images.attempted:
+        raise Rejection(403, image_block)
+    if images.unusable or (images.attempted and not images.urls):
+        raise Rejection(502, "codex_image_unavailable")
 
 
 async def _finish_turn(
@@ -553,15 +603,7 @@ async def _finish_turn(
     if turn["status"] != "completed":
         raise rejection(problem)
 
-    # Workers may repeat images already received through item/completed.
-    # TurnImages deduplicates both sources by item ID.
-    for item in turn.get("items") or ():
-        if item.get("type") == "imageGeneration":
-            await images.capture(item)
-    if image_block and images.attempted:
-        raise Rejection(403, image_block)
-    if images.unusable or (images.attempted and not images.urls):
-        raise Rejection(502, "codex_image_unavailable")
+    await _collect_images(turn, images, image_block)
     if not text_bytes and not images.urls:
         if problem:
             raise rejection(problem)
@@ -585,23 +627,37 @@ class _TurnEvents:
         self.pending: deque[Payload] = deque()
         self.complete = False
 
+    def _accept_start(self, msg: Payload, meter: "Meter | None") -> None:
+        if "error" in msg:
+            if meter:
+                meter.sent = False
+            raise rejection(msg["error"])
+        turn_id = msg["result"]["turn"]["id"]
+        if not isinstance(turn_id, str) or not turn_id:
+            raise ValueError
+        self.turn_id = turn_id
+
     async def wait_for_start(self, meter: "Meter | None") -> None:
         async with asyncio.timeout_at(self.deadline):
             while True:
                 msg = await receive(self.ws)
                 if msg.get("id") == 3:
-                    if "error" in msg:
-                        if meter:
-                            meter.sent = False
-                        raise rejection(msg["error"])
-                    turn_id = msg["result"]["turn"]["id"]
-                    if not isinstance(turn_id, str) or not turn_id:
-                        raise ValueError
-                    self.turn_id = turn_id
+                    self._accept_start(msg, meter)
                     return
                 if len(self.pending) >= 128:
                     raise ValueError
                 self.pending.append(msg)
+
+    def _matches_turn(self, method: str, params: Payload) -> bool:
+        if params.get("threadId") != self.thread_id:
+            return False
+        if method == "turn/completed":
+            if params["turn"]["id"] != self.turn_id:
+                return False
+            self.complete = True
+        elif params.get("turnId") != self.turn_id:
+            return False
+        return True
 
     async def next_event(self, account: "Account") -> tuple[str, Payload]:
         async with asyncio.timeout_at(self.deadline):
@@ -615,13 +671,7 @@ class _TurnEvents:
                 if method == "account/rateLimits/updated":
                     account.checked = 0
                     account.usage_until = 0
-                if params.get("threadId") != self.thread_id:
-                    continue
-                if method == "turn/completed":
-                    if params["turn"]["id"] != self.turn_id:
-                        continue
-                    self.complete = True
-                elif params.get("turnId") != self.turn_id:
+                if not self._matches_turn(method, params):
                     continue
                 return method, params
 
@@ -668,6 +718,14 @@ async def _item_fragment(
     return content
 
 
+async def _cleanup_turn(images: TurnImages, events: _TurnEvents) -> None:
+    try:
+        if images.files:
+            await file_io(images.cleanup)
+    finally:
+        await events.interrupt_if_active()
+
+
 async def _turn_output(
     events: _TurnEvents,
     account: "Account",
@@ -708,11 +766,7 @@ async def _turn_output(
             raise Rejection(502, "codex_image_unavailable") from None
         raise
     finally:
-        try:
-            if images.files:
-                await file_io(images.cleanup)
-        finally:
-            await events.interrupt_if_active()
+        await _cleanup_turn(images, events)
 
 
 async def generate(
@@ -772,6 +826,34 @@ async def generate(
             account.active -= 1
 
 
+async def _stream_chunk(
+    meta: Payload,
+    searches: set[str],
+    meter: "Meter | None",
+    part: Fragment | None = None,
+    *,
+    initial: bool = False,
+    finish: str | None = None,
+) -> str:
+    delta: Payload = {"role": "assistant"} if initial else {}
+    size = 0
+    if isinstance(part, str):
+        delta["content"] = part
+        size = len(part)
+    elif part is not None:
+        delta["images"] = [part]
+        size = len(part["image_url"]["url"])
+    data = {
+        **meta,
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+    }
+    if finish == "stop":
+        data["web_search_calls"] = len(searches)
+        data.update(searxng.evidence(meter))
+    return "data: " + await encode(data, size) + "\n\n"
+
+
 async def stream(
     first: Fragment,
     source: AsyncIterator[Fragment],
@@ -781,35 +863,12 @@ async def stream(
     searches: set[str],
     meter: "Meter | None" = None,
 ) -> AsyncGenerator[str, None]:
-    async def chunk(
-        part: Fragment | None = None,
-        *,
-        initial: bool = False,
-        finish: str | None = None,
-    ) -> str:
-        delta: Payload = {"role": "assistant"} if initial else {}
-        size = 0
-        if isinstance(part, str):
-            delta["content"] = part
-            size = len(part)
-        elif part is not None:
-            delta["images"] = [part]
-            size = len(part["image_url"]["url"])
-        data = {
-            **meta,
-            "object": "chat.completion.chunk",
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-        }
-        if finish == "stop":
-            data["web_search_calls"] = len(searches)
-            data.update(searxng.evidence(meter))
-        return "data: " + await encode(data, size) + "\n\n"
 
     try:
-        yield await chunk(first, initial=True)
+        yield await _stream_chunk(meta, searches, meter, first, initial=True)
         async for part in source:
-            yield await chunk(part)
-        yield await chunk(finish="stop")
+            yield await _stream_chunk(meta, searches, meter, part)
+        yield await _stream_chunk(meta, searches, meter, finish="stop")
         if include_usage and usage:
             yield (
                 "data: "
