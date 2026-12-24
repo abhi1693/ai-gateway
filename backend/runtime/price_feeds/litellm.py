@@ -2,9 +2,11 @@
 
 import re
 from collections import defaultdict
+from collections.abc import Iterator
+from typing import Any
 
 from .base import Feed
-from .rates import HOSTED, context_rates, media_token_fields
+from .rates import HOSTED, Block, Entry, Rate, context_rates, media_token_fields
 
 LITE_FIELDS = {
     "input_cost_per_token": ("text", "input"),
@@ -23,11 +25,11 @@ LITE_KEY = re.compile(
 )
 
 
-def lite_tables(row):
+def lite_tables(row: dict[str, Any]) -> list[Block]:
     # Some media generators are tagged as chat with placeholder token rates.
     if row.get("output_cost_per_image"):
         raise ValueError("Separate per-result fee")
-    prices = defaultdict(dict)
+    prices: defaultdict[tuple[str | None, str], dict[int, object]] = defaultdict(dict)
     for key, value in row.items():
         if match := LITE_KEY.fullmatch(key):
             field, threshold, tier = match.groups()
@@ -38,7 +40,7 @@ def lite_tables(row):
             and not key.endswith(("_batches", "_decisions"))
         ):
             raise ValueError("Unsupported price threshold")
-    tables = defaultdict(list)
+    tables: defaultdict[str | None, list[Rate]] = defaultdict(list)
     for (tier, field), amounts in prices.items():
         medium, direction = LITE_FIELDS[field]
         base = amounts.pop(0)
@@ -52,14 +54,14 @@ def lite_tables(row):
     ]
 
 
-def namespace(name):
+def namespace(name: str) -> str:
     return name.partition("/")[0] if "/" in name else "openai"
 
 
 class LiteLLM(Feed):
     url = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 
-    def entries(self, body):
+    def entries(self, body: dict[str, dict[str, Any]]) -> Iterator[Entry]:
         for name, row in body.items():
             # Only follow a single explicit alias in the same provider namespace.
             if row.keys() == {"alias_of"}:
@@ -68,6 +70,8 @@ class LiteLLM(Feed):
                     continue
                 row = body.get(target, {})
             slug = row.get("litellm_provider")
+            if not isinstance(slug, str):
+                continue
             provider = {"together_ai": "together", "fireworks_ai": "fireworks"}.get(
                 slug, slug
             )

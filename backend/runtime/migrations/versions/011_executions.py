@@ -7,7 +7,7 @@ revision = "011"
 down_revision = "010"
 
 
-def owner():
+def owner() -> sa.Column[str]:
     return sa.Column(
         "owner",
         sa.String,
@@ -16,7 +16,7 @@ def owner():
     )
 
 
-def upgrade():
+def upgrade() -> None:
     op.create_table(
         "routeversion",
         owner(),
@@ -61,6 +61,6 @@ def upgrade():
     op.create_index("ix_admission_owner", "admissionlease", ["owner", "expires"])
 
 
-def downgrade():
+def downgrade() -> None:
     for table in ("admissionlease", "requestlog", "routeversion"):
         op.drop_table(table)

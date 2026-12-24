@@ -6,17 +6,20 @@ import asyncio
 import json
 import os
 import sys
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import database as db
 from async_work import file_io
 from providers import definition
 from pydantic import TypeAdapter
 from settings import Alias, Name, Project, Provider
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
-async def alias_command(engine, row, args):
+async def alias_command(
+    engine: AsyncEngine, row: db.Workspace, args: argparse.Namespace
+) -> dict[str, Any]:
     """Run the normal workspace validators for both preview and apply."""
     from contracts import unique_object
     from execution import policy_id
@@ -61,7 +64,7 @@ async def alias_command(engine, row, args):
     return result
 
 
-async def main():
+async def main() -> None:
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True)
@@ -114,7 +117,9 @@ class ProviderOptions(TypedDict, total=False):
     key: str | None
 
 
-async def execute(engine, args, parser):
+async def execute(
+    engine: AsyncEngine, args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> None:
     async with AsyncSession(engine) as session:
         target = await session.get(db.Workspace, args.workspace)
         if not target or not target.identity or target.registered_at is None:

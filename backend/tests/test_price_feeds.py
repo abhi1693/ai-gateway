@@ -242,6 +242,11 @@ def test_effective_prices_across_utc_midnight_and_peaks():
     assert info(feeds, start + 3 * 3600)["values"]["input_usd"] == 4
 
 
+def test_price_feed_rejects_non_object():
+    with pytest.raises(TypeError, match="pricing feed object"):
+        FEEDS["litellm"].parse([])
+
+
 def test_litellm_thresholds_exact_provider_and_malformed_prices():
     model = {
         "litellm_provider": "groq",
@@ -255,6 +260,7 @@ def test_litellm_thresholds_exact_provider_and_malformed_prices():
             "groq/vendor/m": model,
             "another/vendor/m": model,
             "groq/invalid": {**model, "input_cost_per_token": True},
+            "groq/bad-provider": {**model, "litellm_provider": []},
             "groq/variable": {**model, "input_cost_per_token_above_unknown": 1},
         }
     )
