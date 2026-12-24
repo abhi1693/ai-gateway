@@ -70,9 +70,12 @@ def mp4_box(tag, payload):
     return (8 + len(payload)).to_bytes(4, "big") + tag + payload
 
 
-def video_track():
+def video_track(*, frame_sizes=None):
     timing = bytes(12) + (1000).to_bytes(4, "big") + (2000).to_bytes(4, "big")
-    sizes = bytes(4) + (4).to_bytes(4, "big") + (2).to_bytes(4, "big")
+    fixed = 4 if frame_sizes is None else 0
+    sizes = bytes(4) + fixed.to_bytes(4, "big") + (2).to_bytes(4, "big")
+    if frame_sizes is not None:
+        sizes += b"".join(size.to_bytes(4, "big") for size in frame_sizes)
     dimensions = (160).to_bytes(2, "big") + (90).to_bytes(2, "big")
     codec = bytes(24) + dimensions + bytes(50) + mp4_box(b"avcC", b"\x01" + bytes(6))
     description = bytes(8) + mp4_box(b"avc1", codec)
