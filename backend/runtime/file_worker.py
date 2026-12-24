@@ -12,11 +12,12 @@ import re
 import resource
 import sys
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 from xml.sax.saxutils import escape
 
 if TYPE_CHECKING:
+    from PIL import Image
     from reportlab.pdfgen.canvas import Canvas
     from reportlab.platypus import SimpleDocTemplate
     from reportlab.platypus.flowables import Flowable
@@ -37,6 +38,14 @@ class ImageInputs(TypedDict):
     source_size: str
     source_opaque: bool
     dimensions: list[Dimensions]
+
+
+class ImageRequest(TypedDict):
+    data: str
+    size: str
+    expected: NotRequired[str]
+    ratio: NotRequired[str]
+    preserve: NotRequired[tuple[str, str]]
 
 
 class ImageResult(TypedDict):
@@ -66,11 +75,48 @@ def text_limit(text: str) -> str:
     return text
 
 
-def check_office(raw: bytes) -> None:
-    # Check before any office library sees the archive. Never extract its paths.
+def _check_member(item: zipfile.ZipInfo, seen: set[str]) -> None:
+    name = item.filename
+    if (
+        name in seen
+        or ".." in name.split("/")
+        or name.startswith("/")
+        or "\\" in name
+        or item.flag_bits & 1
+        or item.compress_type not in (0, 8)
+        or any(
+            p in name.lower()
+            for p in (
+                "vbaproject",
+                "activex/",
+                "embeddings/",
+                "externallinks/",
+                "macrosheets/",
+            )
+        )
+    ):
+        raise Invalid("unsafe_document")
+
+
+def _check_xml(name: str, document: bytes) -> None:
     from defusedxml import ElementTree as XML
 
-    seen = set()
+    if name == "[Content_Types].xml" and b"macroEnabled" in document:
+        raise Invalid("unsafe_document")
+    if name.endswith(".rels"):
+        # A hyperlink is inert. Do not resolve remote templates, images or sheets.
+        for link in XML.fromstring(document, forbid_dtd=True):
+            if link.get("TargetMode") == "External" and not link.get(
+                "Type", ""
+            ).endswith("/hyperlink"):
+                raise Invalid("unsafe_document")
+    elif b"<!DOCTYPE" in document or b"<!ENTITY" in document:
+        raise Invalid("unsafe_document")
+
+
+def check_office(raw: bytes) -> None:
+    # Check before any office library sees the archive. Never extract its paths.
+    seen: set[str] = set()
     total = 0
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         if len(archive.infolist()) > 1024:
@@ -80,39 +126,11 @@ def check_office(raw: bytes) -> None:
             total += item.file_size
             if total > 24 * 1024**2 or item.file_size > 12 * 1024**2:
                 raise Invalid("document_too_large")
-            if (
-                name in seen
-                or ".." in name.split("/")
-                or name.startswith("/")
-                or "\\" in name
-                or item.flag_bits & 1
-                or item.compress_type not in (0, 8)
-                or any(
-                    p in name.lower()
-                    for p in (
-                        "vbaproject",
-                        "activex/",
-                        "embeddings/",
-                        "externallinks/",
-                        "macrosheets/",
-                    )
-                )
-            ):
-                raise Invalid("unsafe_document")
+            _check_member(item, seen)
             seen.add(name)
             if name.endswith((".rels", ".xml")):
                 document = archive.read(item)
-                if name == "[Content_Types].xml" and b"macroEnabled" in document:
-                    raise Invalid("unsafe_document")
-                if name.endswith(".rels"):
-                    # A hyperlink is inert. Do not resolve remote templates, images or sheets.
-                    for link in XML.fromstring(document, forbid_dtd=True):
-                        if link.get("TargetMode") == "External" and not link.get(
-                            "Type", ""
-                        ).endswith("/hyperlink"):
-                            raise Invalid("unsafe_document")
-                elif b"<!DOCTYPE" in document or b"<!ENTITY" in document:
-                    raise Invalid("unsafe_document")
+                _check_xml(name, document)
         if "[Content_Types].xml" not in seen:
             raise Invalid("invalid_file")
 
@@ -131,6 +149,29 @@ def word_text(raw: bytes) -> str:
     return "".join(lines).strip()
 
 
+def _write_sheet(
+    output: io.StringIO, title: str, rows: Iterable[Sequence[object]], cells: int
+) -> int:
+    writer = csv.writer(output, lineterminator="\n")
+    started = False
+    for index, row in enumerate(rows):
+        cells += len(row)
+        if (
+            cells > MAX_CELLS
+            or index >= MAX_ROWS
+            or len(row) > MAX_COLS
+            or output.tell() > MAX_TEXT
+        ):
+            raise Invalid("document_too_large")
+        if not any(value is not None for value in row):
+            continue
+        if not started:
+            output.write(f"Sheet: {title}\n")
+            started = True
+        writer.writerow(row)
+    return cells
+
+
 def workbook_text(raw: bytes) -> str:
     from openpyxl import load_workbook
 
@@ -138,7 +179,6 @@ def workbook_text(raw: bytes) -> str:
         io.BytesIO(raw), read_only=True, data_only=True, keep_links=False
     )
     output = io.StringIO()
-    writer = csv.writer(output, lineterminator="\n")
     cells = 0
     try:
         if len(book.worksheets) > 32:
@@ -148,22 +188,9 @@ def workbook_text(raw: bytes) -> str:
                 continue
             if (sheet.max_row or 0) > MAX_ROWS or (sheet.max_column or 0) > MAX_COLS:
                 raise Invalid("document_too_large")
-            started = False
-            for index, row in enumerate(sheet.iter_rows(values_only=True)):
-                cells += len(row)
-                if (
-                    cells > MAX_CELLS
-                    or index >= MAX_ROWS
-                    or len(row) > MAX_COLS
-                    or output.tell() > MAX_TEXT
-                ):
-                    raise Invalid("document_too_large")
-                if not any(value is not None for value in row):
-                    continue
-                if not started:
-                    output.write(f"Sheet: {sheet.title}\n")
-                    started = True
-                writer.writerow(row)
+            cells = _write_sheet(
+                output, sheet.title, sheet.iter_rows(values_only=True), cells
+            )
     finally:
         book.close()
     return output.getvalue()
@@ -201,6 +228,16 @@ SVG_ATTRIBUTES = frozenset(
 )
 
 
+def _check_svg_attributes(attributes: dict[str, str]) -> None:
+    for key, value in attributes.items():
+        if key not in SVG_ATTRIBUTES or not re.fullmatch(
+            r"[a-zA-Z0-9#.,+%()_\s-]*", value
+        ):
+            raise Invalid("invalid_provider_file")
+        if "url" in value.lower() and not re.fullmatch(r"url\(#[\w-]+\)", value):
+            raise Invalid("invalid_provider_file")
+
+
 def check_svg(raw: bytes) -> tuple[float, float]:
     """Accept static SVG geometry only. Preserve the original verified UTF-8 bytes."""
     from defusedxml.ElementTree import fromstring
@@ -225,13 +262,7 @@ def check_svg(raw: bytes) -> tuple[float, float]:
             or node.tag[len(ns) :] not in SVG_TAGS
         ):
             raise Invalid("invalid_provider_file")
-        for key, value in node.attrib.items():
-            if key not in SVG_ATTRIBUTES or not re.fullmatch(
-                r"[a-zA-Z0-9#.,+%()_\s-]*", value
-            ):
-                raise Invalid("invalid_provider_file")
-            if "url" in value.lower() and not re.fullmatch(r"url\(#[\w-]+\)", value):
-                raise Invalid("invalid_provider_file")
+        _check_svg_attributes(node.attrib)
     if (
         "width" in root.attrib
         and "height" in root.attrib
@@ -244,6 +275,35 @@ def check_svg(raw: bytes) -> tuple[float, float]:
     if not (0 < width <= 32768 and 0 < height <= 32768):
         raise Invalid("invalid_provider_file")
     return width, height
+
+
+def _load_gif(pic: "Image.Image", frames: int) -> None:
+    if frames * pic.width * pic.height > 64 * 1024**2:
+        raise Invalid("file_too_large")
+    for frame in range(1, frames):
+        pic.seek(frame)
+        pic.load()
+
+
+def _check_mask(pic: "Image.Image", mask_for: Dimensions) -> None:
+    if pic.size != mask_for:
+        raise Invalid("image_mask_size_mismatch")
+    if "A" not in pic.getbands() or pic.getchannel("A").getextrema()[0] != 0:
+        raise Invalid("invalid_image_mask")
+
+
+def _verify_image(pic: "Image.Image", size: str | None, still: bool) -> int:
+    if pic.width * pic.height > 32 * 1024**2:
+        raise Invalid("image_pixels_exceeded" if still else "file_too_large")
+    frames: int = getattr(pic, "n_frames", 1)
+    if frames > 128:
+        raise Invalid("file_too_large")
+    if still and frames != 1:
+        raise Invalid("invalid_image_input")
+    if size and size != "auto" and size != f"{pic.width}x{pic.height}":
+        raise Invalid("image_size_mismatch")
+    pic.verify()
+    return frames
 
 
 def check_image(
@@ -259,34 +319,18 @@ def check_image(
 
     formats = {"png": "PNG", "jpg": "JPEG", "gif": "GIF", "webp": "WEBP"}
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
-        if pic.width * pic.height > 32 * 1024**2:
-            raise Invalid("image_pixels_exceeded" if still else "file_too_large")
-        frames: int = getattr(pic, "n_frames", 1)
-        if frames > 128:
-            raise Invalid("file_too_large")
-        if still and frames != 1:
-            raise Invalid("invalid_image_input")
-        if size and size != "auto" and size != f"{pic.width}x{pic.height}":
-            raise Invalid("image_size_mismatch")
-        pic.verify()
+        frames = _verify_image(pic, size, still)
     # In particular JPEG verify() alone need not read a single scan line.
     with Image.open(io.BytesIO(raw), formats=[formats[ext]]) as pic:
         pic.load()
         if ext == "gif" and not still:
-            if frames * pic.width * pic.height > 64 * 1024**2:
-                raise Invalid("file_too_large")
-            for frame in range(1, frames):
-                pic.seek(frame)
-                pic.load()
+            _load_gif(pic, frames)
         if preserve and (
             ext != "png" or raw[24] != 8 or pic.getexif().get(274, 1) != 1
         ):
             raise Invalid("image_preservation_unsupported")
         if mask_for:
-            if pic.size != mask_for:
-                raise Invalid("image_mask_size_mismatch")
-            if "A" not in pic.getbands() or pic.getchannel("A").getextrema()[0] != 0:
-                raise Invalid("invalid_image_mask")
+            _check_mask(pic, mask_for)
         opaque = False
         if preserve and not mask_for:
             # A PNG can also encode transparency via a palette or tRNS.
@@ -395,43 +439,14 @@ def mp4_boxes(raw: bytes, offset: int, end: int) -> Iterator[tuple[bytes, int, i
         offset += size
 
 
-def check_animation(
-    raw: bytes, first: int, last: int, options: AnimationOptions
-) -> int:
-    """Check the unfragmented AVC track requested from the hosted renderer."""
-
-    def box(bounds: Bounds, tag: bytes, skip: int = 0) -> Bounds:
-        start, end = bounds
-        for name, a, b in mp4_boxes(raw, start + skip, end):
-            if name == tag:
-                return a, b
-        raise Invalid("invalid_file")
-
-    def number(bounds: Bounds, offset: int, length: int = 4) -> int:
-        start, end = bounds
-        start += offset
-        if start + length > end:
-            raise Invalid("invalid_file")
-        return int.from_bytes(raw[start : start + length], "big")
-
-    track = (first, last)
-    timing = box(track, b"mdhd")
-    version = number(timing, 0, 1)
-    if version not in (0, 1):
-        raise Invalid("invalid_file")
-    scale = number(timing, 20 if version else 12)
-    ticks = number(timing, 24 if version else 16, 8 if version else 4)
-    samples = box(box(track, b"minf"), b"stbl")
-    sizes = box(samples, b"stsz")
-    fixed = number(sizes, 4)
-    frames = number(sizes, 8)
-    if sizes[1] - sizes[0] != 12 + (0 if fixed else 4 * frames):
-        raise Invalid("invalid_file")
-    codec = box(box(samples, b"stsd"), b"avc1", 8)
-    avc = box(codec, b"avcC", 78)
-    if avc[1] - avc[0] < 7 or number(avc, 0, 1) != 1:
-        raise Invalid("invalid_file")
-    width, height = number(codec, 24, 2), number(codec, 26, 2)
+def _check_animation_format(
+    scale: int,
+    ticks: int,
+    frames: int,
+    width: int,
+    height: int,
+    options: AnimationOptions,
+) -> None:
     if not (scale and ticks and frames >= 2 and 0 < width * height <= 4096 * 4096):
         raise Invalid("invalid_file")
     if (seconds := options.get("duration")) and abs(ticks / scale - seconds) > 0.1:
@@ -440,15 +455,89 @@ def check_animation(
         x, y = map(int, ratio.split(":"))
         if abs(width * y - height * x) > max(x, y):
             raise Invalid("video_format_mismatch")
+
+
+def _mp4_box(raw: bytes, bounds: Bounds, tag: bytes, skip: int = 0) -> Bounds:
+    start, end = bounds
+    for name, a, b in mp4_boxes(raw, start + skip, end):
+        if name == tag:
+            return a, b
+    raise Invalid("invalid_file")
+
+
+def _mp4_number(raw: bytes, bounds: Bounds, offset: int, length: int = 4) -> int:
+    start, end = bounds
+    start += offset
+    if start + length > end:
+        raise Invalid("invalid_file")
+    return int.from_bytes(raw[start : start + length], "big")
+
+
+def check_animation(
+    raw: bytes, first: int, last: int, options: AnimationOptions
+) -> int:
+    """Check the unfragmented AVC track requested from the hosted renderer."""
+
+    track = (first, last)
+    timing = _mp4_box(raw, track, b"mdhd")
+    version = _mp4_number(raw, timing, 0, 1)
+    if version not in (0, 1):
+        raise Invalid("invalid_file")
+    scale = _mp4_number(raw, timing, 20 if version else 12)
+    ticks = _mp4_number(raw, timing, 24 if version else 16, 8 if version else 4)
+    samples = _mp4_box(raw, _mp4_box(raw, track, b"minf"), b"stbl")
+    sizes = _mp4_box(raw, samples, b"stsz")
+    fixed = _mp4_number(raw, sizes, 4)
+    frames = _mp4_number(raw, sizes, 8)
+    if sizes[1] - sizes[0] != 12 + (0 if fixed else 4 * frames):
+        raise Invalid("invalid_file")
+    codec = _mp4_box(raw, _mp4_box(raw, samples, b"stsd"), b"avc1", 8)
+    avc = _mp4_box(raw, codec, b"avcC", 78)
+    if avc[1] - avc[0] < 7 or _mp4_number(raw, avc, 0, 1) != 1:
+        raise Invalid("invalid_file")
+    width, height = _mp4_number(raw, codec, 24, 2), _mp4_number(raw, codec, 26, 2)
+    _check_animation_format(scale, ticks, frames, width, height, options)
     if fixed:
         return fixed * frames
     total = 0
     for i in range(frames):
-        size = number(sizes, 12 + 4 * i)
+        size = _mp4_number(raw, sizes, 12 + 4 * i)
         if size == 0:
             raise Invalid("invalid_file")
         total += size
     return total
+
+
+def _video_tracks(raw: bytes, start: int, end: int) -> Iterator[Bounds]:
+    for tag, a, b in mp4_boxes(raw, start, end):
+        if tag != b"trak":
+            continue
+        for name, first, last in mp4_boxes(raw, a, b):
+            if name == b"mdia":
+                yield from _video_handlers(raw, first, last)
+
+
+def _video_handlers(raw: bytes, first: int, last: int) -> Iterator[Bounds]:
+    for key, p, q in mp4_boxes(raw, first, last):
+        if key == b"hdlr" and q >= p + 12 and raw[p + 8 : p + 12] == b"vide":
+            yield first, last
+
+
+def _check_movie(
+    raw: bytes,
+    start: int,
+    end: int,
+    animation: AnimationOptions | None,
+    video: bool,
+    required: int,
+) -> tuple[bool, int]:
+    for first, last in _video_tracks(raw, start, end):
+        if animation is not None:
+            if video:
+                raise Invalid("invalid_file")
+            required = check_animation(raw, first, last, animation)
+        video = True
+    return video, required
 
 
 def check_video(raw: bytes, *, animation: AnimationOptions | None = None) -> None:
@@ -461,25 +550,41 @@ def check_video(raw: bytes, *, animation: AnimationOptions | None = None) -> Non
         elif box == b"mdat" and b > a:
             media += b - a
         elif box == b"moov":
-            for tag, start, end in mp4_boxes(raw, a, b):
-                if tag != b"trak":
-                    continue
-                for name, first, last in mp4_boxes(raw, start, end):
-                    if name == b"mdia":
-                        for key, p, q in mp4_boxes(raw, first, last):
-                            if (
-                                key == b"hdlr"
-                                and q >= p + 12
-                                and raw[p + 8 : p + 12] == b"vide"
-                            ):
-                                if animation is not None:
-                                    if video:
-                                        raise Invalid("invalid_file")
-                                    required = check_animation(
-                                        raw, first, last, animation
-                                    )
-                                video = True
+            video, required = _check_movie(raw, a, b, animation, video, required)
     if not (ftyp and media and video) or required > media:
+        raise Invalid("invalid_file")
+
+
+def _check_mp3(raw: bytes) -> None:
+    # Validate an MPEG audio frame after an optional bounded ID3v2 tag.
+    start = 0
+    if raw.startswith(b"ID3"):
+        if len(raw) < 10 or max(raw[6:10]) >= 128:
+            raise Invalid("invalid_file")
+        start = 10 + sum(n << (7 * i) for i, n in enumerate(reversed(raw[6:10])))
+    head = raw[start : start + 4]
+    if (
+        len(head) != 4
+        or head[0] != 255
+        or head[1] & 0xE6 != 0xE2
+        or head[1] & 0x18 == 8
+        or head[2] & 0xF0 in (0, 240)
+        or head[2] & 12 == 12
+    ):
+        raise Invalid("invalid_file")
+    mpeg1 = head[1] & 24 == 24
+    speeds = (
+        (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+        if mpeg1
+        else (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+    )
+    rate = (44100, 48000, 32000)[(head[2] >> 2) & 3] // {24: 1, 16: 2, 0: 4}[
+        head[1] & 24
+    ]
+    length = (144000 if mpeg1 else 72000) * speeds[head[2] >> 4] // rate + (
+        (head[2] >> 1) & 1
+    )
+    if length + start > len(raw):
         raise Invalid("invalid_file")
 
 
@@ -496,36 +601,7 @@ def check_audio(raw: bytes, ext: str) -> None:
             ):
                 raise Invalid("invalid_file")
     else:
-        # Validate an MPEG audio frame after an optional bounded ID3v2 tag.
-        start = 0
-        if raw.startswith(b"ID3"):
-            if len(raw) < 10 or max(raw[6:10]) >= 128:
-                raise Invalid("invalid_file")
-            start = 10 + sum(n << (7 * i) for i, n in enumerate(reversed(raw[6:10])))
-        head = raw[start : start + 4]
-        if (
-            len(head) != 4
-            or head[0] != 255
-            or head[1] & 0xE6 != 0xE2
-            or head[1] & 0x18 == 8
-            or head[2] & 0xF0 in (0, 240)
-            or head[2] & 12 == 12
-        ):
-            raise Invalid("invalid_file")
-        mpeg1 = head[1] & 24 == 24
-        speeds = (
-            (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
-            if mpeg1
-            else (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
-        )
-        rate = (44100, 48000, 32000)[(head[2] >> 2) & 3] // {24: 1, 16: 2, 0: 4}[
-            head[1] & 24
-        ]
-        length = (144000 if mpeg1 else 72000) * speeds[head[2] >> 4] // rate + (
-            (head[2] >> 1) & 1
-        )
-        if length + start > len(raw):
-            raise Invalid("invalid_file")
+        _check_mp3(raw)
 
 
 def extract(ext: str, encoded: str) -> str | None:
@@ -557,13 +633,33 @@ def unfence(value: str) -> str:
     return clean
 
 
-def table(text: str) -> Rows:
-    raw = unfence(text)
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        data = None
+def _text_rows(raw: str) -> list[Sequence[object]]:
     rows: list[Sequence[object]] = []
+    lines = raw.splitlines()
+    # A Markdown table may be preceded by prose. Only take the table.
+    for i, line in enumerate(lines[1:], 1):
+        if (
+            "|" in line
+            and re.fullmatch(r"[\s:|\-]+", line)
+            and "-" in line
+            and "|" in lines[i - 1]
+        ):
+            rows.append([v.strip() for v in lines[i - 1].strip().strip("|").split("|")])
+            for entry in lines[i + 1 :]:
+                if "|" not in entry:
+                    break
+                rows.append([v.strip() for v in entry.strip().strip("|").split("|")])
+            break
+    if not rows:
+        try:
+            dialect = csv.Sniffer().sniff(raw[:4096], delimiters=",\t;")
+            rows = list(csv.reader(io.StringIO(raw), dialect, strict=True))
+        except csv.Error:
+            rows = [[line] for line in lines]
+    return rows
+
+
+def _unwrap_rows(data: object, rows: list[Sequence[object]]) -> object:
     if isinstance(data, dict):
         if isinstance(data.get("rows"), list):
             headers = data.get("headers", data.get("columns"))
@@ -572,39 +668,10 @@ def table(text: str) -> Rows:
                 rows.append(headers)
         else:
             data = [data]
-    if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
-        keys = list(dict.fromkeys(k for r in data for k in r))
-        if len(keys) > MAX_COLS or len(keys) * (len(data) + 1) > MAX_CELLS:
-            raise Invalid("document_too_large")
-        rows = [keys] + [[r.get(k) for k in keys] for r in data]
-    elif isinstance(data, list) and data and all(isinstance(x, list) for x in data):
-        rows.extend(data)
-    else:
-        lines = raw.splitlines()
-        # A Markdown table may be preceded by prose. Only take the table.
-        for i, line in enumerate(lines[1:], 1):
-            if (
-                "|" in line
-                and re.fullmatch(r"[\s:|\-]+", line)
-                and "-" in line
-                and "|" in lines[i - 1]
-            ):
-                rows.append(
-                    [v.strip() for v in lines[i - 1].strip().strip("|").split("|")]
-                )
-                for entry in lines[i + 1 :]:
-                    if "|" not in entry:
-                        break
-                    rows.append(
-                        [v.strip() for v in entry.strip().strip("|").split("|")]
-                    )
-                break
-        if not rows:
-            try:
-                dialect = csv.Sniffer().sniff(raw[:4096], delimiters=",\t;")
-                rows = list(csv.reader(io.StringIO(raw), dialect, strict=True))
-            except csv.Error:
-                rows = [[line] for line in lines]
+    return data
+
+
+def _check_table_size(rows: list[Sequence[object]]) -> None:
     cols = max(map(len, rows), default=0)
     if (
         not cols
@@ -613,6 +680,26 @@ def table(text: str) -> Rows:
         or len(rows) * cols > MAX_CELLS
     ):
         raise Invalid("document_too_large")
+
+
+def table(text: str) -> Rows:
+    raw = unfence(text)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    rows: list[Sequence[object]] = []
+    data = _unwrap_rows(data, rows)
+    if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
+        keys = list(dict.fromkeys(k for r in data for k in r))
+        if len(keys) > MAX_COLS or len(keys) * (len(data) + 1) > MAX_CELLS:
+            raise Invalid("document_too_large")
+        rows = [keys] + [[r.get(k) for k in keys] for r in data]
+    elif isinstance(data, list) and data and all(isinstance(x, list) for x in data):
+        rows.extend(data)
+    elif not rows:
+        rows = _text_rows(raw)
+    _check_table_size(rows)
     return [[cell_value(v) for v in row] for row in rows]
 
 
@@ -804,6 +891,52 @@ def export(ext: str, text: str) -> bytes:
     return out.getvalue()
 
 
+def _extract_parts(files: list[tuple[str, str]]) -> list[str | None]:
+    parts = []
+    size = 0
+    for ext, content in files:
+        item = extract(ext, content)
+        size += len((item or "").encode())
+        if size > MAX_TEXT:
+            raise Invalid("document_too_large")
+        parts.append(item)
+    return parts
+
+
+def _image_format(raw: bytes) -> str:
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return "webp"
+    return "png"
+
+
+def _provider_image(request: ImageRequest) -> ImageResult:
+    raw = base64.b64decode(request["data"], validate=True)
+    if not raw or len(raw) > 6 * 1024**2:
+        raise Invalid("invalid_provider_file")
+    ext = request.get("expected")
+    if not ext:
+        ext = _image_format(raw)
+    if ext == "svg":
+        width, height = check_svg(raw)
+        if request["size"] != "auto" and request["size"] != f"{width:g}x{height:g}":
+            raise Invalid("image_size_mismatch")
+    else:
+        (width, height), _ = check_image(
+            raw, ext, size=request["size"], still=ext != "gif"
+        )
+    if ratio := request.get("ratio"):
+        w, h = map(float, ratio.split(":"))
+        # Aspect-only models round to their own pixel grids.
+        if abs(width * h / (height * w) - 1) > 0.05:
+            raise Invalid("image_ratio_mismatch")
+    image: ImageResult = {"ok": True, "ext": ext}
+    if request.get("preserve"):
+        image["data"] = preserve_pixels(raw, request["preserve"])
+    return image
+
+
 def main() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (10, 11))
     resource.setrlimit(resource.RLIMIT_AS, (384 * 1024**2, 384 * 1024**2))
@@ -813,51 +946,13 @@ def main() -> None:
         request = json.load(sys.stdin)
         response: ImageInputs | ImageResult | dict[str, object]
         if request["op"] == "extract":
-            parts = []
-            size = 0
-            for ext, content in request["files"]:
-                item = extract(ext, content)
-                size += len((item or "").encode())
-                if size > MAX_TEXT:
-                    raise Invalid("document_too_large")
-                parts.append(item)
-            response = {"parts": parts}
+            response = {"parts": _extract_parts(request["files"])}
         elif request["op"] == "check_image_inputs":
             response = check_image_inputs(
                 request["files"], request.get("mask"), request.get("preserve", False)
             )
         elif request["op"] == "check_image":
-            raw = base64.b64decode(request["data"], validate=True)
-            if not raw or len(raw) > 6 * 1024**2:
-                raise Invalid("invalid_provider_file")
-            ext = request.get("expected")
-            if not ext:
-                if raw.startswith(b"\xff\xd8\xff"):
-                    ext = "jpg"
-                elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-                    ext = "webp"
-                else:
-                    ext = "png"
-            if ext == "svg":
-                width, height = check_svg(raw)
-                if (
-                    request["size"] != "auto"
-                    and request["size"] != f"{width:g}x{height:g}"
-                ):
-                    raise Invalid("image_size_mismatch")
-            else:
-                (width, height), _ = check_image(
-                    raw, ext, size=request["size"], still=ext != "gif"
-                )
-            if ratio := request.get("ratio"):
-                w, h = map(float, ratio.split(":"))
-                # Aspect-only models round to their own pixel grids.
-                if abs(width * h / (height * w) - 1) > 0.05:
-                    raise Invalid("image_ratio_mismatch")
-            image: ImageResult = {"ok": True, "ext": ext}
-            if request.get("preserve"):
-                image["data"] = preserve_pixels(raw, request["preserve"])
-            response = image
+            response = _provider_image(request)
         elif request["op"] == "check_video":
             check_video(
                 base64.b64decode(request["data"], validate=True),
