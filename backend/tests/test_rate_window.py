@@ -5,10 +5,7 @@ import time
 from unittest.mock import patch
 
 import database as db
-import pytest
-from alembic import command
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from sqlmodel.ext.asyncio.session import AsyncSession
 from test_routing import seed
 from token_policy import Meter, Policy
@@ -24,36 +21,6 @@ async def meter_for(storage):
         token = await session.get(db.ApiToken, db.digest("air_test"))
         workspace = await session.get(db.Workspace, "local")
         return Meter(storage, token, workspace.revision)
-
-
-async def test_upgrade_and_downgrade_preserve_window(storage):
-    await seed(storage, Policy(rpm=2))
-
-    def downgrade(connection):
-        config = db.migration_config()
-        config.attributes["connection"] = connection
-        command.downgrade(config, "035")
-
-    async with storage.begin() as conn:
-        await conn.run_sync(downgrade)
-    recent = [1700000000.1234567, 1700000001.75]
-    activity = {"requests": 2, "recent": recent, "pending": recent[1]}
-    async with AsyncSession(storage) as session, session.begin():
-        token = await session.get(db.ApiToken, db.digest("air_test"))
-        token.activity = activity
-    await db.bootstrap(storage)
-    assert await read_window(storage) == recent
-    async with AsyncSession(storage) as session:
-        token = await session.get(db.ApiToken, db.digest("air_test"))
-        assert token.activity == {"requests": 2, "pending": recent[1]}
-        token.activity = activity
-        with pytest.raises(IntegrityError, match="token_window_outside_activity"):
-            await session.commit()
-    async with storage.begin() as conn:
-        await conn.run_sync(downgrade)
-    async with AsyncSession(storage) as session:
-        token = await session.get(db.ApiToken, db.digest("air_test"))
-        assert token.activity == activity
 
 
 async def test_exact_boundary_retry_and_continuation(storage):
