@@ -908,6 +908,9 @@ ALTER TABLE ONLY sessionpin
 ALTER TABLE ONLY storedresponse
     ADD CONSTRAINT storedresponse_owner_fkey FOREIGN KEY (owner) REFERENCES workspace(id) ON DELETE CASCADE;
     """)
+    op.execute(
+        "INSERT INTO costhistory(applied) VALUES (floor(extract(epoch from now()))::bigint)"
+    )
 
 
 def downgrade():
