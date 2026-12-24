@@ -36,11 +36,15 @@ def check_issue(kind: str, title: str, body: str) -> list[str]:
     clean = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
     headings = list(re.finditer(r"(?m)^### ([^\n]+)$", clean))
     expected = FORMS[kind]
-    if tuple(match.group(1) for match in headings) != tuple(label for label, _ in expected):
+    if tuple(match.group(1) for match in headings) != tuple(
+        label for label, _ in expected
+    ):
         errors.append("Keep the issue form field labels and order.")
         return errors
 
-    for index, ((label, required), match) in enumerate(zip(expected, headings, strict=True)):
+    for index, ((label, required), match) in enumerate(
+        zip(expected, headings, strict=True)
+    ):
         end = headings[index + 1].start() if index + 1 < len(headings) else None
         value = clean[match.end() : end].strip()
         if required and (not value or value == "_No response_"):

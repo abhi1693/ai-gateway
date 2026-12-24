@@ -24,6 +24,7 @@
   <a href="#configuration-and-examples">Configuration and examples</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="SECURITY.md">Security</a> ·
+  <a href="ACCESSIBILITY.md">Accessibility</a> ·
   <a href="LICENSE">License</a>
 </p>
 

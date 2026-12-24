@@ -36,7 +36,11 @@ def check_body(body: str) -> list[str]:
         return [f"Use the template headings in order: {', '.join(HEADINGS)}"]
 
     sections = {
-        name: clean[match.end() : (headings[index + 1].start() if index + 1 < len(headings) else None)].strip()
+        name: clean[
+            match.end() : (
+                headings[index + 1].start() if index + 1 < len(headings) else None
+            )
+        ].strip()
         for index, (name, match) in enumerate(zip(HEADINGS, headings, strict=True))
     }
     errors: list[str] = []
@@ -45,13 +49,21 @@ def check_body(body: str) -> list[str]:
             errors.append(f"Fill in '{name}'.")
 
     verification = sections["Verification"]
-    rows = [line.strip() for line in verification.splitlines() if line.strip().startswith("|")]
+    rows = [
+        line.strip()
+        for line in verification.splitlines()
+        if line.strip().startswith("|")
+    ]
     if len(rows) < 3 or rows[:2] != ["| Check or scenario | Result |", "| --- | --- |"]:
         errors.append("Keep the verification table and add at least one result row.")
     elif not any(
-        len(cells := [cell.strip() for cell in row.strip("|").split("|")]) == 2 and all(cells) for row in rows[2:]
+        len(cells := [cell.strip() for cell in row.strip("|").split("|")]) == 2
+        and all(cells)
+        for row in rows[2:]
     ):
-        errors.append("Fill in a check or scenario and its result in the verification table.")
+        errors.append(
+            "Fill in a check or scenario and its result in the verification table."
+        )
 
     impact_lines = sections["Impact and rollout"].splitlines()
     found_impacts = []
@@ -65,10 +77,14 @@ def check_body(body: str) -> list[str]:
         errors.append("Fill in each impact bullet; use 'None' when it does not apply.")
 
     checklist_lines = [
-        line.strip() for line in sections["Review checklist"].splitlines() if line.strip().startswith("- [")
+        line.strip()
+        for line in sections["Review checklist"].splitlines()
+        if line.strip().startswith("- [")
     ]
     expected = [f"- [x] {item}" for item in CHECKLIST]
-    if [line.lower() for line in checklist_lines] != [line.lower() for line in expected]:
+    if [line.lower() for line in checklist_lines] != [
+        line.lower() for line in expected
+    ]:
         errors.append("Keep and complete all four template checklist items.")
     return errors
 
