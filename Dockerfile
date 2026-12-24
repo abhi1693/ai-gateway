@@ -14,7 +14,7 @@ COPY frontend/next.config.ts frontend/tsconfig.json ./
 COPY frontend/src/ ./src/
 RUN npm run build
 
-FROM alpine:3.24@sha256:71e9b7bae160ba167fa17414401b94cbcdaf3c32feeab9298bd794a2a0614c35
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG APP_VERSION=dev
 LABEL org.opencontainers.image.version=$APP_VERSION
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates font-dejavu libpq libatomic libstdc++ bubblewrap python3 git curl jq ripgrep tini tzdata \
