@@ -218,6 +218,8 @@ jobs:
 
   containers:
     needs: validation
+    # Validation already checks whether Sonar was allowed to skip.
+    if: ${{ !cancelled() && needs.validation.result == 'success' }}
     uses: ./.github/workflows/containers.yml
     # The shared workflow declares these permissions even in verification mode.
     permissions:
