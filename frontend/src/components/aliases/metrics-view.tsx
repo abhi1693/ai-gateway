@@ -181,8 +181,11 @@ export function MetricsView({ data }: Readonly<{ data: Report }>) {
           { label: "Tokens", render: (r) => number(r.tokens) },
           {
             label: "Feedback",
-            render: (r) =>
-              r.accepted == null ? "—" : r.accepted ? "Accepted" : "Rejected",
+            render: (r) => {
+              if (r.accepted == null) return "—";
+              if (r.accepted) return "Accepted";
+              return "Rejected";
+            },
           },
         ]}
       />

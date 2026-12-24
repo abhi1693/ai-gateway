@@ -27,13 +27,16 @@ export function AliasPreview({
     entry,
   } = summarize(alias, graph, config);
   const restricted = alias.evaluator || alias.decision || entry.search;
-  const reply = varies
-    ? "The selected target determines whether it can reuse the first answer."
-    : !value.response
-      ? "Starts another provider call."
-      : kept
-        ? "Reuses the completed answer for " + duration(value.ttl) + "."
-        : "Joins if the first request is still running. Otherwise it starts a new call.";
+  let reply;
+  if (varies)
+    reply =
+      "The selected target determines whether it can reuse the first answer.";
+  else if (!value.response) reply = "Starts another provider call.";
+  else if (kept)
+    reply = "Reuses the completed answer for " + duration(value.ttl) + ".";
+  else
+    reply =
+      "Joins if the first request is still running. Otherwise it starts a new call.";
   return (
     <div className="detail-stack" aria-live="polite">
       <DetailSection

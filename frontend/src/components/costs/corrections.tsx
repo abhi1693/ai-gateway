@@ -1,5 +1,6 @@
 "use client";
 
+import { fieldText } from "@/lib/field-value";
 import { confirmed } from "@/components/notifications";
 
 import { AmountField } from "@/components/costs/amount-field";
@@ -95,7 +96,7 @@ export function Corrections({
                     revision: entry.revision,
                     ...(choice === "provider_evidence"
                       ? {
-                          usd: String(fields.get("amount")),
+                          usd: fieldText(fields.get("amount")),
                           reference: entry.reference,
                         }
                       : {}),
@@ -106,7 +107,7 @@ export function Corrections({
                     call_id: x.id,
                     revision: x.revision,
                   }))
-                : csv(String(fields.get("lines")));
+                : csv(fieldText(fields.get("lines")));
             if (!entries.length) throw new Error("Add at least one call.");
             adjust.mutate({ reason: choice, entries });
           } catch (e) {

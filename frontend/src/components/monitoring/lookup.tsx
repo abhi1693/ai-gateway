@@ -1,3 +1,4 @@
+import { fieldText } from "@/lib/field-value";
 import { visit, scopedHref } from "@/lib/navigation";
 import { Form, Button, Icon, Input, Label } from "@/ui/atoms";
 import { Search } from "lucide-react";
@@ -13,7 +14,7 @@ export function Lookup({
         action={scopedHref(list)}
         method="get"
         onSubmit={(values) => {
-          const id = String(values.get("id")).trim().toLowerCase();
+          const id = fieldText(values.get("id")).trim().toLowerCase();
           // An exact ID should find its record even outside the current period.
           visit(
             tracePattern.test(id)

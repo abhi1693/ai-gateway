@@ -57,12 +57,11 @@ export function JobDraft({
     .filter((m) => m.text)
     .map((m) => ({ ...m, attachments: undefined }));
   const answer = result ? responseLine(result, job.id) : null;
-  const output =
-    requested === "audio"
-      ? (answer?.files?.find((f) => f.kind === "audio")?.ext ?? "auto")
-      : requested === "mp4"
-        ? "video"
-        : requested;
+  let output;
+  if (requested === "audio")
+    output = answer?.files?.find((f) => f.kind === "audio")?.ext ?? "auto";
+  else if (requested === "mp4") output = "video";
+  else output = requested;
   if (continuing && answer?.text)
     messages.push({ ...answer, files: undefined, attachments: undefined });
   const initial: Start = {

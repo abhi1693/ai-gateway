@@ -28,6 +28,8 @@ from job_submission import PRIVATE, JobSubmission
 from router_json import render
 from starlette.datastructures import FormData, UploadFile
 
+JSONL_MEDIA_TYPE = "application/jsonl"
+
 CHAT = "/v1/chat/completions"
 MAX_ITEMS = 100
 
@@ -284,7 +286,7 @@ def install(
         meter = request.scope["token_meter"]
         if not file_id.startswith(("file-out-batch_", "file-err-batch_")):
             raw = await store.input_file(meter, file_id)
-            return Response(raw, media_type="application/jsonl", headers=PRIVATE)
+            return Response(raw, media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)
         rows = await store.groups(meter, file_id.split("-", 2)[2])
         view = await compute(store.describe, rows)
         if file_id not in (view["output_file_id"], view["error_file_id"]):
@@ -305,7 +307,7 @@ def install(
                 for i in view["items"]
                 if "error" in i
             )
-            return Response(failures, media_type="application/jsonl", headers=PRIVATE)
+            return Response(failures, media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)
 
         async def stream() -> AsyncIterator[bytes]:
             for item in view["items"]:
@@ -317,6 +319,4 @@ def install(
                     return
                 yield await compute(output_line, item, response.body)
 
-        return StreamingResponse(
-            stream(), media_type="application/jsonl", headers=PRIVATE
-        )
+        return StreamingResponse(stream(), media_type=JSONL_MEDIA_TYPE, headers=PRIVATE)

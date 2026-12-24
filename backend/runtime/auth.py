@@ -28,6 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import col
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+SIGN_IN_UNAVAILABLE = "Sign-in not configured"
+
 ALGS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "EdDSA"]
 
 
@@ -191,7 +193,7 @@ def auth_routes(
 
     def request_origin(request: Request) -> str:
         if not cfg:
-            raise HTTPException(503, "Sign-in not configured")
+            raise HTTPException(503, SIGN_IN_UNAVAILABLE)
         hosts = request.headers.getlist("host")
         if len(hosts) != 1 or hosts[0] not in origins:
             raise HTTPException(400, "Unrecognized sign-in host")
@@ -269,7 +271,7 @@ def auth_routes(
 
     async def metadata() -> dict[str, Any]:
         if not cfg:
-            raise HTTPException(503, "Sign-in not configured")
+            raise HTTPException(503, SIGN_IN_UNAVAILABLE)
         doc = await get_json(
             "GET", cfg.issuer.rstrip("/") + "/.well-known/openid-configuration"
         )
@@ -421,7 +423,7 @@ def auth_routes(
     async def callback(request: Request) -> RedirectResponse:
         origin = request_origin(request)
         if not cfg:
-            raise HTTPException(503, "Sign-in not configured")
+            raise HTTPException(503, SIGN_IN_UNAVAILABLE)
         async with AsyncSession(engine) as s, s.begin():
             record = await s.get(
                 db.Browser,

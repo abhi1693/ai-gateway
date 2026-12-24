@@ -169,8 +169,9 @@ async def test_invalid_output_is_not_recorded_as_success():
     meter = Mock(searxng=False)
     async with AsyncExitStack() as stack:
         call = ProviderCall("m", meter, None, stack, native=native)
+        incomplete = chat(None, "tool_calls", tool_calls=[{"id": "x"}])
         with pytest.raises(ValueError):
-            await call.result(chat(None, "tool_calls", tool_calls=[{"id": "x"}]))
+            await call.result(incomplete)
     meter.observation.completed.assert_not_called()
 
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { fieldText } from "@/lib/field-value";
 import { confirmed } from "@/components/notifications";
 
 import { AmountField } from "@/components/costs/amount-field";
@@ -54,11 +55,11 @@ export function Statements({
           className="cost-fields"
           onSubmit={(form) => {
             create.mutate({
-              provider: String(form.get("provider")),
-              connection_id: String(form.get("connection")) || null,
-              start: seconds(String(form.get("start"))),
-              end: seconds(String(form.get("end"))) + 86400,
-              usd: String(form.get("amount")),
+              provider: fieldText(form.get("provider")),
+              connection_id: fieldText(form.get("connection")) || null,
+              start: seconds(fieldText(form.get("start"))),
+              end: seconds(fieldText(form.get("end"))) + 86400,
+              usd: fieldText(form.get("amount")),
             });
           }}
         >

@@ -70,12 +70,12 @@ export function TargetEditor({
         const weighted =
           strategy === "weighted_round_robin" ||
           !!(failover && weighted_fallbacks && index > 0);
-        const percentage =
-          strategy === "round_robin"
-            ? share(targets, target, false)
-            : weighted
-              ? share(failover ? targets.slice(1) : targets, target)
-              : undefined;
+        let percentage;
+        if (strategy === "round_robin")
+          percentage = share(targets, target, false);
+        else if (weighted)
+          percentage = share(failover ? targets.slice(1) : targets, target);
+        else percentage = undefined;
         return (
           <TargetRow
             {...sources}

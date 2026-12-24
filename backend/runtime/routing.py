@@ -51,6 +51,11 @@ if TYPE_CHECKING:
     Financial = Callable[["Candidate", Decimal | None, str | None], str | None]
     Capabilities = Callable[[str, str, dict[str, Any], Alias], str | None]
 
+SUBSCRIPTION_BUDGET_UNAVAILABLE = "Subscription budget reached or unknown"
+UNSUPPORTED_REASONING = "Unsupported reasoning effort"
+CONNECTION_COOLING_DOWN = "Connection cooling down"
+QUOTA_EXHAUSTED = "Quota exhausted"
+
 
 class CircuitSnapshot(NamedTuple):
     model: str
@@ -351,10 +356,10 @@ def available_quota(report: dict[str, Any] | None, model: str) -> bool:
 
 
 _SKIP_REASONS = {
-    "Connection cooling down": "circuit_open",
+    CONNECTION_COOLING_DOWN: "circuit_open",
     "Connection busy": "provider_busy",
-    "Subscription budget reached or unknown": "quota_exhausted",
-    "Quota exhausted": "quota_exhausted",
+    SUBSCRIPTION_BUDGET_UNAVAILABLE: "quota_exhausted",
+    QUOTA_EXHAUSTED: "quota_exhausted",
     "Subscription unavailable": "codex_unavailable",
     "Model unavailable": "model_unavailable",
 }
@@ -407,11 +412,11 @@ def check_exclusions(
     """Report the highest-priority exclusion before the first dispatch."""
     if all(models is None for models in catalogs):
         raise HTTPException(503, "model_catalog_unavailable")
-    if any(c.reason == "Connection cooling down" for c in rows):
+    if any(c.reason == CONNECTION_COOLING_DOWN for c in rows):
         delay = min(
             cooling.get((c.connection, c.model)) or cooling[(c.connection, "")]
             for c in rows
-            if c.reason == "Connection cooling down"
+            if c.reason == CONNECTION_COOLING_DOWN
         )
         raise HTTPException(
             503, "provider_cooling_down", headers={"Retry-After": str(delay)}
@@ -423,8 +428,8 @@ def check_exclusions(
         for c in rows
         if c.reason
         in {
-            "Subscription budget reached or unknown",
-            "Quota exhausted",
+            SUBSCRIPTION_BUDGET_UNAVAILABLE,
+            QUOTA_EXHAUSTED,
             "Quota below reserve or unknown",
         }
     ]
@@ -445,7 +450,7 @@ def check_exclusions(
         raise HTTPException(
             429, "quota_unavailable", headers={"Retry-After": str(delay)}
         )
-    if any(c.reason == "Unsupported reasoning effort" for c in rows):
+    if any(c.reason == UNSUPPORTED_REASONING for c in rows):
         raise HTTPException(400, "unsupported_reasoning_effort")
     for candidate in rows:
         if candidate.reason == "unsupported_validation_schema":
@@ -609,9 +614,9 @@ def evaluate(
     ):
         c.budget_delay = quota_delay(profile.quota_caps, item.get("quota"))
         if c.budget_delay:
-            return "Subscription budget reached or unknown"
+            return SUBSCRIPTION_BUDGET_UNAVAILABLE
     if not replay and not available_quota(item.get("quota"), model):
-        return "Quota exhausted"
+        return QUOTA_EXHAUSTED
     if not replay and not reserve_available(
         item.get("quota"), model, alias.quota_reserve_pct
     ):
@@ -736,9 +741,9 @@ class _RequestOptions:
             if not self.schema_valid:
                 issue = "unsupported_validation_schema"
         if effort and options_data.setdefault("reasoning_effort", effort) != effort:
-            issue = "Unsupported reasoning effort"
+            issue = UNSUPPORTED_REASONING
         if issue == "alias_effort_conflict":
-            issue = "Unsupported reasoning effort"
+            issue = UNSUPPORTED_REASONING
         reserve = (
             searxng.RESERVE
             if searxng.requested(options_data) and not searxng.requested(data)

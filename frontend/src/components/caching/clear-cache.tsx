@@ -25,11 +25,10 @@ export function ClearCache({
   compact?: boolean;
 }>) {
   const client = useQueryClient();
-  const title = row
-    ? "Clear " + row.name + "?"
-    : alias
-      ? "Clear responses for " + alias + "?"
-      : "Clear all workspace caches?";
+  let title;
+  if (row) title = "Clear " + row.name + "?";
+  else if (alias) title = "Clear responses for " + alias + "?";
+  else title = "Clear all workspace caches?";
   return (
     <Confirm
       label={row ? "Clear cache" : alias ? "Clear responses" : "Clear all"}

@@ -54,6 +54,8 @@ from token_policy import Meter
 from video_delivery import VideoError
 from websockets.exceptions import WebSocketException
 
+EVENT_STREAM_TYPE = "text/event-stream"
+
 type Payload = dict[str, Any]
 
 if TYPE_CHECKING:
@@ -624,7 +626,7 @@ class ProviderCall:
                 routed=bool(self.run and self.run.alias),
             )
         if data.get("audio", {}).get("format") == "pcm16":
-            if mime != "text/event-stream":
+            if mime != EVENT_STREAM_TYPE:
                 return failure(502, "invalid_provider_stream")
             result = await openrouter_audio.collect(upstream, model, meter)
             message = result["choices"][0]["message"]
@@ -632,18 +634,14 @@ class ProviderCall:
                 message.get("content") or ""
             )
             return await self.result(result, size, checked_media=True)
-        if (
-            protocol == "messages"
-            and data.get("stream")
-            and mime == "text/event-stream"
-        ):
+        if protocol == "messages" and data.get("stream") and mime == EVENT_STREAM_TYPE:
             return self.stream(
                 claude_output.stream(
                     upstream, data, self.public_model, meter, include_usage
                 ),
                 stack,
             )
-        if protocol == "responses" and mime == "text/event-stream":
+        if protocol == "responses" and mime == EVENT_STREAM_TYPE:
             if data.get("stream"):
                 return self.stream(
                     grok_responses.stream(
@@ -660,7 +658,7 @@ class ProviderCall:
             return await self.result(
                 result, len(result["choices"][0]["message"]["content"] or "")
             )
-        if data.get("stream") and mime == "text/event-stream":
+        if data.get("stream") and mime == EVENT_STREAM_TYPE:
             return self.stream(
                 events(
                     upstream,

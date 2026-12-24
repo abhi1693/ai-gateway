@@ -115,13 +115,11 @@ export function CacheEntries({ row }: Readonly<{ row: ConnectionInfo }>) {
     });
   }
   const unavailable = !row.available || query.isError;
-  const empty = unavailable
-    ? "Could not load cached responses."
-    : query.isPending
-      ? "Loading cached responses…"
-      : search
-        ? "No matching cached responses."
-        : "No cached responses.";
+  let empty;
+  if (unavailable) empty = "Could not load cached responses.";
+  else if (query.isPending) empty = "Loading cached responses…";
+  else if (search) empty = "No matching cached responses.";
+  else empty = "No cached responses.";
   return (
     <DetailSection
       title="Cached responses"

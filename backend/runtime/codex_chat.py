@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from token_policy import Meter
     from websockets.asyncio.client import ClientConnection
 
+ITEM_STARTED = "item/started"
+ITEM_COMPLETED = "item/completed"
+
 
 class ImageURL(TypedDict):
     url: str
@@ -507,11 +510,11 @@ class _TurnText:
             if parts is None:
                 return None
             content = params["delta"]
-        elif method in ("item/started", "item/completed"):
+        elif method in (ITEM_STARTED, ITEM_COMPLETED):
             item = params["item"]
             if item["type"] != "agentMessage":
                 return None
-            if method == "item/started":
+            if method == ITEM_STARTED:
                 if item.get("phase") == "final_answer":
                     self.pending.setdefault(item["id"], [])
                 return None
@@ -645,9 +648,9 @@ async def _item_fragment(
     searches: set[str],
     meter: "Meter | None",
 ) -> str | None:
-    if method in ("item/started", "item/completed"):
+    if method in (ITEM_STARTED, ITEM_COMPLETED):
         item = params["item"]
-        completed = method == "item/completed"
+        completed = method == ITEM_COMPLETED
         if item["type"] == "webSearch":
             _record_web_item(item, completed, searches, meter)
             return None

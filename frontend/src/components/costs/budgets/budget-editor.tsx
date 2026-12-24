@@ -1,6 +1,7 @@
 "use client";
 
-import { tidy } from "./amount";
+import { fieldText } from "@/lib/field-value";
+import { tidy, quotaWindow } from "./amount";
 import { confirmed } from "@/components/notifications";
 
 import {
@@ -197,7 +198,9 @@ export function BudgetEditor({
               scope,
               subject:
                 existing?.subject ??
-                (hidden ? choices[0][0] : String(values.get("subject")).trim()),
+                (hidden
+                  ? choices[0][0]
+                  : fieldText(values.get("subject")).trim()),
               mode,
               token_counting: counting,
               safety_margin_pct:
@@ -207,7 +210,7 @@ export function BudgetEditor({
               period,
               period_count: count,
               provider: scope === "model" && provider ? provider : null,
-              limit_usd: String(values.get("amount")).trim(),
+              limit_usd: fieldText(values.get("amount")).trim(),
             });
           }}
         >
@@ -431,13 +434,7 @@ export function BudgetEditor({
 }
 
 function SubscriptionFields({ row }: Readonly<{ row: WindowBudget }>) {
-  const minutes = Number(row.minutes);
-  const window =
-    minutes % 1440 === 0
-      ? minutes / 1440 + (minutes === 1440 ? " day" : " days")
-      : minutes % 60 === 0
-        ? minutes / 60 + (minutes === 60 ? " hour" : " hours")
-        : minutes + (minutes === 1 ? " minute" : " minutes");
+  const windowLabel = quotaWindow(Number(row.minutes));
   return (
     <>
       <Field label="Provider account">
@@ -463,7 +460,7 @@ function SubscriptionFields({ row }: Readonly<{ row: WindowBudget }>) {
             )}
           </Field>
           <Field label="Reset every">
-            {(props) => <Input {...props} readOnly value={window} />}
+            {(props) => <Input {...props} readOnly value={windowLabel} />}
           </Field>
         </div>
         <small id="budget-next-reset">

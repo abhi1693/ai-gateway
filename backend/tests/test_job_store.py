@@ -45,8 +45,9 @@ async def test_runner_rejects_incomplete_claim(storage, queued, missing):
     claim = await job_store.claim(storage)
     assert claim.id == queued.id
     setattr(claim, missing, None)
+    jobs = Router(storage).jobs
     with pytest.raises(LostClaim):
-        await Router(storage).jobs.execute(claim)
+        await jobs.execute(claim)
 
 
 async def test_only_current_claim_can_renew_or_finish(storage, queued):

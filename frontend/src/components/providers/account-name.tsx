@@ -22,12 +22,12 @@ export function AccountName({
     (Object.hasOwn(data.providers, name) ||
       data.subscriptions.includes(name) ||
       data.managed_accounts.includes(name));
-  const error =
-    name === "codex"
-      ? "The name codex is reserved. Choose another name."
-      : taken
-        ? "This account name is already in use in this workspace."
-        : undefined;
+  let error;
+  if (name === "codex")
+    error = "The name codex is reserved. Choose another name.";
+  else if (taken)
+    error = "This account name is already in use in this workspace.";
+  else error = undefined;
   return (
     <Field
       className="wide"

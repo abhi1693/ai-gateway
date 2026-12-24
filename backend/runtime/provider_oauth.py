@@ -31,6 +31,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlmodel import col
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+AUTHORIZATION_EXPIRED = "Authorization expired. Start again."
+
 # Shared public device client used by Grok Build integrations.
 XAI_CLIENT = "b1a00492-073a-47ea-816f-4c329264a828"
 XAI_DEVICE = "https://auth.x.ai/oauth2/device/code"
@@ -556,7 +558,7 @@ class AuthorizationAttempts:
                     ):
                         return {**account, "owner": owner}
                 break
-        raise HTTPException(404, "Authorization expired. Start again.")
+        raise HTTPException(404, AUTHORIZATION_EXPIRED)
 
     async def begin(
         self,
@@ -608,7 +610,7 @@ class AuthorizationAttempts:
         key = (user["owner"], kind)
         current, flow = self._pending.get(key, (None, None))
         if not flow or current != state or flow.csrf != user["csrf"]:
-            raise HTTPException(404, "Authorization expired. Start again.")
+            raise HTTPException(404, AUTHORIZATION_EXPIRED)
         return flow
 
     def take(
@@ -621,7 +623,7 @@ class AuthorizationAttempts:
     ) -> Attempt:
         flow = self.find(user, kind, state)
         if flow.manual != manual:
-            raise HTTPException(404, "Authorization expired. Start again.")
+            raise HTTPException(404, AUTHORIZATION_EXPIRED)
         # Claim before yielding so a code cannot be submitted twice.
         self._pending.pop((user["owner"], kind))
         return flow

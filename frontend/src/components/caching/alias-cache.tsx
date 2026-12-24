@@ -45,11 +45,10 @@ export function AliasCache({
       );
     if (alias.enabled === false) return "This alias is disabled.";
     const selected = alias.cache?.[layer]?.policy ?? "inherit";
-    return selected === "inherit"
-      ? "Workspace default · " + policies[prior.value]
-      : selected === "on"
-        ? "Enabled for this alias."
-        : "Disabled for this alias and routes through it.";
+    if (selected === "inherit")
+      return "Workspace default · " + policies[prior.value];
+    if (selected === "on") return "Enabled for this alias.";
+    return "Disabled for this alias and routes through it.";
   }
   const writes = prompt.allow_explicit_writes;
   const exact = result.mode === "exact";

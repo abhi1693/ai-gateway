@@ -17,6 +17,9 @@ from .transport import ERRORS, CapabilityMap, CatalogError, FactMap, Payload, bo
 if TYPE_CHECKING:
     from token_policy import Meter
 
+MODEL_PREFIX = "models/"
+OPENAI_SUFFIX = "/openai"
+
 
 @dataclass(frozen=True)
 class Gemini(Definition):
@@ -71,7 +74,7 @@ class Gemini(Definition):
         )
 
     def is_transcription(self, row: Payload) -> bool:
-        return row["id"].removeprefix("models/") in (
+        return row["id"].removeprefix(MODEL_PREFIX) in (
             "gemini-transcribe-1",
             "gemini-3.5-transcribe",
         ) or super().is_transcription(row)
@@ -80,7 +83,7 @@ class Gemini(Definition):
         self, provider: Provider, body: Payload
     ) -> tuple[str, Payload]:
         return provider.base_url.rstrip("/").removesuffix(
-            "/openai"
+            OPENAI_SUFFIX
         ) + "/interactions", body
 
     def transcription_options(
@@ -92,7 +95,7 @@ class Gemini(Definition):
     ) -> Payload:
         _, raw, mime = file
         body = {
-            "model": data["model"].removeprefix("models/"),
+            "model": data["model"].removeprefix(MODEL_PREFIX),
             "store": False,
             "input": [
                 {
@@ -186,9 +189,9 @@ class Gemini(Definition):
         return await compute(pcm_wav, chunks)
 
     def speech_request(self, provider: Provider, body: Payload) -> tuple[str, Payload]:
-        model = quote(body["model"].removeprefix("models/"), safe="")
+        model = quote(body["model"].removeprefix(MODEL_PREFIX), safe="")
         return provider.base_url.rstrip("/").removesuffix(
-            "/openai"
+            OPENAI_SUFFIX
         ) + "/models/" + model + ":generateContent", {
             "contents": [{"parts": [{"text": body["input"]}]}],
             "generationConfig": {
@@ -201,7 +204,7 @@ class Gemini(Definition):
 
     def is_embedding(self, row: Payload) -> bool:
         methods = row.get("supportedGenerationMethods") or ()
-        name = str(row.get("id", "")).removeprefix("models/")
+        name = str(row.get("id", "")).removeprefix(MODEL_PREFIX)
         return (
             "embedContent" in methods
             or name.startswith("gemini-embedding-")
@@ -223,7 +226,7 @@ class Gemini(Definition):
     ) -> tuple[str, Payload]:
         body = dict(data)
         if self.dedicated_embeddings(provider):
-            body["model"] = body["model"].removeprefix("models/")
+            body["model"] = body["model"].removeprefix(MODEL_PREFIX)
             body.pop("encoding_format", None)
             body.pop("user", None)
         return super().embedding_request(provider, body)
@@ -285,7 +288,7 @@ async def _google_limits(
         for _ in range(10):
             request = client.build_request(
                 "GET",
-                provider.base_url.rstrip("/").removesuffix("/openai") + "/models",
+                provider.base_url.rstrip("/").removesuffix(OPENAI_SUFFIX) + "/models",
                 params=params,
             )
             if not provider.oauth and auth.startswith("Bearer "):
@@ -300,7 +303,7 @@ async def _google_limits(
             for row in body["models"]:
                 name = model_id(row["name"])
                 if name not in models:
-                    name = name.removeprefix("models/")
+                    name = name.removeprefix(MODEL_PREFIX)
                 if name in models:
                     if vectors is not None and "embedContent" in row.get(
                         "supportedGenerationMethods", ()

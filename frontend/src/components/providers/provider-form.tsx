@@ -1,5 +1,6 @@
 "use client";
 
+import { fieldText } from "@/lib/field-value";
 import { withoutTrailingSlashes } from "./endpoint";
 import {
   CircuitSettings,
@@ -69,7 +70,7 @@ export function ProviderForm({
     : groupHref(provider.id);
 
   function credentials(fields: FormData): ProviderCredentials {
-    const key = String(fields.get("key") ?? "").trim();
+    const key = fieldText(fields.get("key")).trim();
     return {
       provider_id: provider.id,
       base_url: provider.local ? endpoint.trim() : undefined,

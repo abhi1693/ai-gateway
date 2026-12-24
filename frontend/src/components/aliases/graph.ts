@@ -81,11 +81,9 @@ export function references(graph: Graph, account: string, model?: string) {
 }
 
 export function aliasStatus(alias: Alias) {
-  return alias.enabled === false
-    ? "Disabled"
-    : alias.published === false
-      ? "Internal"
-      : "Published";
+  if (alias.enabled === false) return "Disabled";
+  if (alias.published === false) return "Internal";
+  return "Published";
 }
 
 export function targetLabel(t: AliasTarget) {

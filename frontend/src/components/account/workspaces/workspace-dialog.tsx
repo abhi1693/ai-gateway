@@ -33,11 +33,11 @@ export function WorkspaceDialog({
   const update = useUpdateWorkspace(options);
   const remove = useDeleteWorkspace(options);
   const deleting = action === "delete";
-  const label = deleting
-    ? "Delete workspace"
-    : action === "edit"
-      ? "Save changes"
-      : "Create workspace";
+  const label = {
+    create: "Create workspace",
+    edit: "Save changes",
+    delete: "Delete workspace",
+  }[action];
   const interval = Number(minutes);
   const valid = deleting
     ? name === item.name

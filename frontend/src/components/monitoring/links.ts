@@ -1,3 +1,4 @@
+import { fieldText } from "@/lib/field-value";
 import type { ListAccountLogsParams } from "@/lib/api/generated";
 
 export const list = "/logs";
@@ -28,7 +29,7 @@ export function filters(
   input: URLSearchParams | FormData,
 ): ListAccountLogsParams {
   function match(name: string, pattern: RegExp) {
-    const v = String(input.get(name) ?? "").trim();
+    const v = fieldText(input.get(name)).trim();
     return pattern.test(v) ? v : undefined;
   }
   function choice<T extends string>(name: string, values: readonly T[]) {

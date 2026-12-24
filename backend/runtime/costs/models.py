@@ -8,6 +8,8 @@ from sqlalchemy import BigInteger, Column, Float, Numeric
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
+WORKSPACE_FK = "workspace.id"
+
 
 def identifier() -> str:
     return secrets.token_hex(16)
@@ -19,7 +21,7 @@ def amount(*, nullable: bool = False) -> Column[Decimal]:
 
 class CostCall(SQLModel, table=True):
     id: str = Field(default_factory=identifier, primary_key=True)
-    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE")
+    owner: str = Field(foreign_key=WORKSPACE_FK, ondelete="CASCADE")
     trace_id: str
     ordinal: int
     role: str
@@ -62,7 +64,7 @@ class CostBudget(SQLModel, table=True):
     id: str = Field(default_factory=identifier, primary_key=True)
     identity: str
     owner: str | None = Field(
-        default=None, foreign_key="workspace.id", ondelete="CASCADE"
+        default=None, foreign_key=WORKSPACE_FK, ondelete="CASCADE"
     )
     scope: str
     subject: str
@@ -100,7 +102,7 @@ class CostAdjustment(SQLModel, table=True):
 
 class CostStatement(SQLModel, table=True):
     id: str = Field(default_factory=identifier, primary_key=True)
-    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE")
+    owner: str = Field(foreign_key=WORKSPACE_FK, ondelete="CASCADE")
     provider: str
     connection_id: str | None = None
     start: int

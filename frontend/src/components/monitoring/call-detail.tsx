@@ -21,13 +21,11 @@ export function CallDetail({
   const connection = ("owner" in ctx.data ? getConnections(ctx.data) : []).find(
     (x) => x.name === c.connection,
   );
-  const check = c.validation
-    ? label(c.validation)
-    : c.schema_valid == null
-      ? "Unchecked"
-      : c.schema_valid
-        ? "Valid"
-        : "Invalid";
+  let check;
+  if (c.validation) check = label(c.validation);
+  else if (c.schema_valid == null) check = "Unchecked";
+  else if (c.schema_valid) check = "Valid";
+  else check = "Invalid";
   return (
     <li>
       <div className="monitor-call">

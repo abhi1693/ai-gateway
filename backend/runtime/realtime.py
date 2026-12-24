@@ -44,9 +44,11 @@ if TYPE_CHECKING:
         server_hostname: str
 
 
+SESSION_UPDATE = "session.update"
+
 LIMIT = 1024 * 1024
 EVENTS = {
-    "session.update",
+    SESSION_UPDATE,
     "input_audio_buffer.append",
     "input_audio_buffer.commit",
     "input_audio_buffer.clear",
@@ -120,14 +122,14 @@ def client_event(raw: object, model: str, limit: int, service: str) -> str:
     kind = data["type"]
     if kind not in EVENTS or data.get("model", model) != model:
         raise ValueError
-    if kind in ("session.update", "response.create"):
+    if kind in (SESSION_UPDATE, "response.create"):
         key = kind.split(".")[0]
         if service == "vllm":
-            if kind != "session.update" or set(data) - {"type", "model", "event_id"}:
+            if kind != SESSION_UPDATE or set(data) - {"type", "model", "event_id"}:
                 raise ValueError
             data["model"] = model
         elif service == "mistral":
-            if kind != "session.update" or set(data) - {
+            if kind != SESSION_UPDATE or set(data) - {
                 "type",
                 "audio_format",
                 "target_streaming_delay_ms",
@@ -372,7 +374,7 @@ def install(
                             raise ValueError
                         if service.id == "vllm":
                             await remote.send(
-                                json.dumps({"type": "session.update", "model": model})
+                                json.dumps({"type": SESSION_UPDATE, "model": model})
                             )
                         await ws.accept()
                         async with asyncio.timeout(3600):

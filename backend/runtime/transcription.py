@@ -15,16 +15,18 @@ if TYPE_CHECKING:
     from models.discovery import RequestProfile
     from upstream import ProviderCall
 
+MPEG_AUDIO_TYPE = "audio/mpeg"
+
 PATH = "/v1/audio/transcriptions"
 TRANSLATIONS = "/v1/audio/translations"
 FORMATS = {
     "wav": "audio/wav",
-    "mp3": "audio/mpeg",
+    "mp3": MPEG_AUDIO_TYPE,
     "flac": "audio/flac",
     "m4a": "audio/mp4",
     "mp4": "audio/mp4",
-    "mpeg": "audio/mpeg",
-    "mpga": "audio/mpeg",
+    "mpeg": MPEG_AUDIO_TYPE,
+    "mpga": MPEG_AUDIO_TYPE,
     "ogg": "audio/ogg",
     "webm": "audio/webm",
     "aac": "audio/aac",

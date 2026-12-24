@@ -196,11 +196,10 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
               label: rows.length ? "Usage / limit" : "Spend / limit",
               value: (b) =>
                 "subscription" in b ? (b.used ?? -1) : Number(b.spent),
-              render: (b) =>
-                "subscription" in b ? (
-                  b.used == null ? (
-                    "Unknown / " + b.limit + "%"
-                  ) : (
+              render: (b) => {
+                if ("subscription" in b) {
+                  if (b.used == null) return "Unknown / " + b.limit + "%";
+                  return (
                     <UsageMeter
                       quota
                       name={b.subscription.title + " " + cadence(b)}
@@ -208,10 +207,10 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
                       limit={b.limit}
                       amount={b.used + "% / " + b.limit + "%"}
                     />
-                  )
-                ) : (
-                  <BudgetMeter budget={b} name={label(data, b)} />
-                ),
+                  );
+                }
+                return <BudgetMeter budget={b} name={label(data, b)} />;
+              },
             },
             ...(data.budgets.length || !rows.length
               ? [
@@ -230,12 +229,13 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
                 "subscription" in b
                   ? b.limit - (b.used ?? 0)
                   : Number(b.available),
-              render: (b) =>
-                "subscription" in b
-                  ? b.used == null
-                    ? "—"
-                    : Math.max(0, b.limit - b.used) + "%"
-                  : usd(b.available),
+              render: (b) => {
+                if ("subscription" in b) {
+                  if (b.used == null) return "—";
+                  return Math.max(0, b.limit - b.used) + "%";
+                }
+                return usd(b.available);
+              },
             },
             {
               label: "Next reset",

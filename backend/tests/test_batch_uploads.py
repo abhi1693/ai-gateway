@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+import batch_uploads
 import database as db
 import httpx
 from service import Router
@@ -118,3 +119,26 @@ async def test_upload_sdk_and_expiry(storage):
         assert (
             await c.post(PATH + "/" + expired.id + "/cancel", headers=AUTH)
         ).status_code == 404
+
+
+async def test_metadata_limit_does_not_apply_to_parts(storage):
+    await seed(storage, Policy())
+    data = b"x" * (batch_uploads.LIMIT + 1)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=Router(storage)),
+        base_url="http://test",
+        headers=AUTH,
+    ) as client:
+        oversized = await client.post(PATH, json={**META, "filename": data.decode()})
+        assert oversized.status_code == 413
+        created = await client.post(PATH, json={**META, "bytes": len(data)})
+        assert created.status_code == 200
+        path = PATH + "/" + created.json()["id"]
+        part = await client.post(path + "/parts", files={"data": ("part", data)})
+        assert part.status_code == 200
+        for action in ("/complete", "/cancel"):
+            rejected = await client.post(
+                path + action, json={"part_ids": [data.decode()]}
+            )
+            assert rejected.status_code == 413
+        assert (await client.post(path + "/cancel")).status_code == 200

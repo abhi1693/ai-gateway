@@ -145,13 +145,11 @@ export function UsageChart({
               onClick={() => setActive(i)}
               onFocus={() => setActive(i)}
               onKeyDown={(e) => {
-                const step =
-                  e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
                 if (e.key === "Escape") setActive(null);
-                if (!step) return;
+                if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
                 e.preventDefault();
                 const sibling =
-                  step === 1
+                  e.key === "ArrowRight"
                     ? e.currentTarget.nextElementSibling
                     : e.currentTarget.previousElementSibling;
                 if (sibling?.classList.contains("chart-interval"))

@@ -16,6 +16,8 @@ from pydantic_core import SchemaError as PatternError
 from pydantic_core import SchemaValidator, core_schema
 from router_json import unique_object
 
+SCHEMA_KEY = "$schema"
+
 __all__ = [
     "Issue",
     "LocalValidator",
@@ -202,7 +204,7 @@ class _SchemaExpander:
         ref = None
         for key, value in node.items():
             here = (*path, key)
-            if not path and key == "$schema":
+            if not path and key == SCHEMA_KEY:
                 continue
             if not path and key in ("definitions", "$defs"):
                 self._definitions(key, value, here)
@@ -293,9 +295,9 @@ def compile_schema(schema: object) -> LocalValidator:
         raise Issue("schema", (), "invalid_schema") from None
     if length > MAX_SCHEMA:
         raise Issue("schema", (), "schema_too_large")
-    dialect = schema.get("$schema", "https://json-schema.org/draft/2020-12/schema")
+    dialect = schema.get(SCHEMA_KEY, "https://json-schema.org/draft/2020-12/schema")
     if not isinstance(dialect, str) or dialect.removesuffix("#") not in DIALECTS:
-        raise Issue("$schema", ("$schema",), "unsupported_dialect")
+        raise Issue(SCHEMA_KEY, (SCHEMA_KEY,), "unsupported_dialect")
 
     expander = _SchemaExpander(schema, dialect)
     expanded = expander.expand()

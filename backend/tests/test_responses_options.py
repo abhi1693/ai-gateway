@@ -32,8 +32,9 @@ def test_tool_subset():
     assert native.body["tools"] == TOOLS
     assert view["tools"] == [{"type": "function", "function": {"name": "lookup"}}]
     assert view["tool_choice"] == "required"
+    calls = FunctionCalls(body)
     with pytest.raises(ValueError):
-        FunctionCalls(body).add(
+        calls.add(
             {
                 "type": "function",
                 "id": "call",

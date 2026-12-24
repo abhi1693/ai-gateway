@@ -59,6 +59,8 @@ from sqlmodel.sql.expression import SelectOfScalar
 if TYPE_CHECKING:
     from workspace import FeatureChange, TokenEdit
 
+WORKSPACE_FK = "workspace.id"
+
 
 def attribute[T](field: T) -> InstrumentedAttribute[T]:
     # SQLModel annotates mapped attributes with their instance value types.
@@ -100,14 +102,14 @@ class Workspace(SQLModel, table=True):
 
 
 class OAuthRefresh(SQLModel, table=True):
-    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, primary_key=True)
     name: str = Field(primary_key=True)
     ticket: str
     expires: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 
 
 class ResetAttempt(SQLModel, table=True):
-    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, primary_key=True)
     key: str = Field(primary_key=True)
     account: str
     at: int
@@ -187,13 +189,13 @@ class ResetLedger:
 
 
 class ConnectionUsage(SQLModel, table=True):
-    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, primary_key=True)
     name: str = Field(primary_key=True)
     activity: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
 
 
 class ProviderCircuit(SQLModel, table=True):
-    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, ondelete="CASCADE", primary_key=True)
     connection: str = Field(primary_key=True)
     model: str = Field(primary_key=True)
     revision: int
@@ -217,7 +219,7 @@ class SessionPin(SQLModel, table=True):
 class ApiToken(SQLModel, table=True):
     digest: str = Field(primary_key=True)
     id: str = Field(default_factory=lambda: secrets.token_hex(16))
-    owner: str = Field(foreign_key="workspace.id")
+    owner: str = Field(foreign_key=WORKSPACE_FK)
     policy: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     activity: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     issued_to: str
@@ -1199,7 +1201,7 @@ class PublicFeed(SQLModel, table=True):
 
 
 class ScopedMetadata(SQLModel):
-    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, primary_key=True)
     name: str = Field(primary_key=True)
 
 
@@ -1234,14 +1236,14 @@ class ModelMinute(ScopedMetadata, table=True):
 
 
 class AliasRotation(SQLModel, table=True):
-    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, primary_key=True)
     name: str = Field(primary_key=True)
     fingerprint: str
     scores: dict[str, Any] = Field(sa_column=Column(JSON))
 
 
 class AliasVersion(SQLModel, table=True):
-    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, primary_key=True)
     name: str = Field(primary_key=True)
     revision: int = Field(primary_key=True)
     created: int = Field(default_factory=lambda: int(time.time()))
@@ -1250,7 +1252,7 @@ class AliasVersion(SQLModel, table=True):
 
 class RequestLog(SQLModel, table=True):
     trace_id: str = Field(primary_key=True)
-    owner: str = Field(foreign_key="workspace.id")
+    owner: str = Field(foreign_key=WORKSPACE_FK)
     token_id: str = Field(foreign_key="apitoken.id")
     scope: str
     requested: str
@@ -1268,7 +1270,7 @@ class RequestLog(SQLModel, table=True):
 
 class PlaygroundChat(SQLModel, table=True):
     id: str = Field(primary_key=True)
-    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE")
+    owner: str = Field(foreign_key=WORKSPACE_FK, ondelete="CASCADE")
     title: bytes
     updated: float
     head: str
@@ -1301,7 +1303,7 @@ class PlaygroundTurn(SQLModel, table=True):
 
 class StoredResponse(SQLModel, table=True):
     id: str = Field(primary_key=True)
-    owner: str = Field(foreign_key="workspace.id", ondelete="CASCADE")
+    owner: str = Field(foreign_key=WORKSPACE_FK, ondelete="CASCADE")
     token_id: str
     scope: str
     expires: float = Field(index=True)
@@ -1310,7 +1312,7 @@ class StoredResponse(SQLModel, table=True):
 
 class BatchInput(SQLModel, table=True):
     id: str = Field(primary_key=True)
-    owner: str = Field(foreign_key="workspace.id")
+    owner: str = Field(foreign_key=WORKSPACE_FK)
     token_id: str
     scope: str
     created: float
@@ -1322,7 +1324,7 @@ class InferenceJob(SQLModel, table=True):
     """Queue inputs and results are encrypted. The request journal stays payload-free."""
 
     id: str = Field(primary_key=True)
-    owner: str = Field(foreign_key="workspace.id")
+    owner: str = Field(foreign_key=WORKSPACE_FK)
     # Immutable provenance and part of the encrypted payload binding. Revoking
     # the credential cancels pending work and leaves workspace history intact.
     token_id: str
@@ -1360,7 +1362,7 @@ class InferenceJob(SQLModel, table=True):
 
 
 class MonitorHour(SQLModel, table=True):
-    owner: str = Field(foreign_key="workspace.id", primary_key=True)
+    owner: str = Field(foreign_key=WORKSPACE_FK, primary_key=True)
     bucket: int = Field(primary_key=True)
     data: dict[str, Any] | None = Field(
         default=None, sa_column=Column(JSONB(none_as_null=True))
@@ -1377,7 +1379,7 @@ class WorkerStatus(SQLModel, table=True):
 
 class AdmissionLease(SQLModel, table=True):
     trace_id: str = Field(primary_key=True)
-    owner: str = Field(foreign_key="workspace.id")
+    owner: str = Field(foreign_key=WORKSPACE_FK)
     project: str
     alias_path: list[str] = Field(
         default_factory=list, sa_column=Column(JSONB, nullable=False)

@@ -126,12 +126,11 @@ export function Combobox({
   });
   const first = items.findIndex((o) => !o.disabled);
   const current = selected && !selected.disabled ? items.indexOf(selected) : -1;
+  const fallbackIndex = query || current < 0 ? first : current;
   const index =
     active !== null && items[active] && !items[active].disabled
       ? active
-      : query || current < 0
-        ? first
-        : current;
+      : fallbackIndex;
   usePopup(open, input, menu);
   useLayoutEffect(() => {
     if (open && index >= 0)

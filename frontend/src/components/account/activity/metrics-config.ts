@@ -20,8 +20,11 @@ export const compact = (v: number) =>
     maximumFractionDigits: 2,
   });
 
-export const format = (m: Measure, n: number | null) =>
-  n == null ? "—" : m === "estimated_usd" ? price(n) : compact(n);
+export const format = (m: Measure, n: number | null) => {
+  if (n == null) return "—";
+  if (m === "estimated_usd") return price(n);
+  return compact(n);
+};
 
 export function summaryUrl(base: string, filters: Filters, view?: string) {
   const values = new URLSearchParams();

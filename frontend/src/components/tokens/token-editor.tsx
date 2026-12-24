@@ -1,5 +1,6 @@
 "use client";
 
+import { fieldText } from "@/lib/field-value";
 import { compareIdentifiers } from "@/lib/compare";
 import { Checkbox } from "@/ui/molecules/fields";
 import { Form, Fieldset, Button, Link, Input, Select, Label } from "@/ui/atoms";
@@ -98,9 +99,9 @@ export function TokenEditor({
       <Form
         className="token-editor"
         onSubmit={(fields) => {
-          const expiry = String(fields.get("expires"));
+          const expiry = fieldText(fields.get("expires"));
           const body = {
-            name: String(fields.get("name")).trim(),
+            name: fieldText(fields.get("name")).trim(),
             project,
             policy: {
               connections,

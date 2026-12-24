@@ -54,13 +54,11 @@ export function SubscriptionForm({
   const grok = provider === "xai";
   const google = provider === "gemini";
   const openrouter = provider === "openrouter";
-  const brand = openrouter
-    ? "OpenRouter"
-    : google
-      ? "Google"
-      : grok
-        ? "Grok"
-        : "ChatGPT";
+  let brand;
+  if (openrouter) brand = "OpenRouter";
+  else if (google) brand = "Google";
+  else if (grok) brand = "Grok";
+  else brand = "ChatGPT";
   const [project, setProject] = useState("");
   const [pending, setPending] = useState<Attempt>();
   const [approval, setApproval] = useState<Approval>();

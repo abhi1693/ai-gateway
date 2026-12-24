@@ -1,3 +1,4 @@
+import { fieldText } from "@/lib/field-value";
 import { visit } from "@/lib/navigation";
 import { modelKey as key } from "@/components/model-link";
 import { Form, Button, Link, Input, Select, Label } from "@/ui/atoms";
@@ -51,7 +52,7 @@ export function ModelRuleForm({
         <Form
           onSubmit={(fields) => {
             const name = row?.provider ?? target;
-            const model = row?.name ?? String(fields.get("model"));
+            const model = row?.name ?? fieldText(fields.get("model"));
             void run(
               async () => {
                 await save.mutateAsync({

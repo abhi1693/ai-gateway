@@ -32,14 +32,14 @@ export function TargetBar({
     choices,
     pending,
   } = data;
-  const prompt =
-    output === "speech"
-      ? "Choose a speech model or alias"
-      : output === "image"
-        ? "Choose an image model or alias"
-        : output === "video"
-          ? "Choose a video model or alias"
-          : "Choose a model or alias";
+  function targetPlaceholder() {
+    if (!selected) return "Choose a token first";
+    if (pending && !choices.length) return "Loading targets…";
+    if (output === "speech") return "Choose a speech model or alias";
+    if (output === "image") return "Choose an image model or alias";
+    if (output === "video") return "Choose a video model or alias";
+    return "Choose a model or alias";
+  }
   function update(id: string) {
     if (dictation && id.startsWith(dictationPrefix)) {
       dictation.select(id.slice(dictationPrefix.length));
@@ -48,11 +48,7 @@ export function TargetBar({
     setTarget(id);
     change?.();
   }
-  const placeholder = !selected
-    ? "Choose a token first"
-    : pending && !choices.length
-      ? "Loading targets…"
-      : prompt;
+  const placeholder = targetPlaceholder();
   return (
     <>
       <div className="pg-target-bar">

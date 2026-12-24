@@ -142,11 +142,12 @@ def test_constraints_and_missing_values():
         ].connection
         == "a"
     )
+    invalid_weights = dict.fromkeys(routing.BALANCED, 30)
     with pytest.raises(ValidationError):
         Alias(
             targets=[{"connection": "a", "model": "m"}],
             strategy="custom",
-            weights=dict.fromkeys(routing.BALANCED, 30),
+            weights=invalid_weights,
         )
     with pytest.raises(ValidationError):
         config(targets=[{"alias": "missing"}])

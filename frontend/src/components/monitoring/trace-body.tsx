@@ -55,12 +55,11 @@ export function TraceBody({
   const conn = (workspace ? getConnections(workspace) : []).find(
     (c) => c.name === j?.connection,
   );
-  const settings =
-    name && workspace && Object.hasOwn(workspace.aliases, name)
-      ? "/aliases/" + name
-      : name?.includes("/") && conn
-        ? href(conn)
-        : null;
+  let settings;
+  if (name && workspace && Object.hasOwn(workspace.aliases, name))
+    settings = "/aliases/" + name;
+  else if (name?.includes("/") && conn) settings = href(conn);
+  else settings = null;
   return (
     <div className="monitor">
       <div className="monitor-bar">

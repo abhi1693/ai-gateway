@@ -72,11 +72,9 @@ export function JobContent({
       refetchInterval: ({ state }) => {
         if (state.error) return nextPoll(state.error);
         if (!state.data) return false;
-        return pending(state.data.status)
-          ? 2000
-          : state.data.status === "succeeded"
-            ? 15000
-            : false;
+        if (pending(state.data.status)) return 2000;
+        if (state.data.status === "succeeded") return 15000;
+        return false;
       },
     },
   });

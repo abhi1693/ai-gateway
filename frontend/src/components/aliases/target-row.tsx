@@ -56,11 +56,10 @@ export function TargetRow({
   setDragging,
 }: Props) {
   const child = !!t.alias;
-  const selected = child
-    ? "alias:" + t.alias
-    : t.connection
-      ? "account:" + t.connection
-      : "";
+  let selected;
+  if (child) selected = "alias:" + t.alias;
+  else if (t.connection) selected = "account:" + t.connection;
+  else selected = "";
   const models = modelsFor([{ ...t, model: null }], graph, catalog);
   const pin =
     t.catalog && allowsCatalog(strategy) ? allModels : (t.model ?? "");

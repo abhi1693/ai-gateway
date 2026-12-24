@@ -236,10 +236,12 @@ async def test_cache_probe_unavailable_driver():
 
 async def test_cache_driver_and_vector_scope():
     drivers = Drivers()
+    memory = drivers.get("memory")
     with pytest.raises(ValueError):
-        drivers.register(drivers.get("memory"))
+        drivers.register(memory)
+    empty_driver = Driver("bad", MemoryStore, frozenset())
     with pytest.raises(ValueError):
-        drivers.register(Driver("bad", MemoryStore, frozenset()))
+        drivers.register(empty_driver)
     assert not drivers.get("redis")
     store = MemoryStore(4096)
     match = ExactMatch()

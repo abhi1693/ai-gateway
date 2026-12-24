@@ -10,6 +10,8 @@ import uvicorn
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request, Response
 
+CHAT_COMPLETIONS = "chat/completions"
+
 calls = []
 entered, release = asyncio.Event(), asyncio.Event()
 os.environ["CREDENTIAL_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
@@ -83,23 +85,21 @@ async def exercise(proc):
             "model": "local/fixture",
             "messages": [{"role": "user", "content": "Hello"}],
         }
-        assert (await client.post("chat/completions", json=request)).json()["choices"][
-            0
-        ]["message"]["content"] == "Hello"
-        response = await client.post(
-            "chat/completions", json={**request, "stream": True}
-        )
+        assert (await client.post(CHAT_COMPLETIONS, json=request)).json()["choices"][0][
+            "message"
+        ]["content"] == "Hello"
+        response = await client.post(CHAT_COMPLETIONS, json={**request, "stream": True})
         assert "Hello" in response.text and response.text.endswith("data: [DONE]\n\n")
         assert len(calls) == 2
         case = {**request, "model": "extract", "max_calls": 1}
         check = await client.post("chat/completions/validate", json=case)
         assert check.json()["valid"] and len(calls) == 2
         headers = {"Idempotency-Key": "test", "X-AI-Trace": "true"}
-        response = await client.post("chat/completions", headers=headers, json=case)
+        response = await client.post(CHAT_COMPLETIONS, headers=headers, json=case)
         assert response.status_code == 200, response.status_code
         assert response.json()["routing"]["total_tokens"] == 35
         assert "max_calls" not in calls[-1] and calls[-1]["model"] == "fixture"
-        duplicate = await client.post("chat/completions", headers=headers, json=case)
+        duplicate = await client.post(CHAT_COMPLETIONS, headers=headers, json=case)
         assert duplicate.status_code == 409 and len(calls) == 3
         feedback = await client.post(
             "feedback",
@@ -112,7 +112,7 @@ async def exercise(proc):
         inflight = {**case, "messages": [{"role": "user", "content": "drain"}]}
         active = asyncio.create_task(
             client.post(
-                "chat/completions",
+                CHAT_COMPLETIONS,
                 json=inflight,
                 headers={"Idempotency-Key": "drain"},
                 timeout=15,
@@ -147,7 +147,7 @@ async def restart(proc, inflight, completed):
         await ready(proc, client)
         client.headers["Authorization"] = "Bearer " + token
         duplicate = await client.post(
-            "chat/completions", headers={"Idempotency-Key": "drain"}, json=inflight
+            CHAT_COMPLETIONS, headers={"Idempotency-Key": "drain"}, json=inflight
         )
         assert (
             duplicate.status_code == 409

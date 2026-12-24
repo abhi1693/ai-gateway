@@ -47,8 +47,11 @@ export function Shell(
       )
     : undefined;
   const destinations = scoped ? links : sections;
-  const resolved =
-    typeof page === "function" ? (data ? page(data) : title) : (page ?? title);
+  let resolved;
+  if (typeof page === "function") {
+    if (data) resolved = page(data);
+    else resolved = title;
+  } else resolved = page ?? title;
   const heading = typeof resolved === "string" ? resolved : resolved.title;
   const [busy, setBusy] = useState(false);
 

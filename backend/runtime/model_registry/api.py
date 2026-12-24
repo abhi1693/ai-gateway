@@ -26,6 +26,8 @@ from .schema import Channel, Facts
 from .store import provider_profiles
 from .workflows import AccountModel, inventory_models, media_paths, private_access
 
+JSON_MEDIA_TYPE = "application/json"
+
 LOCAL_MODELS = TypeAdapter(list[LocalModel])
 
 
@@ -259,9 +261,7 @@ def install(
         async with AsyncSession(engine) as session:
             revision, published = await snapshot(session)
             if cached and cached[0] == revision:
-                return Response(
-                    cached[1], media_type="application/json", headers=headers
-                )
+                return Response(cached[1], media_type=JSON_MEDIA_TYPE, headers=headers)
             profiles = await provider_profiles(session)
             conn = await session.connection()
             rows = (
@@ -279,7 +279,7 @@ def install(
             ).all()
         body = await compute(document, revision, published, profiles, rows, choices)
         cached = revision, body
-        return Response(body, media_type="application/json", headers=headers)
+        return Response(body, media_type=JSON_MEDIA_TYPE, headers=headers)
 
     @api.get(
         "/api/account/catalog/local",
@@ -295,7 +295,7 @@ def install(
         body = await compute(
             lambda: LOCAL_MODELS.dump_json(local_listings(inventories))
         )
-        return Response(body, media_type="application/json", headers=headers)
+        return Response(body, media_type=JSON_MEDIA_TYPE, headers=headers)
 
     @api.get(
         "/api/workspace/catalog",
@@ -307,6 +307,6 @@ def install(
     ) -> Response:
         return Response(
             await overlay(engine, user["owner"]),
-            media_type="application/json",
+            media_type=JSON_MEDIA_TYPE,
             headers=headers,
         )

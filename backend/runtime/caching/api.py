@@ -19,6 +19,8 @@ from .config import Activity, Cache, Configuration, Connection
 from .policy import CacheSettings, Defaults
 from .store import CacheUsage, MemoryStore
 
+CACHE_NOT_FOUND = "Cache not found."
+
 ACCOUNT = "/api/account/caching"
 WORKSPACE = "/api/workspace/caching"
 CONNECTIONS = WORKSPACE + "/connections"
@@ -278,7 +280,7 @@ def install(
             if cid == "local":
                 raise HTTPException(409, "The router manages the Local cache.")
             if cid and cid not in cfg.connections:
-                raise HTTPException(404, "Cache not found.")
+                raise HTTPException(404, CACHE_NOT_FOUND)
             if any(
                 key != cid and value.name.casefold() == body.name.casefold()
                 for key, value in cache.connections(cfg)
@@ -326,7 +328,7 @@ def install(
         operation_id="disconnectCache",
         status_code=204,
         responses={
-            404: error_response("Cache not found."),
+            404: error_response(CACHE_NOT_FOUND),
             409: error_response(
                 "The cache still has references or needs a valid replacement."
             ),
@@ -342,7 +344,7 @@ def install(
             row = await db.require_workspace(s, user["owner"], lock=True)
             cfg = saved(row, revision)
             if not cache.connection(cfg, cid):
-                raise HTTPException(404, "Cache not found.")
+                raise HTTPException(404, CACHE_NOT_FOUND)
             if references(row, cid):
                 raise HTTPException(
                     409,
@@ -378,7 +380,7 @@ def install(
     @api.post(
         CONNECTIONS + "/{cid}/clear",
         operation_id="clearCache",
-        responses={404: error_response("Cache not found.")},
+        responses={404: error_response(CACHE_NOT_FOUND)},
     )
     async def clear(
         cid: CacheID, body: CacheRevision, user: Annotated[dict[str, Any], session]
@@ -386,7 +388,7 @@ def install(
         async with AsyncSession(engine) as s, s.begin():
             row = await db.require_workspace(s, user["owner"], lock=True)
             if not cache.connection(saved(row, body.revision), cid):
-                raise HTTPException(404, "Cache not found.")
+                raise HTTPException(404, CACHE_NOT_FOUND)
         return Purged(removed=await cache.purge(user["owner"], "connection", cid))
 
     @api.post(WORKSPACE + "/clear", operation_id="clearWorkspaceCache")

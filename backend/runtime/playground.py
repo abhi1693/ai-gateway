@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from auth import SessionDependency
     from service import ResolvedToken, Router
 
+SSE_DATA_PREFIX = b"data: "
+
 CHAT = "/v1/chat/completions"
 ROOT = "/api/workspace/playground"
 LIMIT = 32 * 1024**2
@@ -105,7 +107,7 @@ class Completion:
         self.size += len(raw)
         if self.size > LIMIT:
             raise OverflowError
-        chunk = await decode(raw.removeprefix(b"data: "))
+        chunk = await decode(raw.removeprefix(SSE_DATA_PREFIX))
         if "error" in chunk:
             self.error = chunk["error"]
             return False
@@ -156,7 +158,7 @@ class ResponseEvents:
     async def event(self, raw: bytes) -> bool:
         if len(raw) > LIMIT:
             raise OverflowError
-        event = await decode(raw.split(b"data: ", 1)[-1])
+        event = await decode(raw.split(SSE_DATA_PREFIX, 1)[-1])
         kind = event.get("type")
         if kind in ("response.completed", "response.incomplete"):
             self.response = event["response"]
@@ -421,7 +423,7 @@ class GatewayResponse(Response):
                 }
         if delivery.streamed:
             if recorder.error:
-                end = b"data: " + render({"error": recorder.error}) + b"\n\n"
+                end = SSE_DATA_PREFIX + render({"error": recorder.error}) + b"\n\n"
             elif recorder.done:
                 end = b"data: [DONE]\n\n"
             else:

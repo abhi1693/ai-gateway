@@ -1,3 +1,4 @@
+import { numericText } from "@/lib/field-value";
 import type { ChatDetail } from "@/lib/api/generated";
 import { newKey } from "../inference";
 import { artifacts } from "../media/result";
@@ -226,9 +227,9 @@ export function savedOptions(body: Payload): Options {
       responses: true,
       background: !!body.background,
       stream: !!body.stream,
-      tokens: String(body.max_output_tokens ?? ""),
-      temperature: String(body.temperature ?? ""),
-      topP: String(body.top_p ?? ""),
+      tokens: numericText(body.max_output_tokens),
+      temperature: numericText(body.temperature),
+      topP: numericText(body.top_p),
       effort: str(record(body.reasoning).effort),
       schema: format.schema ? JSON.stringify(format.schema, null, 2) : null,
     };
@@ -270,10 +271,10 @@ export function savedOptions(body: Payload): Options {
         ? "searxng"
         : "provider",
 
-    temperature: String(temperature ?? ""),
-    topP: String(top_p ?? ""),
-    seed: String(seed ?? ""),
-    tokens: String(max_completion_tokens ?? max_tokens ?? ""),
+    temperature: numericText(temperature),
+    topP: numericText(top_p),
+    seed: numericText(seed),
+    tokens: numericText(max_completion_tokens ?? max_tokens),
     effort: str(reasoning_effort),
     task: str(task_id),
     routing: str(routing_task),

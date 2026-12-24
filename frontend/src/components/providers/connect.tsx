@@ -102,12 +102,12 @@ export function Connect({
                           ? provider.name + " accounts"
                           : "Providers",
                     disabled: locked || busy,
-                    onClick: () =>
-                      method && methods.length > 1
-                        ? change({ provider })
-                        : initial
-                          ? visit(groupHref(provider.id))
-                          : change(),
+                    onClick: () => {
+                      if (method && methods.length > 1)
+                        return change({ provider });
+                      if (initial) return visit(groupHref(provider.id));
+                      return change();
+                    },
                   }
             }
           >

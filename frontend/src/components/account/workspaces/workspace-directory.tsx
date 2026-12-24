@@ -83,14 +83,11 @@ export function WorkspaceDirectory({
           {
             label: "Spend · month",
             value: (w) => Number(w.usage?.known ?? -1),
-            render: (w) =>
-              activity.isPending ? (
-                "…"
-              ) : activity.error ? (
-                "Unavailable"
-              ) : (
-                <WorkspaceCost row={w} />
-              ),
+            render: (w) => {
+              if (activity.isPending) return "…";
+              if (activity.error) return "Unavailable";
+              return <WorkspaceCost row={w} />;
+            },
           },
           {
             label: "API tokens",

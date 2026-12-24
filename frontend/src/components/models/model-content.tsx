@@ -43,8 +43,10 @@ export function ModelContent({
   const [target, setTarget] = useState(filter || names[0] || "");
   const entries = workspaceModels(data, catalog, names);
   const row = entries.find((m) => key(m.provider, m.name) === recordId());
-  const current =
-    view === "list" ? filter : view === "add" ? target : row?.provider;
+  let current;
+  if (view === "list") current = filter;
+  else if (view === "add") current = target;
+  else current = row?.provider;
   const errors = catalog.filter(
     (c) => c.error && (!current || current === c.source.split("/")[1]),
   );

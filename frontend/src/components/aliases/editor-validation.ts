@@ -1,3 +1,4 @@
+import { fieldText } from "@/lib/field-value";
 import type { Alias, Catalog, WorkspaceInfo } from "@/lib/api/generated";
 import { buildAlias, type Rules } from "./controls";
 import { canNest, enabledModels, role } from "./graph";
@@ -172,12 +173,10 @@ function responseProblem(
       "Allow web search or turn off the completed search requirement.",
     );
   if (alias.require_search || alias.web_search === "enable") {
-    const key =
-      alias.max_searches === 0
-        ? "max_searches"
-        : alias.max_web_operations === 0
-          ? "max_web_operations"
-          : null;
+    let key;
+    if (alias.max_searches === 0) key = "max_searches";
+    else if (alias.max_web_operations === 0) key = "max_web_operations";
+    else key = null;
     if (key)
       return problem(
         key,
@@ -249,7 +248,7 @@ export function prepareAlias({
     if (item.operator === "equals" || item.operator === "contains") {
       const field = "literal-" + i;
       try {
-        const value = JSON.parse(String(values.get(field)));
+        const value = JSON.parse(fieldText(values.get(field)));
         if (
           (value !== null && typeof value === "object") ||
           (typeof value === "string" && value.length > 256) ||

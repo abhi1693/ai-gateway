@@ -20,6 +20,8 @@ from .rates import (
     usd,
 )
 
+MISSING_PREFIX = "Missing "
+
 
 @dataclass
 class Receipt:
@@ -68,10 +70,10 @@ class _UsageCharges:
         rate = self.prices.get((medium, direction))
         label = medium + " " + direction.replace("_", " ")
         if n is None or n < 0:
-            self.missing.append("Missing " + label + " quantity")
+            self.missing.append(MISSING_PREFIX + label + " quantity")
             return
         if not rate or rate["unit"] != unit:
-            self.missing.append("Missing " + label + " rate")
+            self.missing.append(MISSING_PREFIX + label + " rate")
             return
         charge = Decimal(n) * rate_amount(rate["usd"]) / DIVISOR.get(unit, 1)
         self.total += charge
@@ -156,7 +158,7 @@ class _UsageCharges:
         if tokens is None:
             tokens = self.units.get("text_" + side)
         if tokens is None:
-            self.missing.append("Missing " + side + " usage")
+            self.missing.append(MISSING_PREFIX + side + " usage")
             return
         if side == "output" and ("reasoning", "output") in self.prices:
             tokens = self._reasoning_tokens(tokens)

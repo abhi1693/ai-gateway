@@ -521,8 +521,9 @@ def test_chat_and_codex_receive_ordered_media_and_reject_unavailable_options():
     assert turn["input"][1:] == [
         {"type": "image", "url": url} for url in [SOURCE, LOGO]
     ]
+    missing_mask = edit("test", parts=[picture(SOURCE)])
     with pytest.raises(ValueError):
-        codex_chat.translate(edit("test", parts=[picture(SOURCE)]), "test")
+        codex_chat.translate(missing_mask, "test")
 
 
 async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):

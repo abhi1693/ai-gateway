@@ -8,6 +8,8 @@ from typing import Any, TypedDict
 from settings import Strict
 from timeline import recorded_steps
 
+PHASE_PREFIX = "phase."
+
 
 class FailoverMetrics(Strict):
     requests: int
@@ -234,7 +236,7 @@ class Aggregate:
         for step in recorded_steps(monitor, delivery):
             phases[step["name"]] += step["duration_ms"]
         for name, ms in (phases or row.get("phases_ms", {})).items():
-            self.measure("phase." + name, ms)
+            self.measure(PHASE_PREFIX + name, ms)
         if outcome != "completed":
             self.measure("failure", duration)
             return
@@ -267,7 +269,7 @@ class Aggregate:
     def latencies(self) -> dict[str, Latencies]:
         result = {}
         for key, counts in self.bins.items():
-            if counts and key.startswith(("outcome.", "phase.", "first_")):
+            if counts and key.startswith(("outcome.", PHASE_PREFIX, "first_")):
                 result[key] = Latencies(
                     samples=sum(counts.values()),
                     p50_ms=quantile(counts, 0.50),
@@ -308,7 +310,7 @@ class Aggregate:
                 "phase_p95_ms": {
                     k[6:]: quantile(v, 0.95)
                     for k, v in q.items()
-                    if k.startswith("phase.")
+                    if k.startswith(PHASE_PREFIX)
                 },
                 "outcomes": {
                     k: c[k]

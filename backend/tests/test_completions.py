@@ -1106,12 +1106,13 @@ def test_explicit_alias_can_mix_subscription_and_key_accounts():
         projects={"p": {"providers": ["codex", "b"]}},
         aliases={"mixed": rotating("m")},
     )
+    config = cfg.model_dump()
     with pytest.raises(ValidationError):
-        Settings.model_validate({**cfg.model_dump(), "pools": {"mixed": ["a", "b"]}})
+        Settings.model_validate({**config, "pools": {"mixed": ["a", "b"]}})
     with pytest.raises(ValidationError, match="Circular alias"):
         Settings.model_validate(
             {
-                **cfg.model_dump(),
+                **config,
                 "aliases": {
                     "a": {"targets": [{"alias": "b"}]},
                     "b": {"targets": [{"alias": "a"}]},
@@ -1237,10 +1238,9 @@ async def test_subscription_alias_features(storage):
         "accounts": {"a": {}, "b": {}},
         "projects": {"p": {"providers": ["codex"]}},
     }
+    private = rotating("private-model")
     with pytest.raises(ValidationError):
-        Settings(
-            **params, aliases={"team": {**rotating("private-model"), "tools": True}}
-        )
+        Settings(**params, aliases={"team": {**private, "tools": True}})
     cfg = Settings(
         **params, aliases={"team": {**rotating("private-model"), "streaming": False}}
     )
@@ -1550,7 +1550,9 @@ async def test_codex_preparation_releases_reservation_on_admission_failure():
     account = SimpleNamespace(name="a", active=2)
     pool = SimpleNamespace(acquire=AsyncMock(return_value=account))
     meter = SimpleNamespace()
-    with pytest.raises(RuntimeError, match="admission failed"):
+    failure = RuntimeError("admission failed")
+
+    async def attempt():
         async with AsyncExitStack() as stack:
             call = ProviderCall(DATA["model"], meter, None, stack)
             prepared = await call.prepare_codex(DATA, pool, "a")
@@ -1559,7 +1561,11 @@ async def test_codex_preparation_releases_reservation_on_admission_failure():
             assert meter.selected_account is account
             assert meter.connection == "a"
             assert account.active == 2
-            raise RuntimeError("admission failed")
+            raise failure
+
+    with pytest.raises(RuntimeError, match="admission failed") as raised:
+        await attempt()
+    assert raised.value is failure
     assert account.active == 1
 
 

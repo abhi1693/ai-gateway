@@ -69,12 +69,11 @@ export function AliasTable({
           },
           {
             label: "Responses",
-            value: (r) =>
-              r.varies
-                ? "Varies by target"
-                : r.policy.response
-                  ? modes[r.policy.mode]
-                  : "Off",
+            value: (r) => {
+              if (r.varies) return "Varies by target";
+              if (r.policy.response) return modes[r.policy.mode];
+              return "Off";
+            },
           },
           {
             label: "Cache",

@@ -40,6 +40,10 @@ if TYPE_CHECKING:
     from telemetry import Observer
     from websockets.asyncio.client import ClientConnection
 
+TURN_START = "turn/start"
+THREAD_START = "thread/start"
+SUBSCRIPTIONS_DIR = ".subscriptions"
+
 CLI = "/usr/local/bin/codex"
 CONFIG = Path(__file__).with_name("config.toml")
 MAX_SIZE = 32 * 1024**2
@@ -50,9 +54,9 @@ METHODS = {
     "account/rateLimits/read",
     "config/read",
     "model/list",
-    "thread/start",
+    THREAD_START,
     "thread/unsubscribe",
-    "turn/start",
+    TURN_START,
     "turn/interrupt",
     "currentTime/read",
 }
@@ -173,9 +177,9 @@ async def relay(
                 params = msg.get("params") or {}
                 if method == "model/list":
                     listings.add(msg.get("id"))
-                if method in ("thread/start", "turn/start") and (
+                if method in (THREAD_START, TURN_START) and (
                     params.get("model") in blocked
-                    or (method == "thread/start" and not params.get("model"))
+                    or (method == THREAD_START and not params.get("model"))
                     or params.get("config", {}).get("model") in blocked
                 ):
                     await client.send_json(
@@ -188,15 +192,15 @@ async def relay(
                         }
                     )
                     continue
-                if method == "thread/start":
+                if method == THREAD_START:
                     params["allowProviderModelFallback"] = False
                     raw = await encode(msg, len(raw))
-            if pool and method == "thread/start":
+            if pool and method == THREAD_START:
                 if msg.get("id") is None:
                     raise ValueError("Missing request ID")
                 starts[msg["id"]] = (params or {}).get("model")
             if pool and method in (
-                "turn/start",
+                TURN_START,
                 "turn/interrupt",
                 "thread/unsubscribe",
             ):
@@ -213,7 +217,7 @@ async def relay(
                     )
                     continue
                 if (
-                    method == "turn/start"
+                    method == TURN_START
                     and quota_caps
                     and (delay := await account.budget_delay(quota_caps))
                 ):
@@ -228,7 +232,7 @@ async def relay(
                     )
                     continue
                 if (
-                    method == "turn/start"
+                    method == TURN_START
                     and msg.get("id") is not None
                     and isinstance(params.get("input"), list)
                     and params["input"]
@@ -239,7 +243,7 @@ async def relay(
                         )
                     if valid and not await valid():
                         return
-                if method == "turn/start" and costs:
+                if method == TURN_START and costs:
                     if (
                         msg.get("id") is None
                         or not isinstance(params.get("input"), list)
@@ -508,7 +512,9 @@ def workspace_root(root: Path, owner: str) -> Path:
 
 def account_home(root: Path, owner: str, name: str, profile: Profile) -> Path:
     base = workspace_root(root, owner)
-    return base / ".subscriptions" / profile.home_id if profile.home_id else base / name
+    return (
+        base / SUBSCRIPTIONS_DIR / profile.home_id if profile.home_id else base / name
+    )
 
 
 async def terminate(proc: Process) -> None:
@@ -583,7 +589,7 @@ class Workers:
         return account
 
     async def start_device(self, owner: str, name: str, home_id: str) -> Account:
-        home = workspace_root(self.root, owner) / ".subscriptions" / home_id
+        home = workspace_root(self.root, owner) / SUBSCRIPTIONS_DIR / home_id
         account = None
         try:
             account = await self.launch(name, home)
@@ -673,7 +679,7 @@ class Workers:
             if (
                 old.home is not None
                 and old.home.parent
-                == workspace_root(self.root, owner) / ".subscriptions"
+                == workspace_root(self.root, owner) / SUBSCRIPTIONS_DIR
             ):
                 await remove_directory(old.home)
 

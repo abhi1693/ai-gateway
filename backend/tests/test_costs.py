@@ -1257,10 +1257,9 @@ async def test_provider_model_limits_use_actual_provider_and_can_change_period(s
     with pytest.raises(HTTPException) as conflict:
         await controls.save(storage, who, "local", body)
     assert conflict.value.status_code == 409
+    unknown = body.model_copy(update={"provider": "unknown-id"})
     with pytest.raises(HTTPException) as invalid:
-        await controls.save(
-            storage, who, "local", body.model_copy(update={"provider": "unknown-id"})
-        )
+        await controls.save(storage, who, "local", unknown)
     assert invalid.value.status_code == 422
     async with db.AsyncSession(storage) as s, s.begin():
         meter = SimpleNamespace(identity=who)
@@ -1280,12 +1279,13 @@ async def test_provider_model_limits_use_actual_provider_and_can_change_period(s
     with pytest.raises(HTTPException) as unauthorized:
         await controls.save(storage, who, None, entry, first.id)
     assert unauthorized.value.status_code == 404
+    different_provider = entry.model_copy(update={"provider": "custom"})
     with pytest.raises(HTTPException) as retargeted:
         await controls.save(
             storage,
             who,
             "local",
-            entry.model_copy(update={"provider": "custom"}),
+            different_provider,
             first.id,
         )
     assert retargeted.value.status_code == 422

@@ -36,6 +36,8 @@ from sqlmodel import col
 
 import catalog
 
+ENDPOINT_PREFIX = "endpoint/"
+
 type Parser = Callable[[object], Mapping[str, object]]
 type FeedJob = tuple[str, str, Parser]
 
@@ -145,11 +147,11 @@ async def pending(engine: AsyncEngine, now: int, settings: SyncSettings) -> list
                     and re.fullmatch(
                         r"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.:-]*", key
                     )
-                    and times.get("endpoint/" + key, 0)
+                    and times.get(ENDPOINT_PREFIX + key, 0)
                     <= now - settings.metadata_endpoint_seconds
                 ):
                     keys.add(key)
-        return sorted(keys, key=lambda k: (times.get("endpoint/" + k, 0), k))
+        return sorted(keys, key=lambda k: (times.get(ENDPOINT_PREFIX + k, 0), k))
 
 
 async def prune(engine: AsyncEngine, now: int) -> None:
@@ -258,7 +260,7 @@ class _Refresh:
 
     async def fetch(self, key: str, url: str, parse: Parser) -> None:
         async with self.slots:
-            endpoint = key.startswith("endpoint/")
+            endpoint = key.startswith(ENDPOINT_PREFIX)
             try:
                 raw = await download(self.client, url)
                 details = None
@@ -319,7 +321,9 @@ class _Refresh:
             await asyncio.gather(
                 *(
                     self.fetch(
-                        "endpoint/" + key, BASE + "/" + key + "/endpoints", endpoints
+                        ENDPOINT_PREFIX + key,
+                        BASE + "/" + key + "/endpoints",
+                        endpoints,
                     )
                     for key in batch[i : i + 4]
                 )

@@ -1,3 +1,4 @@
+import { fieldText } from "@/lib/field-value";
 import type { Price } from "@/lib/api/generated";
 
 export type Medium = NonNullable<Price["medium"]>;
@@ -21,7 +22,7 @@ export const terms = (p: Price) =>
 
 export function readRates(f: FormData): Price[] {
   const values = (key: string, i: number) =>
-    String(f.getAll("rate-" + key)[i] ?? "").trim();
+    fieldText(f.getAll("rate-" + key)[i]).trim();
   return f.getAll("rate-medium").map((_, i) => {
     const p: Price = {
       medium: values("medium", i) as Medium,

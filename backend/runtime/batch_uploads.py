@@ -8,7 +8,8 @@ import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, Literal, overload
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 import batch_store
 import database as db
@@ -58,37 +59,46 @@ def part_data(form: FormData) -> bytes:
     return raw
 
 
-@overload
-async def read(request: Request, *, part: Literal[False] = False) -> Payload: ...
-@overload
-async def read(request: Request, *, part: Literal[True]) -> bytes: ...
-async def read(request: Request, *, part: bool = False) -> Payload | bytes:
+async def read_part(request: Request) -> bytes:
     try:
         async with asyncio.timeout(15):
-            if part:
-                require(
-                    request.headers.get("content-type", "")
-                    .split(";")[0]
-                    .strip()
-                    .lower()
-                    == "multipart/form-data"
-                )
-                return await uploads.multipart(
-                    request.headers,
-                    bounded_body(request, WIRE_LIMIT),
-                    part_data,
-                    max_files=1,
-                )
-            require(is_json_request(request))
-            raw = await read_bounded_body(request, LIMIT)
-            data = json.loads(raw, object_pairs_hook=unique_object)
-            if not isinstance(data, dict):
-                raise HTTPException(400, "invalid_upload")
-            return data
+            require(
+                request.headers.get("content-type", "").split(";")[0].strip().lower()
+                == "multipart/form-data"
+            )
+            return await uploads.multipart(
+                request.headers,
+                bounded_body(request, WIRE_LIMIT),
+                part_data,
+                max_files=1,
+            )
     except OverflowError:
         raise HTTPException(413, "request_too_large") from None
     except (ValueError, TimeoutError, RecursionError):
         raise HTTPException(400, "invalid_upload") from None
+
+
+async def read_metadata(request: Request) -> bytes:
+    # Cancellation ignores the payload, but the limit must be enforced before
+    # the transaction deletes the upload and its parts.
+    try:
+        async with asyncio.timeout(15):
+            return await read_bounded_body(request, LIMIT)
+    except OverflowError:
+        raise HTTPException(413, "request_too_large") from None
+    except TimeoutError:
+        raise HTTPException(400, "invalid_upload") from None
+
+
+def parse_metadata(request: Request, raw: bytes) -> Payload:
+    require(is_json_request(request))
+    try:
+        data = json.loads(raw, object_pairs_hook=unique_object)
+    except (ValueError, RecursionError):
+        raise HTTPException(400, "invalid_upload") from None
+    if not isinstance(data, dict):
+        raise HTTPException(400, "invalid_upload")
+    return data
 
 
 @asynccontextmanager
@@ -149,14 +159,16 @@ def assemble(
 def install(
     api: FastAPI, endpoint: Callable[[Handler], Handler], validate: Validate
 ) -> None:
-    @api.post(
+    # Only multipart part uploads need the larger wire limit.
+    post_metadata = partial(api.post, max_body_size=LIMIT)
+
+    @post_metadata(
         PATH,
-        max_body_size=LIMIT,
         responses={429: {"description": "The pending upload limit was reached."}},
     )
     @endpoint
     async def create(request: Request) -> JSONResponse:
-        data = await read(request)
+        data = parse_metadata(request, await read_metadata(request))
         require(
             data.keys() == {"filename", "purpose", "bytes", "mime_type"}
             and data["purpose"] == "batch"
@@ -213,7 +225,7 @@ def install(
     @api.post(RESOURCE + "/parts", max_body_size=WIRE_LIMIT)
     @endpoint
     async def add_part(request: Request, upload_id: str) -> JSONResponse:
-        raw = await read(request, part=True)
+        raw = await read_part(request)
         meter = request.scope["token_meter"]
         part = store.new_row(meter, "part_" + secrets.token_hex(16))
         part.payload = await compute(db.cipher().encrypt, store.prefix(part) + raw)
@@ -235,16 +247,16 @@ def install(
             }
         )
 
-    @api.post(
+    @post_metadata(
         RESOURCE + "/complete",
-        max_body_size=LIMIT,
         responses={400: {"description": "The part IDs do not match the upload."}},
     )
-    @api.post(RESOURCE + "/cancel", max_body_size=LIMIT)
+    @post_metadata(RESOURCE + "/cancel")
     @endpoint
     async def finish(request: Request, upload_id: str) -> JSONResponse:
         cancel = request.url.path.endswith("/cancel")
-        data = None if cancel else await read(request)
+        raw_metadata = await read_metadata(request)
+        data = None if cancel else parse_metadata(request, raw_metadata)
         meter = request.scope["token_meter"]
         async with transaction(meter) as session:
             row, (view, parts) = await pending(session, meter, upload_id)

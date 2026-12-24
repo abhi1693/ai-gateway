@@ -169,12 +169,11 @@ export function Calls({
             },
             {
               label: "Outcome",
-              render: (c) =>
-                c.success == null
-                  ? "Pending"
-                  : c.success
-                    ? "Succeeded"
-                    : "Failed",
+              render: (c) => {
+                if (c.success == null) return "Pending";
+                if (c.success) return "Succeeded";
+                return "Failed";
+              },
             },
             {
               label: "Pricing",

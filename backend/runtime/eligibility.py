@@ -15,6 +15,8 @@ from providers import Capabilities
 from providers.registry import catalog_adapter
 from settings import Alias, Settings
 
+UNSUPPORTED_REQUEST = "Unsupported request"
+
 
 def can_translate(
     protocol: str, data: "dict[str, Any]", model: str, limit: int
@@ -86,19 +88,19 @@ class CandidateChecks:
         if self.native:
             # Hosted search cannot be silently discarded on a Responses route.
             if "web_search_options" in options:
-                return "Unsupported request"
+                return UNSUPPORTED_REQUEST
             provider = self.cfg.providers.get(name)
             if provider and self.native.matches(provider):
-                return "Unsupported request" if unsupported else None
+                return UNSUPPORTED_REQUEST if unsupported else None
             protocol = "codex" if name in self.cfg.accounts else caps.protocol
             if Responses.translation_error(self.native.body, protocol, options):
-                return "Unsupported request"
+                return UNSUPPORTED_REQUEST
         if name in self.cfg.accounts:
             return None
         if unsupported:
-            return "Unsupported request"
+            return UNSUPPORTED_REQUEST
         if not can_translate(caps.protocol, options, model, self.max_tokens):
-            return "Unsupported request"
+            return UNSUPPORTED_REQUEST
         return None
 
     def _availability(self, name: str, model: str) -> str | None:

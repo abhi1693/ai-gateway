@@ -1,5 +1,6 @@
 "use client";
 
+import { fieldText } from "@/lib/field-value";
 import { confirmed } from "@/components/notifications";
 import { visit } from "@/lib/navigation";
 import { Form, Button, Link, Input, Label } from "@/ui/atoms";
@@ -83,7 +84,7 @@ export function OpenRouterCodeForm({
         onSubmit={(fields, form) => {
           if (locked) return;
 
-          const code = String(fields.get("code")).trim();
+          const code = fieldText(fields.get("code")).trim();
           form.reset();
           void finish(code);
         }}

@@ -38,12 +38,11 @@ export function CircuitStatus({ rows }: Readonly<{ rows?: Health[] }>) {
           },
           {
             label: "Next probe",
-            render: (r) =>
-              r.state === "half_open"
-                ? "Next request"
-                : r.retry_at
-                  ? date(r.retry_at)
-                  : "—",
+            render: (r) => {
+              if (r.state === "half_open") return "Next request";
+              if (r.retry_at) return date(r.retry_at);
+              return "—";
+            },
           },
         ]}
       />
