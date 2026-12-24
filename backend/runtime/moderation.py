@@ -15,6 +15,26 @@ if TYPE_CHECKING:
 PATH = "/v1/moderations"
 
 
+def _valid_item(item: object, *, batch: bool) -> bool:
+    if batch:
+        return isinstance(item, str) and bool(item.strip())
+    if not isinstance(item, dict):
+        return False
+    if item.get("type") == "text":
+        text = item.get("text")
+        return (
+            set(item) == {"type", "text"}
+            and isinstance(text, str)
+            and bool(text.strip())
+        )
+    image = item.get("image_url")
+    return (
+        item.get("type") == "image_url"
+        and isinstance(image, dict)
+        and set(image) == {"url"}
+    )
+
+
 def parse(raw: bytes | bytearray | str) -> dict[str, Any]:
     body = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(body, dict) or set(body) != {"model", "input"}:
@@ -32,24 +52,7 @@ def parse(raw: bytes | bytearray | str) -> dict[str, Any]:
     if not isinstance(items, list) or not 1 <= len(items) <= 128:
         raise content_files.FileProblem("invalid_moderation")
     batch = isinstance(items[0], str)
-    for item in items:
-        if batch:
-            if isinstance(item, str) and item.strip():
-                continue
-        elif isinstance(item, dict):
-            if (
-                item.get("type") == "text"
-                and set(item) == {"type", "text"}
-                and isinstance(item["text"], str)
-                and item["text"].strip()
-            ):
-                continue
-            if (
-                item.get("type") == "image_url"
-                and isinstance(item.get("image_url"), dict)
-                and set(item["image_url"]) == {"url"}
-            ):
-                continue
+    if not all(_valid_item(item, batch=batch) for item in items):
         raise content_files.FileProblem("invalid_moderation")
     data = {
         "model": model,
@@ -101,7 +104,7 @@ def result(row: object) -> dict[str, Any]:
         types = row["category_applied_input_types"]
         if (
             not isinstance(types, dict)
-            or not types.keys() <= labels.keys()
+            or any(name not in labels for name in types)
             or not all(
                 isinstance(v, list) and all(t in ("text", "image") for t in v)
                 for v in types.values()

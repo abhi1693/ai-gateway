@@ -147,7 +147,7 @@ class Gemini(Definition):
         if provider.oauth:
             return headers
         headers = dict(headers)
-        for key in list(headers):
+        for key in headers.copy():
             if key.lower() == "authorization":
                 headers["x-goog-api-key"] = headers.pop(key).removeprefix("Bearer ")
         return headers

@@ -541,7 +541,7 @@ async def worker(task: dict[str, Any]) -> dict[str, Any]:
             if process.returncode or len(raw) > WIRE_LIMIT:
                 raise FileProblem("file_processing_failed")
             response: dict[str, Any] = await decode(raw)
-    except (TimeoutError, OSError, ValueError, RecursionError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         if isinstance(exc, FileProblem):
             raise
         raise FileProblem("file_processing_failed") from None

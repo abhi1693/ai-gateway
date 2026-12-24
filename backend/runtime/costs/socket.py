@@ -178,7 +178,7 @@ class Socket:
 
     async def handle(self, msg: dict[str, Any]) -> None:
         if "error" in msg and "method" not in msg:
-            for active_thread, active_turn in list(self.active.items()):
+            for active_thread, active_turn in self.active.copy().items():
                 if msg.get("id") == active_turn.request_id:
                     await self.finish(active_thread, "failed")
             return
@@ -218,5 +218,5 @@ class Socket:
                 item.elapsed_ms = round((time.monotonic() - turn.started) * 1000)
 
     async def close(self) -> None:
-        for thread in list(self.active):
+        for thread in self.active.copy():
             await self.finish(thread, "interrupted")

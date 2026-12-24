@@ -7,87 +7,109 @@ if TYPE_CHECKING:
     from token_policy import Meter
 
 
+def _record_call(
+    item: dict[str, Any], calls: dict[str, str], queries: list[str]
+) -> None:
+    if item.get("status") != "completed":
+        return
+    action = item.get("action") or {}
+    kind = action.get("type", "search")
+    identifier = item.get("id")
+    if kind not in ("search", "open_page", "find_in_page"):
+        return
+    if not isinstance(identifier, str) or identifier in calls:
+        return
+    calls[identifier] = kind
+    if kind != "search":
+        return
+    values = action.get("queries") or [action.get("query")]
+    if isinstance(values, list):
+        for query in values:
+            if len(queries) >= 10:
+                break
+            if isinstance(query, str) and query:
+                queries.append(query[:512])
+
+
+def _source(note: dict[str, Any]) -> dict[str, str] | None:
+    url = note.get("url")
+    if not isinstance(url, str) or len(url) > 4096:
+        return None
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        if parsed.username or parsed.password:
+            return None
+    except ValueError:
+        return None
+    title = note.get("title")
+    return {
+        "title": title[:256] if isinstance(title, str) else parsed.hostname,
+        "url": url,
+    }
+
+
+def _citations(
+    part: dict[str, Any], offset: int, sources: dict[str, dict[str, str]]
+) -> list[dict[str, Any]]:
+    annotations = []
+    for note in part.get("annotations") or ():
+        if note.get("type") != "url_citation":
+            continue
+        start, end = note.get("start_index"), note.get("end_index")
+        if type(start) is not int or type(end) is not int:
+            continue
+        if not 0 <= start < end <= len(part["text"]):
+            continue
+        source = _source(note)
+        if source is None:
+            continue
+        sources[source["url"]] = source
+        annotations.append(
+            {
+                "type": "url_citation",
+                "url_citation": {
+                    **source,
+                    "start_index": offset + start,
+                    "end_index": offset + end,
+                },
+            }
+        )
+    return annotations
+
+
+def _account(meter: "Meter", calls: dict[str, str], searches: set[str]) -> None:
+    meter.operations.update(calls)
+    meter.searches.update(searches)
+    if meter.run:
+        if searches:
+            meter.call["search_provider"] = "openai"
+        meter.run.operations += len(calls)
+        meter.run.search_attempts += len(searches)
+    if meter.pricing:
+        meter.pricing.count("searches", len(searches))
+
+
 def annotate(
     response: dict[str, Any], result: dict[str, Any], meter: "Meter|None"
 ) -> None:
-    calls = {}
+    calls: dict[str, str] = {}
     queries: list[str] = []
-    sources = {}
+    sources: dict[str, dict[str, str]] = {}
     annotations = []
     offset = 0
     for item in response["output"]:
-        if item["type"] == "web_search_call" and item.get("status") == "completed":
-            action = item.get("action") or {}
-            kind = action.get("type", "search")
-            if kind not in ("search", "open_page", "find_in_page"):
-                continue
-            identifier = item.get("id")
-            if not isinstance(identifier, str) or identifier in calls:
-                continue
-            calls[identifier] = kind
-            if kind == "search":
-                values = action.get("queries") or [action.get("query")]
-                if isinstance(values, list):
-                    for q in values:
-                        if isinstance(q, str) and q and len(queries) < 10:
-                            queries.append(q[:512])
-        if item["type"] != "message":
-            continue
-        for part in item["content"]:
-            if part["type"] != "output_text":
-                continue
-            for note in part.get("annotations") or ():
-                if note.get("type") != "url_citation":
-                    continue
-                url = note.get("url")
-                start, end = note.get("start_index"), note.get("end_index")
-                if (
-                    not isinstance(url, str)
-                    or len(url) > 4096
-                    or type(start) != int
-                    or type(end) != int
-                    or not 0 <= start < end <= len(part["text"])
-                ):
-                    continue
-                try:
-                    parsed = urlsplit(url)
-                    if (
-                        parsed.scheme not in ("http", "https")
-                        or not parsed.hostname
-                        or parsed.username
-                        or parsed.password
-                    ):
-                        continue
-                except ValueError:
-                    continue
-                title = note.get("title")
-                source = {
-                    "title": title[:256] if isinstance(title, str) else parsed.hostname,
-                    "url": url,
-                }
-                sources[url] = source
-                annotations.append(
-                    {
-                        "type": "url_citation",
-                        "url_citation": {
-                            **source,
-                            "start_index": offset + start,
-                            "end_index": offset + end,
-                        },
-                    }
-                )
-            offset += len(part["text"])
+        if item["type"] == "web_search_call":
+            _record_call(item, calls, queries)
+        elif item["type"] == "message":
+            for part in item["content"]:
+                if part["type"] == "output_text":
+                    annotations.extend(_citations(part, offset, sources))
+                    offset += len(part["text"])
     searches = {key for key, value in calls.items() if value == "search"}
     if meter:
-        if searches and meter.run:
-            meter.call["search_provider"] = "openai"
-        meter.operations.update(calls)
-        meter.searches.update(searches)
-        if meter.run:
-            meter.run.operations += len(calls)
-            meter.run.search_attempts += len(searches)
-        if meter.pricing:
-            meter.pricing.count("searches", len(searches))
+        _account(meter, calls, searches)
     result["web_search_calls"] = len(searches)
     if searches:
         result["web_search_provider"] = "openai"

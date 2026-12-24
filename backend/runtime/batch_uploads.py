@@ -162,9 +162,20 @@ def install(
     # Only multipart part uploads need the larger wire limit.
     post_metadata = partial(api.post, max_body_size=LIMIT)
 
+    oversized = {"description": "The request exceeds the upload size limit."}
+    pending_errors: dict[int | str, dict[str, Any]] = {
+        404: {"description": "The pending upload was not found or has expired."},
+        413: oversized,
+        503: {"description": "The stored upload is unavailable."},
+    }
+
     @post_metadata(
         PATH,
-        responses={429: {"description": "The pending upload limit was reached."}},
+        responses={
+            400: {"description": "Invalid batch upload metadata."},
+            413: oversized,
+            429: {"description": "The pending upload limit was reached."},
+        },
     )
     @endpoint
     async def create(request: Request) -> JSONResponse:
@@ -222,7 +233,16 @@ def install(
             session.add(row)
         return result(view)
 
-    @api.post(RESOURCE + "/parts", max_body_size=WIRE_LIMIT)
+    @api.post(
+        RESOURCE + "/parts",
+        max_body_size=WIRE_LIMIT,
+        responses={
+            **pending_errors,
+            400: {
+                "description": "The file part is invalid or exceeds the declared upload size."
+            },
+        },
+    )
     @endpoint
     async def add_part(request: Request, upload_id: str) -> JSONResponse:
         raw = await read_part(request)
@@ -249,9 +269,12 @@ def install(
 
     @post_metadata(
         RESOURCE + "/complete",
-        responses={400: {"description": "The part IDs do not match the upload."}},
+        responses={
+            **pending_errors,
+            400: {"description": "The parts, checksum or batch file are invalid."},
+        },
     )
-    @post_metadata(RESOURCE + "/cancel")
+    @post_metadata(RESOURCE + "/cancel", responses=pending_errors)
     @endpoint
     async def finish(request: Request, upload_id: str) -> JSONResponse:
         cancel = request.url.path.endswith("/cancel")

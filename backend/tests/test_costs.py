@@ -571,7 +571,9 @@ async def test_websocket_turns_and_cap(storage, ledger, monkeypatch):
 
     await seed(storage, Policy())
     async with db.AsyncSession(storage) as s, s.begin():
-        (await s.get(db.Workspace, "local")).config = Settings(
+        record = await s.get(db.Workspace, "local")
+        assert record is not None
+        record.config = Settings(
             accounts={"a": {}, "b": {"auth": "api"}},
             projects={"app": {"providers": ["codex"], "codex": True}},
         ).model_dump()
@@ -754,7 +756,9 @@ async def test_hold_survives_revoke_and_policy_created_mid_call(storage):
         workspace = await s.get(db.Workspace, "local")
         workspace.identity = who
         revision = workspace.revision
-        (await s.get(db.ApiToken, db.digest("air_test"))).issued_to = who
+        record = await s.get(db.ApiToken, db.digest("air_test"))
+        assert record is not None
+        record.issued_to = who
     sent = []
 
     async def send(request):

@@ -655,7 +655,7 @@ def install(
                 return failure(404, "alias_not_found")
             target = model
             allowed = set(alias.models)
-            selected = {n: target for n, _ in targets}
+            selected = dict.fromkeys((n for n, _ in targets), target)
             if meter := request.scope.get("token_meter"):
                 try:
                     details = await snapshots.get(meter, sorted(selected), {})

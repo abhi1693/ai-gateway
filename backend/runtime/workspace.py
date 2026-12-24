@@ -570,7 +570,7 @@ def workspace_app(
         name: Name,
         response: Response,
         user: Annotated[dict[str, Any], session],
-        days: int = Query(7, ge=1, le=30),
+        days: Annotated[int, Query(ge=1, le=30)] = 7,
     ) -> analytics.Report:
         response.headers["Cache-Control"] = "no-store"
         return await analytics.report(engine, user["owner"], name, days)

@@ -88,7 +88,9 @@ async def test_shipyard_research_validation_and_search_escalation(
         storage, Policy(aliases=[k for k, a in config.aliases.items() if a.published])
     )
     async with AsyncSession(storage) as session, session.begin():
-        (await session.get(db.Workspace, "local")).config = config.model_dump()
+        record = await session.get(db.Workspace, "local")
+        assert record is not None
+        record.config = config.model_dump()
     accounts = []
     for name in config.accounts:
         account = Account(

@@ -26,6 +26,38 @@ def compile_checks(request: dict[str, Any]) -> list[LocalValidator]:
     return schemas
 
 
+def _valid_images(images: object) -> bool:
+    if not isinstance(images, list) or not images:
+        return False
+    for image in images:
+        if image["type"] != "image_url":
+            return False
+        _, encoded = read_url(image["image_url"]["url"], "image")
+        size_of(encoded)
+    return True
+
+
+def _valid_content(
+    content: object, case: "Trial", schemas: list[LocalValidator], obj: bool
+) -> bool:
+    if (
+        not isinstance(content, str)
+        or not content.strip()
+        or not all(fragment in content for fragment in case.contains)
+    ):
+        return False
+    if schemas or obj or case.expected_json is not None:
+        value = document(content)
+        if obj and not isinstance(value, dict):
+            return False
+        if case.expected_json is not None and canonical(value) != canonical(
+            case.expected_json
+        ):
+            return False
+        return all(schema.is_valid(value) for schema in schemas)
+    return True
+
+
 def accepted(
     body: dict[str, Any], case: "Trial", schemas: list[LocalValidator]
 ) -> bool:
@@ -46,34 +78,13 @@ def accepted(
             return False
         obj = (case.request.get("response_format") or {}).get("type") == "json_object"
         if "image" in case.request.get("modalities", []):
-            images = choice["message"].get("images")
-            if not isinstance(images, list) or not images:
+            if not _valid_images(choice["message"].get("images")):
                 return False
-            for image in images:
-                if image["type"] != "image_url":
-                    return False
-                _, encoded = read_url(image["image_url"]["url"], "image")
-                size_of(encoded)
             # The router already decoded and checked these images. Delivery
             # can be measured here. Visual correctness needs separate review.
             if not (case.contains or schemas or obj or case.expected_json is not None):
                 return True
-        if (
-            not isinstance(content, str)
-            or not content.strip()
-            or not all(fragment in content for fragment in case.contains)
-        ):
-            return False
-        if schemas or obj or case.expected_json is not None:
-            value = document(content)
-            if obj and not isinstance(value, dict):
-                return False
-            if case.expected_json is not None and canonical(value) != canonical(
-                case.expected_json
-            ):
-                return False
-            return all(schema.is_valid(value) for schema in schemas)
-        return True
+        return _valid_content(content, case, schemas, obj)
     except (
         AttributeError,
         TypeError,

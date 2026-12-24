@@ -904,7 +904,7 @@ async def watched[T](
             if work in done:
                 return await work
             raise HTTPException(499, "client_disconnected")
-    except (TimeoutError, asyncio.CancelledError, HTTPException, OSError) as exc:
+    except (asyncio.CancelledError, HTTPException, OSError) as exc:
         if isinstance(exc, HTTPException) and exc.status_code != 499:
             raise
         if job := scope.get("execution"):

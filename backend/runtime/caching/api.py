@@ -136,7 +136,11 @@ def install(
     @api.put(
         ACCOUNT,
         operation_id="saveAccountCaching",
-        responses={409: error_response("The account is unavailable.")},
+        responses={
+            409: error_response(
+                "The account is unavailable or its cache settings changed."
+            )
+        },
     )
     async def account_save(
         body: DefaultChange, user: Annotated[dict[str, Any], account_session]
@@ -220,7 +224,8 @@ def install(
         WORKSPACE,
         operation_id="saveWorkspaceCaching",
         responses={
-            422: error_response("The input or workspace cache selection is invalid.")
+            409: error_response("The account or workspace cache settings changed."),
+            422: error_response("The input or workspace cache selection is invalid."),
         },
     )
     async def workspace_save(
@@ -258,7 +263,13 @@ def install(
                 422, "Choose an installed driver and limits within the router maximum."
             )
 
-    @api.post(WORKSPACE + "/test", operation_id="testCache")
+    @api.post(
+        WORKSPACE + "/test",
+        operation_id="testCache",
+        responses={
+            422: error_response("The input, cache driver or limits are invalid."),
+        },
+    )
     async def test(
         body: Connection, user: Annotated[dict[str, Any], session]
     ) -> TestResult:
@@ -311,13 +322,37 @@ def install(
             store.resize(cache.limits(owner, cid, conn))
         return ConnectionID(id=cid)
 
-    @api.post(CONNECTIONS, operation_id="connectCache", status_code=201)
+    @api.post(
+        CONNECTIONS,
+        operation_id="connectCache",
+        responses={
+            409: error_response(
+                "Cache settings changed, the name is taken or the connection limit was reached."
+            ),
+            422: error_response(
+                "The connection is invalid or cannot be used as the default."
+            ),
+        },
+        status_code=201,
+    )
     async def create(
         body: SaveConnection, user: Annotated[dict[str, Any], session]
     ) -> ConnectionID:
         return await save(user["owner"], body)
 
-    @api.put(CONNECTIONS + "/{cid}", operation_id="editCache")
+    @api.put(
+        CONNECTIONS + "/{cid}",
+        operation_id="editCache",
+        responses={
+            404: error_response(CACHE_NOT_FOUND),
+            409: error_response(
+                "Cache settings changed, the name is taken or the driver cannot be changed."
+            ),
+            422: error_response(
+                "The connection is invalid or cannot be used as the default."
+            ),
+        },
+    )
     async def edit(
         cid: CacheID, body: SaveConnection, user: Annotated[dict[str, Any], session]
     ) -> ConnectionID:

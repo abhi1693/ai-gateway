@@ -691,7 +691,7 @@ class Workers:
 
     async def close(self) -> None:
         self.accounts.clear()
-        await asyncio.gather(*(self.stop(a) for a in list(self.processes)))
+        await asyncio.gather(*(self.stop(a) for a in self.processes))
         await asyncio.gather(*self.watchers, return_exceptions=True)
 
 

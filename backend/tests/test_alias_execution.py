@@ -1240,7 +1240,9 @@ async def test_codex_operation_budget_is_shared_across_attempts(
         },
     )
     async with AsyncSession(storage) as s, s.begin():
-        (await s.get(db.Workspace, "local")).config = config.model_dump()
+        record = await s.get(db.Workspace, "local")
+        assert record is not None
+        record.config = config.model_dump()
     sub = Account("sub", "ws://local", limits=Limits(False), checked=time.monotonic())
     sub.cache.models = {"m", "n"}
     sub.cache.until = time.monotonic() + 60

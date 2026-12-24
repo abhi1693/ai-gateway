@@ -303,6 +303,15 @@ def auth_routes(
         jwt.PyJWTError,
     )
 
+    origin_errors: dict[int | str, dict[str, Any]] = {
+        400: error_response("The sign-in host is not recognized."),
+        503: error_response("Sign-in is unavailable."),
+    }
+    account_errors: dict[int | str, dict[str, Any]] = {
+        **origin_errors,
+        404: error_response("The account is no longer signed in."),
+    }
+
     @api.get("/auth/login", include_in_schema=False)
     async def login(request: Request) -> Response:
         return await start(request, register=False)
@@ -311,7 +320,10 @@ def auth_routes(
         "/auth/register",
         operation_id="registerAccount",
         response_model=Registration,
-        responses={403: error_response("The registration origin is invalid.")},
+        responses={
+            **origin_errors,
+            403: error_response("The registration origin is invalid."),
+        },
     )
     async def register_account(request: Request) -> Response:
         if request.headers.get("origin") != request_origin(request):
@@ -321,6 +333,7 @@ def auth_routes(
     @api.get(
         "/auth/accounts",
         operation_id="getBrowserAccounts",
+        responses=origin_errors,
     )
     async def browser_accounts(
         request: Request, response: Response
@@ -338,7 +351,10 @@ def auth_routes(
             return result
 
     @api.post(
-        "/auth/accounts/add", operation_id="addAccount", response_model=Registration
+        "/auth/accounts/add",
+        operation_id="addAccount",
+        responses=origin_errors,
+        response_model=Registration,
     )
     async def add_account(request: Request, body: sessions.AccountLogin) -> Response:
         async with AsyncSession(engine) as s, s.begin():
@@ -591,7 +607,7 @@ def auth_routes(
         "/auth/accounts/{account_id}",
         operation_id="labelAccount",
         status_code=204,
-        responses={404: error_response("The account is no longer signed in.")},
+        responses=account_errors,
     )
     async def label_account(
         request: Request, account_id: str, body: sessions.AccountLabel
@@ -604,19 +620,29 @@ def auth_routes(
             await sessions.save_label(s, profiles[account_id]["identity"], body.label)
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
-    @api.post("/auth/accounts/switch", operation_id="switchAccount", status_code=204)
+    @api.post(
+        "/auth/accounts/switch",
+        operation_id="switchAccount",
+        responses=account_errors,
+        status_code=204,
+    )
     async def switch_account(
         request: Request, body: sessions.AccountSelection
     ) -> Response:
         return await change(request, body.account_id, remove=False)
 
-    @api.post("/auth/accounts/remove", operation_id="removeAccount", status_code=204)
+    @api.post(
+        "/auth/accounts/remove",
+        operation_id="removeAccount",
+        responses=account_errors,
+        status_code=204,
+    )
     async def remove_account(
         request: Request, body: sessions.AccountSelection
     ) -> Response:
         return await change(request, body.account_id, remove=True)
 
-    @api.post("/auth/logout", operation_id="signOut")
+    @api.post("/auth/logout", operation_id="signOut", responses=origin_errors)
     async def logout(request: Request) -> RedirectResponse:
         origin = request_origin(request)
         response = redirect(origin, "/")

@@ -160,10 +160,11 @@ def test_variation_sdk():
             http_client=c,
             max_retries=0,
         )
+        source_image = ("file.png", raw(SOURCE), "image/png")
         with pytest.warns(DeprecationWarning):
             result = sdk.images.create_variation(
                 model=model,
-                image=("file.png", raw(SOURCE), "image/png"),
+                image=source_image,
                 n=1,
                 response_format="b64_json",
             )

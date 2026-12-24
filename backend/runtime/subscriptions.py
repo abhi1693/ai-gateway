@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Unpack, overload
 from weakref import WeakValueDictionary
 
 import database as db
+from api_errors import error_response
 from async_work import decode, file_io
 from fastapi import FastAPI, HTTPException, params
 from fastapi.responses import JSONResponse
@@ -20,6 +21,7 @@ from websockets.asyncio.client import connect
 
 if TYPE_CHECKING:
     from gateway import Workers
+    from websockets.asyncio.client import ClientConnection
     from workspace import ConnectionChanges
 
 
@@ -42,6 +44,37 @@ class Pending:
     login: asyncio.Task[None]
     expiry: asyncio.TimerHandle
     preferences: AccountDefaults | None = None
+
+
+def _device_challenge(data: object) -> tuple[object, str, str]:
+    if not isinstance(data, dict):
+        raise TypeError("Invalid device response")
+    login_id = data["loginId"]
+    code = data["userCode"]
+    url = data["verificationUrl"]
+    if (
+        data["type"] != "chatgptDeviceCode"
+        or not login_id
+        or url != "https://auth.openai.com/codex/device"
+        or not isinstance(code, str)
+        or not 1 <= len(code) <= 64
+        or not code.isprintable()
+    ):
+        raise ValueError("Invalid device response")
+    return login_id, url, code
+
+
+async def _wait_for_login(ws: "ClientConnection", login_id: object) -> None:
+    while True:
+        event = await decode(await ws.recv())
+        if event.get("method") != "account/login/completed":
+            continue
+        status = event["params"]
+        if status.get("loginId") != login_id:
+            continue
+        if status.get("success") is not True:
+            raise ValueError("Device login refused")
+        return
 
 
 async def authorize(
@@ -72,32 +105,9 @@ async def authorize(
         await result(1)
         await send("initialized", {})
         await send("account/login/start", {"type": "chatgptDeviceCode"}, 2)
-        data = await result(2)
-        if not isinstance(data, dict):
-            raise TypeError("Invalid device response")
-        login_id = data["loginId"]
-        code = data["userCode"]
-        url = data["verificationUrl"]
-        if (
-            data["type"] != "chatgptDeviceCode"
-            or not login_id
-            or url != "https://auth.openai.com/codex/device"
-            or not isinstance(code, str)
-            or not 1 <= len(code) <= 64
-            or not code.isprintable()
-        ):
-            raise ValueError("Invalid device response")
+        login_id, url, code = _device_challenge(await result(2))
         challenge.set_result((url, code))
-        while True:
-            event = await decode(await ws.recv())
-            if event.get("method") != "account/login/completed":
-                continue
-            status = event["params"]
-            if status.get("loginId") != login_id:
-                continue
-            if status.get("success") is not True:
-                raise ValueError("Device login refused")
-            break
+        await _wait_for_login(ws, login_id)
         await send("account/read", {"refreshToken": False}, 3)
         reply = await result(3)
         if not isinstance(reply, dict) or not isinstance(reply.get("account"), dict):
@@ -133,6 +143,15 @@ async def check_capacity(
             raise HTTPException(409, "Workspace account limit reached.")
 
 
+def _check_removal(row: db.Workspace, name: str) -> None:
+    if not row.config["accounts"].get(name):
+        raise HTTPException(404, "Account not found")
+    try:
+        db.check_unused(row.config, name)
+    except db.ConnectionConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 async def save(
     engine: AsyncEngine,
     user: dict[str, Any],
@@ -153,12 +172,7 @@ async def save(
         if previous and not previous.get("home_id"):
             raise HTTPException(409, "This account is managed by the operator.")
         if home_id is None:
-            if not previous:
-                raise HTTPException(404, "Account not found")
-            try:
-                db.check_unused(row.config, name)
-            except db.ConnectionConflict as exc:
-                raise HTTPException(409, str(exc)) from None
+            _check_removal(row, name)
             await db.adjust_grants(session, row.id, "codex/" + name)
             del accounts[name]
         else:
@@ -215,7 +229,7 @@ class Subscriptions:
 
     async def close(self) -> None:
         await asyncio.gather(*self.expirations, return_exceptions=True)
-        for item in list(self.pending.values()):
+        for item in self.pending.copy().values():
             await self.discard(item)
         self.pending.clear()
 
@@ -378,6 +392,13 @@ class Subscriptions:
 def routes(
     api: FastAPI, session: params.Depends, subscriptions: Subscriptions | None
 ) -> None:
+    unavailable = error_response("Device login is unavailable.")
+    expired = error_response("The device sign-in attempt expired or was not found.")
+    sign_in = error_response("Sign in to manage subscriptions.")
+    conflict = error_response(
+        "The workspace or connection changed, or the account limit was reached."
+    )
+
     def manager() -> Subscriptions:
         if subscriptions is None:
             raise HTTPException(503, "Device login unavailable")
@@ -386,6 +407,16 @@ def routes(
     @api.post(
         "/api/workspace/subscriptions/{name}/login",
         operation_id="startSubscription",
+        responses={
+            422: error_response(
+                "The input is invalid or this connection does not support video."
+            ),
+            401: sign_in,
+            409: conflict,
+            429: error_response("Too many device sign-ins are pending."),
+            502: error_response("The provider could not start device sign-in."),
+            503: unavailable,
+        },
         response_model=Challenge,
     )
     async def begin(
@@ -401,6 +432,13 @@ def routes(
     @api.post(
         "/api/workspace/device-logins/{attempt}",
         operation_id="checkSubscription",
+        responses={
+            400: error_response("Provider sign-in failed or expired."),
+            401: sign_in,
+            404: expired,
+            409: conflict,
+            503: unavailable,
+        },
     )
     async def poll(attempt: Name, user: Annotated[dict[str, Any], session]) -> Progress:
         return await manager().poll(user, attempt)
@@ -408,6 +446,7 @@ def routes(
     @api.delete(
         "/api/workspace/device-logins/{attempt}",
         operation_id="cancelSubscription",
+        responses={404: expired, 503: unavailable},
         status_code=204,
     )
     async def cancel(attempt: Name, user: Annotated[dict[str, Any], session]) -> None:
@@ -416,6 +455,12 @@ def routes(
     @api.delete(
         "/api/workspace/subscriptions/{name}",
         operation_id="disconnectSubscription",
+        responses={
+            401: sign_in,
+            404: error_response("Subscription account not found."),
+            409: conflict,
+            503: unavailable,
+        },
         status_code=204,
     )
     async def disconnect(name: Name, user: Annotated[dict[str, Any], session]) -> None:

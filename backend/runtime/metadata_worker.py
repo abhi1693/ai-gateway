@@ -341,7 +341,7 @@ async def sync(
     now = int(time.time())
     if retry_after is None:
         retry_after = {}
-    for name, due in list(retry_after.items()):
+    for name, due in retry_after.copy().items():
         if due <= now:
             del retry_after[name]
     async with _sync_lock(engine) as conn:

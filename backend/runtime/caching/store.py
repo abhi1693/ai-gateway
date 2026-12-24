@@ -7,6 +7,7 @@ from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from heapq import heapify, heappop, heappush
+from itertools import islice
 from time import monotonic, time
 from typing import TYPE_CHECKING, Protocol, override, runtime_checkable
 
@@ -342,11 +343,11 @@ class MemoryStore(ResponseStore, InspectableStore):
             self.expiries = [(v.expires, k) for k, v in self.entries.items()]
             heapify(self.expiries)
         if len(self.stats) > self.max_entries:
-            for bucket in list(self.stats):
-                if bucket not in self.buckets:
-                    del self.stats[bucket]
-                if len(self.stats) <= self.max_entries:
-                    break
+            excess = len(self.stats) - self.max_entries
+            unused = (bucket for bucket in self.stats if bucket not in self.buckets)
+            evicted = tuple(islice(unused, excess))
+            for bucket in evicted:
+                del self.stats[bucket]
 
     def resize(self, limits: Limits) -> None:
         self.expire()
@@ -354,9 +355,11 @@ class MemoryStore(ResponseStore, InspectableStore):
         keys = self.buckets.get(bucket)
         if not keys:
             return
-        for key in list(keys):
-            if len(self.entries[key].record.payload) > limits.entry:
-                self._remove(key, evict=True)
+        oversized = [
+            key for key in keys if len(self.entries[key].record.payload) > limits.entry
+        ]
+        for key in oversized:
+            self._remove(key, evict=True)
         self._trim(limits)
 
     def _trim(self, limits: Limits) -> None:

@@ -227,10 +227,11 @@ export function describe(value: Effective) {
   return response + " · " + prompt;
 }
 
+function quantity(count: number, unit: string) {
+  return count + " " + unit + (count === 1 ? "" : "s");
+}
+
 export function duration(seconds: number) {
-  function quantity(count: number, unit: string) {
-    return count + " " + unit + (count === 1 ? "" : "s");
-  }
   if (seconds % 3600 === 0) return quantity(seconds / 3600, "hour");
   if (seconds % 60 === 0) return quantity(seconds / 60, "minute");
   return quantity(seconds, "second");

@@ -579,7 +579,9 @@ async def refresh(
     facts: InventoryFacts = {}
     now = int(time.time())
     cfg = await compute(db.configuration, row)
-    if names is not None and not names <= (cfg.providers.keys() | cfg.accounts.keys()):
+    if names is not None and not names.issubset(
+        cfg.providers.keys() | cfg.accounts.keys()
+    ):
         raise HTTPException(404, "Provider account not found.")
     items = await catalog.inventory(cfg, row, accounts, engine, facts, names=names)
     await persist(engine, row, items, facts, now)

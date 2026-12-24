@@ -111,13 +111,13 @@ def subscription_quota(result: Mapping[str, Any]) -> Quota:
         for slot in ("primary", "secondary")
         if (item := bucket.get(slot))
     ]
-    credits = result.get("rateLimitResetCredits") or {}
+    reset = result.get("rateLimitResetCredits") or {}
     return Quota(
         source="subscription",
         checked_at=int(time.time()),
         windows=windows,
         plan=(buckets.get("codex") or {}).get("planType") or main.get("planType"),
-        reset_credits=number(credits.get("availableCount")),
+        reset_credits=number(reset.get("availableCount")),
         ordinary_usage_allowed=result.get("ordinaryUsageAllowed"),
     )
 

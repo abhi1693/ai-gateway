@@ -642,11 +642,21 @@ def routes(
 
     attempts = AuthorizationAttempts(engine)
 
+    missing_workspace = error_response("Workspace not found.")
+    expired_attempt = error_response(
+        "The authorization attempt expired or was not found."
+    )
+    conflict = error_response("The workspace changed or the connection name is in use.")
+
     @api.post(
         "/api/workspace/openrouter/{name}/login",
         response_model=OpenRouterAuthorization,
         operation_id="startOpenRouter",
-        responses={403: error_response("OpenRouter authorization is unavailable.")},
+        responses={
+            404: missing_workspace,
+            409: conflict,
+            403: error_response("OpenRouter authorization is unavailable."),
+        },
     )
     async def openrouter(
         name: Name,
@@ -715,7 +725,13 @@ def routes(
                 "Could not save the connection. Check OpenRouter for unused keys and start again.",
             ) from None
 
-    @api.post("/api/workspace/openrouter/cancel", operation_id="cancelOpenRouter")
+    @api.post(
+        "/api/workspace/openrouter/cancel",
+        operation_id="cancelOpenRouter",
+        responses={
+            404: expired_attempt,
+        },
+    )
     async def cancel_openrouter(
         body: OpenRouterAttempt, user: Annotated[dict[str, Any], session]
     ) -> JSONResponse:
@@ -727,7 +743,15 @@ def routes(
         response_model=Progress,
         operation_id="completeOpenRouter",
         responses={
-            422: error_response("The input or one-time authorization code is invalid.")
+            400: error_response("OpenRouter rejected the authorization code."),
+            404: error_response(
+                "The authorization attempt expired or the workspace was not found."
+            ),
+            409: conflict,
+            502: error_response(
+                "OpenRouter authorization could not be completed or saved."
+            ),
+            422: error_response("The input or one-time authorization code is invalid."),
         },
     )
     async def complete_openrouter(
@@ -781,7 +805,14 @@ def routes(
         "/api/workspace/gemini/{name}/login",
         response_model=Authorization,
         operation_id="startGemini",
-        responses={403: error_response("Google authorization is unavailable.")},
+        responses={
+            422: error_response(
+                "The input is invalid or this connection does not support video."
+            ),
+            404: missing_workspace,
+            409: conflict,
+            403: error_response("Google authorization is unavailable."),
+        },
     )
     async def google(
         name: Name, body: GoogleProject, user: Annotated[dict[str, Any], session]
@@ -857,6 +888,11 @@ def routes(
         response_model=Challenge,
         operation_id="startGrok",
         responses={
+            422: error_response(
+                "The input is invalid or this connection does not support video."
+            ),
+            404: missing_workspace,
+            409: conflict,
             403: error_response("Grok authorization is unavailable."),
             502: error_response("The provider could not start Grok authorization."),
         },
@@ -911,6 +947,9 @@ def routes(
     @api.delete(
         "/api/workspace/xai/device/{attempt}",
         operation_id="cancelGrok",
+        responses={
+            404: expired_attempt,
+        },
         response_model=None,
     )
     async def cancel(
@@ -923,7 +962,8 @@ def routes(
         "/api/workspace/xai/device/{attempt}",
         operation_id="checkGrok",
         responses={
-            400: error_response("Grok authorization failed. Restart authorization.")
+            404: expired_attempt,
+            400: error_response("Grok authorization failed. Restart authorization."),
         },
     )
     async def check(attempt: str, user: Annotated[dict[str, Any], session]) -> Progress:

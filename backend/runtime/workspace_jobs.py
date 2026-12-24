@@ -162,6 +162,8 @@ def install(
 ) -> None:
     path = "/api/workspace/jobs"
 
+    missing_job = error_response("Job not found.")
+
     @api.get(path, operation_id="listWorkspaceJobs")
     async def listing(
         response: Response,
@@ -217,17 +219,26 @@ def install(
                 )
             ).all()
         return WorkspaceJobs(
-            items=[summary(*row, now) for row in rows],
+            items=[
+                summary(job, label, available, now) for job, label, available in rows
+            ],
             counts=dict(counts),
         )
 
-    @api.get(path + "/{job_id}", operation_id="getWorkspaceJob")
+    @api.get(
+        path + "/{job_id}",
+        operation_id="getWorkspaceJob",
+        responses={
+            404: missing_job,
+        },
+    )
     async def detail(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
     ) -> WorkspaceJob:
         response.headers.update(PRIVATE)
         async with AsyncSession(engine) as s:
-            return summary(*await one(s, user, job_id), time.time())
+            job, label, available = await one(s, user, job_id)
+            return summary(job, label, available, time.time())
 
     async def change(job_id: str, user: dict[str, Any], *, erase: bool) -> WorkspaceJob:
         async with AsyncSession(engine) as s, s.begin():
@@ -273,6 +284,10 @@ def install(
     @api.post(
         path + "/{job_id}/cancel",
         operation_id="cancelWorkspaceJob",
+        responses={
+            409: error_response("The job status changed. Refresh before trying again."),
+            404: missing_job,
+        },
     )
     async def cancel(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
@@ -283,6 +298,10 @@ def install(
     @api.delete(
         path + "/{job_id}/result",
         operation_id="eraseWorkspaceJobResult",
+        responses={
+            409: error_response("The job status changed. Refresh before trying again."),
+            404: missing_job,
+        },
     )
     async def erase(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
@@ -295,7 +314,7 @@ def install(
         operation_id="getWorkspaceJobResult",
         response_model=dict,
         responses={
-            404: error_response("Job not found."),
+            404: missing_job,
             503: error_response("The job result is unavailable."),
             410: error_response("The job result expired."),
         },

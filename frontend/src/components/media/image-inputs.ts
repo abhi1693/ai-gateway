@@ -140,6 +140,21 @@ function photoType(file: File, mask: boolean) {
   return mime;
 }
 
+function validatePng(bytes: Uint8Array<ArrayBuffer>) {
+  const png = new DataView(bytes.buffer);
+  if (png.getUint32(16) * png.getUint32(20) > maxPixels)
+    throw new Error("Use an image of at most 33,554,432 pixels.");
+  // APNG has an animation-control chunk before the first image data.
+  for (let i = 8; i + 12 <= bytes.length; i += 12 + png.getUint32(i)) {
+    const chunk = png.getUint32(i + 4);
+    if (chunk === 0x49444154) break; // IDAT
+    if (chunk === 0x6163544c) {
+      // acTL
+      throw new Error("Use a still PNG. Animated images are unsupported.");
+    }
+  }
+}
+
 async function validateHeader(file: File, mime: string, mask: boolean) {
   const bytes = new Uint8Array(
     await (mime === "image/png" ? file : file.slice(0, 32)).arrayBuffer(),
@@ -148,18 +163,7 @@ async function validateHeader(file: File, mime: string, mask: boolean) {
   const matches = matchesHeader(mime, header);
   if (!matches) throw new Error(file.name + " does not match its image type.");
   if (mime === "image/png" && bytes.length >= 33) {
-    const png = new DataView(bytes.buffer);
-    if (png.getUint32(16) * png.getUint32(20) > maxPixels)
-      throw new Error("Use an image of at most 33,554,432 pixels.");
-    // APNG has an animation-control chunk before the first image data.
-    for (let i = 8; i + 12 <= bytes.length; i += 12 + png.getUint32(i)) {
-      const chunk = png.getUint32(i + 4);
-      if (chunk === 0x49444154) break; // IDAT
-      if (chunk === 0x6163544c) {
-        // acTL
-        throw new Error("Use a still PNG. Animated images are unsupported.");
-      }
-    }
+    validatePng(bytes);
   }
   if (mime === "image/webp" && header.slice(12, 16) === "VP8X" && bytes[20] & 2)
     throw new Error("Use a still WebP. Animated images are unsupported.");

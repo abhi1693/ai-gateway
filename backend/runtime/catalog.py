@@ -527,7 +527,7 @@ async def listing(
     engine: "AsyncEngine",
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
-    Account: "type[WorkerAccount]",
+    account_type: "type[WorkerAccount]",
 ) -> int:
     async with AsyncSession(engine) as session:
         row = await session.get(database.Workspace, args.workspace)
@@ -537,7 +537,9 @@ async def listing(
         registry = await decode(await file_io(WORKERS.read_bytes))
     except FileNotFoundError:
         registry = {}
-    accounts = [Account(name, url) for name, url in registry.get(row.id, {}).items()]
+    accounts = [
+        account_type(name, url) for name, url in registry.get(row.id, {}).items()
+    ]
     results = await inventory(database.configuration(row), row, accounts, engine)
     print(json.dumps(results, indent=2))
     return int(

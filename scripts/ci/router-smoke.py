@@ -12,7 +12,7 @@ token = "air_" + secrets.token_hex(32)
 
 
 async def check(server):
-    for i in range(60):
+    for _ in range(60):
         assert server.returncode is None
         try:
             async with connect(

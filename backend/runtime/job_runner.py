@@ -134,7 +134,7 @@ class JobRunner:
                             )
                     if self.observer:
                         self.observer.signals.queue_progress.set_to_current_time()
-                except (SQLAlchemyError, TimeoutError, OSError) as exc:
+                except (SQLAlchemyError, OSError) as exc:
                     self.failure("queue")
                     # An unavailable database must not crash the API or cause a tight loop.
                     console.log.warning(
@@ -204,7 +204,7 @@ class JobRunner:
                             code=503,
                         )
                     )
-            except (SQLAlchemyError, TimeoutError, OSError) as exc:
+            except (SQLAlchemyError, OSError) as exc:
                 self.failure("settlement")
                 console.log.warning(
                     "Job settlement unavailable (%s)", type(exc).__name__

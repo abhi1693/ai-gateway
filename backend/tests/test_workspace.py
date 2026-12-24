@@ -854,9 +854,9 @@ async def test_no_credential_before_verified_ownership(storage):
             ):
                 pytest.fail()
         async with AsyncSession(storage) as session, session.begin():
-            (await session.get(db.Workspace, "local")).identity = db.identity(
-                ISSUER, "alice"
-            )
+            record = await session.get(db.Workspace, "local")
+            assert record is not None
+            record.identity = db.identity(ISSUER, "alice")
         assert client.get("/v1/models", headers=headers).status_code == 401
 
 

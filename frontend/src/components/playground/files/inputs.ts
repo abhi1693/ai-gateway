@@ -62,14 +62,19 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
   const requiresPrompt =
     (isImage && (!!ordered.length || images.every((v) => !!v.image_backend))) ||
     (isVideo && videos.every((v) => !!v.video_backend));
-  function inputConflict() {
-    if (!targets.ready) return "";
+  function searchConflict() {
     if (useSearxng && !external.length)
       return "The selected search service is unavailable. Turn off search or choose another target.";
     if (needsQuery)
       return "This alias requires an explicit search query in the JSON request.";
     if (search && !hasSearch)
       return "Web search is unavailable for this target. Turn it off or choose another target.";
+    return "";
+  }
+  function inputConflict() {
+    if (!targets.ready) return "";
+    const searchError = searchConflict();
+    if (searchError) return searchError;
     if (isImage && files.length)
       return "Remove other attachments before working with images.";
     if (!isImage && (ordered.length || photos.mask))

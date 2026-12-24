@@ -934,6 +934,8 @@ def install(
     engine: AsyncEngine,
     pools: Mapping[str, Pool] | None,
 ) -> None:
+    missing_workspace = error_response("Workspace not found.")
+
     @api.get(
         "/api/account/activity",
         operation_id="getAccountActivity",
@@ -970,6 +972,9 @@ def install(
     @api.get(
         "/api/account/logs/choices",
         operation_id="getAccountLogChoices",
+        responses={
+            404: missing_workspace,
+        },
     )
     async def account_choices(
         user: Annotated[dict[str, Any], account_session],
@@ -984,6 +989,9 @@ def install(
     @api.get(
         "/api/workspace/logs/choices",
         operation_id="getWorkspaceLogChoices",
+        responses={
+            404: missing_workspace,
+        },
     )
     async def workspace_choices(
         user: Annotated[dict[str, Any], session],
@@ -997,7 +1005,10 @@ def install(
     @api.get(
         "/api/account/logs",
         operation_id="listAccountLogs",
-        responses={404: error_response("Workspace not found.")},
+        responses={
+            400: error_response("The page expired. Refresh the request list."),
+            404: missing_workspace,
+        },
     )
     async def account_logs(
         user: Annotated[dict[str, Any], account_session],
@@ -1016,6 +1027,9 @@ def install(
     @api.get(
         "/api/account/logs/{trace_id}",
         operation_id="getAccountLog",
+        responses={
+            404: error_response("Execution not found."),
+        },
     )
     async def account_log(
         user: Annotated[dict[str, Any], account_session],
@@ -1046,7 +1060,10 @@ def install(
     @api.get(
         "/api/workspace/logs",
         operation_id="listWorkspaceLogs",
-        responses={404: error_response("Workspace not found.")},
+        responses={
+            400: error_response("The page expired. Refresh the request list."),
+            404: missing_workspace,
+        },
     )
     async def listing(
         user: Annotated[dict[str, Any], session],
@@ -1059,6 +1076,9 @@ def install(
     @api.get(
         "/api/workspace/logs/{trace_id}",
         operation_id="getWorkspaceLog",
+        responses={
+            404: error_response("Execution not found."),
+        },
     )
     async def execution(
         user: Annotated[dict[str, Any], session], trace_id: TraceId, response: Response

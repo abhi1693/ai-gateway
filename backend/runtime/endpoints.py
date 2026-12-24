@@ -250,7 +250,7 @@ class Connections:
         return BorrowedTransport(transport)
 
     async def close(self) -> None:
-        for key in list(self.entries):
+        for key in self.entries.copy():
             self.expire(key)
         if self.closing:
             await asyncio.gather(*self.closing, return_exceptions=True)

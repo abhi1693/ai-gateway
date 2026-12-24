@@ -220,3 +220,47 @@ def test_openai_pro_uses_responses_without_search():
             "store": False,
         }
     ]
+
+
+def test_search_annotations_across_text_parts():
+    from openai_search import annotate
+
+    url = "https://example.org/article"
+    note = {"type": "url_citation", "url": url, "start_index": 0, "end_index": 2}
+    call = {
+        "type": "web_search_call",
+        "status": "completed",
+        "id": "first",
+        "action": {"queries": ["q" * 600, *map(str, range(12))]},
+    }
+    parts = [
+        {"type": "output_text", "text": "A: ", "annotations": [note]},
+        {"type": "refusal", "refusal": "ignored"},
+        {
+            "type": "output_text",
+            "text": "BC",
+            "annotations": [
+                {**note, "start_index": False},
+                {**note, "end_index": 3},
+                {**note, "url": "https://user@example.org/"},
+                {**note, "url": "https://["},
+                {**note, "url": "file:///tmp/example"},
+                {**note, "title": "Article"},
+            ],
+        },
+    ]
+    result = {"choices": [{"message": {}}]}
+    annotate(
+        {"output": [call, call, {"type": "message", "content": parts}]}, result, None
+    )
+    assert result["web_search_calls"] == 1
+    details = result["web_search_details"]
+    assert details["sources"] == [{"url": url, "title": "Article"}]
+    assert details["query"].split(" · ") == ["q" * 512, *map(str, range(9))]
+    citations = [
+        a["url_citation"] for a in result["choices"][0]["message"]["annotations"]
+    ]
+    assert citations == [
+        {"title": "example.org", "url": url, "start_index": 0, "end_index": 2},
+        {"title": "Article", "url": url, "start_index": 3, "end_index": 5},
+    ]

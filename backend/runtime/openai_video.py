@@ -88,7 +88,7 @@ async def remove(client: httpx.AsyncClient, headers: dict[str, str], url: str) -
                     status=response.status_code,
                 )
                 return
-    except (httpx.HTTPError, TimeoutError, ValueError, OSError):
+    except (httpx.HTTPError, ValueError, OSError):
         pass
     console.log.warning(
         "Hosted video container cleanup failed. Awaiting provider expiry."

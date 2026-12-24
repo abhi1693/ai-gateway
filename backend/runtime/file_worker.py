@@ -227,7 +227,7 @@ def check_svg(raw: bytes) -> tuple[float, float]:
             raise Invalid("invalid_provider_file")
         for key, value in node.attrib.items():
             if key not in SVG_ATTRIBUTES or not re.fullmatch(
-                r"[a-zA-Z0-9#., +%()_\s-]*", value
+                r"[a-zA-Z0-9#.,+%()_\s-]*", value
             ):
                 raise Invalid("invalid_provider_file")
             if "url" in value.lower() and not re.fullmatch(r"url\(#[\w-]+\)", value):

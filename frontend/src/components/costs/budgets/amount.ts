@@ -6,10 +6,11 @@ export function tidy(value: string) {
   return value.slice(0, end === point + 1 ? point : end);
 }
 
+function period(count: number, unit: string) {
+  return count + " " + unit + (count === 1 ? "" : "s");
+}
+
 export function quotaWindow(minutes: number) {
-  function period(count: number, unit: string) {
-    return count + " " + unit + (count === 1 ? "" : "s");
-  }
   if (minutes % 1440 === 0) return period(minutes / 1440, "day");
   if (minutes % 60 === 0) return period(minutes / 60, "hour");
   return period(minutes, "minute");

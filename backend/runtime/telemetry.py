@@ -810,7 +810,7 @@ class Observer:
         while True:
             try:
                 await self.sample(config)
-            except (SQLAlchemyError, OSError, TimeoutError):
+            except (SQLAlchemyError, OSError):
                 self.signals.database.set(0)
                 self.signals.background_errors.labels("sampler").inc()
             await asyncio.sleep(15)

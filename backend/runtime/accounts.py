@@ -163,6 +163,8 @@ def install(
     subscriptions: "Subscriptions | None",
     cache: "Cache",
 ) -> None:
+    missing_workspace = error_response("Workspace not found.")
+
     @api.get("/api/account", operation_id="getAccount")
     async def account(
         response: Response, user: Annotated[dict[str, Any], session]
@@ -228,6 +230,7 @@ def install(
     @api.post(
         ROOT,
         operation_id="createWorkspace",
+        responses={409: error_response("A workspace with this name already exists.")},
         status_code=201,
     )
     async def create(
@@ -247,6 +250,12 @@ def install(
     @api.put(
         ROOT + "/{workspace_id}",
         operation_id="updateWorkspace",
+        responses={
+            404: missing_workspace,
+            409: error_response(
+                "The workspace changed or the requested name is already in use."
+            ),
+        },
     )
     async def edit(
         workspace_id: WorkspaceID,
@@ -274,9 +283,10 @@ def install(
         ROOT + "/{workspace_id}/default",
         operation_id="setDefaultWorkspace",
         responses={
+            404: missing_workspace,
             409: error_response(
                 "The default workspace changed. Refresh before trying again."
-            )
+            ),
         },
     )
     async def choose(
@@ -308,9 +318,10 @@ def install(
         operation_id="deleteWorkspace",
         status_code=204,
         responses={
+            404: missing_workspace,
             409: error_response(
                 "The workspace is still in use, is the default or its name was not confirmed."
-            )
+            ),
         },
     )
     async def remove(
