@@ -52,18 +52,33 @@ export function Features({
       keys.map((key) => [key, flags?.[key] ?? base(key)]),
     );
     const overrides = keys.some((k) => flags?.[k] != null);
+    const renderImageOptions = () => {
+      if (effective.image_generation === false)
+        return (
+          <p className="detail-note">
+            Image output is required for editing, references and masks.
+          </p>
+        );
+      return effective.image_editing === false ? (
+        <p className="detail-note">
+          Source image editing is required for masks.
+        </p>
+      ) : null;
+    };
+    function inheritanceNote() {
+      if (model)
+        return overrides
+          ? "Unmarked settings come from the provider account."
+          : "All settings come from the provider account.";
+      return "Models inherit these settings unless they have an override.";
+    }
     return (
       <DetailSection
         title={model ? "Workspace permissions" : "Default permissions"}
         icon={ShieldCheck}
       >
         <p className="detail-note">
-          {model
-            ? overrides
-              ? "Unmarked settings come from the provider account."
-              : "All settings come from the provider account."
-            : "Models inherit these settings unless they have an override."}{" "}
-          Allowed features still require model support.
+          {inheritanceNote()} Allowed features still require model support.
         </p>
         <dl className="permission-list">
           {keys.map((k) => {
@@ -83,15 +98,7 @@ export function Features({
             );
           })}
         </dl>
-        {effective.image_generation === false ? (
-          <p className="detail-note">
-            Image output is required for editing, references and masks.
-          </p>
-        ) : effective.image_editing === false ? (
-          <p className="detail-note">
-            Source image editing is required for masks.
-          </p>
-        ) : null}
+        {renderImageOptions()}
       </DetailSection>
     );
   }

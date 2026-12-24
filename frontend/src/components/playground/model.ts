@@ -77,6 +77,7 @@ export function record(value: unknown): Payload {
 }
 export const str = (value: unknown) => (typeof value === "string" ? value : "");
 function toWire(m: Line) {
+  const textParts = m.text ? [{ type: "text", text: m.text }] : [];
   return {
     role: m.role,
     ...(m.name ? { name: m.name } : {}),
@@ -84,9 +85,7 @@ function toWire(m: Line) {
     // exact order until the user edits this message.
     content:
       m.originalParts ??
-      (m.parts?.length
-        ? [...(m.text ? [{ type: "text", text: m.text }] : []), ...m.parts]
-        : m.text),
+      (m.parts?.length ? [...textParts, ...m.parts] : m.text),
   };
 }
 export function toLines(messages: unknown, visibleOnly = false): Line[] {
@@ -323,6 +322,8 @@ export function buildRequest(
   stream: boolean,
   media: Payload = {},
 ) {
+  const searchOptions =
+    opts.searchEngine === "searxng" ? { provider: "searxng" } : {};
   return {
     model: target.trim(),
     messages: messages
@@ -334,8 +335,7 @@ export function buildRequest(
       : {}),
     ...(opts.search
       ? {
-          web_search_options:
-            opts.searchEngine === "searxng" ? { provider: "searxng" } : {},
+          web_search_options: searchOptions,
         }
       : {}),
     ...(opts.effort ? { reasoning_effort: opts.effort } : {}),

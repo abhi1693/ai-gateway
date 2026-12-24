@@ -21,20 +21,24 @@ export function CircuitStatus({ rows }: Readonly<{ rows?: Health[] }>) {
           },
           {
             label: "Last issue",
-            render: (r) => (
-              <>
-                {r.reason === "authentication"
-                  ? "Check credentials"
-                  : r.reason === "forbidden"
-                    ? "Check access"
-                    : label(r.reason)}
-                {r.failures > 0 && (
-                  <small>
-                    {r.failures} {r.failures === 1 ? "failure" : "failures"}
-                  </small>
-                )}
-              </>
-            ),
+            render: (r) => {
+              function remedy() {
+                if (r.reason === "authentication") return "Check credentials";
+                return r.reason === "forbidden"
+                  ? "Check access"
+                  : label(r.reason);
+              }
+              return (
+                <>
+                  {remedy()}
+                  {r.failures > 0 && (
+                    <small>
+                      {r.failures} {r.failures === 1 ? "failure" : "failures"}
+                    </small>
+                  )}
+                </>
+              );
+            },
           },
           {
             label: "Next probe",

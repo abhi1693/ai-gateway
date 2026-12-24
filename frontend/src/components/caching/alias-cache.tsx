@@ -109,29 +109,33 @@ export function AliasCache({
               label="Paid prompt cache writes"
               hint="Default permits no writes here and inherits permission on nested routes. Allow requires support, pricing and budget approval. Block prevents writes on every route through this alias."
             >
-              {(p) => (
-                <Select
-                  {...p}
-                  value={
-                    writes == null ? "inherit" : writes ? "allow" : "block"
-                  }
-                  onChange={(e) =>
-                    update({
-                      prompt: {
-                        ...prompt,
-                        allow_explicit_writes:
-                          e.target.value === "inherit"
-                            ? null
-                            : e.target.value === "allow",
-                      },
-                    })
-                  }
-                >
-                  <option value="inherit">Default</option>
-                  <option value="allow">Allow</option>
-                  <option value="block">Block</option>
-                </Select>
-              )}
+              {(p) => {
+                function writePolicy() {
+                  if (writes == null) return "inherit";
+                  return writes ? "allow" : "block";
+                }
+                return (
+                  <Select
+                    {...p}
+                    value={writePolicy()}
+                    onChange={(e) =>
+                      update({
+                        prompt: {
+                          ...prompt,
+                          allow_explicit_writes:
+                            e.target.value === "inherit"
+                              ? null
+                              : e.target.value === "allow",
+                        },
+                      })
+                    }
+                  >
+                    <option value="inherit">Default</option>
+                    <option value="allow">Allow</option>
+                    <option value="block">Block</option>
+                  </Select>
+                );
+              }}
             </Field>
           </div>
         </DetailSection>

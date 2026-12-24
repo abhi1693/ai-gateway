@@ -47,20 +47,22 @@ function initial(scoped: boolean) {
   const q = new URLSearchParams(location.search);
   const raw = q.get("section") ?? "";
   const section =
-    Object.hasOwn(sections, raw) && (!scoped ? raw !== "statements" : true)
+    Object.hasOwn(sections, raw) && (scoped || raw !== "statements")
       ? (raw as Section)
       : "summary";
   const group = q.get("group") as Group;
   const period = q.get("period") as GetAccountCostsPeriod;
-  const f: Filters = {
-    group:
+  function selectedGroup() {
+    if (
       group &&
       Object.hasOwn(dimensions, group) &&
       (group !== "workspace" || !scoped)
-        ? group
-        : scoped
-          ? "provider"
-          : "workspace",
+    )
+      return group;
+    return scoped ? "provider" : "workspace";
+  }
+  const f: Filters = {
+    group: selectedGroup(),
     period: "month",
   };
   if (Object.hasOwn(windows, period)) {
@@ -132,17 +134,16 @@ export function CostView({
                 return null;
               const text = String(f[field]);
               const names = controls.data?.subjects[key];
+              function groupLabel() {
+                if (text === "~unattributed") return "Unattributed";
+                return names && Object.hasOwn(names, text) ? names[text] : text;
+              }
               return (
                 <Button
                   key={key}
                   onClick={() => update({ [field]: undefined })}
                 >
-                  {value} ·{" "}
-                  {text === "~unattributed"
-                    ? "Unattributed"
-                    : names && Object.hasOwn(names, text)
-                      ? names[text]
-                      : text}
+                  {value} · {groupLabel()}
                   <Icon icon={X} />
                 </Button>
               );

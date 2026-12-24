@@ -37,66 +37,57 @@ export function AliasPreview({
   else
     reply =
       "Joins if the first request is still running. Otherwise it starts a new call.";
+  function paidWrites() {
+    if (writeVaries) return "Varies by target";
+    return value.writes ? "When supported" : "Off";
+  }
+  function promptReuse() {
+    if (promptVaries) return "Varies by target";
+    return value.prompt ? "On" : "Off";
+  }
+  function lifetime() {
+    if (!kept) return "—";
+    if (varies) return "Depends on target";
+    const ttl = duration(value.ttl);
+    if (entry.ttl !== value.ttl) return ttl + " · Nested rule";
+    return (
+      ttl + (alias.cache?.response?.ttl_seconds ? " · Alias" : " · Inherited")
+    );
+  }
+  function concurrentMatches() {
+    if (varies) return "Depends on target";
+    return value.response ? "One generation" : "Separate calls";
+  }
+  function responseMode() {
+    if (varies) return "Varies by target";
+    return value.response ? modes[value.mode] : "Off";
+  }
+  function responseBadge() {
+    if (varies) return "Mixed";
+    return value.response ? "On" : "Off";
+  }
   return (
     <div className="detail-stack" aria-live="polite">
       <DetailSection
         title="Effective settings"
         icon={ShieldCheck}
         action={
-          <Badge muted={!varies && !value.response}>
-            {varies ? "Mixed" : value.response ? "On" : "Off"}
-          </Badge>
+          <Badge muted={!varies && !value.response}>{responseBadge()}</Badge>
         }
       >
         <DetailList
           items={[
-            [
-              "Response caching",
-              varies
-                ? "Varies by target"
-                : value.response
-                  ? modes[value.mode]
-                  : "Off",
-            ],
-            [
-              "Concurrent matches",
-              varies
-                ? "Depends on target"
-                : value.response
-                  ? "One generation"
-                  : "Separate calls",
-            ],
+            ["Response caching", responseMode()],
+            ["Concurrent matches", concurrentMatches()],
             [
               "Storage",
               kept
                 ? connectionName(config, value.connection)
                 : "No stored answers",
             ],
-            [
-              "Lifetime",
-              varies && kept
-                ? "Depends on target"
-                : kept
-                  ? duration(value.ttl) +
-                    (entry.ttl !== value.ttl
-                      ? " · Nested rule"
-                      : alias.cache?.response?.ttl_seconds
-                        ? " · Alias"
-                        : " · Inherited")
-                  : "—",
-            ],
-            [
-              "Provider prompt reuse",
-              promptVaries ? "Varies by target" : value.prompt ? "On" : "Off",
-            ],
-            [
-              "Paid writes",
-              writeVaries
-                ? "Varies by target"
-                : value.writes
-                  ? "When supported"
-                  : "Off",
-            ],
+            ["Lifetime", lifetime()],
+            ["Provider prompt reuse", promptReuse()],
+            ["Paid writes", paidWrites()],
           ]}
         />
         {alias.published === false && (

@@ -25,6 +25,26 @@ export function ProviderProfile({
   const hasLocal = ctx.localModels?.some((m) => m.provider === p.id);
   const group =
     ctx.workspace && providerGroups(ctx.workspace).find((g) => g.id === p.id);
+  const renderOffers = () => {
+    if (offers.length || (!ctx.workspace && hasLocal))
+      return (
+        <>
+          <ModelTable ctx={ctx} provider={p.id} />
+          <ActivityTable ctx={ctx} offers={offers} />
+        </>
+      );
+    return ctx.workspace && group?.accounts.length ? (
+      <ProviderModels accounts={group.accounts} data={ctx.workspace} />
+    ) : (
+      <p className="catalog-local">
+        Models appear here after a successful inventory refresh in a workspace
+        you own.{" "}
+        {ctx.workspace && (
+          <Link href="/models?view=workspace">View workspace models</Link>
+        )}
+      </p>
+    );
+  };
   return (
     <>
       <DetailHeader
@@ -53,22 +73,7 @@ export function ProviderProfile({
         showTop
       />
       <ProviderSummary profile={p} />
-      {offers.length || (!ctx.workspace && hasLocal) ? (
-        <>
-          <ModelTable ctx={ctx} provider={p.id} />
-          <ActivityTable ctx={ctx} offers={offers} />
-        </>
-      ) : ctx.workspace && group?.accounts.length ? (
-        <ProviderModels accounts={group.accounts} data={ctx.workspace} />
-      ) : (
-        <p className="catalog-local">
-          Models appear here after a successful inventory refresh in a workspace
-          you own.{" "}
-          {ctx.workspace && (
-            <Link href="/models?view=workspace">View workspace models</Link>
-          )}
-        </p>
-      )}
+      {renderOffers()}
     </>
   );
 }

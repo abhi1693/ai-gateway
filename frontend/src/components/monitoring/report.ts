@@ -8,15 +8,20 @@ import {
   type AccountInfo,
 } from "@/lib/api/generated";
 
-export const price = (v: number) =>
-  v === 0
+export const price = (v: number) => {
+  function precision() {
+    if (v >= 1) return 2;
+    return v >= 0.01 ? 4 : 8;
+  }
+  return v === 0
     ? "$0"
     : v.toLocaleString("en-US", {
         style: "currency",
         currency: "USD",
         minimumFractionDigits: 2,
-        maximumFractionDigits: v >= 1 ? 2 : v >= 0.01 ? 4 : 8,
+        maximumFractionDigits: precision(),
       });
+};
 
 export const workspaceName = (account: AccountInfo, id: string | null) =>
   account.workspaces.find((w) => w.id === id)?.name ?? "Unavailable";

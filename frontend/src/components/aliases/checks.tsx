@@ -33,6 +33,34 @@ export function Checks({
       {items.map((item, i) => {
         const update = (v: Check) =>
           change(items.map((row, k) => (k === i ? v : row)));
+        const renderValue = () => {
+          if (item.operator === "exists") return null;
+          return item.operator === "equals" || item.operator === "contains" ? (
+            <Label>
+              Value as JSON
+              <Input
+                required
+                id={"literal-" + i}
+                name={"literal-" + i}
+                defaultValue={JSON.stringify(item.value ?? null)}
+                placeholder={'"accepted"'}
+              />
+            </Label>
+          ) : (
+            <Label>
+              {item.operator === "equals_field"
+                ? "Other output pointer"
+                : "Input pointer"}
+              <Input
+                maxLength={256}
+                placeholder="/evidence"
+                id={"source-" + i}
+                value={item.source ?? ""}
+                onChange={(e) => update({ ...item, source: e.target.value })}
+              />
+            </Label>
+          );
+        };
         return (
           <div className="row" key={ids[i]}>
             <Label>
@@ -63,32 +91,7 @@ export function Checks({
                 ))}
               </Select>
             </Label>
-            {item.operator === "exists" ? null : item.operator === "equals" ||
-              item.operator === "contains" ? (
-              <Label>
-                Value as JSON
-                <Input
-                  required
-                  id={"literal-" + i}
-                  name={"literal-" + i}
-                  defaultValue={JSON.stringify(item.value ?? null)}
-                  placeholder={'"accepted"'}
-                />
-              </Label>
-            ) : (
-              <Label>
-                {item.operator === "equals_field"
-                  ? "Other output pointer"
-                  : "Input pointer"}
-                <Input
-                  maxLength={256}
-                  placeholder="/evidence"
-                  id={"source-" + i}
-                  value={item.source ?? ""}
-                  onChange={(e) => update({ ...item, source: e.target.value })}
-                />
-              </Label>
-            )}
+            {renderValue()}
             <Button
               type="button"
               onClick={() => {

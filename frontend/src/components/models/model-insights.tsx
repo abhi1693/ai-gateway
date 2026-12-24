@@ -89,6 +89,12 @@ export function ModelInsights({
   const items = info ? specifications(info) : [];
   const endpoints = Object.entries(info?.endpoints ?? {});
   const updated = Object.entries(info?.times ?? {});
+  const renderDetails = () => {
+    if (items.length) return <DetailList items={items} />;
+    return !info?.public_prices ? (
+      <p className="detail-note">No specifications reported for this model.</p>
+    ) : null;
+  };
   return (
     <>
       <DetailSection
@@ -107,13 +113,7 @@ export function ModelInsights({
             Stale data from {info.stale.join(", ")}.
           </p>
         ) : null}
-        {items.length ? (
-          <DetailList items={items} />
-        ) : !info?.public_prices ? (
-          <p className="detail-note">
-            No specifications reported for this model.
-          </p>
-        ) : null}
+        {renderDetails()}
         {info?.public_prices && (
           <Disclosure
             className="detail-more"

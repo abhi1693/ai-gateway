@@ -79,52 +79,57 @@ export function ProviderModels({
         !Object.values(c.models ?? {}).some((s) => s !== "hidden"),
     ),
   );
+  const renderModelLink = () => {
+    if (individual)
+      return (
+        <Link href={"/models?provider=" + encodeURIComponent(names[0])}>
+          View models
+        </Link>
+      );
+    return models.length > 0 ? (
+      <span>
+        {models.length.toLocaleString()}{" "}
+        {models.length === 1 ? "model" : "models"}
+        {accounts.length > 1 ? " across accounts" : ""}
+      </span>
+    ) : null;
+  };
   return (
     <DetailSection
       title="Supported models"
       icon={Box}
-      action={
-        individual ? (
-          <Link href={"/models?provider=" + encodeURIComponent(names[0])}>
-            View models
-          </Link>
-        ) : models.length > 0 ? (
-          <span>
-            {models.length.toLocaleString()}{" "}
-            {models.length === 1 ? "model" : "models"}
-            {accounts.length > 1 ? " across accounts" : ""}
-          </span>
-        ) : null
-      }
+      action={renderModelLink()}
     >
-      {query.isLoading ? (
-        <p role="status">Loading models…</p>
-      ) : query.isError ? (
+      {query.isLoading && <p role="status">Loading models…</p>}
+      {!query.isLoading && query.isError && (
         <ErrorToast
           message={
             (models.length ? "Showing the last model list. " : "") +
             "Couldn’t refresh models. Test the connection and try again."
           }
         />
-      ) : (
+      )}
+      {!query.isLoading &&
+        !query.isError &&
         accounts.map((a) => {
           const result = catalogs.find(
             (c) => c.source.split("/")[1] === a.name,
           );
           if (result && !result.error) return null;
+          function failureMessage() {
+            if (result?.error === "worker unavailable")
+              return "Reconnect the account.";
+            return result?.error && result.error !== "catalog unavailable"
+              ? result.error
+              : "Check the endpoint and credentials.";
+          }
           return (
             <p role="alert" key={a.name}>
-              Couldn’t load models for {a.name}.{" "}
-              {result?.error === "worker unavailable"
-                ? "Reconnect the account."
-                : result?.error && result.error !== "catalog unavailable"
-                  ? result.error
-                  : "Check the endpoint and credentials."}{" "}
+              Couldn’t load models for {a.name}. {failureMessage()}{" "}
               <Link href={accountHref(a) + "/edit"}>Test connection</Link>
             </p>
           );
-        })
-      )}
+        })}
       {empty.length > 0 && (
         <p className="detail-note">
           No models reported by {empty.map((a) => a.name).join(", ")}.

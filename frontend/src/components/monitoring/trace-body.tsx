@@ -60,6 +60,23 @@ export function TraceBody({
     settings = "/aliases/" + name;
   else if (name?.includes("/") && conn) settings = href(conn);
   else settings = null;
+  function cacheStatus(job: NonNullable<typeof j>) {
+    if (!job.cache_status) return "—";
+    return (
+      job.cache_status +
+      (job.cache_reason ? " · " + label(job.cache_reason) : "")
+    );
+  }
+  function deliveryStatus(job: NonNullable<typeof j>) {
+    if (job.sent == null) return "Unknown";
+    if (job.sent) return job.queue_wait_ms != null ? "Saved" : "Sent";
+    return "Incomplete";
+  }
+  function requestMode(job: NonNullable<typeof j>) {
+    if (job.queue_wait_ms != null) return "Background job";
+    if (job.streaming == null) return "Unknown";
+    return job.streaming ? "Streaming" : "Buffered";
+  }
   return (
     <div className="monitor">
       <div className="monitor-bar">
@@ -70,13 +87,9 @@ export function TraceBody({
         )}
         {valid && <Updated time={q.dataUpdatedAt / 1000 || undefined} />}
       </div>
-      {!valid ? (
-        <p role="alert">Invalid trace ID.</p>
-      ) : q.isPending ? (
-        <p role="status">Loading request…</p>
-      ) : (
-        <Problem error={q.error} />
-      )}
+      {!valid && <p role="alert">Invalid trace ID.</p>}
+      {valid && q.isPending && <p role="status">Loading request…</p>}
+      {valid && !q.isPending && <Problem error={q.error} />}
       {data && j && (
         <>
           <section>
@@ -189,13 +202,7 @@ export function TraceBody({
                     ["Workspace revision", j.revision ?? "—"],
                     ["Variant", j.variant ?? "—"],
                     ["Task rule", data.task_rule ? "Matched" : "—"],
-                    [
-                      "Response cache",
-                      j.cache_status
-                        ? j.cache_status +
-                          (j.cache_reason ? " · " + label(j.cache_reason) : "")
-                        : "—",
-                    ],
+                    ["Response cache", cacheStatus(j)],
                     ["Decision cache", data.decision_cache ?? "—"],
                     [
                       "Reset decisions",
@@ -248,16 +255,7 @@ export function TraceBody({
                   className="monitor-values"
                   fallback="Unknown"
                   items={[
-                    [
-                      "Response",
-                      j.queue_wait_ms != null
-                        ? "Background job"
-                        : j.streaming == null
-                          ? "Unknown"
-                          : j.streaming
-                            ? "Streaming"
-                            : "Buffered",
-                    ],
+                    ["Response", requestMode(j)],
                     ...(j.queue_wait_ms != null
                       ? [
                           ["Queue wait", ms(j.queue_wait_ms)] as [
@@ -281,16 +279,7 @@ export function TraceBody({
                           ],
                         ]
                       : []),
-                    [
-                      "Final gateway write",
-                      j.sent == null
-                        ? "Unknown"
-                        : j.sent
-                          ? j.queue_wait_ms != null
-                            ? "Saved"
-                            : "Sent"
-                          : "Incomplete",
-                    ],
+                    ["Final gateway write", deliveryStatus(j)],
                     [
                       "Final validation",
                       j.validation ? label(j.validation) : "Unchecked",

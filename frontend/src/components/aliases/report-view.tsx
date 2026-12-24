@@ -24,6 +24,20 @@ export function ReportView({
     { days },
     { query: poll(30_000) },
   );
+  const renderReport = () => {
+    if (isError) return <p role="alert">Could not load this report.</p>;
+    if (data)
+      return history ? (
+        <History ctx={ctx} name={name} versions={data.versions} />
+      ) : (
+        <MetricsView data={data} />
+      );
+    return <p>Loading report…</p>;
+  };
+  function reportPeriod() {
+    if (days === 1) return "24h";
+    return days === 7 ? "7d" : "30d";
+  }
   return (
     <section className="panel">
       <div className="record-head">
@@ -32,7 +46,7 @@ export function ReportView({
           <Link
             href={requestLink({
               target: name,
-              period: days === 1 ? "24h" : days === 7 ? "7d" : "30d",
+              period: reportPeriod(),
             })}
           >
             View requests
@@ -52,17 +66,7 @@ export function ReportView({
           )}
         </div>
       </div>
-      {isError ? (
-        <p role="alert">Could not load this report.</p>
-      ) : data ? (
-        history ? (
-          <History ctx={ctx} name={name} versions={data.versions} />
-        ) : (
-          <MetricsView data={data} />
-        )
-      ) : (
-        <p>Loading report…</p>
-      )}
+      {renderReport()}
     </section>
   );
 }

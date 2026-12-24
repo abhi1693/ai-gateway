@@ -64,14 +64,14 @@ export function WorkspaceSwitcher({
           if (!items.length) return;
           e.preventDefault();
           const index = items.indexOf(e.target as HTMLAnchorElement);
-          items[
-            index < 0
-              ? e.key === "ArrowDown"
-                ? 0
-                : items.length - 1
-              : (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
-                items.length
-          ].focus();
+          function nextIndex() {
+            if (index < 0) return e.key === "ArrowDown" ? 0 : items.length - 1;
+            return (
+              (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
+              items.length
+            );
+          }
+          items[nextIndex()].focus();
         }
       }}
     >

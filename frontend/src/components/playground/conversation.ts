@@ -158,6 +158,24 @@ export function useConversation(
       ...(action === "retry" && { bypass_response_cache: true }),
     });
   }
+  let stop;
+  if (
+    watching &&
+    value?.request.background &&
+    value.number === value.chat.turns
+  )
+    stop = async () => {
+      try {
+        await cancelPlaygroundTurn(value.chat.id, value.chat.head, ctx.options);
+        await poll.refetch();
+      } catch {
+        setError(
+          "Could not stop the background response. Check its status before retrying.",
+        );
+      }
+    };
+  else if (live && !execute.variables?.request.background)
+    stop = () => controller.current?.abort();
   return {
     value,
     live,
@@ -176,25 +194,7 @@ export function useConversation(
       setError("");
       setValidation(null);
     },
-    stop:
-      watching && value?.request.background && value.number === value.chat.turns
-        ? async () => {
-            try {
-              await cancelPlaygroundTurn(
-                value.chat.id,
-                value.chat.head,
-                ctx.options,
-              );
-              await poll.refetch();
-            } catch {
-              setError(
-                "Could not stop the background response. Check its status before retrying.",
-              );
-            }
-          }
-        : live && !execute.variables?.request.background
-          ? () => controller.current?.abort()
-          : undefined,
+    stop,
     rename: (title: string) =>
       setValue((item) =>
         item ? { ...item, chat: { ...item.chat, title } } : null,

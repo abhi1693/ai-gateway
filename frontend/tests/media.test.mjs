@@ -194,6 +194,18 @@ test("one target must satisfy the full image request", () => {
   assert.match(imageConflict([target], inputs), /No single model/);
 });
 
+test("automatic, text and image output keep distinct request modalities", () => {
+  assert.deepEqual(outputSettings("auto", ""), {});
+  assert.deepEqual(outputSettings("text", ""), { modalities: ["text"] });
+  assert.deepEqual(
+    outputSettings("image", "", undefined, { size: "1024x1024" }),
+    {
+      modalities: ["text", "image"],
+      image: { size: "1024x1024" },
+    },
+  );
+});
+
 test("settings and attachments preserve format and reject mismatched downloads", () => {
   assert.deepEqual(outputSettings("mp3", " beta "), {
     modalities: ["text", "audio"],

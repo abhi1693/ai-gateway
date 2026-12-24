@@ -58,6 +58,12 @@ export function Connect({
   const base = provider?.id ?? "";
   let suggestion = base;
   for (let i = 2; used.has(suggestion); i++) suggestion = base + "-" + i;
+  const connectionPrefix =
+    method === "oauth" && provider?.id === "openai" ? "codex-" : "provider-";
+  const backLabel = (name: string) => {
+    if (method && methods.length > 1) return "Back";
+    return initial ? name + " accounts" : "Providers";
+  };
   return (
     <>
       {!provider ? (
@@ -87,20 +93,11 @@ export function Connect({
               editing
                 ? {
                     href:
-                      "/providers/connections/" +
-                      (method === "oauth" && provider.id === "openai"
-                        ? "codex-"
-                        : "provider-") +
-                      editing,
+                      "/providers/connections/" + connectionPrefix + editing,
                     label: editing,
                   }
                 : {
-                    label:
-                      method && methods.length > 1
-                        ? "Back"
-                        : initial
-                          ? provider.name + " accounts"
-                          : "Providers",
+                    label: backLabel(provider.name),
                     disabled: locked || busy,
                     onClick: () => {
                       if (method && methods.length > 1)
@@ -121,7 +118,7 @@ export function Connect({
             <p className="detail-note">{provider.profile.description}</p>
           )}
           <section className={method ? "connect-full" : "connect-panel"}>
-            {!method ? (
+            {!method && (
               <>
                 <p>How would you like to connect?</p>
                 <div className="methods">
@@ -140,7 +137,8 @@ export function Connect({
                   ))}
                 </div>
               </>
-            ) : method === "oauth" ? (
+            )}
+            {method === "oauth" && (
               <SubscriptionForm
                 key={provider.id + ":" + (editing ?? "new")}
                 provider={provider.id}
@@ -149,7 +147,8 @@ export function Connect({
                 initialName={suggestion}
                 onLock={setLocked}
               />
-            ) : (
+            )}
+            {method && method !== "oauth" && (
               <ProviderForm
                 key={provider.id + "-" + (editing ?? "new")}
                 ctx={ctx}

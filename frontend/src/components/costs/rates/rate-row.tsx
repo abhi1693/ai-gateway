@@ -143,21 +143,23 @@ export function RateRow({
           defaultValue={rate?.max_context ?? ""}
         />
       </Label>
-      {(["tier", "resolution", "quality"] as const).map((k) => (
-        <Label key={k}>
-          {k === "tier"
-            ? "Service tier"
-            : k === "quality"
-              ? "Quality"
-              : "Resolution"}
-          <Input
-            maxLength={64}
-            name={"rate-" + k}
-            defaultValue={rate?.[k] ?? ""}
-            placeholder="Any"
-          />
-        </Label>
-      ))}
+      {(["tier", "resolution", "quality"] as const).map((k) => {
+        function fieldLabel() {
+          if (k === "tier") return "Service tier";
+          return k === "quality" ? "Quality" : "Resolution";
+        }
+        return (
+          <Label key={k}>
+            {fieldLabel()}
+            <Input
+              maxLength={64}
+              name={"rate-" + k}
+              defaultValue={rate?.[k] ?? ""}
+              placeholder="Any"
+            />
+          </Label>
+        );
+      })}
       <IconButton
         variant="danger"
         label={"Remove rate " + (index + 1)}

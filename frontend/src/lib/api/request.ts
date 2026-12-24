@@ -58,14 +58,13 @@ export async function request<T>(
       location.replace("/");
     }
     const body = await response.json().catch(() => null);
-    throw new ApiError(
-      response.status,
-      typeof body?.detail === "string"
-        ? body.detail
-        : typeof body?.error?.message === "string"
-          ? body.error.message
-          : "Request failed. Check the form and try again.",
-    );
+    function errorMessage() {
+      if (typeof body?.detail === "string") return body.detail;
+      return typeof body?.error?.message === "string"
+        ? body.error.message
+        : "Request failed. Check the form and try again.";
+    }
+    throw new ApiError(response.status, errorMessage());
   }
   if (
     response.status !== 204 &&

@@ -138,15 +138,18 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
           columns={[
             {
               label: "Target",
-              value: (b) =>
-                "subscription" in b
-                  ? [b.subscription.title, b.description, cadence(b)].join(" ")
-                  : [
-                      label(data, b),
-                      b.provider ? data.subjects.provider[b.provider] : "",
-                      kinds[b.scope],
-                      cadence(b),
-                    ].join(" "),
+              value: (b) => {
+                if ("subscription" in b)
+                  return [b.subscription.title, b.description, cadence(b)].join(
+                    " ",
+                  );
+                return [
+                  label(data, b),
+                  b.provider ? data.subjects.provider[b.provider] : "",
+                  kinds[b.scope],
+                  cadence(b),
+                ].join(" ");
+              },
               render: (b) =>
                 "subscription" in b ? (
                   <>

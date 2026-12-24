@@ -10,16 +10,10 @@ function reset(seconds: number, now: number) {
   if (minutes <= 0) return "Reset time passed";
   if (minutes < 60) return "Resets in " + minutes + "m";
   const hours = Math.floor(minutes / 60);
-  return (
-    "Resets in " +
-    (hours >= 24
-      ? Math.floor(hours / 24) +
-        "d " +
-        (hours % 24) +
-        "h" +
-        (minutes % 60 ? " " + (minutes % 60) + "m" : "")
-      : hours + "h " + (minutes % 60) + "m")
-  );
+  const rest = minutes % 60;
+  if (hours < 24) return `Resets in ${hours}h ${rest}m`;
+  const suffix = rest ? ` ${rest}m` : "";
+  return `Resets in ${Math.floor(hours / 24)}d ${hours % 24}h${suffix}`;
 }
 
 export function Limit({

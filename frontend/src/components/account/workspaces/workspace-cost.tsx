@@ -7,20 +7,21 @@ import type { DirectoryRow } from "./editor";
 
 export function WorkspaceCost({ row }: Readonly<{ row: DirectoryRow }>) {
   const usage = row.usage;
-  return (
-    <>
-      {usage && hasSpend(usage) ? (
+  const renderSpend = () => {
+    if (usage && hasSpend(usage))
+      return (
         <Link
           href={workspaceHref(row.id, costLink({}, "summary", true))}
           aria-label={row.name + " costs this month"}
         >
           {usd(usage.known)}
         </Link>
-      ) : usage?.calls ? (
-        "—"
-      ) : (
-        "No calls"
-      )}
+      );
+    return usage?.calls ? "—" : "No calls";
+  };
+  return (
+    <>
+      {renderSpend()}
       {!!Number(usage?.reserved) && (
         <small>{usd(usage?.reserved)} reserved</small>
       )}

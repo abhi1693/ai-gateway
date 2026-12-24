@@ -26,6 +26,9 @@ export function JobAction({
     (!finished || compact)
   )
     return null;
+  const restartNote = job.input_available
+    ? " The encrypted request remains available for restart until the history expires."
+    : "";
   const action = finished ? "Erase result" : "Cancel job";
   return (
     <Confirm
@@ -53,9 +56,7 @@ export function JobAction({
     >
       {finished ? (
         "This permanently removes the saved response for everyone in this workspace, including the submitting client. Job history stays visible." +
-        (job.input_available
-          ? " The encrypted request remains available for restart until the history expires."
-          : "")
+        restartNote
       ) : (
         <>
           Stop the job for <strong>{job.target ?? job.id}</strong>? Work already

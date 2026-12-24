@@ -133,19 +133,19 @@ export function JobList({ ctx }: Readonly<{ ctx: Context }>) {
         <JobError error={query.error} />
       </div>
     );
+  function emptyMessage() {
+    if (!data) return "Loading jobs…";
+    return status || token || term
+      ? "No jobs match these filters."
+      : "No background jobs yet. Jobs submitted through the API will appear here.";
+  }
   return (
     <Table<WorkspaceJob>
       label="jobs"
       rowId={(job) => job.id}
       rows={data?.items ?? []}
       tools={tools}
-      empty={
-        !data
-          ? "Loading jobs…"
-          : status || token || term
-            ? "No jobs match these filters."
-            : "No background jobs yet. Jobs submitted through the API will appear here."
-      }
+      empty={emptyMessage()}
       pager={
         data && total > 0 ? (
           <Pager

@@ -15,6 +15,24 @@ export function ConnectionCheck({
   onCheck: () => void;
 }>) {
   const { result, pending } = state;
+  const renderResult = (result: Exclude<typeof state.result, string>) => {
+    if (result) {
+      const unit = result.models === 1 ? " model" : " models";
+      return (
+        <>
+          <CheckCircle2 />
+          Connected ·{" "}
+          {result.models === 0
+            ? "No models returned"
+            : result.models.toLocaleString() + unit}{" "}
+          · {result.duration_ms.toLocaleString()} ms
+        </>
+      );
+    }
+    return pending
+      ? "Requesting models…"
+      : "Lists models without saving or sending a prompt.";
+  };
   return (
     <div className="connection-check">
       <Button type="button" onClick={onCheck} disabled={disabled || pending}>
@@ -25,21 +43,7 @@ export function ConnectionCheck({
         <ErrorToast message={result} />
       ) : (
         <div role="status" data-verified={!!result}>
-          {result ? (
-            <>
-              <CheckCircle2 />
-              Connected ·{" "}
-              {result.models === 0
-                ? "No models returned"
-                : result.models.toLocaleString() +
-                  (result.models === 1 ? " model" : " models")}{" "}
-              · {result.duration_ms.toLocaleString()} ms
-            </>
-          ) : pending ? (
-            "Requesting models…"
-          ) : (
-            "Lists models without saving or sending a prompt."
-          )}
+          {renderResult(result)}
         </div>
       )}
     </div>

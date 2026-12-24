@@ -54,7 +54,7 @@ export function SubscriptionForm({
   const grok = provider === "xai";
   const google = provider === "gemini";
   const openrouter = provider === "openrouter";
-  let brand;
+  let brand: string;
   if (openrouter) brand = "OpenRouter";
   else if (google) brand = "Google";
   else if (grok) brand = "Grok";
@@ -75,10 +75,10 @@ export function SubscriptionForm({
   const update = useAccountUpdate({ options, data, run });
   const [draft, setDraft] = useState<AccountDefaults>();
   const renaming = !!reconnect && reconnect !== name;
+  const connectionPrefix =
+    grok || google || openrouter ? "provider-" : "codex-";
   const target = reconnect
-    ? "/providers/connections/" +
-      (grok || google || openrouter ? "provider-" : "codex-") +
-      reconnect
+    ? "/providers/connections/" + connectionPrefix + reconnect
     : groupHref(provider);
   const router = useStartOpenRouter({ ...auth, mutation: { gcTime: 0 } });
   const gemini = useStartGemini(auth);
@@ -225,6 +225,34 @@ export function SubscriptionForm({
       />
     );
   }
+  function submitLabel() {
+    if (reconnect) return "Save changes";
+    return starting ? "Starting…" : "Continue with " + brand;
+  }
+  function setupHint() {
+    if (openrouter)
+      return "Disconnecting removes the saved key here. Revoke unused keys on OpenRouter.";
+    if (google)
+      return "Enable the Generative Language API in this project. Google requests Cloud access.";
+    return grok
+      ? "Approve the device code only on xAI’s site."
+      : "Enable device code authorization in ChatGPT security settings if prompted.";
+  }
+  function reconnectHint() {
+    if (renaming) return "Save the new name before reauthorizing.";
+    return google
+      ? "Use Continue with Google to change your Cloud project."
+      : "Use this to renew your authorization and apply these settings.";
+  }
+  function authorizationHint() {
+    if (openrouter)
+      return "Approve a new API key on OpenRouter. Choose a credit limit and expiration there. Your OpenRouter balance pays for requests.";
+    if (google)
+      return "Use your Google Cloud project for Gemini API quota and billing.";
+    return grok
+      ? "Connect an eligible Grok subscription. The approval screen may say Grok Build."
+      : "Use your ChatGPT subscription through Codex. No API key is needed.";
+  }
   return (
     <>
       <p role="alert">{error}</p>
@@ -288,17 +316,7 @@ export function SubscriptionForm({
         >
           <div className="detail-layout">
             <DetailSection title="Connection" icon={Plug}>
-              {!reconnect && (
-                <p className="auth-info">
-                  {openrouter
-                    ? "Approve a new API key on OpenRouter. Choose a credit limit and expiration there. Your OpenRouter balance pays for requests."
-                    : google
-                      ? "Use your Google Cloud project for Gemini API quota and billing."
-                      : grok
-                        ? "Connect an eligible Grok subscription. The approval screen may say Grok Build."
-                        : "Use your ChatGPT subscription through Codex. No API key is needed."}
-                </p>
-              )}
+              {!reconnect && <p className="auth-info">{authorizationHint()}</p>}
               <div className="provider-fields">
                 <AccountName
                   data={data}
@@ -350,26 +368,14 @@ export function SubscriptionForm({
                       <Link2 />
                       {starting ? "Starting…" : "Continue with " + brand}
                     </Button>
-                    <small>
-                      {renaming
-                        ? "Save the new name before reauthorizing."
-                        : google
-                          ? "Use Continue with Google to change your Cloud project."
-                          : "Use this to renew your authorization and apply these settings."}
-                    </small>
+                    <small>{reconnectHint()}</small>
                   </div>
                 )}
               </div>
               <small className="auth-help">
                 {" "}
-                {openrouter
-                  ? "Disconnecting removes the saved key here. Revoke unused keys on OpenRouter."
-                  : google
-                    ? "Enable the Generative Language API in this project. Google requests Cloud access."
-                    : grok
-                      ? "Approve the device code only on xAI’s site."
-                      : "Enable device code authorization in ChatGPT security settings if prompted."}{" "}
-                Your workspace’s personal tokens can use connected accounts.
+                {setupHint()} Your workspace’s personal tokens can use connected
+                accounts.
               </small>
               {reconnect && (
                 <SavedConnectionCheck
@@ -401,11 +407,7 @@ export function SubscriptionForm({
             </Link>
             <Button type="submit" variant="primary" disabled={busy || starting}>
               {!reconnect && <Icon icon={Link2} />}
-              {reconnect
-                ? "Save changes"
-                : starting
-                  ? "Starting…"
-                  : "Continue with " + brand}
+              {submitLabel()}
             </Button>
           </div>
         </Form>

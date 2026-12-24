@@ -49,40 +49,35 @@ export function WorkspaceDialog({
     if (ctx.busy || !valid) return;
 
     const data = { name, description, model_catalog_minutes: interval };
-    const result = await ctx.run(
-      async () => {
-        if (action === "create") await create.mutateAsync({ data });
-        else if (action === "edit")
-          await update.mutateAsync({
-            workspaceId: item.id,
-            data: { ...data, version: item.version },
-          });
-        else
-          await remove.mutateAsync({
-            workspaceId: item.id,
-            data: { name, version: item.version },
-          });
-      },
-      deleting
-        ? "Workspace deleted."
-        : action === "edit"
-          ? "Workspace updated."
-          : "Workspace created.",
-    );
+    function successMessage() {
+      if (deleting) return "Workspace deleted.";
+      return action === "edit" ? "Workspace updated." : "Workspace created.";
+    }
+    const result = await ctx.run(async () => {
+      if (action === "create") await create.mutateAsync({ data });
+      else if (action === "edit")
+        await update.mutateAsync({
+          workspaceId: item.id,
+          data: { ...data, version: item.version },
+        });
+      else
+        await remove.mutateAsync({
+          workspaceId: item.id,
+          data: { name, version: item.version },
+        });
+    }, successMessage());
     if (!result) close();
+  }
+  function dialogTitle() {
+    if (action === "create") return "New workspace";
+    return deleting ? "Delete workspace" : "Edit workspace";
   }
   return (
     <Dialog
       className="workspace-form"
       busy={ctx.busy}
       onDismiss={close}
-      title={
-        action === "create"
-          ? "New workspace"
-          : deleting
-            ? "Delete workspace"
-            : "Edit workspace"
-      }
+      title={dialogTitle()}
     >
       <Form
         onSubmit={() => {

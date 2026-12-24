@@ -131,6 +131,13 @@ export function AliasContent({
   const parents = Object.keys(aliases).filter((n) =>
     aliases[n].targets.some((t) => t.alias === name),
   );
+  const fallbackDescription = () => {
+    if (row.require_primary)
+      return "The primary is required. Only a failed validation can trigger a fallback.";
+    return row.weighted_fallbacks
+      ? "Start with the primary. Distribute fallback requests by weight."
+      : strategyDescription(strategy);
+  };
   return (
     <>
       <div className="record-head alias-header">
@@ -157,13 +164,7 @@ export function AliasContent({
         <div className="alias-overview">
           <section className="alias-options">
             <h2>{strategies[strategy]}</h2>
-            <p>
-              {row.require_primary
-                ? "The primary is required. Only a failed validation can trigger a fallback."
-                : row.weighted_fallbacks
-                  ? "Start with the primary. Distribute fallback requests by weight."
-                  : strategyDescription(strategy)}
-            </p>
+            <p>{fallbackDescription()}</p>
             <TargetList alias={row} graph={aliases} />
             {parents.length > 0 && (
               <div className="alias-position">
@@ -198,14 +199,10 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
     const policy = failoverMode(row) === "custom" ? "Custom" : "Automatic";
     const attempts =
       row.failover_attempts ?? automaticFailover.failover_attempts;
+    const attemptUnit = attempts === 1 ? " attempt" : " attempts";
     facts.push([
       "Failover",
-      enabled
-        ? policy +
-          " · " +
-          attempts +
-          (attempts === 1 ? " attempt" : " attempts")
-        : "Off",
+      enabled ? policy + " · " + attempts + attemptUnit : "Off",
     ]);
     if (enabled)
       facts.push([
@@ -254,23 +251,19 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
     .join(" · ");
   facts.push(["Validation", validation || "Off"]);
   facts.push(["Streaming", row.streaming === false ? "Blocked" : "Allowed"]);
-  facts.push([
-    "Web search",
-    row.web_search === "enable"
-      ? "Always on"
-      : row.web_search === "deny"
-        ? "Blocked"
-        : "On request",
-  ]);
+  function searchMode() {
+    if (row.web_search === "enable") return "Always on";
+    return row.web_search === "deny" ? "Blocked" : "On request";
+  }
+  facts.push(["Web search", searchMode()]);
   if (searxng && row.web_search !== "deny") {
-    facts.push([
-      "Search provider",
-      row.search_provider === "searxng"
-        ? "SearXNG"
-        : row.search_provider === "provider"
-          ? "Provider only"
-          : "Gateway default",
-    ]);
+    function searchProvider() {
+      if (row.search_provider === "searxng") return "SearXNG";
+      return row.search_provider === "provider"
+        ? "Provider only"
+        : "Gateway default";
+    }
+    facts.push(["Search provider", searchProvider()]);
     if (row.search_provider === "searxng")
       facts.push([
         "Search query",
@@ -279,14 +272,11 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
           : "Latest message by default",
       ]);
   }
-  facts.push([
-    "Structured output",
-    row.structured_output === "require"
-      ? "Required"
-      : row.structured_output === "deny"
-        ? "Blocked"
-        : "On request",
-  ]);
+  function outputPolicy() {
+    if (row.structured_output === "require") return "Required";
+    return row.structured_output === "deny" ? "Blocked" : "On request";
+  }
+  facts.push(["Structured output", outputPolicy()]);
   facts.push(["Image permissions", imageSummary(row)]);
   const budgets = [
     row.deadline_ms && row.deadline_ms + " ms",

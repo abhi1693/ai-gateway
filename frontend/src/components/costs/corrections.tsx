@@ -89,25 +89,26 @@ export function Corrections({
           }
           try {
             setError("");
-            const entries = entry
-              ? [
-                  {
-                    call_id: entry.id,
-                    revision: entry.revision,
-                    ...(choice === "provider_evidence"
-                      ? {
-                          usd: fieldText(fields.get("amount")),
-                          reference: entry.reference,
-                        }
-                      : {}),
-                  },
-                ]
-              : selection
-                ? selection.map((x) => ({
-                    call_id: x.id,
-                    revision: x.revision,
-                  }))
-                : csv(fieldText(fields.get("lines")));
+            let entries;
+            if (entry)
+              entries = [
+                {
+                  call_id: entry.id,
+                  revision: entry.revision,
+                  ...(choice === "provider_evidence"
+                    ? {
+                        usd: fieldText(fields.get("amount")),
+                        reference: entry.reference,
+                      }
+                    : {}),
+                },
+              ];
+            else if (selection)
+              entries = selection.map((x) => ({
+                call_id: x.id,
+                revision: x.revision,
+              }));
+            else entries = csv(fieldText(fields.get("lines")));
             if (!entries.length) throw new Error("Add at least one call.");
             adjust.mutate({ reason: choice, entries });
           } catch (e) {

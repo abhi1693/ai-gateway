@@ -94,6 +94,33 @@ export function TokenEditor({
   const ids = [
     ...new Set([...(models ?? []), ...[...available].sort(compareIdentifiers)]),
   ].filter((id) => id.toLowerCase().includes(query.toLowerCase()));
+  const renderAccounts = () => {
+    if (!items.length)
+      return (
+        <small>
+          No provider accounts available.{" "}
+          <Link href="/providers/connections/add">Connect a provider</Link>
+        </small>
+      );
+    if (connections && !allowed.size)
+      return <small>Select at least one provider account.</small>;
+    return connections && codexAccounts.length > 1 ? (
+      <small>
+        Select a single ChatGPT account to pin Codex requests to it.
+      </small>
+    ) : null;
+  };
+  const renderAccess = () => {
+    if (aliases === null)
+      return "Provider accounts and aliases are available within the grants below.";
+    return published.length ? (
+      "Choose at least one alias. Direct calls are blocked. Include its answer, decision and evaluation models in the grants below."
+    ) : (
+      <>
+        No aliases available. <Link href="/aliases/add">Add an alias</Link>
+      </>
+    );
+  };
   return (
     <Panel title={token ? "Edit token" : "Create token"}>
       <Form
@@ -207,18 +234,7 @@ export function TokenEditor({
                 ))}
             </div>
           )}
-          <small>
-            {aliases === null ? (
-              "Provider accounts and aliases are available within the grants below."
-            ) : published.length ? (
-              "Choose at least one alias. Direct calls are blocked. Include its answer, decision and evaluation models in the grants below."
-            ) : (
-              <>
-                No aliases available.{" "}
-                <Link href="/aliases/add">Add an alias</Link>
-              </>
-            )}
-          </small>
+          <small>{renderAccess()}</small>
         </Fieldset>
         <Fieldset className="wide" legend="Provider accounts">
           <Checkbox
@@ -247,18 +263,7 @@ export function TokenEditor({
               </Checkbox>
             ))}
           </div>
-          {!items.length ? (
-            <small>
-              No provider accounts available.{" "}
-              <Link href="/providers/connections/add">Connect a provider</Link>
-            </small>
-          ) : connections && !allowed.size ? (
-            <small>Select at least one provider account.</small>
-          ) : connections && codexAccounts.length > 1 ? (
-            <small>
-              Select a single ChatGPT account to pin Codex requests to it.
-            </small>
-          ) : null}
+          {renderAccounts()}
         </Fieldset>
         <Fieldset className="wide" legend="Models">
           <Checkbox

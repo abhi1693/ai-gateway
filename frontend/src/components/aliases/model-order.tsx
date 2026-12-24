@@ -15,6 +15,11 @@ export function ModelOrder({
   onChange: (models: string[]) => void;
 }>) {
   const choices = available.filter((m) => !models.includes(m));
+  function modelPlaceholder() {
+    if (models.length >= 32) return "32 models selected";
+    if (choices.length) return "Choose a model";
+    return models.length ? "All models added" : "No models available";
+  }
   return (
     <>
       <Label>
@@ -26,13 +31,7 @@ export function ModelOrder({
           onChange={(e) => onChange([...models, e.target.value])}
         >
           <option disabled value="">
-            {models.length >= 32
-              ? "32 models selected"
-              : choices.length
-                ? "Choose a model"
-                : models.length
-                  ? "All models added"
-                  : "No models available"}
+            {modelPlaceholder()}
           </option>
           {choices.map((m) => (
             <option key={m} value={m}>

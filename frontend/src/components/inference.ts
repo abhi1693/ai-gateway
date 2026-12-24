@@ -35,17 +35,17 @@ export function useTargetCatalog(
   source?: string,
 ) {
   const { tokens, owner, revision } = ctx.data;
+  function mediaOptions() {
+    if (output === "image") return { image: true };
+    return output === "video" ? { video: true } : {};
+  }
   const list = {
     revision,
     token_id: token,
     ...(source ? { source } : {}),
     ...(output === "transcription" ? { transcription: true } : {}),
     ...(output === "speech" ? { speech: true } : {}),
-    ...(output === "image"
-      ? { image: true }
-      : output === "video"
-        ? { video: true }
-        : {}),
+    ...mediaOptions(),
   };
   return useListPlaygroundTargets(list, {
     query: {

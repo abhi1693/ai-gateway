@@ -166,6 +166,17 @@ export function BudgetEditor({
       )}
     </Field>
   );
+  function saveLabel() {
+    if (save.isPending || ctx.busy) return "Saving…";
+    return existing || subscription ? "Save changes" : "Create budget";
+  }
+  function enforcementDescription() {
+    if (mode === "enforce")
+      return subscription
+        ? "Stop direct requests and let aliases switch to another eligible account."
+        : "Block requests whose maximum cost is unknown or exceeds the remaining budget.";
+    return "Keep serving requests after the limit is reached.";
+  }
   return (
     <Dialog
       className="workspace-form budget-form"
@@ -249,8 +260,14 @@ export function BudgetEditor({
                       : undefined
                   }
                 >
-                  {(props) =>
-                    existing ? (
+                  {(props) => {
+                    function choicePlaceholder() {
+                      if (unavailable) return "No choices available";
+                      return scope === "model"
+                        ? "Choose a model"
+                        : "Choose a target";
+                    }
+                    return existing ? (
                       <Input
                         {...props}
                         readOnly
@@ -266,11 +283,7 @@ export function BudgetEditor({
                         defaultValue=""
                       >
                         <option value="" disabled>
-                          {unavailable
-                            ? "No choices available"
-                            : scope === "model"
-                              ? "Choose a model"
-                              : "Choose a target"}
+                          {choicePlaceholder()}
                         </option>
                         {choices.map(([id, name]) => (
                           <option key={id} value={id}>
@@ -279,8 +292,8 @@ export function BudgetEditor({
                           </option>
                         ))}
                       </Select>
-                    )
-                  }
+                    );
+                  }}
                 </Field>
               )}
               <div className="budget-amount">
@@ -330,13 +343,7 @@ export function BudgetEditor({
           )}
           <Field
             label="When the limit is reached"
-            hint={
-              mode === "enforce"
-                ? subscription
-                  ? "Stop direct requests and let aliases switch to another eligible account."
-                  : "Block requests whose maximum cost is unknown or exceeds the remaining budget."
-                : "Keep serving requests after the limit is reached."
-            }
+            hint={enforcementDescription()}
           >
             {(props) => (
               <Select
@@ -420,11 +427,7 @@ export function BudgetEditor({
               variant="primary"
               disabled={save.isPending || ctx.busy || unavailable}
             >
-              {save.isPending || ctx.busy
-                ? "Saving…"
-                : existing || subscription
-                  ? "Save changes"
-                  : "Create budget"}
+              {saveLabel()}
             </Button>
           </div>
         </Form>

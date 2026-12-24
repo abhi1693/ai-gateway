@@ -164,6 +164,14 @@ export function ProviderContent({
         data.projects[n].includes(details ? accountName : "codex") &&
         (!data.pins[n] || details || data.pins[n] === c.name),
     );
+    const videoStatus = details?.video_generation ? "Enabled" : "Disabled";
+    function breakerStatus() {
+      if (data.features[accountName]?.circuit_breaker?.enabled === false)
+        return "Off";
+      return data.features[accountName]?.circuit_breaker?.scope === "connection"
+        ? "Per connection"
+        : "Per model";
+    }
     return (
       <>
         <DetailHeader
@@ -219,25 +227,11 @@ export function ProviderContent({
                   ],
                   ["Aliases", <AliasLinks key="aliases" names={aliases} />],
                   ["Concurrent requests", details?.concurrency],
-                  [
-                    "Circuit breaker",
-                    data.features[accountName]?.circuit_breaker?.enabled ===
-                    false
-                      ? "Off"
-                      : data.features[accountName]?.circuit_breaker?.scope ===
-                          "connection"
-                        ? "Per connection"
-                        : "Per model",
-                  ],
+                  ["Circuit breaker", breakerStatus()],
                   ["Named projects", projects.join(", ") || "None"],
                   ["Disabled models", data.disabled[accountName]?.length ?? 0],
                   ...(details?.video_generation != null
-                    ? [
-                        [
-                          "Video generation",
-                          details.video_generation ? "Enabled" : "Disabled",
-                        ] as [string, string],
-                      ]
+                    ? [["Video generation", videoStatus] as [string, string]]
                     : []),
                 ]}
               />

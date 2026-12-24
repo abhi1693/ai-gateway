@@ -22,6 +22,16 @@ export function AliasSections({
   const canEvaluate = alias.published !== false && alias.enabled !== false;
   const [selected, setSelected] = useState<(typeof tabs)[number]>("Overview");
   const page = selected === "Evaluate" && !canEvaluate ? "Overview" : selected;
+  const renderSection = () => {
+    if (page === "Overview") return children;
+    return page === "Evaluate" ? (
+      <Panel title="Evaluate alias">
+        <AliasEvaluation ctx={ctx} name={name} />
+      </Panel>
+    ) : (
+      <ReportView ctx={ctx} name={name} history={page === "Versions"} />
+    );
+  };
   return (
     <>
       <nav className="alias-sections" aria-label="Alias details">
@@ -39,15 +49,7 @@ export function AliasSections({
             </Button>
           ))}
       </nav>
-      {page === "Overview" ? (
-        children
-      ) : page === "Evaluate" ? (
-        <Panel title="Evaluate alias">
-          <AliasEvaluation ctx={ctx} name={name} />
-        </Panel>
-      ) : (
-        <ReportView ctx={ctx} name={name} history={page === "Versions"} />
-      )}
+      {renderSection()}
     </>
   );
 }

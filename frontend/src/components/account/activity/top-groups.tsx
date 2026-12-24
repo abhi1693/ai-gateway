@@ -33,6 +33,13 @@ export function TopGroups({
     .map((r, color) => ({ r, color }))
     .filter(({ r }) => r.id != null && available(r, metric));
   const top = ranked[0]?.r[metric] || 1;
+  const filterKey = kind === "token" ? "token_id" : "model";
+  function emptyMessage() {
+    if (metric === "estimated_usd") return "No spend recorded";
+    return metric === "tokens"
+      ? "No token counts reported"
+      : "No requests recorded";
+  }
   return (
     <ol className="usage-rank">
       {ranked.slice(0, 5).map(({ r, color }) => {
@@ -48,7 +55,7 @@ export function TopGroups({
               )
             : requestLink({
                 ...scope,
-                [kind === "token" ? "token_id" : "model"]: r.id,
+                [filterKey]: r.id,
               });
         return (
           <li key={r.id ?? "others"}>
@@ -80,15 +87,7 @@ export function TopGroups({
           </li>
         );
       })}
-      {!ranked.length && (
-        <li>
-          {metric === "estimated_usd"
-            ? "No spend recorded"
-            : metric === "tokens"
-              ? "No token counts reported"
-              : "No requests recorded"}
-        </li>
-      )}
+      {!ranked.length && <li>{emptyMessage()}</li>}
     </ol>
   );
 }

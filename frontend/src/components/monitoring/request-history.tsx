@@ -279,20 +279,20 @@ export function RequestHistory({ ctx }: Readonly<{ ctx: Scope }>) {
               },
               {
                 label: "Duration",
-                render: (j) => (
-                  <>
-                    {ms(j.duration_ms)}
-                    <small>
-                      {j.queue_wait_ms != null
-                        ? ms(j.queue_wait_ms) + " in queue"
-                        : j.streaming
-                          ? "Streaming"
-                          : j.retries
-                            ? number(j.retries) + " retries"
-                            : ""}
-                    </small>
-                  </>
-                ),
+                render: (j) => {
+                  function queueLabel() {
+                    if (j.queue_wait_ms != null)
+                      return ms(j.queue_wait_ms) + " in queue";
+                    if (j.streaming) return "Streaming";
+                    return j.retries ? number(j.retries) + " retries" : "";
+                  }
+                  return (
+                    <>
+                      {ms(j.duration_ms)}
+                      <small>{queueLabel()}</small>
+                    </>
+                  );
+                },
               },
               {
                 label: "Outcome",
@@ -357,19 +357,21 @@ export function RequestHistory({ ctx }: Readonly<{ ctx: Scope }>) {
               { label: "Duration", render: ({ call }) => ms(call.duration_ms) },
               {
                 label: "Outcome",
-                render: ({ call }) => (
-                  <>
-                    {call.success == null
-                      ? "Unknown"
-                      : call.success
-                        ? "Succeeded"
-                        : "Failed"}
-                    <small>
-                      {call.provider_status != null &&
-                        "HTTP " + call.provider_status}
-                    </small>
-                  </>
-                ),
+                render: ({ call }) => {
+                  function callStatus() {
+                    if (call.success == null) return "Unknown";
+                    return call.success ? "Succeeded" : "Failed";
+                  }
+                  return (
+                    <>
+                      {callStatus()}
+                      <small>
+                        {call.provider_status != null &&
+                          "HTTP " + call.provider_status}
+                      </small>
+                    </>
+                  );
+                },
               },
               { label: "Trace", rowAction: true, render: ({ j }) => open(j) },
             ]}

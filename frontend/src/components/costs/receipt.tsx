@@ -98,13 +98,14 @@ export function Receipt({
             { label: "Quantity", value: (r) => r.quantity + " " + r.unit },
             {
               label: "Rate",
-              value: (r) =>
-                usd(r.rate) +
-                (r.unit === "token" || r.unit === "character"
-                  ? " / 1M"
-                  : r.unit === "search"
-                    ? " / 1K"
-                    : " / unit"),
+              value: (r) => {
+                function unitSuffix() {
+                  if (r.unit === "token" || r.unit === "character")
+                    return " / 1M";
+                  return r.unit === "search" ? " / 1K" : " / unit";
+                }
+                return usd(r.rate) + unitSuffix();
+              },
             },
             {
               label: "Source",

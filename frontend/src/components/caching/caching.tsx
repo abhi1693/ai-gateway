@@ -42,12 +42,9 @@ function Content({ ctx, view }: Readonly<{ ctx: Context; view: Page }>) {
   if ((view === "detail" || view === "edit") && !row)
     return <Missing href="/caching" />;
   const back = { href: "/caching", label: "Caching" };
-  return (
-    <>
-      {query.isError && (
-        <ErrorToast message="Could not refresh cache settings. Showing the last available data." />
-      )}
-      {view === "list" ? (
+  const renderView = () => {
+    if (view === "list")
+      return (
         <>
           <PageHeader
             title="Caching"
@@ -60,23 +57,33 @@ function Content({ ctx, view }: Readonly<{ ctx: Context; view: Page }>) {
           />
           <Overview ctx={ctx} config={config} />
         </>
-      ) : view === "defaults" ? (
+      );
+    if (view === "defaults")
+      return (
         <>
           <DetailHeader back={back} title="Workspace defaults" />
           <DefaultsForm ctx={ctx} config={config} />
         </>
-      ) : row && (view === "detail" || row.id === "local") ? (
-        <ConnectionDetail ctx={ctx} config={config} row={row} />
-      ) : (
-        <>
-          <DetailHeader
-            back={row ? { href: cacheHref(row.id), label: row.name } : back}
-            icon={<Database />}
-            title={row ? "Edit cache" : "Add cache"}
-          />
-          <ConnectionForm ctx={ctx} config={config} row={row} />
-        </>
+      );
+    return row && (view === "detail" || row.id === "local") ? (
+      <ConnectionDetail ctx={ctx} config={config} row={row} />
+    ) : (
+      <>
+        <DetailHeader
+          back={row ? { href: cacheHref(row.id), label: row.name } : back}
+          icon={<Database />}
+          title={row ? "Edit cache" : "Add cache"}
+        />
+        <ConnectionForm ctx={ctx} config={config} row={row} />
+      </>
+    );
+  };
+  return (
+    <>
+      {query.isError && (
+        <ErrorToast message="Could not refresh cache settings. Showing the last available data." />
       )}
+      {renderView()}
     </>
   );
 }

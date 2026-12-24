@@ -47,6 +47,13 @@ export function ConnectionDetail({
   }
   const { driver, name, memory_mib, entry_kib } = row;
   const draft = { driver, name, memory_mib, entry_kib };
+  function deletionReason() {
+    if (row.aliases.length)
+      return "Reassign explicit references before deleting this cache.";
+    return primary
+      ? "You can choose a replacement default when deleting this cache."
+      : "No saved settings require this cache.";
+  }
   return (
     <>
       <DetailHeader
@@ -102,13 +109,7 @@ export function ConnectionDetail({
                 ["Explicit references", references(row.aliases)],
               ]}
             />
-            <p className="detail-note">
-              {row.aliases.length
-                ? "Reassign explicit references before deleting this cache."
-                : primary
-                  ? "You can choose a replacement default when deleting this cache."
-                  : "No saved settings require this cache."}
-            </p>
+            <p className="detail-note">{deletionReason()}</p>
             <div className="detail-foot">
               <Link href="/caching/defaults">Workspace defaults</Link>
             </div>

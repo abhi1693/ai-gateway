@@ -11,30 +11,20 @@ export function TableHeader<T>({
 }>) {
   const { column } = header;
   const direction = column.getIsSorted();
+  function sortIcon() {
+    if (direction === "asc") return ArrowUp;
+    return direction === "desc" ? ArrowDown : ArrowUpDown;
+  }
+  function sortDirection() {
+    if (direction === "asc") return "ascending";
+    return direction === "desc" ? "descending" : undefined;
+  }
   return (
-    <th
-      data-row-action={rowAction}
-      scope="col"
-      aria-sort={
-        direction === "asc"
-          ? "ascending"
-          : direction === "desc"
-            ? "descending"
-            : undefined
-      }
-    >
+    <th data-row-action={rowAction} scope="col" aria-sort={sortDirection()}>
       {column.getCanSort() ? (
         <Button type="button" onClick={column.getToggleSortingHandler()}>
           {header.id}
-          <Icon
-            icon={
-              direction === "asc"
-                ? ArrowUp
-                : direction === "desc"
-                  ? ArrowDown
-                  : ArrowUpDown
-            }
-          />
+          <Icon icon={sortIcon()} />
         </Button>
       ) : (
         header.id

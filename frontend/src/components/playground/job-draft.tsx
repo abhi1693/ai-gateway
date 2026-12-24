@@ -64,31 +64,35 @@ export function JobDraft({
   else output = requested;
   if (continuing && answer?.text)
     messages.push({ ...answer, files: undefined, attachments: undefined });
+  const draftOutput = () => {
+    if (photo) return "image";
+    return !continuing &&
+      (Object.hasOwn(media, output) ||
+        Object.hasOwn(documents, output) ||
+        output === "text")
+      ? output
+      : "auto";
+  };
+  function sourceHint() {
+    if (photo) return "Using this job’s image as the source.";
+    if (continuing)
+      return "Only visible messages were copied. Attach any files needed again.";
+    return result
+      ? "Reusing the last prompt. Review the options and reattach any files."
+      : "The original input expired. Enter a new prompt.";
+  }
   const initial: Start = {
     from: job,
     token: job.token_id,
     target: job.target ?? undefined,
     source: photo,
-    origin: photo
-      ? "Using this job’s image as the source."
-      : continuing
-        ? "Only visible messages were copied. Attach any files needed again."
-        : result
-          ? "Reusing the last prompt. Review the options and reattach any files."
-          : "The original input expired. Enter a new prompt.",
+    origin: sourceHint(),
     options: {
       ...defaults,
       search: !photo && result?.web_search_requested === true,
       searchEngine:
         result?.web_search_provider === "searxng" ? "searxng" : "provider",
-      output: photo
-        ? "image"
-        : !continuing &&
-            (Object.hasOwn(media, output) ||
-              Object.hasOwn(documents, output) ||
-              output === "text")
-          ? output
-          : "auto",
+      output: draftOutput(),
     },
     messages: continuing ? messages : [],
     draft: continuing || photo ? "" : lastPrompt(result?.input_messages),

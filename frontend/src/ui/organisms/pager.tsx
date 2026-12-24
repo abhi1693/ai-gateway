@@ -18,16 +18,15 @@ export function Pager(props: PagerProps) {
   const first = counted ? pageIndex * props.pageSize : 0;
   const last = counted ? Math.min(first + props.pageSize, props.total) : 0;
   const hasNext = counted ? last < props.total : props.hasNext;
+  function pageSummary() {
+    if (counted)
+      return props.total
+        ? `${first + 1}–${last} of ${props.total}`
+        : "0 results";
+    return `Page ${pageIndex + 1}`;
+  }
   return (
-    <PagerLayout
-      summary={
-        counted
-          ? props.total
-            ? `${first + 1}–${last} of ${props.total}`
-            : "0 results"
-          : `Page ${pageIndex + 1}`
-      }
-    >
+    <PagerLayout summary={pageSummary()}>
       {counted && (
         <Select
           aria-label="Rows per page"

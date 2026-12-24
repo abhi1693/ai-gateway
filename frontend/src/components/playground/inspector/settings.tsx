@@ -111,25 +111,26 @@ export function Settings({
           )
           .map(([key, label, cap, min, max, step]) => (
             <Field key={key} label={label}>
-              {(props) => (
-                <Input
-                  {...props}
-                  type="number"
-                  min={min}
-                  max={max}
-                  step={step}
-                  placeholder={
-                    supports(cap)
-                      ? key === "tokens" && max
-                        ? "Up to " + max
-                        : "Default"
-                      : "Unavailable"
-                  }
-                  value={opts[key]}
-                  disabled={busy || (!opts[key] && !supports(cap))}
-                  onChange={(e) => update({ [key]: e.target.value })}
-                />
-              )}
+              {(props) => {
+                function settingHint() {
+                  if (supports(cap))
+                    return key === "tokens" && max ? "Up to " + max : "Default";
+                  return "Unavailable";
+                }
+                return (
+                  <Input
+                    {...props}
+                    type="number"
+                    min={min}
+                    max={max}
+                    step={step}
+                    placeholder={settingHint()}
+                    value={opts[key]}
+                    disabled={busy || (!opts[key] && !supports(cap))}
+                    onChange={(e) => update({ [key]: e.target.value })}
+                  />
+                );
+              }}
             </Field>
           ))}
       </div>

@@ -20,6 +20,13 @@ export function Features({
     alias.strategy === "direct" && account && first.model
       ? account.insights?.[first.model]?.reasoning_efforts
       : undefined;
+  function searchHint() {
+    if (!searxng || alias.search_provider === "provider")
+      return " (Codex or OpenAI)";
+    return alias.search_provider !== "searxng"
+      ? " (Codex, OpenAI or SearXNG)"
+      : "";
+  }
   return (
     <div className="alias-stack">
       <section className="alias-card">
@@ -89,11 +96,7 @@ export function Features({
               onChange={(e) => change({ require_search: e.target.checked })}
             >
               Require a completed web search
-              {!searxng || alias.search_provider === "provider"
-                ? " (Codex or OpenAI)"
-                : alias.search_provider !== "searxng"
-                  ? " (Codex, OpenAI or SearXNG)"
-                  : ""}
+              {searchHint()}
             </Checkbox>
             <small>Search queries may be sent to external services.</small>
           </>

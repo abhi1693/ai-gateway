@@ -9,7 +9,10 @@ import { ArrowRight, ChevronRight } from "lucide-react";
 import type { Context } from "@/components/workspace/context";
 import { Button, Icon, Link } from "@/ui/atoms";
 import { UsageChart } from "@/ui/organisms/usage-chart";
-import type { GetAccountActivityPeriod } from "@/lib/api/generated";
+import type {
+  ActivityReport,
+  GetAccountActivityPeriod,
+} from "@/lib/api/generated";
 import {
   periods,
   requestLink,
@@ -36,8 +39,12 @@ function initialFilters(ctx: Scope, profile: boolean): Filters {
   const search = new URLSearchParams(location.search);
   const period = search.get("period") as GetAccountActivityPeriod;
   const id = search.get("workspace_id");
+  function selectedPeriod() {
+    if (Object.hasOwn(periods, period)) return period;
+    return profile ? "7d" : "24h";
+  }
   return {
-    period: Object.hasOwn(periods, period) ? period : profile ? "7d" : "24h",
+    period: selectedPeriod(),
     mode:
       !profile && search.get("mode") === "evaluation" ? "evaluation" : "live",
     ...(!profile && !("owner" in ctx.data) && id && tracePattern.test(id)
@@ -84,6 +91,7 @@ export function Report({
     setView(nextView);
     const next = { ...filters, ...patch };
     setFilters(next);
+    const traffic = next.mode === "evaluation" ? "evaluation" : undefined;
     history.replaceState(
       null,
       "",
@@ -91,7 +99,7 @@ export function Report({
         ? location.pathname +
             costParams({
               workspace_id: next.workspace_id,
-              traffic: next.mode === "evaluation" ? "evaluation" : undefined,
+              traffic,
             })
         : summaryUrl(location.pathname, { ...next, measure }, nextView),
     );
@@ -136,6 +144,103 @@ export function Report({
       workspaces={scoped ? undefined : ctx.account.workspaces}
     />
   );
+  const renderActivity = (data: ActivityReport) => {
+    if (!data.current.requests)
+      return (
+        <section className="chart-empty">
+          <h2>No activity in this period</h2>
+          {scoped &&
+            !Object.keys(ctx.data.providers).length &&
+            !ctx.data.subscriptions.length && (
+              <Link href="/providers/connections">
+                Connect your first provider
+              </Link>
+            )}
+          <small>
+            Finished requests will appear here. Try a longer period to see
+            earlier activity.
+          </small>
+        </section>
+      );
+    return profile ? (
+      <ModelChart
+        data={data}
+        ctx={ctx}
+        metric={metric}
+        filters={filters}
+        profile
+      />
+    ) : (
+      <>
+        <Metrics data={data} />
+        {view === "summary" ? (
+          <>
+            <section className="account-panel">
+              <div className="usage-heading">
+                {measuresControl}
+                <Link href={requestLink(filters)}>
+                  View logs <Icon icon={ChevronRight} />
+                </Link>
+              </div>
+              <ModelChart
+                ctx={ctx}
+                data={data}
+                metric={metric}
+                filters={filters}
+                profile={false}
+              />
+            </section>
+            <ModelBreakdown data={data} filters={filters} />
+            <div className="activity-grid">
+              <section className="account-panel">
+                <h2>Top API tokens</h2>
+                <TopGroups
+                  ctx={ctx}
+                  kind="token"
+                  rows={data.tokens}
+                  metric={metric}
+                  scope={filters}
+                />
+              </section>
+              {!scoped ? (
+                <section className="account-panel">
+                  <h2>Workspaces</h2>
+                  <TopGroups
+                    ctx={ctx}
+                    kind="workspace"
+                    rows={data.workspaces}
+                    metric={metric}
+                    scope={filters}
+                  />
+                </section>
+              ) : (
+                <section className="account-panel">
+                  <h2>Request outcomes</h2>
+                  <UsageChart
+                    name="Request outcomes"
+                    {...controlsFor(data, filters)}
+                    format={compact}
+                    series={[
+                      {
+                        label: "Completed",
+                        values: data.trend.map((p) => p.completed),
+                      },
+                      {
+                        label: "Other outcomes",
+                        values: data.trend.map((p) => p.requests - p.completed),
+                      },
+                    ]}
+                  />
+                </section>
+              )}
+            </div>
+          </>
+        ) : (
+          <Trends data={data} scope={filters} />
+        )}
+      </>
+    );
+  };
   return (
     <div className={"usage-report" + (profile ? " account-panel" : "")}>
       {profile ? (
@@ -166,102 +271,7 @@ export function Report({
       )}
       <Problem error={query.error} />
       {query.isPending && <p>Loading activity…</p>}
-      {data &&
-        (!data.current.requests ? (
-          <section className="chart-empty">
-            <h2>No activity in this period</h2>
-            {scoped &&
-              !Object.keys(ctx.data.providers).length &&
-              !ctx.data.subscriptions.length && (
-                <Link href="/providers/connections">
-                  Connect your first provider
-                </Link>
-              )}
-            <small>
-              Finished requests will appear here. Try a longer period to see
-              earlier activity.
-            </small>
-          </section>
-        ) : profile ? (
-          <ModelChart
-            data={data}
-            ctx={ctx}
-            metric={metric}
-            filters={filters}
-            profile
-          />
-        ) : (
-          <>
-            <Metrics data={data} />
-            {view === "summary" ? (
-              <>
-                <section className="account-panel">
-                  <div className="usage-heading">
-                    {measuresControl}
-                    <Link href={requestLink(filters)}>
-                      View logs <Icon icon={ChevronRight} />
-                    </Link>
-                  </div>
-                  <ModelChart
-                    ctx={ctx}
-                    data={data}
-                    metric={metric}
-                    filters={filters}
-                    profile={false}
-                  />
-                </section>
-                <ModelBreakdown data={data} filters={filters} />
-                <div className="activity-grid">
-                  <section className="account-panel">
-                    <h2>Top API tokens</h2>
-                    <TopGroups
-                      ctx={ctx}
-                      kind="token"
-                      rows={data.tokens}
-                      metric={metric}
-                      scope={filters}
-                    />
-                  </section>
-                  {!scoped ? (
-                    <section className="account-panel">
-                      <h2>Workspaces</h2>
-                      <TopGroups
-                        ctx={ctx}
-                        kind="workspace"
-                        rows={data.workspaces}
-                        metric={metric}
-                        scope={filters}
-                      />
-                    </section>
-                  ) : (
-                    <section className="account-panel">
-                      <h2>Request outcomes</h2>
-                      <UsageChart
-                        name="Request outcomes"
-                        {...controlsFor(data, filters)}
-                        format={compact}
-                        series={[
-                          {
-                            label: "Completed",
-                            values: data.trend.map((p) => p.completed),
-                          },
-                          {
-                            label: "Other outcomes",
-                            values: data.trend.map(
-                              (p) => p.requests - p.completed,
-                            ),
-                          },
-                        ]}
-                      />
-                    </section>
-                  )}
-                </div>
-              </>
-            ) : (
-              <Trends data={data} scope={filters} />
-            )}
-          </>
-        ))}
+      {data && renderActivity(data)}
     </div>
   );
 }

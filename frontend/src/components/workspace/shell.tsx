@@ -150,6 +150,10 @@ export function Shell(
     );
   }
   const shared = { account: account.data, options, busy, run };
+  const pageAction = () => {
+    if (typeof resolved === "object") return resolved.action;
+    return typeof action === "function" ? data && action(data) : action;
+  };
   return (
     <WorkspaceLayout
       links={destinations}
@@ -157,20 +161,21 @@ export function Shell(
       brand={<Brand />}
       accountControl={switcher.trigger}
       workspace={active?.name}
-      choices={account.data.workspaces.map((w) => ({
-        id: w.id,
-        label: w.name,
-        current: w.id === active?.id,
-        isDefault: w.is_default,
-        href: workspaceHref(
-          w.id,
-          title === "Activity"
-            ? "/overview"
-            : title === "Providers"
-              ? "/providers"
-              : links.find(([section]) => section === title)?.[1],
-        ),
-      }))}
+      choices={account.data.workspaces.map((w) => {
+        function sectionHref() {
+          if (title === "Activity") return "/overview";
+          return title === "Providers"
+            ? "/providers"
+            : links.find(([section]) => section === title)?.[1];
+        }
+        return {
+          id: w.id,
+          label: w.name,
+          current: w.id === active?.id,
+          isDefault: w.is_default,
+          href: workspaceHref(w.id, sectionHref()),
+        };
+      })}
     >
       {switcher.dialog}
       {!props.customHeader && (
@@ -178,13 +183,7 @@ export function Shell(
           title={heading}
           parent={heading !== title ? parent : undefined}
           icon={typeof resolved === "object" && resolved.icon}
-          action={
-            typeof resolved === "object"
-              ? resolved.action
-              : typeof action === "function"
-                ? data && action(data)
-                : action
-          }
+          action={pageAction()}
         />
       )}
       {description && <p>{description}</p>}

@@ -210,19 +210,19 @@ export function useDictation(
       if (result.text.trim()) append(result.text.trim());
       else notifyError("No speech detected. Try again.");
     } catch (e) {
-      if (!signal.aborted)
-        notifyError(
-          attempt && e instanceof ApiError && e.status === 400
-            ? attempt +
-                " — " +
-                e.message +
-                " Try a short WAV clip or another dictation model."
-            : e instanceof DOMException
-              ? "Dictation failed (" + e.name + "). Try again."
-              : e instanceof Error
-                ? e.message
-                : problem(e),
-        );
+      function errorMessage() {
+        if (attempt && e instanceof ApiError && e.status === 400)
+          return (
+            attempt +
+            " — " +
+            e.message +
+            " Try a short WAV clip or another dictation model."
+          );
+        if (e instanceof DOMException)
+          return "Dictation failed (" + e.name + "). Try again.";
+        return e instanceof Error ? e.message : problem(e);
+      }
+      if (!signal.aborted) notifyError(errorMessage());
     } finally {
       if (!signal.aborted) {
         pending.current = null;

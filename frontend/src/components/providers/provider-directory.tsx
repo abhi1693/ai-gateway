@@ -64,6 +64,15 @@ export function ProviderDirectory({
               </h2>
               <ul>
                 {groups.map(({ name, id, choice, accounts }) => {
+                  function accountSummary() {
+                    if (!choose && accounts.length)
+                      return accounts.map((a) => a.name).join(", ");
+                    return choice
+                      ? authMethods(choice)
+                          .map((m) => authLabel(choice, m))
+                          .join(" · ") || "Managed by operator"
+                      : "Managed by operator";
+                  }
                   const row = (
                     <>
                       <ProviderIcon id={choice?.icon ?? id} />
@@ -74,13 +83,7 @@ export function ProviderDirectory({
                         )}
                       </span>
                       <span className="directory-methods">
-                        {!choose && accounts.length
-                          ? accounts.map((a) => a.name).join(", ")
-                          : choice
-                            ? authMethods(choice)
-                                .map((m) => authLabel(choice, m))
-                                .join(" · ") || "Managed by operator"
-                            : "Managed by operator"}
+                        {accountSummary()}
                       </span>
                       <span className="directory-count">
                         {accounts.length ? (

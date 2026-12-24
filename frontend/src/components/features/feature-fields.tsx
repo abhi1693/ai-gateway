@@ -17,26 +17,26 @@ export function FeatureFields({
 }>) {
   return (
     <>
-      {keys.map((k) => (
-        <Label key={k}>
-          {labels[k]}
-          <Select
-            disabled={busy}
-            name={k}
-            defaultValue={
-              flags?.[k] == null ? "" : flags[k] ? "allow" : "block"
-            }
-          >
-            <option value="">
-              {base
-                ? "Inherit · " + status(base(k))
-                : "Inherit from provider account"}
-            </option>
-            <option value="allow">Allow</option>
-            <option value="block">Block</option>
-          </Select>
-        </Label>
-      ))}
+      {keys.map((k) => {
+        function featureValue() {
+          if (flags?.[k] == null) return "";
+          return flags[k] ? "allow" : "block";
+        }
+        return (
+          <Label key={k}>
+            {labels[k]}
+            <Select disabled={busy} name={k} defaultValue={featureValue()}>
+              <option value="">
+                {base
+                  ? "Inherit · " + status(base(k))
+                  : "Inherit from provider account"}
+              </option>
+              <option value="allow">Allow</option>
+              <option value="block">Block</option>
+            </Select>
+          </Label>
+        );
+      })}
       {!compact && (
         <small className="wide">
           Image output is required for generation and edits. Masks also require

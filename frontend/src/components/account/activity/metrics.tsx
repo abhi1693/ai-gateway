@@ -19,6 +19,8 @@ export function Metrics({ data }: Readonly<{ data: ActivityReport }>) {
       !hint && value != null && previous != null && previous > 0
         ? Math.round((value / previous - 1) * 100)
         : null;
+    const missing = value == null ? "Not reported" : "No prior data";
+    const sign = change != null && change > 0 ? "+" : "";
     return (
       <div className="activity-metric" title={hint}>
         <dt>{label}</dt>
@@ -28,8 +30,8 @@ export function Metrics({ data }: Readonly<{ data: ActivityReport }>) {
         </dd>
         <small>
           {change != null
-            ? (change > 0 ? "+" : "") + change + "% vs. previous"
-            : (hint ?? (value == null ? "Not reported" : "No prior data"))}
+            ? sign + change + "% vs. previous"
+            : (hint ?? missing)}
         </small>
       </div>
     );

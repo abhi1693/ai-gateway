@@ -42,17 +42,20 @@ export function MetadataForm({
           }
           const rates = readRates(form);
           if (rates.length) values.rates = rates;
+          function saveMessage() {
+            if (!Object.keys(values).length)
+              return "Metadata overrides cleared.";
+            return Object.keys(info.overrides).length
+              ? "Metadata overrides updated."
+              : "Metadata overrides added.";
+          }
           void ctx.run(
             () =>
               save.mutateAsync({
                 name: provider,
                 data: { model, revision: ctx.data.revision, values },
               }),
-            !Object.keys(values).length
-              ? "Metadata overrides cleared."
-              : Object.keys(info.overrides).length
-                ? "Metadata overrides updated."
-                : "Metadata overrides added.",
+            saveMessage(),
           );
         }}
       >

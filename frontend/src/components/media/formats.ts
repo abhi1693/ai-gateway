@@ -158,14 +158,13 @@ export function outputSettings(
   image?: ImageRequest,
 ) {
   const result = mode(output);
+  const modalities = result === "video" ? ["video"] : ["text", result];
   return {
     ...(Object.hasOwn(documents, output)
       ? { output_file: { format: output } }
       : {}),
     ...(output === "text" ? { modalities: ["text"] } : {}),
-    ...(result !== "text"
-      ? { modalities: result === "video" ? ["video"] : ["text", result] }
-      : {}),
+    ...(result !== "text" ? { modalities } : {}),
     ...(result === "image" && image && Object.keys(image).length
       ? { image }
       : {}),

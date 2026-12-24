@@ -72,6 +72,36 @@ export function TargetRow({
   const unavailable = child
     ? !!t.alias && !aliases.includes(t.alias)
     : !!t.connection && !connections.includes(t.connection);
+  const renderAvailability = () => {
+    if (stale)
+      return (
+        <small role="status">
+          This model is unavailable in the current catalog. Select another model
+          or restore access.
+        </small>
+      );
+    return account?.error ? (
+      <small role="status">
+        This account’s catalog could not load. Check the provider account before
+        choosing a model.
+      </small>
+    ) : (
+      child && t.alias && (
+        <small>
+          <Link href={"/aliases/" + t.alias}>View {t.alias}</Link> ·{" "}
+          {graph[t.alias]?.enabled === false
+            ? "Disabled"
+            : strategies[graph[t.alias]?.strategy ?? "direct"]}
+        </small>
+      )
+    );
+  };
+  const modelPlaceholder = () => {
+    if (child) return "Use alias selection";
+    if (!selected) return "Choose an account first";
+    if (loading) return "Loading models…";
+    return models.length ? "Choose a model" : "No enabled models";
+  };
   return (
     <Fieldset
       className={simple ? "alias-target alias-single" : "alias-target"}
@@ -210,15 +240,7 @@ export function TargetRow({
             }
           >
             <option value="" disabled={!child}>
-              {child
-                ? "Use alias selection"
-                : !selected
-                  ? "Choose an account first"
-                  : loading
-                    ? "Loading models…"
-                    : models.length
-                      ? "Choose a model"
-                      : "No enabled models"}
+              {modelPlaceholder()}
             </option>
             {catalogAllowed && (
               <option value={allModels}>All eligible models</option>
@@ -265,27 +287,7 @@ export function TargetRow({
           </Label>
         )}
       </div>
-      {stale ? (
-        <small role="status">
-          This model is unavailable in the current catalog. Select another model
-          or restore access.
-        </small>
-      ) : account?.error ? (
-        <small role="status">
-          This account’s catalog could not load. Check the provider account
-          before choosing a model.
-        </small>
-      ) : (
-        child &&
-        t.alias && (
-          <small>
-            <Link href={"/aliases/" + t.alias}>View {t.alias}</Link> ·{" "}
-            {graph[t.alias]?.enabled === false
-              ? "Disabled"
-              : strategies[graph[t.alias]?.strategy ?? "direct"]}
-          </small>
-        )
-      )}
+      {renderAvailability()}
     </Fieldset>
   );
 }

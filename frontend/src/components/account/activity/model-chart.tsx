@@ -34,6 +34,17 @@ export function ModelChart({
     .map((model, color) => ({ model, color }))
     .filter(({ model }) => available(model, metric));
   const long = filters.period === "7d" || filters.period === "30d";
+  function emptyMessage() {
+    if (metric === "estimated_usd")
+      return "No price estimates are available for these calls.";
+    return metric === "tokens"
+      ? "No token counts were reported."
+      : "No model calls recorded.";
+  }
+  function intervalLabel() {
+    if (long) return "Daily · UTC";
+    return filters.period === "1h" ? "Every 5 minutes" : "Hourly";
+  }
   return (
     <div className="usage-chart-layout">
       <div>
@@ -48,22 +59,10 @@ export function ModelChart({
           ) : (
             <h2>{chartName}</h2>
           )}
-          <small>
-            {long
-              ? "Daily · UTC"
-              : filters.period === "1h"
-                ? "Every 5 minutes"
-                : "Hourly"}
-          </small>
+          <small>{intervalLabel()}</small>
         </div>
         {!groups.length ? (
-          <div className="chart-empty">
-            {metric === "estimated_usd"
-              ? "No price estimates are available for these calls."
-              : metric === "tokens"
-                ? "No token counts were reported."
-                : "No model calls recorded."}
-          </div>
+          <div className="chart-empty">{emptyMessage()}</div>
         ) : (
           <UsageChart
             name={chartName}

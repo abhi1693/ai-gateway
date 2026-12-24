@@ -44,6 +44,10 @@ export function ModelDetail({
     account?.id !== "typesafe" &&
     (image || row.info?.values.output_text !== false);
 
+  function modelStatus() {
+    if (!row.visible) return "Outside current catalog";
+    return row.enabled ? "Enabled" : "Disabled";
+  }
   return (
     <>
       <DetailHeader
@@ -51,13 +55,7 @@ export function ModelDetail({
         icon={account && <ProviderIcon id={account.id} />}
         title={row.name}
         badge={
-          <Badge muted={!row.enabled || !row.visible}>
-            {!row.visible
-              ? "Outside current catalog"
-              : row.enabled
-                ? "Enabled"
-                : "Disabled"}
-          </Badge>
+          <Badge muted={!row.enabled || !row.visible}>{modelStatus()}</Badge>
         }
         actions={
           <>

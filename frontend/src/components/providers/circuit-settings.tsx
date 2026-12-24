@@ -40,9 +40,11 @@ export function CircuitSettings({
   const custom =
     current?.scope === "connection" ||
     fields.some(([key, , initial]) => (current?.[key] ?? initial) !== initial);
-  const [mode, setMode] = useState(
-    current?.enabled === false ? "off" : custom ? "custom" : "default",
-  );
+  function circuitMode() {
+    if (current?.enabled === false) return "off";
+    return custom ? "custom" : "default";
+  }
+  const [mode, setMode] = useState(circuitMode());
   const [minimum, setMinimum] = useState(current?.cooldown_seconds ?? 30);
   return (
     <DetailSection title="Circuit breaker" icon={Activity}>

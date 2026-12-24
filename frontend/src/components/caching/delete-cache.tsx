@@ -62,6 +62,73 @@ export function DeleteCache({
     }, "Cache deleted.");
     if (!failure) close();
   }
+  function deleteLabel() {
+    if (primary)
+      return next?.id === "local"
+        ? "Switch to Local and delete"
+        : "Switch and delete";
+    return "Delete cache";
+  }
+  const renderConfirmation = () => {
+    if (subject.aliases.length)
+      return (
+        <>
+          <p>
+            Reassign these aliases before deleting this cache. Choose Inherit or
+            another cache in each alias.
+          </p>
+          <div className="cache-links">
+            {subject.aliases.map((name) => (
+              <Link key={name} href={aliasHref(name)}>
+                {name}
+              </Link>
+            ))}
+          </div>
+        </>
+      );
+    return primary && !next ? (
+      <>
+        <p>
+          This is the only available workspace cache. Connect a replacement
+          before deleting it.
+        </p>
+        <Link href="/caching/add">Add cache</Link>
+      </>
+    ) : (
+      <>
+        {primary && next && (
+          <>
+            <p>
+              This is the workspace default. Aliases that inherit it will switch
+              to <strong>{next.name}</strong>. Their settings will stay the
+              same.
+            </p>
+            {choices.length > 1 && (
+              <Field label="New default cache">
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={selection}
+                    onChange={(e) => setSelection(e.target.value)}
+                  >
+                    {choices.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            )}
+          </>
+        )}
+        <p>
+          Delete {subject.name} and all its stored responses from this
+          workspace. Chat history stays intact. This cannot be undone.
+        </p>
+      </>
+    );
+  };
   return (
     <>
       <Button
@@ -86,62 +153,7 @@ export function DeleteCache({
           onDismiss={close}
           busy={ctx.busy}
         >
-          {subject.aliases.length ? (
-            <>
-              <p>
-                Reassign these aliases before deleting this cache. Choose
-                Inherit or another cache in each alias.
-              </p>
-              <div className="cache-links">
-                {subject.aliases.map((name) => (
-                  <Link key={name} href={aliasHref(name)}>
-                    {name}
-                  </Link>
-                ))}
-              </div>
-            </>
-          ) : primary && !next ? (
-            <>
-              <p>
-                This is the only available workspace cache. Connect a
-                replacement before deleting it.
-              </p>
-              <Link href="/caching/add">Add cache</Link>
-            </>
-          ) : (
-            <>
-              {primary && next && (
-                <>
-                  <p>
-                    This is the workspace default. Aliases that inherit it will
-                    switch to <strong>{next.name}</strong>. Their settings will
-                    stay the same.
-                  </p>
-                  {choices.length > 1 && (
-                    <Field label="New default cache">
-                      {(p) => (
-                        <Select
-                          {...p}
-                          value={selection}
-                          onChange={(e) => setSelection(e.target.value)}
-                        >
-                          {choices.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                    </Field>
-                  )}
-                </>
-              )}
-              <p>
-                Delete {subject.name} and all its stored responses from this
-                workspace. Chat history stays intact. This cannot be undone.
-              </p>
-            </>
-          )}
+          {renderConfirmation()}
 
           <div className="actions">
             <Button disabled={ctx.busy} onClick={close}>
@@ -153,11 +165,7 @@ export function DeleteCache({
                 disabled={ctx.busy}
                 onClick={() => void remove()}
               >
-                {primary
-                  ? next?.id === "local"
-                    ? "Switch to Local and delete"
-                    : "Switch and delete"
-                  : "Delete cache"}
+                {deleteLabel()}
               </Button>
             )}
           </div>

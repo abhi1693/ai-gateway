@@ -29,9 +29,19 @@ export function ClearCache({
   if (row) title = "Clear " + row.name + "?";
   else if (alias) title = "Clear responses for " + alias + "?";
   else title = "Clear all workspace caches?";
+  function clearDescription() {
+    if (row) return "Remove every response stored in " + row.name + ".";
+    return alias
+      ? "Remove responses routed through " + alias + " in this workspace."
+      : "Remove all saved responses from every cache in this workspace.";
+  }
+  function clearLabel() {
+    if (row) return "Clear cache";
+    return alias ? "Clear responses" : "Clear all";
+  }
   return (
     <Confirm
-      label={row ? "Clear cache" : alias ? "Clear responses" : "Clear all"}
+      label={clearLabel()}
       title={title}
       compact={compact}
       busy={ctx.busy}
@@ -53,12 +63,7 @@ export function ClearCache({
         }, "Cached responses cleared.")
       }
     >
-      {row
-        ? "Remove every response stored in " + row.name + "."
-        : alias
-          ? "Remove responses routed through " + alias + " in this workspace."
-          : "Remove all saved responses from every cache in this workspace."}{" "}
-      Connections, settings and chat history stay intact.
+      {clearDescription()} Connections, settings and chat history stay intact.
     </Confirm>
   );
 }

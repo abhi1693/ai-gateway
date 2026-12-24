@@ -137,6 +137,10 @@ function responsesRequest(request: Payload, opts: Options): Payload {
     if (!schema || typeof schema !== "object" || Array.isArray(schema))
       throw new Error("Enter a JSON schema object in Settings.");
   }
+  function requestMode() {
+    if (opts.background) return { background: true };
+    return stream ? { stream: true } : {};
+  }
   return {
     model,
     input: messages,
@@ -158,11 +162,7 @@ function responsesRequest(request: Payload, opts: Options): Payload {
           },
         }
       : {}),
-    ...(opts.background
-      ? { background: true }
-      : stream
-        ? { stream: true }
-        : {}),
+    ...requestMode(),
   };
 }
 

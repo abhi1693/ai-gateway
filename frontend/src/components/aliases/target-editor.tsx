@@ -38,19 +38,17 @@ export function TargetEditor({
     next.splice(destination, 0, item);
     change({ targets: next });
   }
+  function fallbackMode() {
+    if (require_primary) return "stop";
+    return weighted_fallbacks ? "weighted" : "priority";
+  }
   return (
     <section className="wide alias-targets" aria-label="Targets">
       {failover && (
         <Label>
           When the primary is unavailable
           <Select
-            value={
-              require_primary
-                ? "stop"
-                : weighted_fallbacks
-                  ? "weighted"
-                  : "priority"
-            }
+            value={fallbackMode()}
             onChange={(e) =>
               change({
                 weighted_fallbacks: e.target.value === "weighted",

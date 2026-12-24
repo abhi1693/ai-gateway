@@ -171,6 +171,10 @@ export function SubscriptionForm({
   const periods = new Set(Object.keys(caps));
   for (const w of windows ?? [])
     if (w.minutes && w.used_percent != null) periods.add(String(w.minutes));
+  function saveLabel() {
+    if (ctx.busy) return "Saving…";
+    return Object.keys(caps).length ? "Save changes" : "Create budget";
+  }
   return (
     <Form
       key={name}
@@ -245,6 +249,7 @@ export function SubscriptionForm({
               .sort((a, b) => +a - +b)
               .map((key) => {
                 const { used, reset } = usage(windows, key);
+                const resetHint = reset ? " · Resets " + resetDate(reset) : "";
                 return (
                   <div className="cost-pair" key={key}>
                     <Field
@@ -252,9 +257,7 @@ export function SubscriptionForm({
                       hint={
                         used == null
                           ? "Usage unavailable"
-                          : used +
-                            "% used" +
-                            (reset ? " · Resets " + resetDate(reset) : "")
+                          : used + "% used" + resetHint
                       }
                     >
                       {(props) => (
@@ -316,11 +319,7 @@ export function SubscriptionForm({
           variant="primary"
           disabled={ctx.busy || !periods.size}
         >
-          {ctx.busy
-            ? "Saving…"
-            : Object.keys(caps).length
-              ? "Save changes"
-              : "Create budget"}
+          {saveLabel()}
         </Button>
       </div>
     </Form>

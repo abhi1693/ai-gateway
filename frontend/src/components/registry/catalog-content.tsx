@@ -62,15 +62,12 @@ export function CatalogContent({
     ) : (
       <p role="status">Loading catalog…</p>
     );
+  const standaloneModels = includeLocal ? local.data : undefined;
   const ctx: CatalogContext = {
     registry: registry.data,
     workspace,
     inventory: workspace && !mismatch ? inventory.data : undefined,
-    localModels: workspace
-      ? inventory.data?.local_models
-      : includeLocal
-        ? local.data
-        : undefined,
+    localModels: workspace ? inventory.data?.local_models : standaloneModels,
   };
   const model = ctx.registry.models.find((m) => m.id === id);
   const list = view === "model" ? "models" : "providers";

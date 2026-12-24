@@ -79,6 +79,17 @@ export function ProviderForm({
       concurrency: Number(fields.get("limit")),
     };
   }
+  function credentialHint() {
+    if (removeKey)
+      return "Saving will remove the stored key and use this endpoint without authentication.";
+    if (retained && changed)
+      return "Enter a new key for this URL. Saved keys cannot be sent to a different endpoint.";
+    if (keyless)
+      return retained
+        ? "Leave blank to keep your saved key."
+        : "Leave blank for keyless access. Keys require HTTPS.";
+    return undefined;
+  }
   return (
     <Form
       ref={formRef}
@@ -162,17 +173,7 @@ export function ProviderForm({
               <Field
                 className="wide"
                 label={"API key" + (keyless ? " (optional)" : "")}
-                hint={
-                  removeKey
-                    ? "Saving will remove the stored key and use this endpoint without authentication."
-                    : retained && changed
-                      ? "Enter a new key for this URL. Saved keys cannot be sent to a different endpoint."
-                      : keyless
-                        ? retained
-                          ? "Leave blank to keep your saved key."
-                          : "Leave blank for keyless access. Keys require HTTPS."
-                        : undefined
-                }
+                hint={credentialHint()}
               >
                 {(props) => (
                   <Input

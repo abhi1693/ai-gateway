@@ -159,6 +159,11 @@ export function AliasEvaluation({
       evaluate.reset();
     }
   }
+  function tokenPlaceholder() {
+    if (!token) return "Choose a token first";
+    if (catalog.isLoading) return "Loading targets…";
+    return direct.length ? "No baseline" : "No direct targets available";
+  }
   return (
     <>
       <p>
@@ -213,15 +218,7 @@ export function AliasEvaluation({
               setConsent(false);
             }}
           >
-            <option value="">
-              {!token
-                ? "Choose a token first"
-                : catalog.isLoading
-                  ? "Loading targets…"
-                  : direct.length
-                    ? "No baseline"
-                    : "No direct targets available"}
-            </option>
+            <option value="">{tokenPlaceholder()}</option>
             {unavailable && (
               <option value={baseline} disabled>
                 Unavailable baseline

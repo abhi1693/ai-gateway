@@ -264,6 +264,14 @@ export function Studio({
   const headerTitle = value?.chat.title;
   const empty =
     !displayed.length && !mediaForm && !initial.from && !sending && !advanced;
+  function generationStatus() {
+    if (sending && !chat.streaming) return "Generating…";
+    if (value?.status === "running")
+      return value.request.background
+        ? "Running in background · Reopen this chat anytime."
+        : "Waiting for this turn to finish…";
+    return "";
+  }
   return (
     <div className="playground">
       <div className="pg-top">
@@ -320,15 +328,7 @@ export function Studio({
                 ? "Describe your image or edit…"
                 : "Message the selected model…"
             }
-            working={
-              sending && !chat.streaming
-                ? "Generating…"
-                : value?.status === "running"
-                  ? value.request.background
-                    ? "Running in background · Reopen this chat anytime."
-                    : "Waiting for this turn to finish…"
-                  : ""
-            }
+            working={generationStatus()}
             actions={{
               edit: advanced ? undefined : edit,
               retry: ableToRetry && !failed ? retry : undefined,

@@ -23,6 +23,10 @@ export function Bubble({
 }>) {
   const assistant = item.role === "assistant";
   const user = item.role === "user";
+  function authorLabel() {
+    if (assistant) return item.model || "Assistant";
+    return item.role === "developer" ? "Developer" : "System";
+  }
   return (
     <MessagePrimitive.Root
       className={"pg-message pg-" + item.role}
@@ -31,11 +35,7 @@ export function Bubble({
       {!user && (
         <div className="pg-speaker">
           {assistant && <BrandMark className="pg-avatar" />}
-          {assistant
-            ? item.model || "Assistant"
-            : item.role === "developer"
-              ? "Developer"
-              : "System"}
+          {authorLabel()}
         </div>
       )}
       {!!item.attachments?.length && (

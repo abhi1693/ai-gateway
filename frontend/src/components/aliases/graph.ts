@@ -87,9 +87,8 @@ export function aliasStatus(alias: Alias) {
 }
 
 export function targetLabel(t: AliasTarget) {
-  return t.alias
-    ? t.alias + (t.model ? " · " + t.model : "")
-    : t.connection + "/" + (t.model || "*");
+  if (!t.alias) return t.connection + "/" + (t.model || "*");
+  return t.alias + (t.model ? " · " + t.model : "");
 }
 
 export function role(strategy: Alias["strategy"], index: number) {

@@ -54,9 +54,13 @@ export function EvaluationResults({
           },
           {
             label: "Outcome",
-            render: (r) =>
-              r.error ||
-              (r.accepted ? (live ? "Accepted" : "Compatible") : "Rejected"),
+            render: (r) => {
+              function decision() {
+                if (r.accepted) return live ? "Accepted" : "Compatible";
+                return "Rejected";
+              }
+              return r.error || decision();
+            },
           },
           {
             label: "Time",

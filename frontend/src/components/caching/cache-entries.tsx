@@ -52,6 +52,26 @@ function AnswerDialog({
       refetchOnReconnect: false,
     },
   });
+  const renderAnswer = () => {
+    if (result.isError)
+      return result.error instanceof ApiError && result.error.status === 404 ? (
+        <p role="alert">This cached response is no longer available.</p>
+      ) : (
+        <ErrorToast message="Could not open the cached answer. Close and try again." />
+      );
+    return result.data ? (
+      <div className="cache-answer-body">
+        {result.data.answers.map((answer, index, all) => (
+          <div key={index}>
+            {all.length > 1 && <strong>Choice {index + 1}</strong>}
+            <pre dir="auto">{answer}</pre>
+          </div>
+        ))}
+      </div>
+    ) : (
+      <p role="status">Loading answer…</p>
+    );
+  };
   return (
     <Dialog title="Cached answer" className="cache-answer" onDismiss={close}>
       <div className="cache-answer-meta">
@@ -59,24 +79,7 @@ function AnswerDialog({
         <span>Saved {date(entry.created)}</span>
         <Link href={traceLink(entry.trace_id)}>View trace</Link>
       </div>
-      {result.isError ? (
-        result.error instanceof ApiError && result.error.status === 404 ? (
-          <p role="alert">This cached response is no longer available.</p>
-        ) : (
-          <ErrorToast message="Could not open the cached answer. Close and try again." />
-        )
-      ) : result.data ? (
-        <div className="cache-answer-body">
-          {result.data.answers.map((answer, index, all) => (
-            <div key={index}>
-              {all.length > 1 && <strong>Choice {index + 1}</strong>}
-              <pre dir="auto">{answer}</pre>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p role="status">Loading answer…</p>
-      )}
+      {renderAnswer()}
     </Dialog>
   );
 }

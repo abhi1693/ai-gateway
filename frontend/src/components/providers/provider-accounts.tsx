@@ -29,6 +29,13 @@ export function ProviderAccounts({
   const { id, accounts, choice } = group;
   const catalog = choice && !id.startsWith("custom-");
   const aliases = (c: Connection) => references(data.aliases, c.name);
+  const renderModels = () => {
+    if (accounts.length)
+      return <ProviderModels accounts={accounts} data={data} />;
+    return catalog && !choice.local ? (
+      <PublishedModels data={data} provider={id} />
+    ) : null;
+  };
   return (
     <>
       <DetailHeader
@@ -109,11 +116,7 @@ export function ProviderAccounts({
             />
           )}
         </DetailSection>
-        {accounts.length ? (
-          <ProviderModels accounts={accounts} data={data} />
-        ) : catalog && !choice.local ? (
-          <PublishedModels data={data} provider={id} />
-        ) : null}
+        {renderModels()}
       </div>
     </>
   );

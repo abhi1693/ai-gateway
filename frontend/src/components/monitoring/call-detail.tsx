@@ -26,6 +26,11 @@ export function CallDetail({
   else if (c.schema_valid == null) check = "Unchecked";
   else if (c.schema_valid) check = "Valid";
   else check = "Invalid";
+  function callStatus() {
+    if (!c.dispatched) return "Skipped";
+    if (c.success == null) return "Unknown";
+    return c.success ? "Succeeded" : "Failed";
+  }
   return (
     <li>
       <div className="monitor-call">
@@ -81,13 +86,7 @@ export function CallDetail({
           </small>
         </div>
         <div>
-          {!c.dispatched
-            ? "Skipped"
-            : c.success == null
-              ? "Unknown"
-              : c.success
-                ? "Succeeded"
-                : "Failed"}
+          {callStatus()}
           {c.generated_images != null && c.generated_images > 0 && (
             <small>
               {number(c.generated_images)}{" "}

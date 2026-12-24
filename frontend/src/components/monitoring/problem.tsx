@@ -20,16 +20,16 @@ export function Problem({
       </>
     );
   }
+  const renderRecovery = () => {
+    if (status === 401)
+      return <Link href="/">Session expired. Sign in again</Link>;
+    return status === 404
+      ? "This trace is unavailable in your workspace or outside the 30-day history."
+      : "The filters or page have expired. Open the latest requests.";
+  };
   return (
     <div role="alert" className="monitor-alert">
-      {status === 401 ? (
-        <Link href="/">Session expired. Sign in again</Link>
-      ) : status === 404 ? (
-        "This trace is unavailable in your workspace or outside the 30-day history."
-      ) : (
-        "The filters or page have expired. Open the latest requests."
-      )}{" "}
-      {children}
+      {renderRecovery()} {children}
     </div>
   );
 }
