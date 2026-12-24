@@ -2,14 +2,7 @@ import type { ImageProfile } from "@/lib/api/generated";
 import { Select } from "@/ui/atoms";
 import { Field } from "@/ui/molecules/fields";
 import type { ImageSettings } from "./formats";
-
-function dimensions(value: string) {
-  if (value.includes(":")) return "Aspect ratio · " + value;
-  const [width, height] = value.split("x").map(Number);
-  const shape =
-    width === height ? "Square" : width > height ? "Landscape" : "Portrait";
-  return `${shape} · ${width} × ${height}`;
-}
+import { dimensions, sizeFieldLabel, sizeOption } from "./dimensions";
 
 const qualityLabels: Record<string, string> = {
   low: "Low",
@@ -41,13 +34,7 @@ export function ImageOptions({
     ),
   ];
   const selected = value.size || value.aspect_ratio;
-  const sizeLabel = (
-    sizes.length ? sizes.every((s) => s.includes(":")) : value.aspect_ratio
-  )
-    ? "Image aspect ratio"
-    : sizes.some((s) => s.includes(":"))
-      ? "Image size or aspect ratio"
-      : "Image size";
+  const sizeLabel = sizeFieldLabel(sizes, value.aspect_ratio);
   const qualities = [
     ...new Set(
       variants
@@ -73,11 +60,7 @@ export function ImageOptions({
               onChange={(event) => {
                 const size = event.target.value;
                 onChange({
-                  ...(size.includes(":")
-                    ? { aspect_ratio: size }
-                    : size
-                      ? { size }
-                      : {}),
+                  ...sizeOption(size),
                   ...(value.quality ? { quality: value.quality } : {}),
                 });
               }}

@@ -35,13 +35,13 @@ export function Connect({
   initial?: Selection;
 }>) {
   const { data, busy } = ctx;
-  const [selected, select] = useState<Selection | undefined>(initial);
-  const [locked, lock] = useState(false);
+  const [selected, setSelected] = useState<Selection | undefined>(initial);
+  const [locked, setLocked] = useState(false);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const chooser = useRef<HTMLHeadingElement>(null);
   function change(next?: Selection) {
-    select(next);
+    setSelected(next);
     requestAnimationFrame(() => {
       (next ? heading : chooser).current?.focus();
     });
@@ -147,7 +147,7 @@ export function Connect({
                 {...ctx}
                 reconnect={editing}
                 initialName={suggestion}
-                onLock={lock}
+                onLock={setLocked}
               />
             ) : (
               <ProviderForm

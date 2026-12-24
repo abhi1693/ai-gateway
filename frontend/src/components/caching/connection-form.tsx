@@ -42,7 +42,7 @@ export function ConnectionForm({
   const [entry, setEntry] = useState(
     String(row?.entry_kib ?? driver?.defaults.entry_kib ?? ""),
   );
-  const [makeDefault, setDefault] = useState(primary);
+  const [makeDefault, setMakeDefault] = useState(primary);
   const draft = {
     name: name.trim(),
     driver: driverKey,
@@ -175,7 +175,7 @@ export function ConnectionForm({
             <Checkbox
               checked={makeDefault}
               disabled={primary}
-              onChange={(e) => setDefault(e.target.checked)}
+              onChange={(e) => setMakeDefault(e.target.checked)}
             >
               Use as the workspace default
             </Checkbox>

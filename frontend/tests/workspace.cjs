@@ -147,6 +147,13 @@ function fixture() {
     })),
   };
 }
+function fixtureModel(provider) {
+  if (provider === "decisions") return "jev-latest";
+  if (provider === "lab") return "qwen3:8b";
+  if (provider === "openai") return id;
+  return "openai/gpt-oss-120b";
+}
+
 function models(data) {
   return [
     ...data.subscriptions.map((n) => ({
@@ -228,13 +235,7 @@ function models(data) {
           "tinyllama:latest": "listed",
           [longModel]: "listed",
         }),
-        [n === "decisions"
-          ? "jev-latest"
-          : n === "lab"
-            ? "qwen3:8b"
-            : n === "openai"
-              ? id
-              : "openai/gpt-oss-120b"]: "listed",
+        [fixtureModel(n)]: "listed",
       },
     })),
   ];
@@ -289,6 +290,10 @@ async function capture(browser, width, height) {
   const p = await ctx.newPage(),
     errors = [],
     shots = [];
+  const coverage =
+    width === 1915
+      ? await require("./coverage.cjs")(p, "workspace")
+      : undefined;
   const folder = path.join(dest, String(width));
   fs.mkdirSync(folder, { recursive: true });
   await p.clock.setFixedTime(new Date(now * 1000));
@@ -599,18 +604,16 @@ async function capture(browser, width, height) {
         rel = s.slice(1) + ".html";
       else if (/^\/logs\/[a-f0-9]{32}$/.test(s)) rel = "logs/record.html";
       else if (s !== "/") {
-        const match = s.match(
-          /^\/(providers\/connections|models|aliases|tokens)(?:\/([\w-]+)(\/edit)?)?$/,
-        );
+        const match =
+          /^\/(providers\/connections|models|aliases|tokens)(?:\/([\w-]+)(\/edit)?)?$/.exec(
+            s,
+          );
         if (!match) return reject();
-        rel =
-          match[1] +
-          (match[2]
-            ? match[2] === "add"
-              ? "/add"
-              : "/record" + (match[3] ?? "")
-            : "") +
-          ".html";
+        const [, section, record, edit] = match;
+        rel = section;
+        if (record === "add") rel += "/add";
+        else if (record) rel += "/record" + (edit ?? "");
+        rel += ".html";
       }
     }
     const file = path.resolve(root, rel);
@@ -620,6 +623,7 @@ async function capture(browser, width, height) {
   });
   const go = (route) => p.goto(origin + (route === "/" ? "" : prefix) + route);
   const snap = async (name, ready) => {
+    await coverage?.snapshot();
     await ready.first().waitFor({ state: "visible" });
     await p.evaluate(async () => {
       await document.fonts.ready;
@@ -893,7 +897,7 @@ async function capture(browser, width, height) {
     await pickOption(mobileSort, { label: "Provider account · Descending" });
     assert.deepEqual(
       await providers.allTextContents(),
-      [...order].sort().reverse(),
+      [...order].sort((a, b) => b.localeCompare(a, "en")),
     );
     await pickOption(mobileSort, { label: "Original order" });
     assert.deepEqual(await providers.allTextContents(), order);
@@ -1253,6 +1257,7 @@ async function capture(browser, width, height) {
   await link("openai").waitFor();
   data.aliases = { studio: {} };
   await monitoring.check(p, { go, link, button, text, snap, width });
+  await coverage?.finish();
   await ctx.close();
   assert.deepEqual(errors, []);
   fs.writeFileSync(
@@ -1264,13 +1269,19 @@ async function capture(browser, width, height) {
 (async () => {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
-    for (const width of [1915, 1440, 390, 320, 768, 1024])
-      await capture(
-        browser,
-        width,
-        width === 1915 ? 938 : width === 1440 ? 1024 : 844,
-      );
+    const sizes = [
+      [1915, 938],
+      [1440, 1024],
+      [390, 844],
+      [320, 844],
+      [768, 844],
+      [1024, 844],
+    ];
+    for (const [width, height] of sizes) await capture(browser, width, height);
   } finally {
     await browser.close();
   }
-})();
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

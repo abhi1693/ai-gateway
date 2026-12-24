@@ -241,13 +241,10 @@ class Execution:
         self.pin_hit = self.fallback = False
         self.skip_reason: str | None = None
         self.turn_id = request.scope.get("playground_turn")
-        self.source = (
-            "playground"
-            if self.chat_id
-            else "job"
-            if getattr(self.meter, "claim", None)
-            else "api"
-        )
+        if self.chat_id:
+            self.source = "playground"
+        else:
+            self.source = "job" if getattr(self.meter, "claim", None) else "api"
         self.dedupe = request.scope.get("job_dedupe") or dedupe_key(
             self.meter, request.headers
         )

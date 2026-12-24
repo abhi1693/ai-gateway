@@ -72,7 +72,7 @@ export function ModelTable({
     ...blank,
     service: provider ?? "",
   });
-  const [expanded, expand] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const { task, input, output, scope, feature } = filters;
   const extra = [input, output, feature].filter(Boolean).length;
 
@@ -228,7 +228,7 @@ export function ModelTable({
             <Button
               aria-expanded={expanded}
               aria-controls="catalog-filter-panel"
-              onClick={() => expand(!expanded)}
+              onClick={() => setExpanded(!expanded)}
             >
               <SlidersHorizontal />
               Filters{extra ? ` (${extra})` : ""}

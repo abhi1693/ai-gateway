@@ -23,6 +23,14 @@ type ResultMessage = {
   audio?: { format?: string; data?: string };
 };
 
+function imageExtension(url: string) {
+  if (url.startsWith("data:image/png;base64,iVBORw0KGgo")) return "png";
+  if (url.startsWith("data:image/gif;base64,R0lGOD")) return "gif";
+  if (url.startsWith("data:image/jpeg;base64,/9j/")) return "jpg";
+  if (url.startsWith("data:image/webp;base64,UklGR")) return "webp";
+  return null;
+}
+
 export function artifacts(id: string, message: ResultMessage | null) {
   const files: Artifact[] = [];
   function name(i: number, ext: string) {
@@ -33,15 +41,7 @@ export function artifacts(id: string, message: ResultMessage | null) {
     message.images.forEach((item, i) => {
       const url: unknown = item?.image_url?.url;
       if (item?.type !== "image_url" || typeof url !== "string") return;
-      const ext = url.startsWith("data:image/png;base64,iVBORw0KGgo")
-        ? "png"
-        : url.startsWith("data:image/gif;base64,R0lGOD")
-          ? "gif"
-          : url.startsWith("data:image/jpeg;base64,/9j/")
-            ? "jpg"
-            : url.startsWith("data:image/webp;base64,UklGR")
-              ? "webp"
-              : null;
+      const ext = imageExtension(url);
       if (ext) files.push({ kind: "image", ext, url, filename: name(i, ext) });
     });
   if (Array.isArray(message?.videos))

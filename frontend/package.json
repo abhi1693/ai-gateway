@@ -7,6 +7,7 @@
     "build": "next build",
     "generate": "orval --config orval.config.ts",
     "ci:generate": "uv run --project ../backend --locked python ../backend/runtime/export_openapi.py && npm run generate",
+    "ci:test": "bash ../.github/scripts/test-frontend-unit.sh",
     "ci:build": "bash ../.github/scripts/build-frontend.sh",
     "typecheck": "tsc --noEmit",
     "gallery": "node tests/gallery.mjs",
@@ -26,10 +27,13 @@
     "sonner": "2.0.8"
   },
   "devDependencies": {
+    "@bcoe/v8-coverage": "1.0.2",
+    "@jridgewell/trace-mapping": "0.3.31",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
+    "monocart-coverage-reports": "3.3.2",
     "orval": "8.54.0",
     "playwright": "1.64.1",
     "prettier": "3.10.3",

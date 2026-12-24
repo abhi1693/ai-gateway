@@ -333,6 +333,9 @@ def compatibility(
         enforcement(alias, data, schema)
     except Issue as e:
         problem = e.detail
+    delivery = "json"
+    if data.get("stream"):
+        delivery = "buffered" if buffered else "stream"
     return {
         "generation": {"format": kind, "provider_acceptance": "unconfirmed"},
         "validation": {
@@ -345,11 +348,7 @@ def compatibility(
             "supported": not issue and not problem,
             "issue": issue or problem,
         },
-        "delivery": "buffered"
-        if buffered and data.get("stream")
-        else "stream"
-        if data.get("stream")
-        else "json",
+        "delivery": delivery,
     }
 
 

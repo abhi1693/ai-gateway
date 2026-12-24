@@ -1740,6 +1740,10 @@ export interface DriverInfo {
   maximum: DriverInfoMaximum;
 }
 
+export interface ErrorDetail {
+  detail: string;
+}
+
 export type FactsOperation = typeof FactsOperation[keyof typeof FactsOperation];
 
 
@@ -4201,7 +4205,7 @@ export const saveAccountCaching = async (defaultChange: DefaultChange, options?:
 
 export const getSaveAccountCachingMutationKey = () => ['saveAccountCaching'] as const;
 
-export const getSaveAccountCachingMutationOptions = <TError = HTTPValidationError,
+export const getSaveAccountCachingMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAccountCaching>>, TError,SaveAccountCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof saveAccountCaching>>, TError,SaveAccountCachingMutationVariables, TContext> => {
 
@@ -4230,11 +4234,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SaveAccountCachingMutationResult = NonNullable<Awaited<ReturnType<typeof saveAccountCaching>>>
     export type SaveAccountCachingMutationBody = DefaultChange
-    export type SaveAccountCachingMutationError = HTTPValidationError
+    export type SaveAccountCachingMutationError = ErrorDetail | HTTPValidationError
     export type SaveAccountCachingMutationVariables = {data: DefaultChange}
 
     /** @summary Account Save */
-export const useSaveAccountCaching = <TError = HTTPValidationError,
+export const useSaveAccountCaching = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAccountCaching>>, TError,SaveAccountCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof saveAccountCaching>>,
@@ -5148,11 +5152,11 @@ export const getListAccountLogsQueryKey = (params?: ListAccountLogsParams,) => {
     const queryKey = [
     `/api/account/logs`, ...(params ? [params] : [])
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listAccountLogs>>, HTTPValidationError>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listAccountLogs>>, ErrorDetail | HTTPValidationError>;
     }
 
 
-export const getListAccountLogsQueryOptions = <TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+export const getListAccountLogsQueryOptions = <TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = ErrorDetail | HTTPValidationError>(params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5171,11 +5175,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListAccountLogsQueryResult = NonNullable<Awaited<ReturnType<typeof listAccountLogs>>>
-export type ListAccountLogsQueryError = HTTPValidationError
+export type ListAccountLogsQueryError = ErrorDetail | HTTPValidationError
 
 
 /** @summary Account Logs */
-export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params: undefined |  ListAccountLogsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAccountLogs>>,
@@ -5186,7 +5190,7 @@ export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccount
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> }
 /** @summary Account Logs */
-export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAccountLogs>>,
@@ -5197,12 +5201,12 @@ export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccount
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> }
 /** @summary Account Logs */
-export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> }
 /** @summary Account Logs */
-export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = HTTPValidationError>(
+export function useListAccountLogs<TData = Awaited<ReturnType<typeof listAccountLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params?: ListAccountLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAccountLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listAccountLogs>>, TError> } {
@@ -5649,7 +5653,7 @@ export const deleteWorkspace = async (workspaceId: string,
 
 export const getDeleteWorkspaceMutationKey = () => ['deleteWorkspace'] as const;
 
-export const getDeleteWorkspaceMutationOptions = <TError = HTTPValidationError,
+export const getDeleteWorkspaceMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspace>>, TError,DeleteWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspace>>, TError,DeleteWorkspaceMutationVariables, TContext> => {
 
@@ -5678,11 +5682,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type DeleteWorkspaceMutationResult = NonNullable<Awaited<ReturnType<typeof deleteWorkspace>>>
     export type DeleteWorkspaceMutationBody = WorkspaceDeletion
-    export type DeleteWorkspaceMutationError = HTTPValidationError
+    export type DeleteWorkspaceMutationError = ErrorDetail | HTTPValidationError
     export type DeleteWorkspaceMutationVariables = {workspaceId: string;data: WorkspaceDeletion}
 
     /** @summary Remove */
-export const useDeleteWorkspace = <TError = HTTPValidationError,
+export const useDeleteWorkspace = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWorkspace>>, TError,DeleteWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteWorkspace>>,
@@ -5795,7 +5799,7 @@ export const setDefaultWorkspace = async (workspaceId: string,
 
 export const getSetDefaultWorkspaceMutationKey = () => ['setDefaultWorkspace'] as const;
 
-export const getSetDefaultWorkspaceMutationOptions = <TError = HTTPValidationError,
+export const getSetDefaultWorkspaceMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDefaultWorkspace>>, TError,SetDefaultWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof setDefaultWorkspace>>, TError,SetDefaultWorkspaceMutationVariables, TContext> => {
 
@@ -5824,11 +5828,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SetDefaultWorkspaceMutationResult = NonNullable<Awaited<ReturnType<typeof setDefaultWorkspace>>>
     export type SetDefaultWorkspaceMutationBody = WorkspaceVersion
-    export type SetDefaultWorkspaceMutationError = HTTPValidationError
+    export type SetDefaultWorkspaceMutationError = ErrorDetail | HTTPValidationError
     export type SetDefaultWorkspaceMutationVariables = {workspaceId: string;data: WorkspaceVersion}
 
     /** @summary Choose */
-export const useSetDefaultWorkspace = <TError = HTTPValidationError,
+export const useSetDefaultWorkspace = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDefaultWorkspace>>, TError,SetDefaultWorkspaceMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof setDefaultWorkspace>>,
@@ -6160,7 +6164,7 @@ export const createAlias = async (name: string,
 
 export const getCreateAliasMutationKey = () => ['createAlias'] as const;
 
-export const getCreateAliasMutationOptions = <TError = HTTPValidationError,
+export const getCreateAliasMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAlias>>, TError,CreateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof createAlias>>, TError,CreateAliasMutationVariables, TContext> => {
 
@@ -6189,11 +6193,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type CreateAliasMutationResult = NonNullable<Awaited<ReturnType<typeof createAlias>>>
     export type CreateAliasMutationBody = AliasChange
-    export type CreateAliasMutationError = HTTPValidationError
+    export type CreateAliasMutationError = ErrorDetail | HTTPValidationError
     export type CreateAliasMutationVariables = {name: string;data: AliasChange}
 
     /** @summary Save Alias */
-export const useCreateAlias = <TError = HTTPValidationError,
+export const useCreateAlias = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAlias>>, TError,CreateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createAlias>>,
@@ -6233,7 +6237,7 @@ export const updateAlias = async (name: string,
 
 export const getUpdateAliasMutationKey = () => ['updateAlias'] as const;
 
-export const getUpdateAliasMutationOptions = <TError = HTTPValidationError,
+export const getUpdateAliasMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAlias>>, TError,UpdateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof updateAlias>>, TError,UpdateAliasMutationVariables, TContext> => {
 
@@ -6262,11 +6266,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type UpdateAliasMutationResult = NonNullable<Awaited<ReturnType<typeof updateAlias>>>
     export type UpdateAliasMutationBody = AliasChange
-    export type UpdateAliasMutationError = HTTPValidationError
+    export type UpdateAliasMutationError = ErrorDetail | HTTPValidationError
     export type UpdateAliasMutationVariables = {name: string;data: AliasChange}
 
     /** @summary Save Alias */
-export const useUpdateAlias = <TError = HTTPValidationError,
+export const useUpdateAlias = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAlias>>, TError,UpdateAliasMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateAlias>>,
@@ -6597,7 +6601,7 @@ export const saveWorkspaceCaching = async (workspaceChange: WorkspaceChange, opt
 
 export const getSaveWorkspaceCachingMutationKey = () => ['saveWorkspaceCaching'] as const;
 
-export const getSaveWorkspaceCachingMutationOptions = <TError = HTTPValidationError,
+export const getSaveWorkspaceCachingMutationOptions = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWorkspaceCaching>>, TError,SaveWorkspaceCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof saveWorkspaceCaching>>, TError,SaveWorkspaceCachingMutationVariables, TContext> => {
 
@@ -6626,11 +6630,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SaveWorkspaceCachingMutationResult = NonNullable<Awaited<ReturnType<typeof saveWorkspaceCaching>>>
     export type SaveWorkspaceCachingMutationBody = WorkspaceChange
-    export type SaveWorkspaceCachingMutationError = HTTPValidationError
+    export type SaveWorkspaceCachingMutationError = ErrorDetail
     export type SaveWorkspaceCachingMutationVariables = {data: WorkspaceChange}
 
     /** @summary Workspace Save */
-export const useSaveWorkspaceCaching = <TError = HTTPValidationError,
+export const useSaveWorkspaceCaching = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWorkspaceCaching>>, TError,SaveWorkspaceCachingMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof saveWorkspaceCaching>>,
@@ -6669,7 +6673,7 @@ export const clearAliasCache = async (name: string, options?: Parameters<typeof 
 
 export const getClearAliasCacheMutationKey = () => ['clearAliasCache'] as const;
 
-export const getClearAliasCacheMutationOptions = <TError = HTTPValidationError,
+export const getClearAliasCacheMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearAliasCache>>, TError,ClearAliasCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof clearAliasCache>>, TError,ClearAliasCacheMutationVariables, TContext> => {
 
@@ -6698,11 +6702,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type ClearAliasCacheMutationResult = NonNullable<Awaited<ReturnType<typeof clearAliasCache>>>
 
-    export type ClearAliasCacheMutationError = HTTPValidationError
+    export type ClearAliasCacheMutationError = ErrorDetail | HTTPValidationError
     export type ClearAliasCacheMutationVariables = {name: string}
 
     /** @summary Clear Alias */
-export const useClearAliasCache = <TError = HTTPValidationError,
+export const useClearAliasCache = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearAliasCache>>, TError,ClearAliasCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof clearAliasCache>>,
@@ -6894,7 +6898,7 @@ export const disconnectCache = async (cid: string,
 
 export const getDisconnectCacheMutationKey = () => ['disconnectCache'] as const;
 
-export const getDisconnectCacheMutationOptions = <TError = HTTPValidationError,
+export const getDisconnectCacheMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnectCache>>, TError,DisconnectCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof disconnectCache>>, TError,DisconnectCacheMutationVariables, TContext> => {
 
@@ -6923,11 +6927,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type DisconnectCacheMutationResult = NonNullable<Awaited<ReturnType<typeof disconnectCache>>>
 
-    export type DisconnectCacheMutationError = HTTPValidationError
+    export type DisconnectCacheMutationError = ErrorDetail | HTTPValidationError
     export type DisconnectCacheMutationVariables = {cid: string;params: DisconnectCacheParams}
 
     /** @summary Remove */
-export const useDisconnectCache = <TError = HTTPValidationError,
+export const useDisconnectCache = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnectCache>>, TError,DisconnectCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof disconnectCache>>,
@@ -7040,7 +7044,7 @@ export const clearCache = async (cid: string,
 
 export const getClearCacheMutationKey = () => ['clearCache'] as const;
 
-export const getClearCacheMutationOptions = <TError = HTTPValidationError,
+export const getClearCacheMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCache>>, TError,ClearCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof clearCache>>, TError,ClearCacheMutationVariables, TContext> => {
 
@@ -7069,11 +7073,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type ClearCacheMutationResult = NonNullable<Awaited<ReturnType<typeof clearCache>>>
     export type ClearCacheMutationBody = CacheRevision
-    export type ClearCacheMutationError = HTTPValidationError
+    export type ClearCacheMutationError = ErrorDetail | HTTPValidationError
     export type ClearCacheMutationVariables = {cid: string;data: CacheRevision}
 
     /** @summary Clear */
-export const useClearCache = <TError = HTTPValidationError,
+export const useClearCache = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCache>>, TError,ClearCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof clearCache>>,
@@ -7234,11 +7238,11 @@ export const getGetCachedAnswerQueryKey = (cid: string,
     const queryKey = [
     `/api/workspace/caching/connections/${cid}/entries/${trace}`
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getCachedAnswer>>, HTTPValidationError>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getCachedAnswer>>, ErrorDetail | HTTPValidationError>;
     }
 
 
-export const getGetCachedAnswerQueryOptions = <TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(cid: string,
+export const getGetCachedAnswerQueryOptions = <TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = ErrorDetail | HTTPValidationError>(cid: string,
     trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
@@ -7258,11 +7262,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GetCachedAnswerQueryResult = NonNullable<Awaited<ReturnType<typeof getCachedAnswer>>>
-export type GetCachedAnswerQueryError = HTTPValidationError
+export type GetCachedAnswerQueryError = ErrorDetail | HTTPValidationError
 
 
 /** @summary Answer */
-export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     trace: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -7274,7 +7278,7 @@ export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAn
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> }
 /** @summary Answer */
-export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -7286,13 +7290,13 @@ export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAn
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> }
 /** @summary Answer */
-export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCachedAnswer>>, TError> }
 /** @summary Answer */
-export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = HTTPValidationError>(
+export function useGetCachedAnswer<TData = Awaited<ReturnType<typeof getCachedAnswer>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     trace: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCachedAnswer>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
@@ -7590,7 +7594,7 @@ export const updateConnection = async (name: string,
 
 export const getUpdateConnectionMutationKey = () => ['updateConnection'] as const;
 
-export const getUpdateConnectionMutationOptions = <TError = HTTPValidationError,
+export const getUpdateConnectionMutationOptions = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateConnection>>, TError,UpdateConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof updateConnection>>, TError,UpdateConnectionMutationVariables, TContext> => {
 
@@ -7619,11 +7623,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type UpdateConnectionMutationResult = NonNullable<Awaited<ReturnType<typeof updateConnection>>>
     export type UpdateConnectionMutationBody = ConnectionUpdate
-    export type UpdateConnectionMutationError = HTTPValidationError
+    export type UpdateConnectionMutationError = ErrorDetail
     export type UpdateConnectionMutationVariables = {name: string;data: ConnectionUpdate}
 
     /** @summary Update Connection */
-export const useUpdateConnection = <TError = HTTPValidationError,
+export const useUpdateConnection = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateConnection>>, TError,UpdateConnectionMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateConnection>>,
@@ -8962,7 +8966,7 @@ export const startGemini = async (name: string,
 
 export const getStartGeminiMutationKey = () => ['startGemini'] as const;
 
-export const getStartGeminiMutationOptions = <TError = HTTPValidationError,
+export const getStartGeminiMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startGemini>>, TError,StartGeminiMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof startGemini>>, TError,StartGeminiMutationVariables, TContext> => {
 
@@ -8991,11 +8995,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type StartGeminiMutationResult = NonNullable<Awaited<ReturnType<typeof startGemini>>>
     export type StartGeminiMutationBody = GoogleProject
-    export type StartGeminiMutationError = HTTPValidationError
+    export type StartGeminiMutationError = ErrorDetail | HTTPValidationError
     export type StartGeminiMutationVariables = {name: string;data: GoogleProject}
 
     /** @summary Google */
-export const useStartGemini = <TError = HTTPValidationError,
+export const useStartGemini = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startGemini>>, TError,StartGeminiMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof startGemini>>,
@@ -9464,11 +9468,11 @@ export const getGetWorkspaceJobResultQueryKey = (jobId: string,) => {
     const queryKey = [
     `/api/workspace/jobs/${jobId}/result`
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceJobResult>>, HTTPValidationError>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getWorkspaceJobResult>>, ErrorDetail | HTTPValidationError>;
     }
 
 
-export const getGetWorkspaceJobResultQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = HTTPValidationError>(jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError, TData>>, request?: SecondParameter<typeof request>}
+export const getGetWorkspaceJobResultQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = ErrorDetail | HTTPValidationError>(jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -9487,11 +9491,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GetWorkspaceJobResultQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceJobResult>>>
-export type GetWorkspaceJobResultQueryError = HTTPValidationError
+export type GetWorkspaceJobResultQueryError = ErrorDetail | HTTPValidationError
 
 
 /** @summary Result */
-export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = HTTPValidationError>(
+export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = ErrorDetail | HTTPValidationError>(
  jobId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getWorkspaceJobResult>>,
@@ -9502,7 +9506,7 @@ export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWo
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError> }
 /** @summary Result */
-export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = HTTPValidationError>(
+export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = ErrorDetail | HTTPValidationError>(
  jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getWorkspaceJobResult>>,
@@ -9513,12 +9517,12 @@ export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWo
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError> }
 /** @summary Result */
-export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = HTTPValidationError>(
+export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = ErrorDetail | HTTPValidationError>(
  jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError> }
 /** @summary Result */
-export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = HTTPValidationError>(
+export function useGetWorkspaceJobResult<TData = Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError = ErrorDetail | HTTPValidationError>(
  jobId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getWorkspaceJobResult>>, TError> } {
@@ -9573,11 +9577,11 @@ export const getListWorkspaceLogsQueryKey = (params?: ListWorkspaceLogsParams,) 
     const queryKey = [
     `/api/workspace/logs`, ...(params ? [params] : [])
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, HTTPValidationError>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, ErrorDetail | HTTPValidationError>;
     }
 
 
-export const getListWorkspaceLogsQueryOptions = <TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
+export const getListWorkspaceLogsQueryOptions = <TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = ErrorDetail | HTTPValidationError>(params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -9596,11 +9600,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListWorkspaceLogsQueryResult = NonNullable<Awaited<ReturnType<typeof listWorkspaceLogs>>>
-export type ListWorkspaceLogsQueryError = HTTPValidationError
+export type ListWorkspaceLogsQueryError = ErrorDetail | HTTPValidationError
 
 
 /** @summary Listing */
-export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params: undefined |  ListWorkspaceLogsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listWorkspaceLogs>>,
@@ -9611,7 +9615,7 @@ export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorks
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> }
 /** @summary Listing */
-export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listWorkspaceLogs>>,
@@ -9622,12 +9626,12 @@ export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorks
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> }
 /** @summary Listing */
-export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> }
 /** @summary Listing */
-export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = HTTPValidationError>(
+export function useListWorkspaceLogs<TData = Awaited<ReturnType<typeof listWorkspaceLogs>>, TError = ErrorDetail | HTTPValidationError>(
  params?: ListWorkspaceLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaceLogs>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listWorkspaceLogs>>, TError> } {
@@ -10182,7 +10186,7 @@ export const completeOpenRouter = async (openRouterCode: OpenRouterCode, options
 
 export const getCompleteOpenRouterMutationKey = () => ['completeOpenRouter'] as const;
 
-export const getCompleteOpenRouterMutationOptions = <TError = HTTPValidationError,
+export const getCompleteOpenRouterMutationOptions = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeOpenRouter>>, TError,CompleteOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof completeOpenRouter>>, TError,CompleteOpenRouterMutationVariables, TContext> => {
 
@@ -10211,11 +10215,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type CompleteOpenRouterMutationResult = NonNullable<Awaited<ReturnType<typeof completeOpenRouter>>>
     export type CompleteOpenRouterMutationBody = OpenRouterCode
-    export type CompleteOpenRouterMutationError = HTTPValidationError
+    export type CompleteOpenRouterMutationError = ErrorDetail
     export type CompleteOpenRouterMutationVariables = {data: OpenRouterCode}
 
     /** @summary Complete Openrouter */
-export const useCompleteOpenRouter = <TError = HTTPValidationError,
+export const useCompleteOpenRouter = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeOpenRouter>>, TError,CompleteOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof completeOpenRouter>>,
@@ -10255,7 +10259,7 @@ export const startOpenRouter = async (name: string,
 
 export const getStartOpenRouterMutationKey = () => ['startOpenRouter'] as const;
 
-export const getStartOpenRouterMutationOptions = <TError = HTTPValidationError,
+export const getStartOpenRouterMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startOpenRouter>>, TError,StartOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof startOpenRouter>>, TError,StartOpenRouterMutationVariables, TContext> => {
 
@@ -10284,11 +10288,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type StartOpenRouterMutationResult = NonNullable<Awaited<ReturnType<typeof startOpenRouter>>>
     export type StartOpenRouterMutationBody = AccountDefaults | null | undefined
-    export type StartOpenRouterMutationError = HTTPValidationError
+    export type StartOpenRouterMutationError = ErrorDetail | HTTPValidationError
     export type StartOpenRouterMutationVariables = {name: string;data?: AccountDefaults | null}
 
     /** @summary Openrouter */
-export const useStartOpenRouter = <TError = HTTPValidationError,
+export const useStartOpenRouter = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startOpenRouter>>, TError,StartOpenRouterMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof startOpenRouter>>,
@@ -10470,11 +10474,11 @@ export const getListPlaygroundChatsQueryKey = (params?: ListPlaygroundChatsParam
     const queryKey = [
     `/api/workspace/playground/chats`, ...(params ? [params] : [])
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, HTTPValidationError>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, HTTPValidationError | ErrorDetail>;
     }
 
 
-export const getListPlaygroundChatsQueryOptions = <TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>>, request?: SecondParameter<typeof request>}
+export const getListPlaygroundChatsQueryOptions = <TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError | ErrorDetail>(params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -10493,11 +10497,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListPlaygroundChatsQueryResult = NonNullable<Awaited<ReturnType<typeof listPlaygroundChats>>>
-export type ListPlaygroundChatsQueryError = HTTPValidationError
+export type ListPlaygroundChatsQueryError = HTTPValidationError | ErrorDetail
 
 
 /** @summary Listing */
-export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError | ErrorDetail>(
  params: undefined |  ListPlaygroundChatsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listPlaygroundChats>>,
@@ -10508,7 +10512,7 @@ export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPla
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> }
 /** @summary Listing */
-export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError | ErrorDetail>(
  params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listPlaygroundChats>>,
@@ -10519,12 +10523,12 @@ export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPla
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> }
 /** @summary Listing */
-export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError | ErrorDetail>(
  params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> }
 /** @summary Listing */
-export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError>(
+export function useListPlaygroundChats<TData = Awaited<ReturnType<typeof listPlaygroundChats>>, TError = HTTPValidationError | ErrorDetail>(
  params?: ListPlaygroundChatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlaygroundChats>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPlaygroundChats>>, TError> } {
@@ -10654,11 +10658,11 @@ export const getGetPlaygroundChatQueryKey = (chatId: string,
     const queryKey = [
     `/api/workspace/playground/chats/${chatId}`, ...(params ? [params] : [])
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, HTTPValidationError>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, HTTPValidationError | ErrorDetail>;
     }
 
 
-export const getGetPlaygroundChatQueryOptions = <TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(chatId: string,
+export const getGetPlaygroundChatQueryOptions = <TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError | ErrorDetail>(chatId: string,
     params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
@@ -10678,11 +10682,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GetPlaygroundChatQueryResult = NonNullable<Awaited<ReturnType<typeof getPlaygroundChat>>>
-export type GetPlaygroundChatQueryError = HTTPValidationError
+export type GetPlaygroundChatQueryError = HTTPValidationError | ErrorDetail
 
 
 /** @summary Detail */
-export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError | ErrorDetail>(
  chatId: string,
     params: undefined |  GetPlaygroundChatParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -10694,7 +10698,7 @@ export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygr
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> }
 /** @summary Detail */
-export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError | ErrorDetail>(
  chatId: string,
     params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -10706,13 +10710,13 @@ export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygr
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> }
 /** @summary Detail */
-export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError | ErrorDetail>(
  chatId: string,
     params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getPlaygroundChat>>, TError> }
 /** @summary Detail */
-export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError>(
+export function useGetPlaygroundChat<TData = Awaited<ReturnType<typeof getPlaygroundChat>>, TError = HTTPValidationError | ErrorDetail>(
  chatId: string,
     params?: GetPlaygroundChatParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPlaygroundChat>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
@@ -11728,7 +11732,7 @@ export const setSubscriptionBudget = async (name: string,
 
 export const getSetSubscriptionBudgetMutationKey = () => ['setSubscriptionBudget'] as const;
 
-export const getSetSubscriptionBudgetMutationOptions = <TError = HTTPValidationError,
+export const getSetSubscriptionBudgetMutationOptions = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBudget>>, TError,SetSubscriptionBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBudget>>, TError,SetSubscriptionBudgetMutationVariables, TContext> => {
 
@@ -11757,11 +11761,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SetSubscriptionBudgetMutationResult = NonNullable<Awaited<ReturnType<typeof setSubscriptionBudget>>>
     export type SetSubscriptionBudgetMutationBody = SubscriptionBudget
-    export type SetSubscriptionBudgetMutationError = HTTPValidationError
+    export type SetSubscriptionBudgetMutationError = ErrorDetail
     export type SetSubscriptionBudgetMutationVariables = {name: string;data: SubscriptionBudget}
 
     /** @summary Subscription Budget */
-export const useSetSubscriptionBudget = <TError = HTTPValidationError,
+export const useSetSubscriptionBudget = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSubscriptionBudget>>, TError,SetSubscriptionBudgetMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof setSubscriptionBudget>>,
@@ -12120,7 +12124,7 @@ export const createToken = async (token: Token, options?: Parameters<typeof requ
 
 export const getCreateTokenMutationKey = () => ['createToken'] as const;
 
-export const getCreateTokenMutationOptions = <TError = HTTPValidationError,
+export const getCreateTokenMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createToken>>, TError,CreateTokenMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof createToken>>, TError,CreateTokenMutationVariables, TContext> => {
 
@@ -12149,11 +12153,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type CreateTokenMutationResult = NonNullable<Awaited<ReturnType<typeof createToken>>>
     export type CreateTokenMutationBody = Token
-    export type CreateTokenMutationError = HTTPValidationError
+    export type CreateTokenMutationError = ErrorDetail | HTTPValidationError
     export type CreateTokenMutationVariables = {data: Token}
 
     /** @summary Create */
-export const useCreateToken = <TError = HTTPValidationError,
+export const useCreateToken = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createToken>>, TError,CreateTokenMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createToken>>,
@@ -12338,7 +12342,7 @@ export const updateToken = async (identifier: string,
 
 export const getUpdateTokenMutationKey = () => ['updateToken'] as const;
 
-export const getUpdateTokenMutationOptions = <TError = HTTPValidationError,
+export const getUpdateTokenMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateToken>>, TError,UpdateTokenMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof updateToken>>, TError,UpdateTokenMutationVariables, TContext> => {
 
@@ -12367,11 +12371,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type UpdateTokenMutationResult = NonNullable<Awaited<ReturnType<typeof updateToken>>>
     export type UpdateTokenMutationBody = TokenEdit
-    export type UpdateTokenMutationError = HTTPValidationError
+    export type UpdateTokenMutationError = ErrorDetail | HTTPValidationError
     export type UpdateTokenMutationVariables = {identifier: string;data: TokenEdit}
 
     /** @summary Edit */
-export const useUpdateToken = <TError = HTTPValidationError,
+export const useUpdateToken = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateToken>>, TError,UpdateTokenMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateToken>>,
@@ -12410,7 +12414,7 @@ export const rotateToken = async (identifier: string, options?: Parameters<typeo
 
 export const getRotateTokenMutationKey = () => ['rotateToken'] as const;
 
-export const getRotateTokenMutationOptions = <TError = HTTPValidationError,
+export const getRotateTokenMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateToken>>, TError,RotateTokenMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof rotateToken>>, TError,RotateTokenMutationVariables, TContext> => {
 
@@ -12439,11 +12443,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RotateTokenMutationResult = NonNullable<Awaited<ReturnType<typeof rotateToken>>>
 
-    export type RotateTokenMutationError = HTTPValidationError
+    export type RotateTokenMutationError = ErrorDetail | HTTPValidationError
     export type RotateTokenMutationVariables = {identifier: string}
 
     /** @summary Rotate */
-export const useRotateToken = <TError = HTTPValidationError,
+export const useRotateToken = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateToken>>, TError,RotateTokenMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof rotateToken>>,
@@ -12483,7 +12487,7 @@ export const setTokenStatus = async (identifier: string,
 
 export const getSetTokenStatusMutationKey = () => ['setTokenStatus'] as const;
 
-export const getSetTokenStatusMutationOptions = <TError = HTTPValidationError,
+export const getSetTokenStatusMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setTokenStatus>>, TError,SetTokenStatusMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof setTokenStatus>>, TError,SetTokenStatusMutationVariables, TContext> => {
 
@@ -12512,11 +12516,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SetTokenStatusMutationResult = NonNullable<Awaited<ReturnType<typeof setTokenStatus>>>
     export type SetTokenStatusMutationBody = TokenStatus
-    export type SetTokenStatusMutationError = HTTPValidationError
+    export type SetTokenStatusMutationError = ErrorDetail | HTTPValidationError
     export type SetTokenStatusMutationVariables = {identifier: string;data: TokenStatus}
 
     /** @summary Status */
-export const useSetTokenStatus = <TError = HTTPValidationError,
+export const useSetTokenStatus = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setTokenStatus>>, TError,SetTokenStatusMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof setTokenStatus>>,
@@ -12627,7 +12631,7 @@ export const checkGrok = async (attempt: string, options?: Parameters<typeof req
 
 export const getCheckGrokMutationKey = () => ['checkGrok'] as const;
 
-export const getCheckGrokMutationOptions = <TError = HTTPValidationError,
+export const getCheckGrokMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkGrok>>, TError,CheckGrokMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof checkGrok>>, TError,CheckGrokMutationVariables, TContext> => {
 
@@ -12656,11 +12660,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type CheckGrokMutationResult = NonNullable<Awaited<ReturnType<typeof checkGrok>>>
 
-    export type CheckGrokMutationError = HTTPValidationError
+    export type CheckGrokMutationError = ErrorDetail | HTTPValidationError
     export type CheckGrokMutationVariables = {attempt: string}
 
     /** @summary Check */
-export const useCheckGrok = <TError = HTTPValidationError,
+export const useCheckGrok = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkGrok>>, TError,CheckGrokMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof checkGrok>>,
@@ -12700,7 +12704,7 @@ export const startGrok = async (name: string,
 
 export const getStartGrokMutationKey = () => ['startGrok'] as const;
 
-export const getStartGrokMutationOptions = <TError = HTTPValidationError,
+export const getStartGrokMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startGrok>>, TError,StartGrokMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof startGrok>>, TError,StartGrokMutationVariables, TContext> => {
 
@@ -12729,11 +12733,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type StartGrokMutationResult = NonNullable<Awaited<ReturnType<typeof startGrok>>>
     export type StartGrokMutationBody = AccountDefaults | null | undefined
-    export type StartGrokMutationError = HTTPValidationError
+    export type StartGrokMutationError = ErrorDetail | HTTPValidationError
     export type StartGrokMutationVariables = {name: string;data?: AccountDefaults | null}
 
     /** @summary Grok */
-export const useStartGrok = <TError = HTTPValidationError,
+export const useStartGrok = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startGrok>>, TError,StartGrokMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof startGrok>>,
@@ -13091,7 +13095,7 @@ export const labelAccount = async (accountId: string,
 
 export const getLabelAccountMutationKey = () => ['labelAccount'] as const;
 
-export const getLabelAccountMutationOptions = <TError = HTTPValidationError,
+export const getLabelAccountMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof labelAccount>>, TError,LabelAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof labelAccount>>, TError,LabelAccountMutationVariables, TContext> => {
 
@@ -13120,11 +13124,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type LabelAccountMutationResult = NonNullable<Awaited<ReturnType<typeof labelAccount>>>
     export type LabelAccountMutationBody = AccountLabel
-    export type LabelAccountMutationError = HTTPValidationError
+    export type LabelAccountMutationError = ErrorDetail | HTTPValidationError
     export type LabelAccountMutationVariables = {accountId: string;data: AccountLabel}
 
     /** @summary Label Account */
-export const useLabelAccount = <TError = HTTPValidationError,
+export const useLabelAccount = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof labelAccount>>, TError,LabelAccountMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof labelAccount>>,
@@ -13235,7 +13239,7 @@ export const registerAccount = async ( options?: Parameters<typeof request>[1]):
 
 export const getRegisterAccountMutationKey = () => ['registerAccount'] as const;
 
-export const getRegisterAccountMutationOptions = <TError = unknown,
+export const getRegisterAccountMutationOptions = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerAccount>>, TError,void, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof registerAccount>>, TError,void, TContext> => {
 
@@ -13264,11 +13268,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RegisterAccountMutationResult = NonNullable<Awaited<ReturnType<typeof registerAccount>>>
 
-    export type RegisterAccountMutationError = unknown
+    export type RegisterAccountMutationError = ErrorDetail
 
 
     /** @summary Register Account */
-export const useRegisterAccount = <TError = unknown,
+export const useRegisterAccount = <TError = ErrorDetail,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerAccount>>, TError,void, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof registerAccount>>,

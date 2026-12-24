@@ -1064,11 +1064,12 @@ def score(
     capacity: Callable[[str], int] | None,
 ) -> None:
     use_fallback = _apply_metric_requirement(alias, rows)
-    weights = (
-        alias.weights.model_dump()
-        if alias.weights
-        else ({METRIC[alias.strategy]: 100} if alias.strategy in METRIC else BALANCED)
-    )
+    if alias.weights:
+        weights = alias.weights.model_dump()
+    else:
+        weights = (
+            {METRIC[alias.strategy]: 100} if alias.strategy in METRIC else BALANCED
+        )
     if assessment:
         weights = assessment.weights.model_dump()
     valid = [c for c in rows if c.status == "eligible"]

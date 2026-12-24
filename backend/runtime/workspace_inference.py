@@ -233,16 +233,11 @@ async def authorized_call(
             )
         else:
             assert idempotency_key is not None
+            restart_headers = {"Idempotency-Key": "workspace-" + idempotency_key}
+            if batch is not None:
+                restart_headers["X-AI-Processing"] = "batch" if batch else "standard"
             response = await client.post(
-                f"/v1/jobs/{restart_of}/restart",
-                headers={
-                    "Idempotency-Key": "workspace-" + idempotency_key,
-                    **(
-                        {"X-AI-Processing": "batch" if batch else "standard"}
-                        if batch is not None
-                        else {}
-                    ),
-                },
+                f"/v1/jobs/{restart_of}/restart", headers=restart_headers
             )
     data: Payload = await decode(response.content)
     if not response.is_success:

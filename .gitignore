@@ -49,3 +49,5 @@ frontend/next-env.d.ts
 /backend/codex.xml
 /frontend/diagnostics/
 /frontend/workspace.tar.gz
+/frontend/frontend.info
+/frontend/workspace.info

@@ -16,6 +16,7 @@ import playground
 import provider_oauth
 import searxng
 import workspace_jobs
+from api_errors import error_response
 from async_work import compute
 from auth import Login, auth_routes
 from caching import api as cache_api
@@ -406,6 +407,9 @@ def workspace_app(
         "/api/workspace/providers/{name}/quota-budget",
         operation_id="setSubscriptionBudget",
         response_model=Revision,
+        responses={
+            422: error_response("The input or subscription quota window is invalid.")
+        },
     )
     async def subscription_budget(
         name: Name, body: SubscriptionBudget, user: Annotated[dict[str, Any], session]
@@ -520,11 +524,17 @@ def workspace_app(
         "/api/workspace/aliases/{name}",
         operation_id="createAlias",
         response_model=Revision,
+        responses={
+            400: error_response("The requested search provider is not configured.")
+        },
     )
     @api.put(
         "/api/workspace/aliases/{name}",
         operation_id="updateAlias",
         response_model=Revision,
+        responses={
+            400: error_response("The requested search provider is not configured.")
+        },
     )
     async def save_alias(
         request: Request,
@@ -639,6 +649,16 @@ def workspace_app(
     @api.patch(
         "/api/workspace/connections/{name}",
         operation_id="updateConnection",
+        responses={
+            422: error_response(
+                "The input is invalid or the subscription requires device login."
+            ),
+            400: error_response("The provider or permissions are invalid."),
+            503: error_response("The subscription worker is unavailable."),
+            409: error_response(
+                "The update conflicts with the current connection state."
+            ),
+        },
     )
     async def update_connection(
         name: Name, body: ConnectionUpdate, user: Annotated[dict[str, Any], session]
@@ -704,7 +724,14 @@ def workspace_app(
         return await run(user, "reset", name=name, model=model)
 
     @api.post(
-        "/api/workspace/tokens", operation_id="createToken", response_model=TokenSecret
+        "/api/workspace/tokens",
+        operation_id="createToken",
+        response_model=TokenSecret,
+        responses={
+            400: error_response(
+                "The token name, expiration or connection selection is invalid."
+            )
+        },
     )
     async def create(
         body: Token, user: Annotated[dict[str, Any], session]
@@ -720,6 +747,11 @@ def workspace_app(
     @api.put(
         "/api/workspace/tokens/{identifier}",
         operation_id="updateToken",
+        responses={
+            400: error_response(
+                "The token, expiration or selected connections are invalid."
+            )
+        },
     )
     async def edit(
         identifier: str, body: TokenEdit, user: Annotated[dict[str, Any], session]
@@ -736,6 +768,7 @@ def workspace_app(
     @api.put(
         "/api/workspace/tokens/{identifier}/status",
         operation_id="setTokenStatus",
+        responses={404: error_response("The token is unavailable.")},
     )
     async def status(
         identifier: str, body: TokenStatus, user: Annotated[dict[str, Any], session]
@@ -752,6 +785,7 @@ def workspace_app(
         "/api/workspace/tokens/{identifier}/rotate",
         operation_id="rotateToken",
         response_model=TokenSecret,
+        responses={404: error_response("The token is unavailable.")},
     )
     async def rotate(
         identifier: str, user: Annotated[dict[str, Any], session]

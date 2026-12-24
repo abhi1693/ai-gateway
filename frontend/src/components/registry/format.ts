@@ -61,23 +61,21 @@ export const media = (values: string[]) =>
       v.startsWith("application/") ? "file" : v.split("/")[0],
     ),
   ).sort((a, b) => order.indexOf(a) - order.indexOf(b));
-export const access = (o: Offer) =>
-  o.channel === "subscription"
-    ? "Subscription"
-    : o.facts.tier
-      ? "API · " + o.facts.tier
-      : "API";
+export function access(o: Offer) {
+  if (o.channel === "subscription") return "Subscription";
+  return o.facts.tier ? "API · " + o.facts.tier : "API";
+}
 export const providerName = (ctx: CatalogContext, id: string) =>
   ctx.registry.providers.find((p) => p.id === id)?.name ?? id;
-export const page = (
+export function page(
   ctx: CatalogContext,
   type: "models" | "providers",
   id?: string,
-) =>
-  (ctx.workspace ? "" : "/account") +
-  "/" +
-  type +
-  (id ? (ctx.workspace && type === "models" ? "/catalog/" : "/") + id : "");
+) {
+  const base = (ctx.workspace ? "" : "/account") + "/" + type;
+  if (!id) return base;
+  return base + (ctx.workspace && type === "models" ? "/catalog/" : "/") + id;
+}
 export const accounts = (ctx: CatalogContext, o: Offer) =>
   ctx.inventory?.accounts[o.id] ?? [];
 export const usd = (v: number) =>
@@ -87,14 +85,11 @@ export const usd = (v: number) =>
     maximumFractionDigits: 7,
   });
 export const number = (v: number) => v.toLocaleString("en-US");
-export const units = (rate: Price) =>
-  rate.unit === "character"
-    ? "1M characters"
-    : rate.unit === "search"
-      ? "1K searches"
-      : rate.unit && rate.unit !== "token"
-        ? rate.unit
-        : "1M tokens";
+export function units(rate: Price) {
+  if (rate.unit === "character") return "1M characters";
+  if (rate.unit === "search") return "1K searches";
+  return rate.unit && rate.unit !== "token" ? rate.unit : "1M tokens";
+}
 export function textRate(o: Offer, direction: "input" | "output") {
   return o.facts.prices?.find(
     (p) =>

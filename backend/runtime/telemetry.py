@@ -390,11 +390,16 @@ def otlp_spans_v1(
         failed: bool = False,
         parent: bool = True,
     ) -> Span:
+        # OpenTelemetry span kinds: client, internal child, or server root.
+        if client:
+            span_kind = 3
+        else:
+            span_kind = 1 if parent else 2
         value: Span = {
             "traceId": trace,
             "spanId": secrets.token_hex(8) if parent else root,
             "name": name,
-            "kind": 3 if client else 1 if parent else 2,
+            "kind": span_kind,
             "startTimeUnixNano": str(timeline.unix_ns + start * 1_000_000),
             "endTimeUnixNano": str(timeline.unix_ns + (start + duration) * 1_000_000),
             "status": {"code": 2 if failed else 0},

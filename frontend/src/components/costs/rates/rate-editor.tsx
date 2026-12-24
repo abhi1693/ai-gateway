@@ -7,7 +7,7 @@ import { Button, Icon } from "@/ui/atoms";
 import { RateRow } from "./rate-row";
 
 export function RateEditor({ initial }: Readonly<{ initial: Price[] }>) {
-  const [rows, set] = useState(() => initial.map((_, index) => index));
+  const [rows, setRows] = useState(() => initial.map((_, index) => index));
   const next = useRef(rows.length);
   return (
     <div className="wide">
@@ -16,7 +16,7 @@ export function RateEditor({ initial }: Readonly<{ initial: Price[] }>) {
         <Button
           type="button"
           disabled={rows.length >= 32}
-          onClick={() => set([...rows, next.current++])}
+          onClick={() => setRows([...rows, next.current++])}
         >
           <Icon icon={Plus} />
           Add rate
@@ -33,7 +33,7 @@ export function RateEditor({ initial }: Readonly<{ initial: Price[] }>) {
           key={id}
           index={index}
           rate={initial[id]}
-          remove={() => set(rows.filter((k) => k !== id))}
+          remove={() => setRows(rows.filter((k) => k !== id))}
         />
       ))}
     </div>

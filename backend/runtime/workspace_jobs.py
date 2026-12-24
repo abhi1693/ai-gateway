@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import content_files
 import database as db
 import job_store as store
+from api_errors import error_response
 from async_work import compute
 from chat_protocol import provider_hint
 from cryptography.fernet import InvalidToken
@@ -293,6 +294,11 @@ def install(
         path + "/{job_id}/result",
         operation_id="getWorkspaceJobResult",
         response_model=dict,
+        responses={
+            404: error_response("Job not found."),
+            503: error_response("The job result is unavailable."),
+            410: error_response("The job result expired."),
+        },
     )
     async def result(
         request: Request, job_id: JobId, user: Annotated[dict[str, Any], session]

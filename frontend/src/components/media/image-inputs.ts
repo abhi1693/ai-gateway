@@ -18,22 +18,16 @@ export function imageRequest(
   inputs: ImageInputs,
   options: ImageSettings,
 ): ImageRequest {
-  return {
-    ...options,
-    ...(inputs.source
-      ? { action: "edit" }
-      : inputs.references.length
-        ? { action: "generate" }
-        : {}),
-    ...(inputs.mask ? { mask: inputs.mask.url } : {}),
-    ...(inputs.mask && inputs.source && inputs.preserve
-      ? {
-          preserve_unmasked: true,
-          size: sourceSize(inputs.source),
-          aspect_ratio: undefined,
-        }
-      : {}),
-  };
+  const request: ImageRequest = { ...options };
+  if (inputs.source) request.action = "edit";
+  else if (inputs.references.length) request.action = "generate";
+  if (inputs.mask) request.mask = inputs.mask.url;
+  if (inputs.mask && inputs.source && inputs.preserve) {
+    request.preserve_unmasked = true;
+    request.size = sourceSize(inputs.source);
+    request.aspect_ratio = undefined;
+  }
+  return request;
 }
 
 export function orderedImages({ source, references }: ImageInputs) {
@@ -91,7 +85,7 @@ export async function savedPhoto(filename: string, url: string) {
       "This result exceeds 5 MiB. Download a smaller copy before editing.",
     );
   const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.codePointAt(i)!;
   return loadPhoto(new File([bytes], filename, { type: data[1] }), false);
 }
 
@@ -115,7 +109,13 @@ function hasTransparentArea(image: HTMLImageElement) {
   return false;
 }
 
-export async function loadPhoto(file: File, mask: boolean): Promise<Photo> {
+function matchesHeader(mime: string, header: string) {
+  if (mime === "image/png") return header.startsWith("\x89PNG\r\n\x1a\n");
+  if (mime === "image/jpeg") return header.startsWith("\xff\xd8\xff");
+  return header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
+}
+
+function photoType(file: File, mask: boolean) {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   const mime =
     Object.hasOwn(types, ext) && file.name.includes(".") ? types[ext] : "";
@@ -137,16 +137,15 @@ export async function loadPhoto(file: File, mask: boolean): Promise<Photo> {
     /[\\/:*?"<>|\x00-\x1f]/.test(file.name)
   )
     throw new Error("Use a simple filename up to 120 characters.");
+  return mime;
+}
+
+async function validateHeader(file: File, mime: string, mask: boolean) {
   const bytes = new Uint8Array(
     await (mime === "image/png" ? file : file.slice(0, 32)).arrayBuffer(),
   );
   const header = String.fromCodePoint(...bytes.subarray(0, 32));
-  const matches =
-    mime === "image/png"
-      ? header.startsWith("\x89PNG\r\n\x1a\n")
-      : mime === "image/jpeg"
-        ? header.startsWith("\xff\xd8\xff")
-        : header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
+  const matches = matchesHeader(mime, header);
   if (!matches) throw new Error(file.name + " does not match its image type.");
   if (mime === "image/png" && bytes.length >= 33) {
     const png = new DataView(bytes.buffer);
@@ -168,9 +167,17 @@ export async function loadPhoto(file: File, mask: boolean): Promise<Photo> {
     throw new Error(
       "Export the mask as a PNG with an alpha channel. Make the edit area transparent.",
     );
+}
+
+export async function loadPhoto(file: File, mask: boolean): Promise<Photo> {
+  const mime = photoType(file, mask);
+  await validateHeader(file, mime, mask);
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Couldn’t read " + file.name));
+    };
     reader.onerror = reader.onabort = () =>
       reject(
         new Error("Couldn’t read " + file.name + ". Choose the image again."),

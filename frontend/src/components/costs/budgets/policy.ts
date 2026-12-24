@@ -35,14 +35,6 @@ export const countingHints: Record<Counting, string> = {
     "Ask the provider only when the local estimate would exceed the available budget.",
 };
 
-export function tidy(value: string) {
-  const point = value.lastIndexOf(".");
-  if (point < 0 || /\D/.test(value.slice(point + 1))) return value;
-  let end = value.length;
-  while (value[end - 1] === "0") end--;
-  return value.slice(0, end === point + 1 ? point : end);
-}
-
 export function label(choices: CostControls, b: BudgetStatus) {
   const key = b.subject ?? "";
   const options = choices.subjects[b.scope];

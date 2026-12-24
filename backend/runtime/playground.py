@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import chat_protocol
 import content_files
 import playground_store as store
+from api_errors import error_response
 from async_work import complete, compute, decode
 from cryptography.fernet import InvalidToken
 from fastapi import FastAPI, HTTPException, Query, Request, Response, params
@@ -269,11 +270,10 @@ class GatewayResponse(Response):
         token, workspace = self.credential
         owner = workspace.id
         responses = "input" in body.request
-        path = (
-            "/v1/responses"
-            if responses
-            else CHAT + ("/validate" if body.validate_only else "")
-        )
+        if responses:
+            path = "/v1/responses"
+        else:
+            path = CHAT + "/validate" if body.validate_only else CHAT
         headers = [(b"content-type", b"application/json"), (b"host", b"internal")]
         if not body.validate_only:
             headers.append(
@@ -365,13 +365,10 @@ class GatewayResponse(Response):
         try:
             await self.router.dispatch(child, read, forward, token, workspace)
             if delivery.streamed:
-                status = (
-                    "failed"
-                    if recorder.error
-                    else "completed"
-                    if recorder.done
-                    else "cancelled"
-                )
+                if recorder.error:
+                    status = "failed"
+                else:
+                    status = "completed" if recorder.done else "cancelled"
             elif delivery.header:
                 response = await decode(raw)
                 if delivery.header["status"] == 200:
@@ -632,7 +629,10 @@ def install(
         ROOT + "/chat",
         operation_id="sendPlaygroundChat",
         response_model=dict,
-        responses={200: {"content": {"text/event-stream": {}}}},
+        responses={
+            200: {"content": {"text/event-stream": {}}},
+            503: error_response("Inference is unavailable."),
+        },
         max_body_size=content_files.WIRE_LIMIT + 4096,
     )
     async def submit(
@@ -660,6 +660,7 @@ def install(
     @api.get(
         ROOT + "/chats",
         operation_id="listPlaygroundChats",
+        responses={503: error_response("Chat history is unavailable.")},
     )
     async def listing(
         response: Response,
@@ -734,6 +735,7 @@ def install(
         ROOT + "/chats/{chat_id}",
         operation_id="getPlaygroundChat",
         response_model=store.ChatDetail,
+        responses={503: error_response("The conversation is unavailable.")},
     )
     async def detail(
         request: Request,

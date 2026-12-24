@@ -1,5 +1,6 @@
 "use client";
 
+import { withoutTrailingSlashes } from "./endpoint";
 import {
   CircuitSettings,
   readCircuit,
@@ -27,12 +28,6 @@ import { AccountName } from "./account-name";
 import { ConnectionCheck } from "./connection-check";
 import { ProviderPermissions } from "./provider-permissions";
 import { VideoField } from "./video-field";
-
-function withoutTrailingSlashes(url: string) {
-  let end = url.length;
-  while (end > 0 && url[end - 1] === "/") end--;
-  return url.slice(0, end);
-}
 
 export function ProviderForm({
   ctx,

@@ -24,13 +24,13 @@ export function JobDraft({
   imageIndex: number;
 }>) {
   const [photo, setPhoto] = useState<Photo>();
-  const [error, report] = useState("");
+  const [error, setError] = useState("");
   useEffect(() => {
     if (!imageIndex || !result) return;
     let active = true;
     const file = responseLine(result, job.id)?.files?.[imageIndex - 1];
     if (file?.kind !== "image") {
-      report("The image is unavailable.");
+      setError("The image is unavailable.");
       return;
     }
     savedPhoto(file.filename, file.url)
@@ -38,7 +38,7 @@ export function JobDraft({
         if (active) setPhoto(p);
       })
       .catch((e) => {
-        if (active) report(e.message);
+        if (active) setError(e.message);
       });
     return () => {
       active = false;

@@ -19,9 +19,9 @@ export function useConversation(
   onSaved: (item: ChatDetail) => void,
 ) {
   const [value, setValue] = useState<ChatDetail | null>(initial);
-  const [live, show] = useState<Line[] | null>(null);
+  const [live, setLive] = useState<Line[] | null>(null);
   const [streaming, setStreaming] = useState(false);
-  const [error, report] = useState("");
+  const [error, setError] = useState("");
   const [validation, setValidation] = useState<Payload | null>(null);
   const controller = useRef<AbortController | null>(null);
   const alive = useRef(true);
@@ -76,10 +76,10 @@ export function useConversation(
           );
       }
       if (!checking) {
-        show(messages);
+        setLive(messages);
         setStreaming(false);
       }
-      report("");
+      setError("");
       setValidation(null);
       let issue = "",
         interrupted = false;
@@ -92,7 +92,7 @@ export function useConversation(
           (text) => {
             if (!alive.current) return;
             setStreaming(true);
-            show([...messages, { ...answer, text }]);
+            setLive([...messages, { ...answer, text }]);
           },
         );
         if (checking && result && alive.current) setValidation(result);
@@ -122,21 +122,21 @@ export function useConversation(
               saved.status !== "failed" &&
               saved.status !== "cancelled"
             )
-              report(issue);
+              setError(issue);
             return;
           }
           if (accepted)
             issue = "Another turn was added. Reopen this chat from history.";
         }
-        if (!checking) report(issue);
+        if (!checking) setError(issue);
       } catch {
-        report(
+        setError(
           accepted
             ? "Could not load the saved turn. Reopen this chat before retrying."
             : issue,
         );
       } finally {
-        show(null);
+        setLive(null);
         controller.current = null;
       }
     },
@@ -170,10 +170,10 @@ export function useConversation(
         ? "Could not refresh this turn. Reopen it from history."
         : error,
     validation,
-    report,
+    report: setError,
     clearValidation: setValidation,
     clear: () => {
-      report("");
+      setError("");
       setValidation(null);
     },
     stop:
@@ -187,7 +187,7 @@ export function useConversation(
               );
               await poll.refetch();
             } catch {
-              report(
+              setError(
                 "Could not stop the background response. Check its status before retrying.",
               );
             }

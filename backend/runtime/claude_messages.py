@@ -97,11 +97,11 @@ def _messages(history: list[Payload]) -> tuple[list[Payload], list[Payload]]:
             continue
         if pending or "name" in msg:
             raise ValueError
-        blocks: list[Payload] = (
-            ([{"type": "text", "text": content}] if content else [])
-            if isinstance(content, str)
-            else [_part(p) for p in content]
-        )
+        blocks: list[Payload]
+        if isinstance(content, str):
+            blocks = [{"type": "text", "text": content}] if content else []
+        else:
+            blocks = [_part(p) for p in content]
         if role in ("system", "developer"):
             if messages:
                 raise ValueError

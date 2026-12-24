@@ -119,17 +119,9 @@ export function toLines(messages: unknown, visibleOnly = false): Line[] {
     const attachments =
       visibleOnly && Array.isArray(m.attachments)
         ? m.attachments.map((file: Payload, index: number) => {
-            const label =
-              file.purpose === "source"
-                ? "Source"
-                : file.purpose === "mask"
-                  ? "Edit mask"
-                  : file.purpose === "reference"
-                    ? "Reference " +
-                      (m.attachments[0]?.purpose === "source"
-                        ? index
-                        : index + 1)
-                    : "";
+            const position =
+              m.attachments[0]?.purpose === "source" ? index : index + 1;
+            const label = attachmentLabel(file.purpose, position);
             return [
               label,
               str(file.filename),
@@ -266,13 +258,8 @@ export function savedOptions(body: Payload): Options {
   const output =
     str(record(output_file).format) ||
     str(record(audio).format) ||
-    (modes.includes("image")
-      ? "image"
-      : modes.includes("video")
-        ? "video"
-        : modes.includes("text")
-          ? "text"
-          : "auto");
+    ["image", "video", "text"].find((item) => modes.includes(item)) ||
+    "auto";
   const { action, mask, preserve_unmasked, ...imageOptions } = record(image);
   return {
     ...defaults,
@@ -417,4 +404,11 @@ export function messageProblem(payload: unknown) {
 
 export function chatURL(id: string, number?: number) {
   return "/playground?chat=" + id + (number ? "&turn=" + number : "");
+}
+
+function attachmentLabel(purpose: unknown, position: number) {
+  if (purpose === "source") return "Source";
+  if (purpose === "mask") return "Edit mask";
+  if (purpose === "reference") return "Reference " + position;
+  return "";
 }

@@ -123,14 +123,16 @@ def describe(rows: Sequence[InferenceJob]) -> Payload:
     counts["expired"] += view["request_counts"]["total"] - len(view["items"])
     ended = not counts["processing"]
     canceled = [j.finished for j in rows if j.status == "cancelled" and j.finished]
+    if ended:
+        processing_status = "ended"
+    else:
+        processing_status = (
+            "canceling" if view["status"] == "cancelling" else "in_progress"
+        )
     return {
         "type": "message_batch",
         "id": view["id"],
-        "processing_status": "ended"
-        if ended
-        else "canceling"
-        if view["status"] == "cancelling"
-        else "in_progress",
+        "processing_status": processing_status,
         "request_counts": counts,
         "created_at": timestamp(min(j.created for j in rows)),
         "ended_at": timestamp(max(j.finished or j.deadline for j in rows))

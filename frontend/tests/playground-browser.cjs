@@ -37,6 +37,7 @@ async function run({ origin, workspace, cookies, job }) {
     })),
   );
   const p = await context.newPage();
+  const coverage = await require("./coverage.cjs")(p, "playground");
   p.setDefaultTimeout(8000);
   p.on("pageerror", (err) => errors.push(err.message));
   const get = (role, name) => p.getByRole(role, { name, exact: true });
@@ -52,6 +53,7 @@ async function run({ origin, workspace, cookies, job }) {
   const waitReady = () =>
     p.waitForSelector(".pg-send[aria-label='Send message']:enabled");
   const capture = async (name, width = 1440, height = 900) => {
+    await coverage?.snapshot();
     await p.setViewportSize({ width, height });
     await p.evaluate(() => document.fonts.ready);
     await checkPageSpacing(p, name);
@@ -563,6 +565,7 @@ async function run({ origin, workspace, cookies, job }) {
     );
     assert.deepEqual(foreign, []);
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } catch (error) {
     console.error(errors, (await p.locator("body").innerText()).slice(-1200));
     if (process.env.BROWSER_ARTIFACTS)

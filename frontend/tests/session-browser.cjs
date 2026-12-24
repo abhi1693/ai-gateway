@@ -29,12 +29,14 @@ async function run({ origin }) {
       return r.abort();
     });
     const p = await ctx.newPage();
+    const coverage = await require("./coverage.cjs")(p, "session");
     ctx.setDefaultTimeout(8500);
     const action = (name) => p.getByRole("button", { name, exact: true });
     const workspace = (tab) =>
       tab.getByRole("link", { name: "Default workspace", exact: true });
     const selection = () => action("Switch account").click();
     const shot = async (name) => {
+      await coverage?.snapshot();
       assert(
         await p.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -231,6 +233,7 @@ async function run({ origin }) {
     await action("Rename Personal").click();
     await saveLabel("");
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } finally {
     await browser.close();
   }

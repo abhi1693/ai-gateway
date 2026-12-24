@@ -287,18 +287,17 @@ class Aggregate:
             c["accepted"] and c["rated"] == c["completed"] and not c["unknown_usage"]
         )
         q = self.bins
+        failover = None
+        if c["fo_requests"]:
+            failover = {
+                **{k: c["fo_" + k] for k in FailoverMetrics.model_fields},
+                "extra_usd": None if c["fo_unknown_costs"] else c["fo_extra_usd"],
+                "reasons": {k[7:]: v for k, v in c.items() if k.startswith("reason.")},
+            }
         return MonitoringTotals.model_validate(
             {
                 **{k: c[k] for k in MonitoringTotals.model_fields},
-                "failover": {
-                    **{k: c["fo_" + k] for k in FailoverMetrics.model_fields},
-                    "extra_usd": None if c["fo_unknown_costs"] else c["fo_extra_usd"],
-                    "reasons": {
-                        k[7:]: v for k, v in c.items() if k.startswith("reason.")
-                    },
-                }
-                if c["fo_requests"]
-                else None,
+                "failover": failover,
                 "p50_ms": quantile(q["latency"], 0.50),
                 "p95_ms": quantile(q["latency"], 0.95),
                 "p99_ms": quantile(q["latency"], 0.99),

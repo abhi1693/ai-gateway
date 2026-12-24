@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 import database as db
+from api_errors import error_response
 from fastapi import FastAPI, HTTPException, Request, Response, params
 from pydantic import Field
 from settings import CacheID, Name, Strict
@@ -130,7 +131,11 @@ def install(
                 gateway=cache.settings,
             )
 
-    @api.put(ACCOUNT, operation_id="saveAccountCaching")
+    @api.put(
+        ACCOUNT,
+        operation_id="saveAccountCaching",
+        responses={409: error_response("The account is unavailable.")},
+    )
     async def account_save(
         body: DefaultChange, user: Annotated[dict[str, Any], account_session]
     ) -> CacheRevision:
@@ -209,7 +214,13 @@ def install(
                 ],
             )
 
-    @api.put(WORKSPACE, operation_id="saveWorkspaceCaching")
+    @api.put(
+        WORKSPACE,
+        operation_id="saveWorkspaceCaching",
+        responses={
+            422: error_response("The input or workspace cache selection is invalid.")
+        },
+    )
     async def workspace_save(
         body: WorkspaceChange, user: Annotated[dict[str, Any], session]
     ) -> CacheRevision:
@@ -310,7 +321,17 @@ def install(
     ) -> ConnectionID:
         return await save(user["owner"], body, cid)
 
-    @api.delete(CONNECTIONS + "/{cid}", operation_id="disconnectCache", status_code=204)
+    @api.delete(
+        CONNECTIONS + "/{cid}",
+        operation_id="disconnectCache",
+        status_code=204,
+        responses={
+            404: error_response("Cache not found."),
+            409: error_response(
+                "The cache still has references or needs a valid replacement."
+            ),
+        },
+    )
     async def remove(
         cid: CacheID,
         revision: int,
@@ -354,7 +375,11 @@ def install(
             update(row, cfg)
         await cache.purge(user["owner"], "connection", cid)
 
-    @api.post(CONNECTIONS + "/{cid}/clear", operation_id="clearCache")
+    @api.post(
+        CONNECTIONS + "/{cid}/clear",
+        operation_id="clearCache",
+        responses={404: error_response("Cache not found.")},
+    )
     async def clear(
         cid: CacheID, body: CacheRevision, user: Annotated[dict[str, Any], session]
     ) -> Purged:
@@ -372,7 +397,11 @@ def install(
             saved(await db.require_workspace(s, user["owner"]), body.revision)
         return Purged(removed=await cache.purge(user["owner"]))
 
-    @api.post(WORKSPACE + "/aliases/{name}/clear", operation_id="clearAliasCache")
+    @api.post(
+        WORKSPACE + "/aliases/{name}/clear",
+        operation_id="clearAliasCache",
+        responses={404: error_response("Alias not found.")},
+    )
     async def clear_alias(
         name: Name, user: Annotated[dict[str, Any], session]
     ) -> Purged:

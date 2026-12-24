@@ -25,7 +25,7 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
     references: [],
   });
   const [reading, setReading] = useState(false);
-  const [error, report] = useState("");
+  const [error, setError] = useState("");
   const { output, video, voice } = opts;
   const search = !opts.responses && opts.search;
   const isImage = output === "image";
@@ -62,50 +62,53 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
   const requiresPrompt =
     (isImage && (!!ordered.length || images.every((v) => !!v.image_backend))) ||
     (isVideo && videos.every((v) => !!v.video_backend));
-  const conflict = !targets.ready
-    ? ""
-    : useSearxng && !external.length
-      ? "The selected search service is unavailable. Turn off search or choose another target."
-      : needsQuery
-        ? "This alias requires an explicit search query in the JSON request."
-        : search && !hasSearch
-          ? "Web search is unavailable for this target. Turn it off or choose another target."
-          : isImage && files.length
-            ? "Remove other attachments before working with images."
-            : !isImage && (ordered.length || photos.mask)
-              ? "Remove your image inputs or switch back to Image."
-              : mode(output) === "audio" && !voice.trim()
-                ? "Enter a voice for audio output."
-                : !compatible(
-                      useSearxng ? external : variants,
-                      inputs,
-                      output,
-                      search,
-                      videoMode,
-                      picture,
-                      ordered,
-                    )
-                  ? isImage && images.length
-                    ? imageConflict(images, photos)
-                    : !supports(output)
-                      ? "This target cannot return the selected format. Choose another output or target."
-                      : "These files and options are unavailable together. Change the settings or target."
-                  : "";
+  function inputConflict() {
+    if (!targets.ready) return "";
+    if (useSearxng && !external.length)
+      return "The selected search service is unavailable. Turn off search or choose another target.";
+    if (needsQuery)
+      return "This alias requires an explicit search query in the JSON request.";
+    if (search && !hasSearch)
+      return "Web search is unavailable for this target. Turn it off or choose another target.";
+    if (isImage && files.length)
+      return "Remove other attachments before working with images.";
+    if (!isImage && (ordered.length || photos.mask))
+      return "Remove your image inputs or switch back to Image.";
+    if (mode(output) === "audio" && !voice.trim())
+      return "Enter a voice for audio output.";
+    if (
+      compatible(
+        useSearxng ? external : variants,
+        inputs,
+        output,
+        search,
+        videoMode,
+        picture,
+        ordered,
+      )
+    )
+      return "";
+    if (isImage && images.length) return imageConflict(images, photos);
+    if (!supports(output))
+      return "This target cannot return the selected format. Choose another output or target.";
+    return "These files and options are unavailable together. Change the settings or target.";
+  }
+  const conflict = inputConflict();
   function reset(source?: Photo) {
-    report("");
+    setError("");
     setFiles([]);
     setParts([]);
     setPhotos({ references: [], source });
   }
   async function attach(next: File[]) {
-    report("");
+    setError("");
     setReading(true);
     try {
       const data = await Promise.all(next.map(readFile));
       setParts(data);
       setFiles(next);
     } catch (e) {
-      report((e as Error).message);
+      setError((e as Error).message);
     } finally {
       setReading(false);
     }
@@ -114,7 +117,7 @@ export function useInputs(targets: Targets, opts: Options, initial?: Photo) {
     files,
     attach,
     error,
-    report,
+    report: setError,
     photos,
     setPhotos,
     reset,

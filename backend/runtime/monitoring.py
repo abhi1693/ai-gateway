@@ -10,6 +10,7 @@ import job_store
 import rollups
 from aggregates import Aggregate, Latencies, MonitoringTotals, last_connection, terminal
 from analytics import interval
+from api_errors import error_response
 from chat_protocol import provider_hint
 from connection_usage import Quota
 from failover import FailoverSummary
@@ -993,7 +994,11 @@ def install(
         response.headers["Cache-Control"] = "no-store"
         return await log_choices(engine, user["identity"], user["owner"], period, mode)
 
-    @api.get("/api/account/logs", operation_id="listAccountLogs")
+    @api.get(
+        "/api/account/logs",
+        operation_id="listAccountLogs",
+        responses={404: error_response("Workspace not found.")},
+    )
     async def account_logs(
         user: Annotated[dict[str, Any], account_session],
         response: Response,
@@ -1041,6 +1046,7 @@ def install(
     @api.get(
         "/api/workspace/logs",
         operation_id="listWorkspaceLogs",
+        responses={404: error_response("Workspace not found.")},
     )
     async def listing(
         user: Annotated[dict[str, Any], session],

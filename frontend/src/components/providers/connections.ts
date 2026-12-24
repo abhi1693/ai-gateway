@@ -1,5 +1,11 @@
 import type { Context } from "@/components/workspace/context";
 
+function authentication(provider: Context["data"]["providers"][string]) {
+  if (provider.oauth) return { auth: "OAuth", kind: "oauth" } as const;
+  if (provider.has_key) return { auth: "API key", kind: "api_key" } as const;
+  return { auth: "No key", kind: "keyless" } as const;
+}
+
 export function getConnections(data: Context["data"]) {
   const entries = Object.entries(data.providers);
   return [
@@ -14,12 +20,7 @@ export function getConnections(data: Context["data"]) {
       name,
       id: p.provider_id,
       brand: p.provider_name,
-      auth: p.oauth ? "OAuth" : p.has_key ? "API key" : "No key",
-      kind: p.oauth
-        ? ("oauth" as const)
-        : p.has_key
-          ? ("api_key" as const)
-          : ("keyless" as const),
+      ...authentication(p),
     })),
     ...data.managed_accounts.map((name) => ({
       name,

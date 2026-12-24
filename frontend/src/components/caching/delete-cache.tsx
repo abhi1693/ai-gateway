@@ -27,11 +27,11 @@ export function DeleteCache({
 }>) {
   const client = useQueryClient();
   // Do not let background refreshes change the confirmed scope or edit revision.
-  const [draft, open] = useState<{
+  const [draft, setDraft] = useState<{
     config: WorkspaceCaching;
     row: ConnectionInfo;
   }>();
-  const [selection, choose] = useState("");
+  const [selection, setSelection] = useState("");
 
   const subject = draft?.row ?? row;
   const snapshot = draft?.config ?? config;
@@ -40,7 +40,7 @@ export function DeleteCache({
     (c) => c.id !== subject.id && c.available,
   );
   const next = choices.find((c) => c.id === selection);
-  const close = () => open(undefined);
+  const close = () => setDraft(undefined);
   async function remove() {
     if (ctx.busy || !draft || subject.aliases.length || (primary && !next))
       return;
@@ -70,11 +70,11 @@ export function DeleteCache({
         aria-label={"Delete cache " + row.name}
         disabled={ctx.busy}
         onClick={() => {
-          choose(
+          setSelection(
             choices.find((c) => c.id === "local")?.id ?? choices[0]?.id ?? "",
           );
 
-          open({ config, row });
+          setDraft({ config, row });
         }}
       >
         <Trash2 />
@@ -123,7 +123,7 @@ export function DeleteCache({
                         <Select
                           {...p}
                           value={selection}
-                          onChange={(e) => choose(e.target.value)}
+                          onChange={(e) => setSelection(e.target.value)}
                         >
                           {choices.map((c) => (
                             <option key={c.id} value={c.id}>

@@ -28,6 +28,7 @@ async function run({ origin, workspace, cookies }) {
       })),
     );
     const p = await ctx.newPage();
+    const coverage = await require("./coverage.cjs")(p, "openrouter");
     p.setDefaultTimeout(6000);
     p.on("pageerror", (e) => errors.push(e.message));
     const button = (name) => p.getByRole("button", { name });
@@ -139,6 +140,7 @@ async function run({ origin, workspace, cookies }) {
     await p.waitForURL(site + "/providers/connections/provider-design");
     await p.getByText("Provider reconnected.", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } finally {
     await browser.close();
   }

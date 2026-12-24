@@ -1,3 +1,4 @@
+import { captionSource } from "./captions";
 import { notifyError } from "@/components/notifications";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, Download } from "lucide-react";
@@ -364,27 +365,5 @@ function SpeechForm({
         </div>
       )}
     </form>
-  );
-}
-
-// Providers supply one script for the entire recording.
-function captionSource(script: string, duration: number) {
-  const ms = Math.ceil(duration * 1000);
-  const time = [
-    Math.floor(ms / 3600000),
-    Math.floor(ms / 60000) % 60,
-    Math.floor(ms / 1000) % 60,
-  ]
-    .map((part) => String(part).padStart(2, "0"))
-    .join(":");
-  const end = time + "." + String(ms % 1000).padStart(3, "0");
-  const text = script
-    .trim()
-    .replace(/\s+/g, " ")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;");
-  return (
-    "data:text/vtt;charset=utf-8," +
-    encodeURIComponent(`WEBVTT\n\n00:00:00.000 --> ${end}\n${text}\n\n`)
   );
 }

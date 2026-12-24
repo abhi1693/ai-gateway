@@ -50,13 +50,13 @@ export function useConnectionCheck(
   account?: string,
 ) {
   const test = useTestConnection({ request: ctx.options, mutation });
-  const [result, show] = useState<ConnectionReport | string>();
+  const [result, setResult] = useState<ConnectionReport | string>();
   async function check(settings?: ProviderCredentials) {
-    show(undefined);
+    setResult(undefined);
     try {
-      show(await test.mutateAsync({ data: { account, settings } }));
+      setResult(await test.mutateAsync({ data: { account, settings } }));
     } catch (e) {
-      show(
+      setResult(
         e instanceof ApiError
           ? e.message
           : "Could not reach AI Gateway. Try again.",
@@ -69,6 +69,6 @@ export function useConnectionCheck(
     check,
     result,
     pending: test.isPending,
-    clear: () => show(undefined),
+    clear: () => setResult(undefined),
   };
 }

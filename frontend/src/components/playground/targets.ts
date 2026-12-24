@@ -51,27 +51,28 @@ export function useTargets(
   const variants = capabilities?.variants ?? [];
   const hasVariants = !!(speech ? speechVariants : variants).length;
   const pending = selected && (catalog.isLoading || (ready && check.isLoading));
-  const requestError =
-    selected && !pending
-      ? catalog.isError
-        ? problem(catalog.error)
-        : ready && check.isError
-          ? problem(check.error)
-          : ""
-      : "";
-  const error = !selected
-    ? token
-      ? "This token is no longer available. Select an active API token."
-      : ""
-    : pending || requestError
-      ? ""
-      : target && !listed
-        ? "This target is unavailable for the chosen token and output. Choose another target or change the format."
-        : !catalog.data?.length
-          ? "No matching targets. Check this token’s access, provider accounts and output format."
-          : ready && !hasVariants
-            ? "No models are available for this target."
-            : "";
+  function requestProblem() {
+    if (!selected || pending) return "";
+    if (catalog.isError) return problem(catalog.error);
+    if (ready && check.isError) return problem(check.error);
+    return "";
+  }
+  const requestError = requestProblem();
+  function selectionProblem() {
+    if (!selected)
+      return token
+        ? "This token is no longer available. Select an active API token."
+        : "";
+    if (pending || requestError) return "";
+    if (target && !listed)
+      return "This target is unavailable for the chosen token and output. Choose another target or change the format.";
+    if (!catalog.data?.length)
+      return "No matching targets. Check this token’s access, provider accounts and output format.";
+    if (ready && !hasVariants)
+      return "No models are available for this target.";
+    return "";
+  }
+  const error = selectionProblem();
   return {
     token,
     setToken,

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from typing import TYPE_CHECKING, Annotated, Any
 
 import database as db
+from api_errors import error_response
 from browser_sessions import BrowserAccounts, SignIns
 from fastapi import FastAPI, HTTPException, Path, Response, params
 from pydantic import Field, ValidationInfo, field_validator
@@ -272,6 +273,11 @@ def install(
     @api.put(
         ROOT + "/{workspace_id}/default",
         operation_id="setDefaultWorkspace",
+        responses={
+            409: error_response(
+                "The default workspace changed. Refresh before trying again."
+            )
+        },
     )
     async def choose(
         workspace_id: WorkspaceID,
@@ -298,7 +304,14 @@ def install(
             return await summary(s, row)
 
     @api.delete(
-        ROOT + "/{workspace_id}", operation_id="deleteWorkspace", status_code=204
+        ROOT + "/{workspace_id}",
+        operation_id="deleteWorkspace",
+        status_code=204,
+        responses={
+            409: error_response(
+                "The workspace is still in use, is the default or its name was not confirmed."
+            )
+        },
     )
     async def remove(
         workspace_id: WorkspaceID,

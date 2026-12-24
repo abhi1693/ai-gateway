@@ -34,19 +34,28 @@ export function suggestedOutput(prompt: string) {
     )
   )
     return "";
-  const word = lead
-    .match(
-      /\b(?:mp4|videos?|movie|animation|reel|voice[ -]?over|narration|mp3|wav|audio|image|picture|illustration|photo|pdf|docx|word document|excel|xlsx|spreadsheet|csv|tsv)\b/i,
-    )?.[0]
-    .toLowerCase();
-  if (!word) return "";
-  if (/^(?:mp4|videos?|movie|animation|reel)$/.test(word)) return "video";
-  if (/^(?:voice[ -]?over|narration|mp3|audio|wav)$/.test(word))
-    return word === "mp3" ? "mp3" : "wav";
-  if (/^(?:image|illustration|picture|photo)$/.test(word)) return "image";
-  if (word === "word document") return "docx";
-  if (word === "spreadsheet" || word === "excel") return "xlsx";
-  return word;
+  // Preserve the first explicit format when several are mentioned.
+  const formats = [
+    [/\b(?:mp4|videos?|movie|animation|reel)\b/i, "video"],
+    [/\b(?:voice[ -]?over|narration|wav|audio)\b/i, "wav"],
+    [/\b(?:image|picture|illustration|photo)\b/i, "image"],
+    [/\b(?:docx|word document)\b/i, "docx"],
+    [/\b(?:excel|xlsx|spreadsheet)\b/i, "xlsx"],
+    [/\bmp3\b/i, "mp3"],
+    [/\bpdf\b/i, "pdf"],
+    [/\bcsv\b/i, "csv"],
+    [/\btsv\b/i, "tsv"],
+  ] as const;
+  let first = lead.length;
+  let suggestion = "";
+  for (const [pattern, format] of formats) {
+    const match = pattern.exec(lead);
+    if (match && match.index < first) {
+      first = match.index;
+      suggestion = format;
+    }
+  }
+  return suggestion;
 }
 
 export const fileTypes: Record<string, string> = {
@@ -59,12 +68,10 @@ export const fileTypes: Record<string, string> = {
   mp3: "audio",
   mp4: "video",
 };
-export const mode = (value: string) =>
-  value === "mp3" || value === "wav"
-    ? "audio"
-    : value in media
-      ? value
-      : "text";
+export function mode(value: string) {
+  if (value === "mp3" || value === "wav") return "audio";
+  return Object.hasOwn(media, value) ? value : "text";
+}
 export const extension = (f: File) =>
   f.name.split(".").pop()?.toLowerCase() ?? "";
 export function fileSize(size: number) {
@@ -152,7 +159,9 @@ export function outputSettings(
 ) {
   const result = mode(output);
   return {
-    ...(output in documents ? { output_file: { format: output } } : {}),
+    ...(Object.hasOwn(documents, output)
+      ? { output_file: { format: output } }
+      : {}),
     ...(output === "text" ? { modalities: ["text"] } : {}),
     ...(result !== "text"
       ? { modalities: result === "video" ? ["video"] : ["text", result] }
@@ -175,14 +184,19 @@ export function readFile(file: File) {
     file: { filename: string; file_data: string };
   }>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () =>
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error("Could not read " + file.name));
+        return;
+      }
       resolve({
         type: "file",
         file: {
           filename: file.name,
-          file_data: String(reader.result).split(",")[1],
+          file_data: reader.result.split(",")[1],
         },
       });
+    };
     reader.onerror = reader.onabort = () =>
       reject(
         new Error("Could not read " + file.name + ". Attach the file again."),

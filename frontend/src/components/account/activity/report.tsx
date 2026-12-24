@@ -61,7 +61,7 @@ export function Report({
   ctx: Scope;
   profile?: boolean;
 }>) {
-  const [filters, change] = useState(() => initialFilters(ctx, profile));
+  const [filters, setFilters] = useState(() => initialFilters(ctx, profile));
   const [metric, setMetric] = useState<Measure>(() => {
     const measure = new URLSearchParams(location.search).get(
       "measure",
@@ -83,7 +83,7 @@ export function Report({
   function update(patch: Filters, measure = metric, nextView = view) {
     setView(nextView);
     const next = { ...filters, ...patch };
-    change(next);
+    setFilters(next);
     history.replaceState(
       null,
       "",
@@ -113,7 +113,7 @@ export function Report({
         {navigation}
         <CostView
           ctx={ctx}
-          onFilter={(id) => change((old) => ({ ...old, workspace_id: id }))}
+          onFilter={(id) => setFilters((old) => ({ ...old, workspace_id: id }))}
         />
       </div>
     );

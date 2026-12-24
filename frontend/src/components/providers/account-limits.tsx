@@ -14,11 +14,11 @@ export function AccountLimits({
   quota?: Quota | null;
   subscription: boolean;
 }>) {
-  const [now, tick] = useState(() => Date.now() / 1000);
+  const [now, setNow] = useState(() => Date.now() / 1000);
   const hasResets = quota?.windows.some((w) => w.resets_at);
   useEffect(() => {
     if (!hasResets) return;
-    const timer = setInterval(() => tick(Date.now() / 1000), 15000);
+    const timer = setInterval(() => setNow(Date.now() / 1000), 15000);
     return () => clearInterval(timer);
   }, [hasResets]);
   return (

@@ -29,11 +29,11 @@ export function Toolbar({
   update: Update;
 }>) {
   const scoped = "owner" in ctx.data;
-  const [exporting, busy] = useState(false);
-  const [failure, fail] = useState<unknown>();
+  const [exporting, setExporting] = useState(false);
+  const [failure, setFailure] = useState<unknown>();
   async function download() {
-    fail(null);
-    busy(true);
+    setFailure(null);
+    setExporting(true);
     try {
       const url = (
         scoped ? getExportWorkspaceCostsUrl : getExportAccountCostsUrl
@@ -46,9 +46,9 @@ export function Toolbar({
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (e) {
-      fail(e);
+      setFailure(e);
     } finally {
-      busy(false);
+      setExporting(false);
     }
   }
   return (

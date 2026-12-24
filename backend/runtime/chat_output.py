@@ -260,13 +260,10 @@ def mark_stream_error(
         obs = meter.observation
         obs.success = False
         if not obs.failure:
-            obs.failure = (
-                "timeout"
-                if status == 504
-                else "interrupted"
-                if obs.first
-                else "empty_response"
-            )
+            if status == 504:
+                obs.failure = "timeout"
+            else:
+                obs.failure = "interrupted" if obs.first else "empty_response"
         if not priming or obs.status < 400:
             obs.status = status
         if meter.run and not priming:

@@ -11,7 +11,7 @@ import { paths } from "./filters";
 import { kinds, methods, offersFor } from "./catalog";
 
 export function ProviderList({ ctx }: Readonly<{ ctx: CatalogContext }>) {
-  const [kind, choose] = useState("");
+  const [kind, setKind] = useState("");
   const groups = ctx.workspace ? providerGroups(ctx.workspace) : [];
   const rows = ctx.registry.providers
     .filter((p) => !kind || kind === p.kind)
@@ -43,7 +43,7 @@ export function ProviderList({ ctx }: Readonly<{ ctx: CatalogContext }>) {
           <Select
             value={kind}
             aria-label="Provider type"
-            onChange={(e) => choose(e.target.value)}
+            onChange={(e) => setKind(e.target.value)}
           >
             <option value="">All provider types</option>
             {Object.entries(kinds).map(([k, label]) => (

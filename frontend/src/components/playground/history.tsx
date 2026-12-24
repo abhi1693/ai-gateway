@@ -36,8 +36,8 @@ export function History({
   busy: boolean;
 }>) {
   const [open, setOpen] = useState(false);
-  const [offset, page] = useState(0);
-  const [editing, edit] = useState<ChatSummary>();
+  const [offset, setOffset] = useState(0);
+  const [editing, setEditing] = useState<ChatSummary>();
 
   const params = { offset, limit };
   const chats = useListPlaygroundChats(params, {
@@ -57,7 +57,7 @@ export function History({
     try {
       await rename.mutateAsync({ chatId: editing.id, data: { title } });
       if (editing.id === current) onRename(title);
-      edit(undefined);
+      setEditing(undefined);
       confirmed("Chat renamed.", "history");
       await chats.refetch();
     } catch (e) {
@@ -73,8 +73,8 @@ export function History({
         aria-label="Chat history"
         title="Chat history"
         onClick={() => {
-          page(0);
-          edit(undefined);
+          setOffset(0);
+          setEditing(undefined);
 
           setOpen(true);
         }}
@@ -116,7 +116,9 @@ export function History({
                     aria-label="Chat name"
                     maxLength={120}
                     value={editing.title}
-                    onChange={(e) => edit({ ...chat, title: e.target.value })}
+                    onChange={(e) =>
+                      setEditing({ ...chat, title: e.target.value })
+                    }
                   />
                   <IconButton
                     type="submit"
@@ -131,7 +133,7 @@ export function History({
                     variant="quiet"
                     disabled={waiting}
                     onClick={() => {
-                      edit(undefined);
+                      setEditing(undefined);
                     }}
                   />
                 </Form>
@@ -160,7 +162,7 @@ export function History({
                     variant="quiet"
                     disabled={waiting}
                     onClick={() => {
-                      edit(chat);
+                      setEditing(chat);
                     }}
                   />
                   <Confirm
@@ -178,7 +180,7 @@ export function History({
                         }
                         confirmed("Chat deleted.", "history");
                         if (offset && chats.data?.items.length === 1)
-                          page(offset - limit);
+                          setOffset(offset - limit);
                         else await chats.refetch();
                       } catch (e) {
                         return (e as Error).message;
@@ -197,13 +199,13 @@ export function History({
             <div className="pg-pages">
               <Button
                 disabled={waiting || !offset}
-                onClick={() => page(offset - limit)}
+                onClick={() => setOffset(offset - limit)}
               >
                 Newer
               </Button>
               <Button
                 disabled={waiting || !chats.data?.more}
-                onClick={() => page(offset + limit)}
+                onClick={() => setOffset(offset + limit)}
               >
                 Older
               </Button>

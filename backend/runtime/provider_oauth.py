@@ -13,6 +13,7 @@ from urllib.parse import urlencode, urlsplit
 import console
 import database as db
 import httpx
+from api_errors import error_response
 from async_work import TLS, complete, decode
 from auth import challenge
 from cryptography.fernet import InvalidToken
@@ -643,6 +644,7 @@ def routes(
         "/api/workspace/openrouter/{name}/login",
         response_model=OpenRouterAuthorization,
         operation_id="startOpenRouter",
+        responses={403: error_response("OpenRouter authorization is unavailable.")},
     )
     async def openrouter(
         name: Name,
@@ -722,6 +724,9 @@ def routes(
         "/api/workspace/openrouter/complete",
         response_model=Progress,
         operation_id="completeOpenRouter",
+        responses={
+            422: error_response("The input or one-time authorization code is invalid.")
+        },
     )
     async def complete_openrouter(
         body: OpenRouterCode, user: Annotated[dict[str, Any], session]
@@ -774,6 +779,7 @@ def routes(
         "/api/workspace/gemini/{name}/login",
         response_model=Authorization,
         operation_id="startGemini",
+        responses={403: error_response("Google authorization is unavailable.")},
     )
     async def google(
         name: Name, body: GoogleProject, user: Annotated[dict[str, Any], session]
@@ -848,6 +854,10 @@ def routes(
         "/api/workspace/xai/{name}/login",
         response_model=Challenge,
         operation_id="startGrok",
+        responses={
+            403: error_response("Grok authorization is unavailable."),
+            502: error_response("The provider could not start Grok authorization."),
+        },
     )
     async def grok(
         name: Name,
@@ -910,6 +920,9 @@ def routes(
     @api.post(
         "/api/workspace/xai/device/{attempt}",
         operation_id="checkGrok",
+        responses={
+            400: error_response("Grok authorization failed. Restart authorization.")
+        },
     )
     async def check(attempt: str, user: Annotated[dict[str, Any], session]) -> Progress:
         flow = attempts.find(user, "xai", attempt)

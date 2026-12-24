@@ -214,28 +214,26 @@ export function summarize(
 
 export function describe(value: Effective) {
   if (value.search) return "Live search · No cache reuse";
-  const response = !value.response
-    ? "Responses off"
-    : value.mode === "deduplicate"
-      ? modes.deduplicate
-      : "Exact · " + duration(value.ttl);
-  const prompt = !value.prompt
-    ? "Prompt reuse off"
-    : value.writes
-      ? "Prompt writes allowed"
-      : "Prompt reuse on";
+  let response = "Responses off";
+  if (value.response) {
+    response =
+      value.mode === "deduplicate"
+        ? modes.deduplicate
+        : "Exact · " + duration(value.ttl);
+  }
+  let prompt = "Prompt reuse off";
+  if (value.prompt)
+    prompt = value.writes ? "Prompt writes allowed" : "Prompt reuse on";
   return response + " · " + prompt;
 }
 
 export function duration(seconds: number) {
-  const unit = seconds % 3600 === 0 ? 3600 : seconds % 60 === 0 ? 60 : 1;
-  const count = seconds / unit;
-  return (
-    count +
-    " " +
-    (unit === 3600 ? "hour" : unit === 60 ? "minute" : "second") +
-    (count === 1 ? "" : "s")
-  );
+  function quantity(count: number, unit: string) {
+    return count + " " + unit + (count === 1 ? "" : "s");
+  }
+  if (seconds % 3600 === 0) return quantity(seconds / 3600, "hour");
+  if (seconds % 60 === 0) return quantity(seconds / 60, "minute");
+  return quantity(seconds, "second");
 }
 
 export const KiB = 1024,

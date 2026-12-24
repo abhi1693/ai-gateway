@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import database as db
+from api_errors import error_response
 from async_work import compute
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from settings import CacheID, Strict
@@ -85,7 +86,11 @@ def install(
         async with store_operation():
             return await store.list_entries(bucket, offset, limit, search)
 
-    @api.get(path + "/{trace}", operation_id="getCachedAnswer")
+    @api.get(
+        path + "/{trace}",
+        operation_id="getCachedAnswer",
+        responses={404: error_response("This cached response is no longer available.")},
+    )
     async def answer(
         cid: CacheID,
         request: Request,

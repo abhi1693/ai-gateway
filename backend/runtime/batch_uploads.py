@@ -149,7 +149,11 @@ def assemble(
 def install(
     api: FastAPI, endpoint: Callable[[Handler], Handler], validate: Validate
 ) -> None:
-    @api.post(PATH, max_body_size=LIMIT)
+    @api.post(
+        PATH,
+        max_body_size=LIMIT,
+        responses={429: {"description": "The pending upload limit was reached."}},
+    )
     @endpoint
     async def create(request: Request) -> JSONResponse:
         data = await read(request)
@@ -231,7 +235,11 @@ def install(
             }
         )
 
-    @api.post(RESOURCE + "/complete", max_body_size=LIMIT)
+    @api.post(
+        RESOURCE + "/complete",
+        max_body_size=LIMIT,
+        responses={400: {"description": "The part IDs do not match the upload."}},
+    )
     @api.post(RESOURCE + "/cancel", max_body_size=LIMIT)
     @endpoint
     async def finish(request: Request, upload_id: str) -> JSONResponse:

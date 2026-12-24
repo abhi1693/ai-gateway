@@ -9,10 +9,10 @@ import { WorkspaceDialog } from "./workspace-dialog";
 import { WorkspaceDirectory } from "./workspace-directory";
 
 export function Workspaces() {
-  const [editor, edit] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(null);
   useEffect(() => {
     if (new URLSearchParams(location.search).get("new") === "1") {
-      edit({ action: "create" });
+      setEditor({ action: "create" });
       history.replaceState(null, "", "/account/workspaces");
     }
   }, []);
@@ -21,7 +21,10 @@ export function Workspaces() {
       title="Workspaces"
       description="Open a workspace to manage its provider accounts, aliases and API tokens."
       action={
-        <Button variant="primary" onClick={() => edit({ action: "create" })}>
+        <Button
+          variant="primary"
+          onClick={() => setEditor({ action: "create" })}
+        >
           <Icon icon={Plus} />
           New workspace
         </Button>
@@ -29,12 +32,12 @@ export function Workspaces() {
     >
       {(ctx) => (
         <>
-          <WorkspaceDirectory ctx={ctx} edit={edit} />
+          <WorkspaceDirectory ctx={ctx} edit={setEditor} />
           {editor && (
             <WorkspaceDialog
               ctx={ctx}
               editor={editor}
-              close={() => edit(null)}
+              close={() => setEditor(null)}
             />
           )}
         </>

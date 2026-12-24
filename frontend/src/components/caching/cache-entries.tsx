@@ -83,7 +83,7 @@ function AnswerDialog({
 
 export function CacheEntries({ row }: Readonly<{ row: ConnectionInfo }>) {
   const client = useQueryClient();
-  const [selected, select] = useState<CachedEntry>();
+  const [selected, setSelected] = useState<CachedEntry>();
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -208,7 +208,7 @@ export function CacheEntries({ row }: Readonly<{ row: ConnectionInfo }>) {
                 <Button
                   variant="quiet"
                   aria-haspopup="dialog"
-                  onClick={() => select(item)}
+                  onClick={() => setSelected(item)}
                 >
                   View answer
                 </Button>
@@ -235,7 +235,7 @@ export function CacheEntries({ row }: Readonly<{ row: ConnectionInfo }>) {
         <AnswerDialog
           cid={row.id}
           entry={selected}
-          close={() => select(undefined)}
+          close={() => setSelected(undefined)}
         />
       )}
     </DetailSection>

@@ -26,6 +26,7 @@ async function run({ origin, workspace, cookies, token }) {
     })),
   );
   const page = await context.newPage();
+  const coverage = await require("./coverage.cjs")(page, "caching");
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -39,6 +40,7 @@ async function run({ origin, workspace, cookies, token }) {
   const text = (n) => page.getByText(n, { exact: true }).first().waitFor();
   const ttl = () => input("Time to live (seconds)");
   async function snap(name, width = 1440) {
+    await coverage?.snapshot();
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => document.fonts.ready);
     await checkPageSpacing(page, name);
@@ -356,6 +358,7 @@ async function run({ origin, workspace, cookies, token }) {
     await by("link", "Add cache", dialog).waitFor();
     await by("button", "Cancel", dialog).click();
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } catch (e) {
     console.error(errors, page.url(), await page.locator("body").innerText());
     throw e;

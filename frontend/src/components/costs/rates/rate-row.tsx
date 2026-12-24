@@ -46,8 +46,10 @@ export function RateRow({
   rate?: Price;
   remove: () => void;
 }>) {
-  const [medium, change] = useState<Medium>(rate?.medium ?? "text");
-  const [direction, set] = useState<Direction>(rate?.direction ?? "input");
+  const [medium, setMedium] = useState<Medium>(rate?.medium ?? "text");
+  const [direction, setDirection] = useState<Direction>(
+    rate?.direction ?? "input",
+  );
   const choices = fields[medium];
   return (
     <Fieldset className="cost-rate" legend={<>Rate {index + 1}</>}>
@@ -58,8 +60,8 @@ export function RateRow({
           value={medium}
           onChange={(e) => {
             const medium = e.target.value as Medium;
-            change(medium);
-            set(Object.keys(fields[medium])[0] as Direction);
+            setMedium(medium);
+            setDirection(Object.keys(fields[medium])[0] as Direction);
           }}
         >
           {Object.values(PriceMedium).map((k) => (
@@ -74,7 +76,7 @@ export function RateRow({
         <Select
           name="rate-direction"
           value={direction}
-          onChange={(e) => set(e.target.value as Direction)}
+          onChange={(e) => setDirection(e.target.value as Direction)}
         >
           {Object.keys(choices).map((d) => (
             <option key={d} value={d}>

@@ -52,7 +52,7 @@ export function AliasEditor({
   );
   const [loadCache, setLoadCache] = useState(section === "caching");
   const [problem, setProblem] = useState<EditorProblem>();
-  const [aliasName, setName] = useState(current ? name : "");
+  const [aliasName, setAliasName] = useState(current ? name : "");
   const [alias, setAlias] = useState<Alias>(
     current ?? { strategy: "direct", targets: [{}] },
   );
@@ -184,7 +184,7 @@ export function AliasEditor({
             alias={alias}
             change={change}
             name={aliasName}
-            setName={setName}
+            setName={setAliasName}
             editing={!!current}
             data={data}
             models={models}

@@ -25,6 +25,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
       })),
     );
     page = await context.newPage();
+    const coverage = await require("./coverage.cjs")(page, "monitoring");
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.name));
@@ -165,6 +166,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
       })
       .waitFor();
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } finally {
     await page?.unrouteAll({ behavior: "wait" });
     await browser.close();

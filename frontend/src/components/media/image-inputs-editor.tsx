@@ -77,12 +77,8 @@ export function ImageInputsEditor({
     onChange(next);
   }
   async function select(slot: Slot, files: File[], index?: number) {
-    const replaced =
-      slot === "references"
-        ? index == null
-          ? undefined
-          : references[index]
-        : value[slot];
+    const previousReference = index == null ? undefined : references[index];
+    const replaced = slot === "references" ? previousReference : value[slot];
     const size =
       bytes -
       (replaced?.file.size ?? 0) +
@@ -267,17 +263,7 @@ export function ImageInputsEditor({
           )}
         </div>
       )}
-      {source && (
-        <small>
-          {!masks
-            ? "Masks are unavailable for this target."
-            : !isPNG
-              ? "Use a PNG source to add an edit mask."
-              : !mask
-                ? "Optional mask · Upload a PNG matching the source dimensions. Make the edit area fully transparent."
-                : "Transparent areas guide the edit. Without pixel protection, the model may also change other areas."}
-        </small>
-      )}
+      {source && <small>{maskHint(masks, !!isPNG, !!mask)}</small>}
       {mask && source && masks && (
         <>
           <Checkbox
@@ -310,4 +296,12 @@ export function ImageInputsEditor({
       )}
     </div>
   );
+}
+
+function maskHint(masks: boolean, isPNG: boolean, hasMask: boolean) {
+  if (!masks) return "Masks are unavailable for this target.";
+  if (!isPNG) return "Use a PNG source to add an edit mask.";
+  if (!hasMask)
+    return "Optional mask · Upload a PNG matching the source dimensions. Make the edit area fully transparent.";
+  return "Transparent areas guide the edit. Without pixel protection, the model may also change other areas.";
 }

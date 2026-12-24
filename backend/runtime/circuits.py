@@ -60,9 +60,10 @@ async def describe(
         .where(table.owner == owner, table.revision == revision)
         .order_by(col(table.connection), col(table.model))
     ):
-        state = (
-            "open" if row.retry_at > now else "half_open" if row.retry_at else "closed"
-        )
+        if row.retry_at > now:
+            state = "open"
+        else:
+            state = "half_open" if row.retry_at else "closed"
         result.setdefault(row.connection, []).append(
             Health(
                 model=row.model or None,

@@ -43,7 +43,10 @@ async def alias_command(
     aliases = {**row.config.get("aliases", {}), args.name: alias.model_dump()}
     preview = row.model_copy(update={"config": {**row.config, "aliases": aliases}})
     config = db.configuration(preview)
-    change = "unchanged" if alias == current else "update" if current else "create"
+    if alias == current:
+        change = "unchanged"
+    else:
+        change = "update" if current else "create"
     result = {
         "name": args.name,
         "revision": row.revision,

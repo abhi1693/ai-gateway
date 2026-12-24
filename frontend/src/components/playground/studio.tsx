@@ -45,8 +45,8 @@ export function Studio({
   );
   const [speechMode, setSpeechMode] = useState(false);
   const [draft, setDraft] = useState(initial.draft ?? "");
-  const [opts, configure] = useState(initial.options);
-  const [raw, setJSON] = useState<string | null>(null);
+  const [opts, setOpts] = useState(initial.options);
+  const [raw, setRaw] = useState<string | null>(null);
   const [panel, setPanel] = useState(
     () => matchMedia("(min-width: 1320px)").matches,
   );
@@ -58,26 +58,26 @@ export function Studio({
     small.addEventListener("change", resized);
     return () => small.removeEventListener("change", resized);
   }, []);
-  const [tab, select] = useState<Tab>("Settings");
+  const [tab, setTab] = useState<Tab>("Settings");
   const [focus, setFocus] = useState<string>();
-  const [modified, mark] = useState(false);
+  const [modified, setModified] = useState(false);
   const [settingsChanged, setSettingsChanged] = useState(false);
-  const [showSettings, expand] = useState(!initial.chat);
+  const [showSettings, setShowSettings] = useState(!initial.chat);
   const targets = useTargets(ctx, opts.output, initial);
   const inputs = useInputs(targets, opts, initial.source);
   function open(section: Tab) {
-    select(section);
+    setTab(section);
     setPanel(true);
   }
   const onSaved = useCallback(
     (saved: ChatDetail) => {
-      if (raw !== null) configure(savedOptions(saved.request));
+      if (raw !== null) setOpts(savedOptions(saved.request));
       setSettingsChanged(false);
       setLines(resultLines(saved));
       setDraft("");
-      setJSON(null);
-      mark(false);
-      expand(false);
+      setRaw(null);
+      setModified(false);
+      setShowSettings(false);
       inputs.reset();
     },
     [inputs.reset, raw],
@@ -133,8 +133,8 @@ export function Studio({
     if (patch.output === "speech") return setSpeechMode(true);
     changed();
     setSettingsChanged(true);
-    configure((old) => ({ ...old, ...patch }));
-    if (patch.output) expand(true);
+    setOpts((old) => ({ ...old, ...patch }));
+    if (patch.output) setShowSettings(true);
   }
   function compose(text: string) {
     changed();
@@ -143,11 +143,11 @@ export function Studio({
   function change(next: Line[]) {
     changed();
     setLines(next);
-    mark(true);
+    setModified(true);
   }
-  function setRaw(next: string | null) {
+  function updateRaw(next: string | null) {
     changed();
-    setJSON(next);
+    setRaw(next);
   }
   function edit(m: Line) {
     if (m.role === "user" && !m.parts?.length && !draft && !native) {
@@ -155,7 +155,7 @@ export function Studio({
       compose(m.text);
       document.querySelector<HTMLTextAreaElement>(".pg-input")?.focus();
     } else if (native && value) {
-      setRaw(JSON.stringify(value.request, null, 2));
+      updateRaw(JSON.stringify(value.request, null, 2));
       open("Request");
     } else {
       setFocus(m.id);
@@ -168,9 +168,9 @@ export function Studio({
       const photo = await savedPhoto(file.filename, file.url);
       inputs.reset(photo);
       compose("");
-      setRaw(null);
+      updateRaw(null);
       update({ output: "image", image: {}, search: false });
-      expand(true);
+      setShowSettings(true);
     } catch (e) {
       chat.report((e as Error).message);
     } finally {
@@ -403,7 +403,7 @@ export function Studio({
                       <Icon icon={Braces} />
                       Edit JSON request
                     </Button>
-                    <Button variant="quiet" onClick={() => setRaw(null)}>
+                    <Button variant="quiet" onClick={() => updateRaw(null)}>
                       Back to composer
                     </Button>
                   </div>
@@ -431,7 +431,7 @@ export function Studio({
                       <Button
                         variant="quiet"
                         className="pg-media-toggle"
-                        onClick={() => expand(true)}
+                        onClick={() => setShowSettings(true)}
                       >
                         <Icon icon={Settings2} />
                         Output settings
@@ -517,12 +517,12 @@ export function Studio({
               lines,
               change,
               tab,
-              select,
+              select: setTab,
               value,
               request,
               validate,
               raw,
-              setRaw,
+              setRaw: updateRaw,
             }}
             validation={chat.validation}
             checking={chat.checking}

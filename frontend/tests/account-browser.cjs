@@ -70,6 +70,7 @@ async function run({ origin, cookies, first }) {
       })),
     );
     const p = await ctx.newPage();
+    const coverage = await require("./coverage.cjs")(p, "account");
     p.setDefaultTimeout(7000);
     p.on("pageerror", (e) => errors.push(e.message));
     const link = (name) => p.getByRole("link", { name, exact: true });
@@ -86,6 +87,7 @@ async function run({ origin, cookies, first }) {
       await p.locator(".chart-tooltip").waitFor({ state: "hidden" });
     };
     const shot = async (name) => {
+      await coverage?.snapshot();
       await checkPageSpacing(p, name);
       await checkTables(p, name);
       assert(
@@ -969,6 +971,7 @@ async function run({ origin, cookies, first }) {
     await another.reload();
     assert.equal(new URL(another.url()).pathname, "/w/" + first + "/tokens");
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } finally {
     await browser.close();
   }

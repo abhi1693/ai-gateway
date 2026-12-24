@@ -16,6 +16,7 @@ import browser_sessions as sessions
 import database as db
 import httpx
 import jwt
+from api_errors import error_response
 from async_work import TLS, compute, decode
 from browser_sessions import FLOW, cookie
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -305,7 +306,10 @@ def auth_routes(
         return await start(request, register=False)
 
     @api.post(
-        "/auth/register", operation_id="registerAccount", response_model=Registration
+        "/auth/register",
+        operation_id="registerAccount",
+        response_model=Registration,
+        responses={403: error_response("The registration origin is invalid.")},
     )
     async def register_account(request: Request) -> Response:
         if request.headers.get("origin") != request_origin(request):
@@ -582,7 +586,10 @@ def auth_routes(
         return response
 
     @api.put(
-        "/auth/accounts/{account_id}", operation_id="labelAccount", status_code=204
+        "/auth/accounts/{account_id}",
+        operation_id="labelAccount",
+        status_code=204,
+        responses={404: error_response("The account is no longer signed in.")},
     )
     async def label_account(
         request: Request, account_id: str, body: sessions.AccountLabel

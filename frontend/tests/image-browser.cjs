@@ -47,6 +47,7 @@ async function run({
     })),
   );
   const p = await context.newPage();
+  const coverage = await require("./coverage.cjs")(p, "image");
   p.setDefaultTimeout(10000);
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
@@ -57,6 +58,7 @@ async function run({
     p.getByLabel("Choose " + input, { exact: true }).setInputFiles(files);
   const preview = (name) => get("img", name + " preview");
   const capture = async (name, width) => {
+    await coverage?.snapshot();
     await p.setViewportSize({ width, height: 900 });
     await p.evaluate(() => document.fonts.ready);
     await checkPageSpacing(p, name);
@@ -303,6 +305,7 @@ async function run({
     assert(await button("Add reference images").isDisabled());
     await capture("ratio", 360);
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } catch (error) {
     console.error(errors, (await p.locator("body").innerText()).slice(-1300));
     if (process.env.BROWSER_ARTIFACTS)

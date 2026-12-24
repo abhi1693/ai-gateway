@@ -5,13 +5,14 @@ export const number = (value?: number | null) =>
     ? "Unknown"
     : value.toLocaleString(undefined, { maximumFractionDigits: 1 });
 
-export const ms = (value?: number | null) =>
-  value == null
-    ? "Unknown"
-    : value >= 1000
-      ? (value / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
-        " s"
-      : number(value) + " ms";
+export function ms(value?: number | null) {
+  if (value == null) return "Unknown";
+  if (value < 1000) return number(value) + " ms";
+  return (
+    (value / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+    " s"
+  );
+}
 
 export const date = (unix: number) =>
   new Date(unix * 1000).toLocaleString(undefined, {
@@ -31,5 +32,7 @@ export const usd = (value?: number | null) =>
 export const label = (s: string) =>
   s.replaceAll("_", " ").replace(/^./, (v) => v.toUpperCase());
 
-export const rating = (j: Job) =>
-  j.accepted == null ? "Unrated" : j.accepted ? "Accepted" : "Rejected";
+export function rating(j: Job) {
+  if (j.accepted == null) return "Unrated";
+  return j.accepted ? "Accepted" : "Rejected";
+}

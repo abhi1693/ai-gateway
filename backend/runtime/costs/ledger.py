@@ -52,13 +52,10 @@ def calculator(
     at: float,
 ) -> Pricing:
     contract = binding.resolve(model) if binding else None
-    channel = (
-        "subscription"
-        if (binding and binding.subscription) or info.get("subscription")
-        else "local"
-        if binding and binding.local
-        else "api"
-    )
+    if binding and binding.subscription or info.get("subscription"):
+        channel = "subscription"
+    else:
+        channel = "local" if binding and binding.local else "api"
     rates = [
         r
         for r in price_book(contract, info, at)

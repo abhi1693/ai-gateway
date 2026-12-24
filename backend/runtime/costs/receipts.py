@@ -274,7 +274,10 @@ class _UsageCharges:
         details.update(lines=self.lines, basis="Usage × effective rates")
         if self.missing:
             details["reason"] = " · ".join(dict.fromkeys(self.missing))
-        state = "partial" if self.missing else "estimated" if self.total else "free"
+        if self.missing:
+            state = "partial"
+        else:
+            state = "estimated" if self.total else "free"
         return Receipt(
             state if self.lines else "unknown",
             usd(self.total) if self.lines else None,

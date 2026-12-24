@@ -25,6 +25,7 @@ async function run({ origin, workspace, cookies }) {
     })),
   );
   const p = await context.newPage();
+  const coverage = await require("./coverage.cjs")(p, "aliases");
   p.setDefaultTimeout(8000);
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
@@ -33,6 +34,7 @@ async function run({ origin, workspace, cookies }) {
     link = (n) => get("link", n);
   const pick = (n, v) => choose(get("combobox", n), v);
   const snap = async (name, width = 1440) => {
+    await coverage?.snapshot();
     await p.setViewportSize({ width, height: 900 });
     await p.evaluate(() => document.fonts.ready);
     await checkPageSpacing(p, name);
@@ -304,6 +306,7 @@ async function run({ origin, workspace, cookies }) {
       "4",
     );
     assert.deepEqual(errors, []);
+    await coverage?.finish();
   } catch (error) {
     console.error(errors, p.url(), await p.locator("body").innerText());
     throw error;

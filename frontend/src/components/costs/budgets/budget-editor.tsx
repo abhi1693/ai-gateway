@@ -1,5 +1,6 @@
 "use client";
 
+import { tidy } from "./amount";
 import { confirmed } from "@/components/notifications";
 
 import {
@@ -33,7 +34,6 @@ import {
   type Kind,
   kinds,
   modes,
-  tidy,
   label,
   type Unit,
   unitName,
@@ -72,7 +72,7 @@ export function BudgetEditor({
   subscription?: WindowBudget;
   close: () => void;
 }>) {
-  const [selected, select] = useState(subscription?.subscription.name);
+  const [selected, setSelected] = useState(subscription?.subscription.name);
 
   const accounts = subscriptionAccounts(ctx);
   const current = accounts.find((a) => a.name === selected);
@@ -90,7 +90,9 @@ export function BudgetEditor({
     String(existing?.safety_margin_pct ?? 10),
   );
   const [period, setPeriod] = useState<Unit>(existing?.period ?? "month");
-  const [countText, setCount] = useState(String(existing?.period_count ?? 1));
+  const [countText, setCountText] = useState(
+    String(existing?.period_count ?? 1),
+  );
   const count = Number(countText);
   const [provider, setProvider] = useState(existing?.provider ?? "");
   const refresh = useRefreshCosts();
@@ -134,10 +136,10 @@ export function BudgetEditor({
           value={selected ? "subscription" : scope}
           onChange={(e) => {
             if (e.target.value === "subscription") {
-              select(accounts[0]?.name);
+              setSelected(accounts[0]?.name);
               return;
             }
-            select(undefined);
+            setSelected(undefined);
             setScope(e.target.value as Kind);
             setProvider("");
           }}
@@ -174,7 +176,7 @@ export function BudgetEditor({
         <SubscriptionForm
           ctx={ctx}
           subscription={current}
-          select={select}
+          select={setSelected}
           close={close}
           scope={target}
         />
@@ -298,7 +300,7 @@ export function BudgetEditor({
                           required
                           inputMode="numeric"
                           value={countText}
-                          onChange={(e) => setCount(e.target.value)}
+                          onChange={(e) => setCountText(e.target.value)}
                         />
                         <Select
                           aria-label="Reset unit"

@@ -699,11 +699,11 @@ def docx_file(text: str, out: io.BytesIO) -> None:
     doc = Document()
     doc.core_properties.author = "AI Gateway"
     for level, line in blocks(text):
-        paragraph = (
-            doc.add_heading(level=level)
-            if level > 0
-            else doc.add_paragraph(style="List Bullet" if level < 0 else "Normal")
-        )
+        if level > 0:
+            paragraph = doc.add_heading(level=level)
+        else:
+            style = "List Bullet" if level < 0 else "Normal"
+            paragraph = doc.add_paragraph(style=style)
         for value, strong in inline(line):
             run = paragraph.add_run(value)
             if strong:

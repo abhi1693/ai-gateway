@@ -46,7 +46,7 @@ function cadence(b: Row) {
 }
 
 export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
-  const [editing, edit] = useState<Row | "new" | null>(null);
+  const [editing, setEditing] = useState<Row | "new" | null>(null);
   const { rows } = useSubscriptions(ctx);
   const refresh = useRefreshCosts();
   const scoped = "owner" in ctx.data;
@@ -59,14 +59,14 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
         ctx.options,
       ),
   });
-  const close = () => edit(null);
+  const close = () => setEditing(null);
   const actions = (b: Row, name: string) => (
     <div className="actions">
       <IconButton
         label={"Edit budget for " + name + " · " + cadence(b)}
         icon={Pencil}
         variant="quiet"
-        onClick={() => edit(b)}
+        onClick={() => setEditing(b)}
       />
       <Confirm
         compact
@@ -100,7 +100,11 @@ export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
     </div>
   );
   const add = (
-    <Button variant="primary" disabled={!data} onClick={() => edit("new")}>
+    <Button
+      variant="primary"
+      disabled={!data}
+      onClick={() => setEditing("new")}
+    >
       <Icon icon={Plus} />
       New budget
     </Button>

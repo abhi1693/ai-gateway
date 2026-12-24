@@ -11,8 +11,8 @@ export function Messages({
   busy,
 }: Readonly<MessagesProps>) {
   const [role, setRole] = useState<Role>("system");
-  const [active, select] = useState(focus);
-  useEffect(() => select(focus), [focus]);
+  const [active, setActive] = useState(focus);
+  useEffect(() => setActive(focus), [focus]);
   useEffect(() => {
     if (active) document.getElementById("pg-edit-" + active)?.focus();
   }, [active]);
@@ -124,7 +124,7 @@ export function Messages({
                 ? [m, ...lines]
                 : [...lines, m],
             );
-            select(m.id);
+            setActive(m.id);
           }}
         >
           <Icon icon={Plus} />

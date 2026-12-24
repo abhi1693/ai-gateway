@@ -20,7 +20,7 @@ export function AliasSections({
 }>) {
   const alias = ctx.data.aliases[name];
   const canEvaluate = alias.published !== false && alias.enabled !== false;
-  const [selected, setPage] = useState<(typeof tabs)[number]>("Overview");
+  const [selected, setSelected] = useState<(typeof tabs)[number]>("Overview");
   const page = selected === "Evaluate" && !canEvaluate ? "Overview" : selected;
   return (
     <>
@@ -33,7 +33,7 @@ export function AliasSections({
               type="button"
               variant="quiet"
               aria-current={page === t ? "page" : undefined}
-              onClick={() => setPage(t)}
+              onClick={() => setSelected(t)}
             >
               {t}
             </Button>
