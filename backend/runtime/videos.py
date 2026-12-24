@@ -197,8 +197,13 @@ def install(
             data = [describe(store.describe(job), job) for job in rows]
             return JSONResponse(queue_pages.listing(data, more), headers=PRIVATE)
 
-    @api.get(PATH + "/{video_id}")
-    @api.delete(PATH + "/{video_id}")
+    missing = {"description": "Video not found."}
+
+    @api.get(PATH + "/{video_id}", responses={404: missing})
+    @api.delete(
+        PATH + "/{video_id}",
+        responses={404: missing, 202: {"description": "Cancellation is pending."}},
+    )
     @endpoint
     async def status(request: Request, video_id: str) -> JSONResponse:
         key = identifier(video_id)
@@ -213,7 +218,10 @@ def install(
             describe(view, job), status_code=202 if pending else 200, headers=PRIVATE
         )
 
-    @api.get(PATH + "/{video_id}/content")
+    @api.get(
+        PATH + "/{video_id}/content",
+        responses={400: {"description": "Unsupported video variant."}, 404: missing},
+    )
     @endpoint
     async def content(request: Request, video_id: str) -> Response:
         if request.query_params.get("variant", "video") != "video":

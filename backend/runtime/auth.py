@@ -269,11 +269,9 @@ def auth_routes(
                 raise TypeError("Expected an identity provider JSON object")
             return document
 
-    async def metadata() -> dict[str, Any]:
-        if not cfg:
-            raise HTTPException(503, SIGN_IN_UNAVAILABLE)
+    async def metadata(config: Login) -> dict[str, Any]:
         doc = await get_json(
-            "GET", cfg.issuer.rstrip("/") + "/.well-known/openid-configuration"
+            "GET", config.issuer.rstrip("/") + "/.well-known/openid-configuration"
         )
         for field in (
             "prompt_values_supported",
@@ -283,10 +281,10 @@ def auth_routes(
             if field in doc and not isinstance(doc[field], list):
                 raise ValueError
         if (
-            doc["issuer"] != cfg.issuer
+            doc["issuer"] != config.issuer
             or "S256" not in doc.get("code_challenge_methods_supported", ["S256"])
-            or cfg.method
-            not in doc.get("token_endpoint_auth_methods_supported", [cfg.method])
+            or config.method
+            not in doc.get("token_endpoint_auth_methods_supported", [config.method])
         ):
             raise ValueError
         for key in ["authorization_endpoint", "token_endpoint", "jwks_uri"]:
@@ -312,7 +310,7 @@ def auth_routes(
         404: error_response("The account is no longer signed in."),
     }
 
-    @api.get("/auth/login", include_in_schema=False)
+    @api.get("/auth/login", include_in_schema=False, responses=origin_errors)
     async def login(request: Request) -> Response:
         return await start(request, register=False)
 
@@ -367,7 +365,7 @@ def auth_routes(
         origin = request_origin(request)
         assert cfg is not None
         try:
-            doc = await metadata()
+            doc = await metadata(cfg)
         except errors:
             raise HTTPException(503, "Identity provider unavailable") from None
         flow_cookie, state, nonce, verifier = [
@@ -435,7 +433,7 @@ def auth_routes(
         )
         return response
 
-    @api.get("/auth/callback", include_in_schema=False)
+    @api.get("/auth/callback", include_in_schema=False, responses=origin_errors)
     async def callback(request: Request) -> RedirectResponse:
         origin = request_origin(request)
         if not cfg:
@@ -472,7 +470,7 @@ def auth_routes(
                     return redirect(origin, return_path(existing, "cancelled"))
             if len(q.getlist("code")) != 1 or not q["code"] or "error" in q:
                 raise ValueError
-            doc = await metadata()
+            doc = await metadata(cfg)
             data = {
                 "grant_type": "authorization_code",
                 "code": q["code"],

@@ -130,6 +130,19 @@ async def pending(
         raise HTTPException(503, "upload_unavailable") from None
 
 
+def ordered_part_ids(data: Payload, parts: dict[str, int]) -> list[str]:
+    ids = data.get("part_ids")
+    if (
+        data.keys() - {"part_ids", "md5"}
+        or not isinstance(ids, list)
+        or len(ids) != len(parts)
+        or not all(isinstance(i, str) for i in ids)
+        or set(ids) != parts.keys()
+    ):
+        raise HTTPException(400, "invalid_upload")
+    return ids
+
+
 def assemble(
     rows: Sequence[Record],
     ids: list[str],
@@ -161,13 +174,11 @@ def install(
 ) -> None:
     # Only multipart part uploads need the larger wire limit.
     post_metadata = partial(api.post, max_body_size=LIMIT)
+    post_part = partial(api.post, max_body_size=WIRE_LIMIT)
 
     oversized = {"description": "The request exceeds the upload size limit."}
-    pending_errors: dict[int | str, dict[str, Any]] = {
-        404: {"description": "The pending upload was not found or has expired."},
-        413: oversized,
-        503: {"description": "The stored upload is unavailable."},
-    }
+    missing = {"description": "The pending upload was not found or has expired."}
+    unavailable = {"description": "The stored upload is unavailable."}
 
     @post_metadata(
         PATH,
@@ -233,11 +244,12 @@ def install(
             session.add(row)
         return result(view)
 
-    @api.post(
+    @post_part(
         RESOURCE + "/parts",
-        max_body_size=WIRE_LIMIT,
         responses={
-            **pending_errors,
+            404: missing,
+            413: oversized,
+            503: unavailable,
             400: {
                 "description": "The file part is invalid or exceeds the declared upload size."
             },
@@ -270,11 +282,15 @@ def install(
     @post_metadata(
         RESOURCE + "/complete",
         responses={
-            **pending_errors,
+            404: missing,
+            413: oversized,
+            503: unavailable,
             400: {"description": "The parts, checksum or batch file are invalid."},
         },
     )
-    @post_metadata(RESOURCE + "/cancel", responses=pending_errors)
+    @post_metadata(
+        RESOURCE + "/cancel", responses={404: missing, 413: oversized, 503: unavailable}
+    )
     @endpoint
     async def finish(request: Request, upload_id: str) -> JSONResponse:
         cancel = request.url.path.endswith("/cancel")
@@ -284,15 +300,7 @@ def install(
         async with transaction(meter) as session:
             row, (view, parts) = await pending(session, meter, upload_id)
             if data is not None:
-                ids = data.get("part_ids")
-                if (
-                    data.keys() - {"part_ids", "md5"}
-                    or not isinstance(ids, list)
-                    or len(ids) != len(parts)
-                    or not all(isinstance(i, str) for i in ids)
-                    or set(ids) != parts.keys()
-                ):
-                    raise HTTPException(400, "invalid_upload")
+                ids = ordered_part_ids(data, parts)
                 rows = (
                     await session.exec(
                         select(Record).where(col(Record.id).in_(parts.keys()))

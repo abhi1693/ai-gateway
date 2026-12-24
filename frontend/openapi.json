@@ -14845,6 +14845,16 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cache settings changed. Refresh before clearing the cache."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -15100,6 +15110,16 @@
             },
             "description": "Cache not found."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cache settings changed. Refresh before clearing the cache."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -15174,6 +15194,16 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cache not found."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -15183,6 +15213,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cache inspection is unavailable."
           }
         },
         "summary": "Entries"
@@ -15243,6 +15283,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cache inspection is unavailable."
           }
         },
         "summary": "Answer"

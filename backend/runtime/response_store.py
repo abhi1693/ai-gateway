@@ -293,10 +293,17 @@ def input_page(items: list[Payload], params: QueryParams) -> bytes:
 
 
 def install(api: FastAPI, endpoint: Endpoint) -> None:
-    @api.post("/v1/responses/{response_id}/cancel")
-    @api.get("/v1/responses/{response_id}/input_items")
-    @api.get("/v1/responses/{response_id}")
-    @api.delete("/v1/responses/{response_id}")
+    path = "/v1/responses/{response_id}"
+    invalid = {"description": "The requested operation or options are invalid."}
+    missing = {"description": "The response was not found."}
+    unavailable = {"description": "The stored response is unavailable."}
+
+    @api.post(path + "/cancel", responses={400: invalid, 404: missing})
+    @api.get(
+        path + "/input_items", responses={400: invalid, 404: missing, 503: unavailable}
+    )
+    @api.get(path, responses={400: invalid, 404: missing, 503: unavailable})
+    @api.delete(path, responses={400: invalid, 404: missing})
     @endpoint
     async def resource(request: Request, response_id: str) -> Response:
         if re.fullmatch("resp_bg_[a-f0-9]{32}", response_id):

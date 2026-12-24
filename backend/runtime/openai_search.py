@@ -23,12 +23,13 @@ def _record_call(
     if kind != "search":
         return
     values = action.get("queries") or [action.get("query")]
-    if isinstance(values, list):
-        for query in values:
-            if len(queries) >= 10:
-                break
-            if isinstance(query, str) and query:
-                queries.append(query[:512])
+    if not isinstance(values, list):
+        return
+    for query in values:
+        if len(queries) >= 10:
+            break
+        if isinstance(query, str) and query:
+            queries.append(query[:512])
 
 
 def _source(note: dict[str, Any]) -> dict[str, str] | None:

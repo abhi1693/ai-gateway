@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 import content_files
@@ -116,7 +117,13 @@ def result(body: Payload) -> JSONResponse:
 
 
 def install(api: FastAPI, endpoint: store.Endpoint) -> None:
-    @api.post(PATH, max_body_size=content_files.TEXT_LIMIT)
+    post = partial(api.post, max_body_size=content_files.TEXT_LIMIT)
+    invalid = {"description": "Invalid conversation request."}
+    oversized = {"description": "The conversation request exceeds the size limit."}
+    missing = {"description": "The conversation or requested item was not found."}
+    unavailable = {"description": "The stored conversation is unavailable."}
+
+    @post(PATH, responses={400: invalid, 413: oversized})
     @endpoint
     async def create(request: Request) -> JSONResponse:
         meter: Meter = request.scope["token_meter"]
@@ -136,9 +143,12 @@ def install(api: FastAPI, endpoint: store.Endpoint) -> None:
         await store.commit(meter, conversation=conv)
         return result(conv.view)
 
-    @api.get(RESOURCE)
-    @api.delete(RESOURCE)
-    @api.post(RESOURCE, max_body_size=content_files.TEXT_LIMIT)
+    @api.get(RESOURCE, responses={404: missing, 503: unavailable})
+    @api.delete(RESOURCE, responses={404: missing})
+    @post(
+        RESOURCE,
+        responses={400: invalid, 404: missing, 413: oversized, 503: unavailable},
+    )
     @endpoint
     async def resource(request: Request, conversation_id: str) -> JSONResponse:
         meter: Meter = request.scope["token_meter"]
@@ -153,8 +163,10 @@ def install(api: FastAPI, endpoint: store.Endpoint) -> None:
             await store.commit(meter, conversation=conv)
         return result(conv.view)
 
-    @api.get(ITEMS)
-    @api.post(ITEMS, max_body_size=content_files.TEXT_LIMIT)
+    @api.get(ITEMS, responses={404: missing, 503: unavailable})
+    @post(
+        ITEMS, responses={400: invalid, 404: missing, 413: oversized, 503: unavailable}
+    )
     @endpoint
     async def collection(request: Request, conversation_id: str) -> JSONResponse:
         meter: Meter = request.scope["token_meter"]
@@ -172,8 +184,8 @@ def install(api: FastAPI, endpoint: store.Endpoint) -> None:
         await store.commit(meter, conversation=conv)
         return result(queue_pages.listing(added, False))
 
-    @api.get(ITEMS + "/{item_id}")
-    @api.delete(ITEMS + "/{item_id}")
+    @api.get(ITEMS + "/{item_id}", responses={404: missing, 503: unavailable})
+    @api.delete(ITEMS + "/{item_id}", responses={404: missing, 503: unavailable})
     @endpoint
     async def single(
         request: Request, conversation_id: str, item_id: str

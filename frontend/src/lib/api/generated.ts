@@ -6745,7 +6745,7 @@ export const clearWorkspaceCache = async (cacheRevision: CacheRevision, options?
 
 export const getClearWorkspaceCacheMutationKey = () => ['clearWorkspaceCache'] as const;
 
-export const getClearWorkspaceCacheMutationOptions = <TError = HTTPValidationError,
+export const getClearWorkspaceCacheMutationOptions = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearWorkspaceCache>>, TError,ClearWorkspaceCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
 ): UseMutationOptions<Awaited<ReturnType<typeof clearWorkspaceCache>>, TError,ClearWorkspaceCacheMutationVariables, TContext> => {
 
@@ -6774,11 +6774,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type ClearWorkspaceCacheMutationResult = NonNullable<Awaited<ReturnType<typeof clearWorkspaceCache>>>
     export type ClearWorkspaceCacheMutationBody = CacheRevision
-    export type ClearWorkspaceCacheMutationError = HTTPValidationError
+    export type ClearWorkspaceCacheMutationError = ErrorDetail | HTTPValidationError
     export type ClearWorkspaceCacheMutationVariables = {data: CacheRevision}
 
     /** @summary Clear All */
-export const useClearWorkspaceCache = <TError = HTTPValidationError,
+export const useClearWorkspaceCache = <TError = ErrorDetail | HTTPValidationError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearWorkspaceCache>>, TError,ClearWorkspaceCacheMutationVariables, TContext>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof clearWorkspaceCache>>,
@@ -7128,11 +7128,11 @@ export const getListCacheEntriesQueryKey = (cid: string,
     const queryKey = [
     `/api/workspace/caching/connections/${cid}/entries`, ...(params ? [params] : [])
     ] as const;
-    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listCacheEntries>>, HTTPValidationError>;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listCacheEntries>>, ErrorDetail | HTTPValidationError>;
     }
 
 
-export const getListCacheEntriesQueryOptions = <TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(cid: string,
+export const getListCacheEntriesQueryOptions = <TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = ErrorDetail | HTTPValidationError>(cid: string,
     params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>>, request?: SecondParameter<typeof request>}
 ) => {
 
@@ -7152,11 +7152,11 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListCacheEntriesQueryResult = NonNullable<Awaited<ReturnType<typeof listCacheEntries>>>
-export type ListCacheEntriesQueryError = HTTPValidationError
+export type ListCacheEntriesQueryError = ErrorDetail | HTTPValidationError
 
 
 /** @summary Entries */
-export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     params: undefined |  ListCacheEntriesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -7168,7 +7168,7 @@ export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheE
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> }
 /** @summary Entries */
-export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -7180,13 +7180,13 @@ export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheE
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> }
 /** @summary Entries */
-export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCacheEntries>>, TError> }
 /** @summary Entries */
-export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = HTTPValidationError>(
+export function useListCacheEntries<TData = Awaited<ReturnType<typeof listCacheEntries>>, TError = ErrorDetail | HTTPValidationError>(
  cid: string,
     params?: ListCacheEntriesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCacheEntries>>, TError, TData>>, request?: SecondParameter<typeof request>}
  , queryClient?: QueryClient

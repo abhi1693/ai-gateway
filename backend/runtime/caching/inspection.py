@@ -71,7 +71,14 @@ def install(
             raise HTTPException(503, UNAVAILABLE)
         return store, cache.limits(owner, cid, connection).bucket
 
-    @api.get(path, operation_id="listCacheEntries")
+    @api.get(
+        path,
+        operation_id="listCacheEntries",
+        responses={
+            404: error_response("Cache not found."),
+            503: error_response(UNAVAILABLE),
+        },
+    )
     async def entries(
         cid: CacheID,
         response: Response,
@@ -89,7 +96,7 @@ def install(
     @api.get(
         path + "/{trace}",
         operation_id="getCachedAnswer",
-        responses={404: error_response("This cached response is no longer available.")},
+        responses={404: error_response(MISSING), 503: error_response(UNAVAILABLE)},
     )
     async def answer(
         cid: CacheID,

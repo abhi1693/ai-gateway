@@ -281,6 +281,12 @@ def install(
             ok = False
         return TestResult(ok=ok, duration_ms=round((time.monotonic() - start) * 1000))
 
+    def require_connection(cfg: Configuration, cid: str) -> Connection:
+        connection = cache.connection(cfg, cid)
+        if connection is None:
+            raise HTTPException(404, CACHE_NOT_FOUND)
+        return connection
+
     async def save(
         owner: str, body: SaveConnection, cid: str | None = None
     ) -> ConnectionID:
@@ -290,8 +296,7 @@ def install(
             cfg = saved(row, body.revision)
             if cid == "local":
                 raise HTTPException(409, "The router manages the Local cache.")
-            if cid and cid not in cfg.connections:
-                raise HTTPException(404, CACHE_NOT_FOUND)
+            previous = require_connection(cfg, cid) if cid else None
             if any(
                 key != cid and value.name.casefold() == body.name.casefold()
                 for key, value in cache.connections(cfg)
@@ -300,7 +305,6 @@ def install(
             if cid is None and len(cfg.connections) >= 32:
                 raise HTTPException(409, "This workspace already has 32 custom caches.")
             cid = cid or secrets.token_hex(16)
-            previous = cfg.connections.get(cid)
             if previous and previous.driver != body.driver:
                 raise HTTPException(
                     409, "Create a new connection to change the driver."
@@ -378,8 +382,7 @@ def install(
         async with AsyncSession(engine) as s, s.begin():
             row = await db.require_workspace(s, user["owner"], lock=True)
             cfg = saved(row, revision)
-            if not cache.connection(cfg, cid):
-                raise HTTPException(404, CACHE_NOT_FOUND)
+            require_connection(cfg, cid)
             if references(row, cid):
                 raise HTTPException(
                     409,
@@ -412,21 +415,24 @@ def install(
             update(row, cfg)
         await cache.purge(user["owner"], "connection", cid)
 
+    stale = error_response("Cache settings changed. Refresh before clearing the cache.")
+
     @api.post(
         CONNECTIONS + "/{cid}/clear",
         operation_id="clearCache",
-        responses={404: error_response(CACHE_NOT_FOUND)},
+        responses={404: error_response(CACHE_NOT_FOUND), 409: stale},
     )
     async def clear(
         cid: CacheID, body: CacheRevision, user: Annotated[dict[str, Any], session]
     ) -> Purged:
         async with AsyncSession(engine) as s, s.begin():
             row = await db.require_workspace(s, user["owner"], lock=True)
-            if not cache.connection(saved(row, body.revision), cid):
-                raise HTTPException(404, CACHE_NOT_FOUND)
+            require_connection(saved(row, body.revision), cid)
         return Purged(removed=await cache.purge(user["owner"], "connection", cid))
 
-    @api.post(WORKSPACE + "/clear", operation_id="clearWorkspaceCache")
+    @api.post(
+        WORKSPACE + "/clear", operation_id="clearWorkspaceCache", responses={409: stale}
+    )
     async def clear_all(
         body: CacheRevision, user: Annotated[dict[str, Any], session]
     ) -> Purged:
