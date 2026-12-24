@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { comboAction, nextOption } from "../option-navigation";
 import { Input } from "./input";
 import { Check, ChevronDown, Search } from "lucide-react";
 
@@ -161,36 +162,44 @@ export function Combobox({
     onChange(item.value);
   }
   function move(direction: 1 | -1, start: number) {
-    for (let n = 1; n <= items.length; n++) {
-      const next = (start + n * direction + items.length) % items.length;
-      if (!items[next].disabled) {
-        setActive(next);
-        return;
-      }
-    }
+    const next = nextOption(
+      items.length,
+      start,
+      direction,
+      (i) => !!items[i].disabled,
+    );
+    if (next >= 0) setActive(next);
+  }
+  function arrow(direction: 1 | -1) {
+    if (open) return move(direction, index);
+    setQuery("");
+    if (current < 0) move(direction, -1);
   }
   function keyboard(e: KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing || disabled) return;
-    if (e.key === "Escape" && open) {
-      e.preventDefault();
-      e.stopPropagation();
-      dismiss();
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (!open) setQuery("");
-      else if (index >= 0) choose(items[index]);
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const down = e.key === "ArrowDown";
-      if (!open) {
-        setQuery("");
-        if (current < 0) move(down ? 1 : -1, down ? -1 : 0);
-      } else move(down ? 1 : -1, index);
-    } else if (open && !query && (e.key === "Home" || e.key === "End")) {
-      e.preventDefault();
-      if (e.key === "Home") move(1, -1);
-      else move(-1, 0);
-    } else if (open && e.key === "Tab") dismiss();
+    const action = comboAction(e.key, open, !!query);
+    if (!action) return;
+    if (action !== "leave") e.preventDefault();
+    switch (action) {
+      case "dismiss":
+        e.stopPropagation();
+        return dismiss();
+      case "leave":
+        return dismiss();
+      case "open":
+        return setQuery("");
+      case "select":
+        if (index >= 0) choose(items[index]);
+        return;
+      case "next":
+        return arrow(1);
+      case "previous":
+        return arrow(-1);
+      case "first":
+        return move(1, -1);
+      case "last":
+        return move(-1, -1);
+    }
   }
   const activeId = open && index >= 0 ? id + "-" + index : undefined;
   return (

@@ -20,6 +20,6 @@ const path = resolve(
 );
 await writeFile(
   path,
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Gateway · Shared controls</title><style>${asset(".css")}</style><body><div id="root"></div><script>${asset(".js").replaceAll("</script", "<\\/script")}</script></body></html>`,
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Gateway · Shared controls</title><style>${asset(".css")}</style><body><div id="root"></div><script>${asset(".js").replaceAll("</script", String.raw`<\/script`)}</script></body></html>`,
 );
 console.log(path);

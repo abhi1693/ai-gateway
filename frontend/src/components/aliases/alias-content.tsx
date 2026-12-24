@@ -211,16 +211,15 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
       ]);
   }
   if (row.decision) {
-    facts.push([
-      "Decision model",
-      row.decision.connection + "/" + row.decision.model,
-    ]);
-    facts.push([
-      "Decision cache",
-      row.decision_cache_seconds
-        ? row.decision_cache_seconds + " seconds"
-        : "Off",
-    ]);
+    facts.push(
+      ["Decision model", row.decision.connection + "/" + row.decision.model],
+      [
+        "Decision cache",
+        row.decision_cache_seconds
+          ? row.decision_cache_seconds + " seconds"
+          : "Off",
+      ],
+    );
     if (row.routine_tiebreak)
       facts.push(["Routine tie preference", row.routine_tiebreak]);
   }
@@ -249,8 +248,10 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
   ]
     .filter(Boolean)
     .join(" · ");
-  facts.push(["Validation", validation || "Off"]);
-  facts.push(["Streaming", row.streaming === false ? "Blocked" : "Allowed"]);
+  facts.push(
+    ["Validation", validation || "Off"],
+    ["Streaming", row.streaming === false ? "Blocked" : "Allowed"],
+  );
   function searchMode() {
     if (row.web_search === "enable") return "Always on";
     return row.web_search === "deny" ? "Blocked" : "On request";
@@ -276,8 +277,10 @@ function policyFacts(row: Alias, strategy: AliasStrategy, searxng: boolean) {
     if (row.structured_output === "require") return "Required";
     return row.structured_output === "deny" ? "Blocked" : "On request";
   }
-  facts.push(["Structured output", outputPolicy()]);
-  facts.push(["Image permissions", imageSummary(row)]);
+  facts.push(
+    ["Structured output", outputPolicy()],
+    ["Image permissions", imageSummary(row)],
+  );
   const budgets = [
     row.deadline_ms && row.deadline_ms + " ms",
     row.max_calls && row.max_calls + " calls",

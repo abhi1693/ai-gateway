@@ -14,7 +14,9 @@ export function playgroundDefaults(
   const name = params.get(image ? "imageTarget" : "target") ?? "";
   if (
     name.length > 320 ||
-    !/^[a-zA-Z0-9_-]{1,48}(?:\/[^/\s\x00-\x1f][^\x00-\x1f]{0,255})?$/.test(name)
+    !/^[a-zA-Z0-9_-]{1,48}(?:\/[^/\s\x00-\x08\x0e-\x1f][^\x00-\x1f]{0,255})?$/.test(
+      name,
+    )
   )
     return {};
   return { image, target: name };

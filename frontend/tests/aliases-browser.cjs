@@ -99,7 +99,9 @@ async function run({ origin, workspace, cookies }) {
     await button("Move Primary down").click();
     await snap("nested-failover");
     const mode = () =>
-      get("combobox", "Failover policy").getAttribute("data-value");
+      get("combobox", "Failover policy").evaluate(
+        (element) => element.dataset.value,
+      );
     const rates = p.getByLabel("Rate limits (429)", { exact: true });
     const outages = p.getByLabel("Server errors (5xx)", { exact: true });
     const failover = p.locator(".alias-card").filter({ has: rates });
@@ -188,7 +190,9 @@ async function run({ origin, workspace, cookies }) {
     await p.goto(base + "/aliases/answer/edit");
     await p.locator('.alias-target [data-value="blocked"]').first().waitFor();
     assert.equal(
-      await get("combobox", "Failover policy").getAttribute("data-value"),
+      await get("combobox", "Failover policy").evaluate(
+        (element) => element.dataset.value,
+      ),
       "custom",
     );
     assert.equal(
@@ -257,7 +261,9 @@ async function run({ origin, workspace, cookies }) {
     assert.deepEqual(saved.task_rules, { summarize: ["m"] });
     await p.goto(base + "/aliases/temporary/edit");
     assert.equal(
-      await get("combobox", "Access").getAttribute("data-value"),
+      await get("combobox", "Access").evaluate(
+        (element) => element.dataset.value,
+      ),
       "Disabled",
     );
     assert.equal(

@@ -31,7 +31,12 @@ import {
   type Challenge,
   type AccountDefaults,
 } from "@/lib/api/generated";
-import type { Approval } from "./subscriptions";
+import {
+  type Approval,
+  signInDetails,
+  reconnectHint,
+  pollFailure,
+} from "./subscriptions";
 import { OpenRouterCodeForm } from "./open-router-code-form";
 
 type Attempt = Challenge & { name: string };
@@ -54,11 +59,7 @@ export function SubscriptionForm({
   const grok = provider === "xai";
   const google = provider === "gemini";
   const openrouter = provider === "openrouter";
-  let brand: string;
-  if (openrouter) brand = "OpenRouter";
-  else if (google) brand = "Google";
-  else if (grok) brand = "Grok";
-  else brand = "ChatGPT";
+  const { brand, authorization, setup, prefix } = signInDetails(provider);
   const [project, setProject] = useState("");
   const [pending, setPending] = useState<Attempt>();
   const [approval, setApproval] = useState<Approval>();
@@ -75,10 +76,8 @@ export function SubscriptionForm({
   const update = useAccountUpdate({ options, data, run });
   const [draft, setDraft] = useState<AccountDefaults>();
   const renaming = !!reconnect && reconnect !== name;
-  const connectionPrefix =
-    grok || google || openrouter ? "provider-" : "codex-";
   const target = reconnect
-    ? "/providers/connections/" + connectionPrefix + reconnect
+    ? "/providers/connections/" + prefix + reconnect
     : groupHref(provider);
   const router = useStartOpenRouter({ ...auth, mutation: { gcTime: 0 } });
   const gemini = useStartGemini(auth);
@@ -148,47 +147,45 @@ export function SubscriptionForm({
     if (!pending || paused) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    async function check(attempt: string) {
+    const { attempt, name: accountName } = pending;
+    function handleFailure(error: unknown) {
+      const problem = error instanceof ApiError ? error : undefined;
+      const action = pollFailure(problem?.status);
+      if (action === "sign-in") {
+        location.replace("/");
+        return;
+      }
+      notifyError(
+        problem?.message ?? "Connection interrupted. Try checking again.",
+      );
+      if (action === "restart") setPending(undefined);
+      else setPaused(true);
+    }
+    async function check() {
       setChecking(true);
       try {
         const result = await poll({ attempt });
         if (stopped) return;
-        if (result.status === "connected") {
-          visit(
-            "/providers/connections/" +
-              (grok ? "provider-" : "codex-") +
-              encodeURIComponent(pending!.name),
-          );
-          confirmed(
-            reconnect ? "Provider reconnected." : "Provider connected.",
-          );
+        if (result.status !== "connected") {
+          timer = setTimeout(check, 3000);
           return;
         }
-        timer = setTimeout(() => check(attempt), 3000);
-      } catch (e) {
-        if (stopped) return;
-        if (e instanceof ApiError && e.status === 401) {
-          location.replace("/");
-          return;
-        }
-        notifyError(
-          e instanceof ApiError
-            ? e.message
-            : "Connection interrupted. Try checking again.",
+        visit(
+          "/providers/connections/" + prefix + encodeURIComponent(accountName),
         );
-        if (e instanceof ApiError && [400, 404, 409].includes(e.status))
-          setPending(undefined);
-        else setPaused(true);
+        confirmed(reconnect ? "Provider reconnected." : "Provider connected.");
+      } catch (e) {
+        if (!stopped) handleFailure(e);
       } finally {
         if (!stopped) setChecking(false);
       }
     }
-    timer = setTimeout(() => check(pending.attempt), 2500);
+    timer = setTimeout(check, 2500);
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [pending, poll, retry, paused, reconnect]);
+  }, [pending, poll, retry, paused, reconnect, prefix]);
 
   async function cancel() {
     if (!pending) return;
@@ -228,30 +225,6 @@ export function SubscriptionForm({
   function submitLabel() {
     if (reconnect) return "Save changes";
     return starting ? "Starting…" : "Continue with " + brand;
-  }
-  function setupHint() {
-    if (openrouter)
-      return "Disconnecting removes the saved key here. Revoke unused keys on OpenRouter.";
-    if (google)
-      return "Enable the Generative Language API in this project. Google requests Cloud access.";
-    return grok
-      ? "Approve the device code only on xAI’s site."
-      : "Enable device code authorization in ChatGPT security settings if prompted.";
-  }
-  function reconnectHint() {
-    if (renaming) return "Save the new name before reauthorizing.";
-    return google
-      ? "Use Continue with Google to change your Cloud project."
-      : "Use this to renew your authorization and apply these settings.";
-  }
-  function authorizationHint() {
-    if (openrouter)
-      return "Approve a new API key on OpenRouter. Choose a credit limit and expiration there. Your OpenRouter balance pays for requests.";
-    if (google)
-      return "Use your Google Cloud project for Gemini API quota and billing.";
-    return grok
-      ? "Connect an eligible Grok subscription. The approval screen may say Grok Build."
-      : "Use your ChatGPT subscription through Codex. No API key is needed.";
   }
   return (
     <>
@@ -318,7 +291,7 @@ export function SubscriptionForm({
         >
           <div className="detail-layout">
             <DetailSection title="Connection" icon={Plug}>
-              {!reconnect && <p className="auth-info">{authorizationHint()}</p>}
+              {!reconnect && <p className="auth-info">{authorization}</p>}
               <div className="provider-fields">
                 <AccountName
                   data={data}
@@ -370,13 +343,13 @@ export function SubscriptionForm({
                       <Link2 />
                       {starting ? "Starting…" : "Continue with " + brand}
                     </Button>
-                    <small>{reconnectHint()}</small>
+                    <small>{reconnectHint(renaming, google)}</small>
                   </div>
                 )}
               </div>
               <small className="auth-help">
                 {" "}
-                {setupHint()} Your workspace’s personal tokens can use connected
+                {setup} Your workspace’s personal tokens can use connected
                 accounts.
               </small>
               {reconnect && (

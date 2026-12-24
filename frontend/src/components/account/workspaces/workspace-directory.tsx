@@ -52,102 +52,100 @@ export function WorkspaceDirectory({
     );
   }, []);
   return (
-    <>
-      <Table<DirectoryRow>
-        label="workspaces"
-        rows={rows}
-        rowId={(w) => w.id}
-        compact
-        empty="Create a workspace to get started."
-        columns={[
-          {
-            label: "Name",
-            value: (w) => w.name,
-            render: (w) => (
-              <div className="workspace-name">
-                <Icon icon={PanelsTopLeft} />
-                <Link href={workspaceHref(w.id)}>{w.name}</Link>
-                {w.is_default && <Badge>Default</Badge>}
-              </div>
-            ),
+    <Table<DirectoryRow>
+      label="workspaces"
+      rows={rows}
+      rowId={(w) => w.id}
+      compact
+      empty="Create a workspace to get started."
+      columns={[
+        {
+          label: "Name",
+          value: (w) => w.name,
+          render: (w) => (
+            <div className="workspace-name">
+              <Icon icon={PanelsTopLeft} />
+              <Link href={workspaceHref(w.id)}>{w.name}</Link>
+              {w.is_default && <Badge>Default</Badge>}
+            </div>
+          ),
+        },
+        {
+          label: "Description",
+          value: (w) => w.description,
+          render: (w) => (
+            <span className="workspace-description">
+              {w.description || "—"}
+            </span>
+          ),
+        },
+        {
+          label: "Spend · month",
+          value: (w) => Number(w.usage?.known ?? -1),
+          render: (w) => {
+            if (activity.isPending) return "…";
+            if (activity.error) return "Unavailable";
+            return <WorkspaceCost row={w} />;
           },
-          {
-            label: "Description",
-            value: (w) => w.description,
-            render: (w) => (
-              <span className="workspace-description">
-                {w.description || "—"}
-              </span>
-            ),
-          },
-          {
-            label: "Spend · month",
-            value: (w) => Number(w.usage?.known ?? -1),
-            render: (w) => {
-              if (activity.isPending) return "…";
-              if (activity.error) return "Unavailable";
-              return <WorkspaceCost row={w} />;
-            },
-          },
-          {
-            label: "API tokens",
-            value: (w) => w.token_count,
-            render: (w) => (
-              <Link
-                href={workspaceHref(w.id, "/tokens")}
-                className="workspace-count"
-                aria-label={w.name + " API tokens, " + w.token_count}
-              >
-                <Icon icon={KeyRound} />
-                {w.token_count}
-              </Link>
-            ),
-          },
-          {
-            label: "Actions",
-            rowAction: true,
-            render: (w) => (
-              <div className="actions">
-                {!w.is_default && (
-                  <IconButton
-                    icon={Star}
-                    label={"Make " + w.name + " default"}
-                    disabled={ctx.busy}
-                    onClick={() =>
-                      void ctx.run(
-                        () =>
-                          choose.mutateAsync({
-                            workspaceId: w.id,
-                            data: { version: w.version },
-                          }),
-                        "Default workspace updated.",
-                      )
-                    }
-                  />
-                )}
+        },
+        {
+          label: "API tokens",
+          value: (w) => w.token_count,
+          render: (w) => (
+            <Link
+              href={workspaceHref(w.id, "/tokens")}
+              className="workspace-count"
+              aria-label={w.name + " API tokens, " + w.token_count}
+            >
+              <Icon icon={KeyRound} />
+              {w.token_count}
+            </Link>
+          ),
+        },
+        {
+          label: "Actions",
+          rowAction: true,
+          render: (w) => (
+            <div className="actions">
+              {!w.is_default && (
                 <IconButton
-                  icon={Pencil}
-                  label={"Edit " + w.name}
+                  icon={Star}
+                  label={"Make " + w.name + " default"}
                   disabled={ctx.busy}
-                  onClick={() => edit({ action: "edit", item: w })}
-                />
-                <IconButton
-                  icon={Trash2}
-                  variant="danger"
-                  label={"Delete " + w.name}
-                  title={
-                    w.is_default
-                      ? "Choose another default workspace before deleting this one."
-                      : "Delete " + w.name
+                  onClick={() =>
+                    void ctx.run(
+                      () =>
+                        choose.mutateAsync({
+                          workspaceId: w.id,
+                          data: { version: w.version },
+                        }),
+                      "Default workspace updated.",
+                    )
                   }
-                  disabled={ctx.busy || w.is_default}
-                  onClick={() => edit({ action: "delete", item: w })}
                 />
-              </div>
-            ),
-          },
-        ]}
-      />
-    </>
+              )}
+              <IconButton
+                icon={Pencil}
+                label={"Edit " + w.name}
+                disabled={ctx.busy}
+                onClick={() => edit({ action: "edit", item: w })}
+              />
+              <IconButton
+                icon={Trash2}
+                variant="danger"
+                label={"Delete " + w.name}
+                title={
+                  w.is_default
+                    ? "Choose another default workspace before deleting this one."
+                    : "Delete " + w.name
+                }
+                disabled={ctx.busy || w.is_default}
+                onClick={() => edit({ action: "delete", item: w })}
+              />
+            </div>
+          ),
+        },
+      ]}
+    />
   );
 }

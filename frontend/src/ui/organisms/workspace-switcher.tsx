@@ -9,6 +9,7 @@ import {
   Settings2,
   Plus,
 } from "lucide-react";
+import { nextOption } from "../option-navigation";
 import { Button, Icon, Link } from "../atoms";
 import { SearchField } from "../molecules/fields";
 
@@ -57,14 +58,12 @@ export function WorkspaceSwitcher({
       if (!items.length) return;
       e.preventDefault();
       const index = items.indexOf(e.target as HTMLAnchorElement);
-      function nextIndex() {
-        if (index < 0) return e.key === "ArrowDown" ? 0 : items.length - 1;
-        return (
-          (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
-          items.length
-        );
-      }
-      items[nextIndex()].focus();
+      const next = nextOption(
+        items.length,
+        index,
+        e.key === "ArrowDown" ? 1 : -1,
+      );
+      items[next]?.focus();
     }
   }
   return (

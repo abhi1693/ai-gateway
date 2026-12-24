@@ -162,7 +162,7 @@ async function run({ origin, workspace, cookies, trace, request }) {
     await page.clock.fastForward(5_100);
     await page
       .getByRole("cell", {
-        name: new RegExp("^Notebook " + (previous + 1) + "\\b"),
+        name: new RegExp(String.raw`^Notebook ${previous + 1}\b`),
       })
       .waitFor();
     assert.deepEqual(errors, []);
