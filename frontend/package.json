@@ -35,7 +35,7 @@
     "esbuild": "0.28.2",
     "monocart-coverage-reports": "3.3.2",
     "orval": "8.54.0",
-    "playwright": "1.64.1",
+    "playwright": "1.66.1",
     "prettier": "3.10.3",
     "typescript": "7.1.2"
   }
