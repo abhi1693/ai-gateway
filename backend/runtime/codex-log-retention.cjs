@@ -97,7 +97,14 @@ async function run(directory) {
     }
   }
   await Promise.all([next(), next()]);
-  setTimeout(() => run(directory), 30000);
+  setTimeout(start, 30000, directory);
+}
+
+function start(directory) {
+  run(directory).catch((error) => {
+    console.error(JSON.stringify({ event: "codex_log_retention_failed", code: error.code || "unknown" }));
+    process.exitCode = 1;
+  });
 }
 
 if (!isMainThread) {
@@ -108,7 +115,7 @@ if (!isMainThread) {
   if (process.argv[2] !== directory || require("node:fs").realpathSync(directory) !== directory) {
     throw new Error("Expected the gateway worker directory");
   }
-  run(directory);
+  start(directory);
 }
 
 module.exports = { retain, maintain, MAX_ROWS, MAX_BYTES, MAX_AGE_SECONDS };

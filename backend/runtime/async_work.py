@@ -6,11 +6,12 @@ import site
 import ssl
 import sys
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict, Unpack
 
-from anyio import CapacityLimiter, to_thread
+from anyio import CancelScope, CapacityLimiter, to_thread
 from anyio.lowlevel import RunVar
 from fastapi.responses import JSONResponse, Response
 from router_json import DecodeOptions, loads, render
@@ -80,16 +81,16 @@ async def file_io[T, **P](
 async def complete[T](operation: Awaitable[T]) -> T:
     """Propagate cancellation only after an irreversible operation has settled."""
     task = asyncio.ensure_future(operation)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-    result = task.result()
-    if cancelled:
-        raise asyncio.CancelledError
-    return result
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Defer repeated cancellation until the operation releases its resources.
+        with CancelScope(shield=True):
+            while not task.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(task)
+        task.result()
+        raise
 
 
 async def _isolated[T, **P](

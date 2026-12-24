@@ -1,6 +1,6 @@
 // Compile the actual controls into a standalone review file outside the Next export.
 import { build } from "esbuild";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 const result = await build({
@@ -15,9 +15,8 @@ const result = await build({
 });
 const asset = (ext) =>
   result.outputFiles.find((f) => f.path.endsWith(ext)).text;
-const path = resolve(
-  process.argv[2] ?? resolve(tmpdir(), "ai-gateway-controls.html"),
-);
+const directory = await mkdtemp(resolve(tmpdir(), "ai-gateway-gallery-"));
+const path = resolve(directory, "controls.html");
 await writeFile(
   path,
   `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Gateway · Shared controls</title><style>${asset(".css")}</style><body><div id="root"></div><script>${asset(".js").replaceAll("</script", String.raw`<\/script`)}</script></body></html>`,

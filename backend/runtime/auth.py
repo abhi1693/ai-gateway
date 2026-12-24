@@ -106,6 +106,7 @@ def challenge(verifier: str) -> str:
 def user_claims(
     token: str, keys: dict[str, Any], config: Login, nonce: str
 ) -> dict[str, Any]:
+    # Use the header only for key selection. No claims are read until verification.
     header = jwt.get_unverified_header(token)
     alg = header["alg"]
     if alg not in ALGS:
@@ -124,10 +125,13 @@ def user_claims(
     claims = jwt.decode(
         token,
         key,
-        algorithms=[alg],
+        algorithms=ALGS,
         audience=config.client_id,
         issuer=config.issuer,
-        options={"require": ["iss", "aud", "sub", "iat", "exp", "nonce"]},
+        options={
+            "verify_signature": True,
+            "require": ["iss", "aud", "sub", "iat", "exp", "nonce"],
+        },
     )
     aud = claims["aud"]
     if (

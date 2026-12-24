@@ -257,7 +257,7 @@ async function run({ origin, cookies, first }) {
       .getByRole("link", { name: "Default workspace costs this month" })
       .waitFor();
     assert.equal(
-      await p.getByText(/unpriced|unresolved|\d+ priced/i).count(),
+      await p.getByText(/unpriced|unresolved|\d priced/i).count(),
       0,
     );
     assert.equal(await p.getByText("No calls", { exact: true }).count(), 1);
@@ -610,7 +610,7 @@ async function run({ origin, cookies, first }) {
       .getByRole("link", { name: "Default workspace costs this month" })
       .waitFor();
     assert.equal(
-      await p.getByText(/unpriced|unresolved|\d+ priced/i).count(),
+      await p.getByText(/unpriced|unresolved|\d priced/i).count(),
       0,
     );
     await shot("account-mobile");

@@ -54,6 +54,14 @@ class Profile(Strict):
     encrypted_key: str | None = Field(default=None, repr=False)
 
 
+# Only RFC 1918 and RFC 4193 ranges qualify for private provider access.
+# ipaddress.is_private also includes non-routable special-use addresses.
+PRIVATE_NETWORKS = tuple(
+    ip_network(net)
+    for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+
+
 def private_endpoint(host: str) -> bool:
     try:
         address = ip_address(host)
@@ -62,10 +70,7 @@ def private_endpoint(host: str) -> bool:
         return (host.isidentifier() and host.isascii()) or host.endswith(
             (".svc.cluster.local", ".internal", ".lan", ".home.arpa")
         )
-    return address.is_loopback or any(
-        address in ip_network(net)
-        for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
-    )
+    return address.is_loopback or any(address in net for net in PRIVATE_NETWORKS)
 
 
 OPENAI_BASE = "https://api.openai.com/v1"

@@ -7,7 +7,7 @@ import re
 import signal
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
 
 import database as db
@@ -388,6 +388,7 @@ async def main() -> None:
         await serve(engine)
     except asyncio.CancelledError:
         LOG.info("Stopping metadata worker")
+        raise
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
         await engine.dispose()
@@ -398,4 +399,5 @@ if __name__ == "__main__":
 
     console.configure()
     LOG.info("Metadata worker started")
-    asyncio.run(main())
+    with suppress(asyncio.CancelledError):
+        asyncio.run(main())

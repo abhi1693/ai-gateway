@@ -14,7 +14,9 @@ export function JsonView({
           label={"Copy " + title.toLowerCase()}
         />
       </div>
-      <pre tabIndex={0}>{displayJSON(value)}</pre>
+      <pre aria-label={title} role="region">
+        {displayJSON(value)}
+      </pre>
     </section>
   );
 }

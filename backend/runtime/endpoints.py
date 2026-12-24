@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from pydantic import Field, field_validator
-from settings import Environment, Provider
+from settings import PRIVATE_NETWORKS, Environment, Provider
 
 
 class Destinations(Environment):
@@ -28,9 +28,9 @@ class Destinations(Environment):
         return values
 
 
-PRIVATE = tuple(
-    ip_network(net)
-    for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+# Cloud infrastructure addresses stay blocked even for explicitly approved hosts.
+BLOCKED_PLATFORM_ADDRESSES = frozenset(
+    (ip_address("fd00:ec2::254"), ip_address("168.63.129.16"))
 )
 BLOCKED_PORTS = {2375, 2376, 4501, 4502, 5432, *range(4600, 4664)}
 
@@ -84,7 +84,7 @@ def check_address(
     if isinstance(ip, IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
     if (
-        str(ip) in {"fd00:ec2::254", "168.63.129.16"}
+        ip in BLOCKED_PLATFORM_ADDRESSES
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_loopback
@@ -92,7 +92,7 @@ def check_address(
         or ip.is_unspecified
     ):
         raise ValueError
-    if any(ip in network for network in PRIVATE):
+    if any(ip in network for network in PRIVATE_NETWORKS):
         if approved_host(url, approved):
             return
         for entry in approved:

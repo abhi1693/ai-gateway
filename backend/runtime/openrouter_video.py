@@ -63,6 +63,21 @@ def controls(row: Mapping[str, object]) -> VideoControls:
     }
 
 
+async def _poll_job(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    meter: "Meter|None",
+    job_id: str,
+    poll: str,
+) -> dict[str, Any]:
+    # The remote API only exposes status by GET. Space requests after each response.
+    await asyncio.sleep(POLL_SECONDS)
+    job = await fetch(client, headers, meter, poll)
+    if job.get("id") != job_id or job.get("polling_url", poll) != poll:
+        raise VideoError("invalid_provider_response")
+    return job
+
+
 async def generate(
     client: httpx.AsyncClient,
     headers: dict[str, str],
@@ -88,10 +103,7 @@ async def generate(
         if job.get("polling_url") != poll:
             raise VideoError("invalid_provider_response")
         while job.get("status") in PENDING:
-            await asyncio.sleep(POLL_SECONDS)
-            job = await fetch(client, headers, meter, poll)
-            if job.get("id") != job_id or job.get("polling_url", poll) != poll:
-                raise VideoError("invalid_provider_response")
+            job = await _poll_job(client, headers, meter, job_id, poll)
         from chat_output import capture_usage
 
         capture_usage(job, meter)

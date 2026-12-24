@@ -64,7 +64,7 @@ function connection(provider_id) {
     provider_id,
     has_key: !p.local,
     oauth: null,
-    base_url: p.base_url || "http://inference.internal:11434/v1",
+    base_url: p.base_url || "https://inference.internal:11434/v1",
     concurrency: 8,
   };
 }
@@ -389,7 +389,7 @@ async function capture(browser, width, height) {
     if (req.method() === "PATCH" && s === "/api/workspace/connections/lab") {
       assert.equal(req.postDataJSON().name, "lab");
       const url = req.postDataJSON().settings.base_url;
-      assert.equal(url, "http://inference.lan:11434/v1");
+      assert.equal(url, "https://inference.lan:11434/v1");
       data.providers.lab.base_url = url;
       return r.fulfill({ json: { revision: ++data.revision } });
     }
@@ -1050,14 +1050,14 @@ async function capture(browser, width, height) {
   await secret.waitFor();
   const newFields = await providerFields();
   assert.equal(await secret.getAttribute("required"), null);
-  await endpoint.fill("http://inference.lan:11434/v1");
+  await endpoint.fill("https://inference.lan:11434/v1");
   await testConnection.click();
   await snap("provider-add-local", passed);
   assert.deepEqual(connectionTests.at(-1), {
     settings: {
       provider_id: "ollama",
       method: "keyless",
-      base_url: "http://inference.lan:11434/v1",
+      base_url: "https://inference.lan:11434/v1",
       concurrency: 8,
     },
   });
@@ -1090,18 +1090,18 @@ async function capture(browser, width, height) {
   assert(await editName.evaluate((field) => field.checkValidity()));
   assert.equal(
     await endpoint.inputValue(),
-    "http://inference.internal:11434/v1",
+    "https://inference.internal:11434/v1",
   );
   assert(await endpoint.isEditable());
   assert(newFields.includes("breaker"));
   assert.deepEqual(await providerFields(), newFields);
-  await endpoint.fill("http://inference.lan:11434/v1");
+  await endpoint.fill("https://inference.lan:11434/v1");
   await testConnection.click();
   await snap("provider-edit-local", passed);
   assert.equal(connectionTests.at(-1).account, "lab");
   assert.equal(connectionTests.at(-1).settings.method, "keyless");
   await button("Save changes").click();
-  await text("http://inference.lan:11434/v1").waitFor();
+  await text("https://inference.lan:11434/v1").waitFor();
   await snap("provider-local", text("No recorded requests"));
   data.providers.lab.has_key = true;
   data.providers.lab.base_url = "https://secure.lan/v1";

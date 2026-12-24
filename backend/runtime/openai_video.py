@@ -76,16 +76,19 @@ async def remove(client: httpx.AsyncClient, headers: dict[str, str], url: str) -
     # It must still run when the job is cancelled or its grant is revoked.
     try:
         client.cookies.clear()
-        async with (
-            asyncio.timeout(5),
-            client.stream("DELETE", url, headers=headers) as response,
-        ):
-            if response.status_code in (200, 204, 404):
+        async with asyncio.timeout(5):
+            request = client.build_request("DELETE", url, headers=headers)
+            response = await client.send(request, stream=True)
+            try:
+                status = response.status_code
+            finally:
+                await response.aclose()
+            if status in (200, 204, 404):
                 console.event(
                     logging.INFO,
                     event="hosted_video",
                     stage="cleanup",
-                    status=response.status_code,
+                    status=status,
                 )
                 return
     except (httpx.HTTPError, ValueError, OSError):
