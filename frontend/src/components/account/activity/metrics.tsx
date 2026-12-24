@@ -6,7 +6,7 @@ import type { ActivityReport, Usage } from "@/lib/api/generated";
 import { number } from "@/components/monitoring/format";
 import { compact } from "./metrics-config";
 
-export function Metrics({ data }: { data: ActivityReport }) {
+export function Metrics({ data }: Readonly<{ data: ActivityReport }>) {
   function metric(
     label: string,
     read: (m: Usage) => number | null,

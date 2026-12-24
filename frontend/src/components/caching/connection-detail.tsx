@@ -19,11 +19,11 @@ export function ConnectionDetail({
   ctx,
   config,
   row,
-}: {
+}: Readonly<{
   ctx: Context;
   config: WorkspaceCaching;
   row: ConnectionInfo;
-}) {
+}>) {
   const local = row.id === "local",
     primary = row.id === config.connection_id;
   const used = Object.entries(ctx.data.aliases)

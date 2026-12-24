@@ -10,7 +10,10 @@ import { date, label, number } from "@/components/monitoring/format";
 import { usd, type Scope, costLink } from "./shared";
 import { Corrections } from "./corrections";
 
-export function Receipt({ ctx, entry }: { ctx: Scope; entry: CallCost }) {
+export function Receipt({
+  ctx,
+  entry,
+}: Readonly<{ ctx: Scope; entry: CallCost }>) {
   const scoped = "owner" in ctx.data;
   const current =
     "owner" in ctx.data && entry.connection_id

@@ -161,7 +161,7 @@ def install(
 ) -> None:
     path = "/api/workspace/jobs"
 
-    @api.get(path, operation_id="listWorkspaceJobs", response_model=WorkspaceJobs)
+    @api.get(path, operation_id="listWorkspaceJobs")
     async def listing(
         response: Response,
         user: Annotated[dict[str, Any], session],
@@ -220,9 +220,7 @@ def install(
             counts=dict(counts),
         )
 
-    @api.get(
-        path + "/{job_id}", operation_id="getWorkspaceJob", response_model=WorkspaceJob
-    )
+    @api.get(path + "/{job_id}", operation_id="getWorkspaceJob")
     async def detail(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
     ) -> WorkspaceJob:
@@ -249,7 +247,6 @@ def install(
     @api.post(
         path + "/{job_id}/restart",
         operation_id="restartWorkspaceJob",
-        response_model=SubmittedJob,
         status_code=202,
         max_body_size=4096,
     )
@@ -275,7 +272,6 @@ def install(
     @api.post(
         path + "/{job_id}/cancel",
         operation_id="cancelWorkspaceJob",
-        response_model=WorkspaceJob,
     )
     async def cancel(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]
@@ -286,7 +282,6 @@ def install(
     @api.delete(
         path + "/{job_id}/result",
         operation_id="eraseWorkspaceJobResult",
-        response_model=WorkspaceJob,
     )
     async def erase(
         response: Response, job_id: JobId, user: Annotated[dict[str, Any], session]

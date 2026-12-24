@@ -46,14 +46,14 @@ async def test_moderation(storage, service, model):
             )
         assert str(req.url) == base + "/moderations"
         data = json.loads(req.content)
-        assert set(data) == {"input", "model"} and data["model"] == model
+        assert set(data) == {"input", "model"}
+        assert data["model"] == model
         items = data["input"]
         if items == "broken":
             return httpx.Response(200, json={"results": []})
         if isinstance(items, list) and isinstance(items[0], dict):
-            assert service == "openai" and items[1]["image_url"]["url"].startswith(
-                "data:image/png;base64,"
-            )
+            assert service == "openai"
+            assert items[1]["image_url"]["url"].startswith("data:image/png;base64,")
             items = "picture"
         rows = []
         for text in items if isinstance(items, list) else [items]:
@@ -87,7 +87,8 @@ async def test_moderation(storage, service, model):
         assert response.status_code == 200, response.text
         assert response.json()["model"] == "test"
         assert [r["flagged"] for r in response.json()["results"]] == [False, True]
-        assert "secret" not in response.text and "private" not in response.text
+        assert "secret" not in response.text
+        assert "private" not in response.text
         assert (
             c.post(PATH, json={"model": target, "input": "broken"}).status_code == 502
         )

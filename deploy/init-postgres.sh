@@ -1,6 +1,13 @@
 #!/bin/sh
 # Compose only. Initialize missing objects even after an interrupted first boot.
 set -eu
+if [ "${1:-}" = healthcheck ]; then
+    export PGPASSWORD
+    PGPASSWORD=$(cat /run/secrets/router-db)
+    test -n "$PGPASSWORD"
+    exec psql -w -h 127.0.0.1 -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT 1"
+fi
+
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(head -c 48 /dev/urandom | base64)
 (

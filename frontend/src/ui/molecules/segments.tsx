@@ -9,14 +9,14 @@ export function Segments<T extends string>({
   selected,
   onChange,
   variant = "group",
-}: {
+}: Readonly<{
   label: string;
   options: Partial<Record<T, string>>;
   counts?: Partial<Record<T, number>>;
   selected: T;
   onChange: (v: T) => void;
   variant?: "group" | "tabs";
-}) {
+}>) {
   const tabs = variant === "tabs";
   const Container = tabs ? "nav" : "div";
   return (

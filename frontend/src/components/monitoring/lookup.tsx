@@ -4,7 +4,9 @@ import { Search } from "lucide-react";
 import type { ListAccountLogsParams } from "@/lib/api/generated";
 import { list, requestLink, traceLink, tracePattern } from "./links";
 
-export function Lookup({ params }: { params: ListAccountLogsParams }) {
+export function Lookup({
+  params,
+}: Readonly<{ params: ListAccountLogsParams }>) {
   return (
     <search className="monitor-lookup" aria-label="Find request">
       <Form

@@ -39,7 +39,10 @@ import { ProviderAccounts } from "./provider-accounts";
 import { providerGroups, groupHref } from "./directory";
 import { Connect } from "./connect";
 
-export function ProviderContent({ ctx, view }: { ctx: Context; view: View }) {
+export function ProviderContent({
+  ctx,
+  view,
+}: Readonly<{ ctx: Context; view: View }>) {
   const { data, options, busy, run } = ctx;
 
   const remove = useDeleteProvider({ request: options });

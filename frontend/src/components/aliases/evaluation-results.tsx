@@ -8,11 +8,11 @@ export function EvaluationResults({
   rows,
   live,
   name,
-}: {
+}: Readonly<{
   rows: Row[];
   live: boolean;
   name: string;
-}) {
+}>) {
   return (
     <>
       {" "}

@@ -10,10 +10,10 @@ import { type Filters, format } from "./metrics-config";
 export function ModelBreakdown({
   data,
   filters,
-}: {
+}: Readonly<{
   data: ActivityReport;
   filters: Filters;
-}) {
+}>) {
   if (!data.model_totals.length) return null;
   return (
     <section className="account-panel model-breakdown" id="model-activity">

@@ -196,7 +196,8 @@ def test_genai_context_cache_variants_and_requests():
     assert p.quote(101, 10) == Decimal("0.002282")
     assert p.calculate({"input": 100, "output": 10}).amount == Decimal("0.00214")
     receipt = p.calculate({"input": 101, "output": 10, "cache_read": 10, "searches": 1})
-    assert receipt.state == "estimated" and receipt.amount == Decimal("0.005267")
+    assert receipt.state == "estimated"
+    assert receipt.amount == Decimal("0.005267")
     assert {r["source"] for r in receipt.details["lines"]} == {"genai-prices"}
     priority = calc(feeds, service_tier="priority")
     assert priority.calculate({"input": 101, "output": 10}).amount == Decimal(
@@ -235,7 +236,8 @@ def test_effective_prices_across_utc_midnight_and_peaks():
     feeds = {"genai-prices": feed(FEEDS["genai-prices"].parse(d), NOW + 10 * 3600)}
     start = NOW + 11 * 3600
     before = info(feeds, start - 1)
-    assert before["values"]["input_usd"] == 2 and start in before["expires"]
+    assert before["values"]["input_usd"] == 2
+    assert start in before["expires"]
     assert not price_book(None, before, start)
     assert info(feeds, start)["values"]["input_usd"] == 6
     assert info(feeds, start + 2 * 3600)["values"]["input_usd"] == 6
@@ -382,7 +384,8 @@ async def test_worker_snapshots_are_independent_and_scoped(storage, monkeypatch)
     failing = set()
 
     def send(request):
-        assert request.method == "GET" and "authorization" not in request.headers
+        assert request.method == "GET"
+        assert "authorization" not in request.headers
         url = str(request.url)
         if url == worker.BASE:
             return httpx.Response(
@@ -454,7 +457,8 @@ async def test_worker_snapshots_are_independent_and_scoped(storage, monkeypatch)
         assert info(feeds)["values"]["output_usd"] == 11
     failing.clear()
     await sync()
-    assert requests["genai-prices"] == 3 and requests["litellm"] == 2
+    assert requests["genai-prices"] == 3
+    assert requests["litellm"] == 2
     observer = Observer(storage, MonitoringSettings(metrics_token="x" * 40))
     await observer.sample(CONFIG)
     labels = {
@@ -496,7 +500,8 @@ async def test_price_from_worker_reaches_real_ledger(storage, monkeypatch):
     assert len(calls) == 1
     async with db.AsyncSession(storage) as s:
         row = (await s.exec(select(CostCall))).one()
-        assert row.state == "estimated" and row.usd == Decimal("0.000044")
+        assert row.state == "estimated"
+        assert row.usd == Decimal("0.000044")
         assert {line["source"] for line in row.details["lines"]} == {"genai-prices"}
 
 
@@ -533,7 +538,8 @@ def test_paired_thresholds_are_model_prices_not_synthetic_ids():
             ]
         }
     )
-    assert paired == simon and set(paired) == {"gemini/m"}
+    assert paired == simon
+    assert set(paired) == {"gemini/m"}
     detail = info({"portkey-gemini": feed(paired)}, provider="gemini")
     p = ledger.calculator(None, "m", detail, "chat", {}, None, NOW)
     assert p.calculate({"input": 2000, "output": 1}).amount == Decimal("0.002005")
@@ -570,7 +576,8 @@ def test_litellm_alias_and_identical_reasoning_rates():
     detail = info({"litellm": feed(rates)}, provider="gemini", name="alias")
     p = ledger.calculator(None, "alias", detail, "chat", {}, None, NOW)
     receipt = p.calculate({"input": 10, "output": 30})
-    assert receipt.state == "estimated" and receipt.amount == Decimal("0.00007")
+    assert receipt.state == "estimated"
+    assert receipt.amount == Decimal("0.00007")
     assert p.calculate({"input": 10, "output": 30, "reasoning": 31}).state == "partial"
 
 
@@ -597,7 +604,8 @@ def test_per_request_price_is_not_mistaken_for_a_free_media_model():
     p = ledger.calculator(None, "vendor/m", detail, "chat", {}, None, NOW)
     assert p.quote(100, 10) == Decimal("0.35")
     receipt = p.calculate({"input": 100, "output": 10})
-    assert receipt.state == "estimated" and receipt.amount == Decimal("0.35")
+    assert receipt.state == "estimated"
+    assert receipt.amount == Decimal("0.35")
     pricing["request"] = "invalid"
     assert not public_catalog(body)
     assert not FEEDS["litellm"].parse(
@@ -651,7 +659,8 @@ async def test_native_metered_turn_reads_the_same_snapshot(storage, monkeypatch)
     await socket.finish("t", "completed")
     async with db.AsyncSession(storage) as s:
         row = (await s.exec(select(CostCall))).one()
-        assert row.state == "estimated" and row.usd == Decimal("0.00022")
+        assert row.state == "estimated"
+        assert row.usd == Decimal("0.00022")
         assert row.details["lines"][0]["source"] == "genai-prices"
 
     assert await socket.start({"threadId": "t"}, 2) is None
@@ -670,8 +679,10 @@ async def test_native_metered_turn_reads_the_same_snapshot(storage, monkeypatch)
     await socket.close()
     async with db.AsyncSession(storage) as s:
         row = await s.get(CostCall, key)
-        assert row.outcome == "interrupted" and row.state == "partial"
-        assert row.tokens == 7 and row.usd == Decimal("0.00003")
+        assert row.outcome == "interrupted"
+        assert row.state == "partial"
+        assert row.tokens == 7
+        assert row.usd == Decimal("0.00003")
 
 
 def test_turn_usage_advances_cached_and_reasoning_counters_once():

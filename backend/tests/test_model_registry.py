@@ -60,14 +60,19 @@ def test_yaml_distinguishes_models_providers_and_access_paths():
     }
     entries = {v.id: v for v in items}
     primary, subscription = entries[STANDARD], entries[SUBSCRIPTION]
-    assert primary.id != subscription.id and primary.model_id == subscription.model_id
-    assert primary.facts.prices and not subscription.facts.prices
-    assert subscription.facts.context is None and not subscription.facts.efforts
+    assert primary.id != subscription.id
+    assert primary.model_id == subscription.model_id
+    assert primary.facts.prices
+    assert not subscription.facts.prices
+    assert subscription.facts.context is None
+    assert not subscription.facts.efforts
     assert "input_usd" not in store.hints(primary)  # variable tier
-    assert "audio" in primary.facts.inputs and "audio" not in subscription.facts.inputs
+    assert "audio" in primary.facts.inputs
+    assert "audio" not in subscription.facts.inputs
     direct = entries[offering_id("openai", False, VECTOR)]
     proxy = entries[offering_id("openrouter", False, "openai/" + VECTOR)]
-    assert direct.model_id == proxy.model_id and direct.id != proxy.id
+    assert direct.model_id == proxy.model_id
+    assert direct.id != proxy.id
     assert not proxy.facts.prices
     retiring = entries[offering_id("openai", False, "gpt-image-2")].facts.retirement
     assert retiring.shutdown == "2027-02-10"
@@ -141,8 +146,10 @@ models:
     facts = {item.provider: item.facts for item in items}
     proxy = facts["openrouter"]
     assert proxy.operation == "embedding"
-    assert proxy.name == "Default" and proxy.description == "Custom description."
-    assert proxy.family is None and proxy.context is None
+    assert proxy.name == "Default"
+    assert proxy.description == "Custom description."
+    assert proxy.family is None
+    assert proxy.context is None
     assert facts["openai"].family == "Vector"
 
 
@@ -234,7 +241,8 @@ async def test_republish_last_known_good_and_pin(storage, tmp_path):
     assert not (await history(storage))[0]["failed"]  # not due
     await store.synchronize(storage, now + 310, settings=cfg)
     info = await history(storage)
-    assert info[0]["failed"] and info[0]["id"] == old
+    assert info[0]["failed"]
+    assert info[0]["id"] == old
     file.write_text(
         initial.replace("name: GPT-6.3 Astra", "name: Revised display name")
     )
@@ -243,7 +251,8 @@ async def test_republish_last_known_good_and_pin(storage, tmp_path):
     assert not changes["requires_allow_removals"]
     assert (await history(storage))[0]["id"] == old
     new = await store.synchronize(storage, now + 311, settings=cfg, force=True)
-    assert new and new != old
+    assert new
+    assert new != old
     await store.pin(storage, old)
     assert not await store.synchronize(storage, now + 700, settings=cfg, force=True)
     assert next(r for r in await history(storage) if r["active"])["id"] == old
@@ -297,12 +306,14 @@ def test_authenticated_catalog_is_workspace_independent(storage):
         response = client.get("/api/account/catalog")
         assert response.headers["cache-control"] == "no-store"
         document = api.ModelRegistry.model_validate(response.json())
-        assert document.models and document.providers
+        assert document.models
+        assert document.providers
         assert all(m.creator == m.canonical_id.split("/")[0] for m in document.models)
         image = next(
             m for m in document.models if m.canonical_id == "openai/gpt-image-2"
         )
-        assert image.creator == "openai" and image.family == "GPT Image"
+        assert image.creator == "openai"
+        assert image.family == "GPT Image"
         assert any(o.provider == "openrouter" for o in image.offerings)
         offers = {o.id: o for m in document.models for o in m.offerings}
         assert {path.method for path in offers[STANDARD].media} == {
@@ -311,10 +322,13 @@ def test_authenticated_catalog_is_workspace_independent(storage):
         }
         assert [path.method for path in offers[SUBSCRIPTION].media] == ["codex"]
         vector = offers[offering_id("openai", False, VECTOR)]
-        assert vector.implemented and not vector.media
+        assert vector.implemented
+        assert not vector.media
         assert "provider.test" not in response.text
-        assert '"base_url"' not in response.text and "credentials" not in response.text
-        assert "accounts" not in response.json() and owner not in response.text
+        assert '"base_url"' not in response.text
+        assert "credentials" not in response.text
+        assert "accounts" not in response.json()
+        assert owner not in response.text
         assert client.get("/api/workspace/catalog").status_code == 400
         other = create(client)["id"]
         for wid in (owner, other):
@@ -403,14 +417,14 @@ async def test_local_catalog_follows_owned_workspaces_and_current_rules(storage)
         }
         assert all(m["model"] == model and m["context"] == 4096 for m in models)
         assert all(m["inputs"] is None and m["reasoning"] is None for m in models)
-        assert "private-endpoint" not in response.text and "secret" not in response.text
-        assert (
-            model.encode() not in public
-            and c.get("/api/account/catalog").content == public
-        )
+        assert "private-endpoint" not in response.text
+        assert "secret" not in response.text
+        assert model.encode() not in public
+        assert c.get("/api/account/catalog").content == public
         for owner in (first, second):
             workspace = c.get("/api/workspace/catalog", headers={SCOPE: owner}).json()
-            assert not workspace["accounts"] and not workspace["activity"]
+            assert not workspace["accounts"]
+            assert not workspace["activity"]
             assert workspace["local_models"] == [
                 m for m in models if m["workspace_id"] == owner
             ]
@@ -502,14 +516,10 @@ async def test_workspace_inventory_never_promotes_private_or_spoofed_ids(storage
     vector_id = offering_id("openai", False, VECTOR)
     assert set(with_view.accounts) == {STANDARD, SUBSCRIPTION, vector_id}
     assert [row.name for row in with_view.accounts[vector_id]] == ["official"]
-    assert (
-        with_view.accounts[STANDARD][0].name == "official"
-        and not with_view.accounts[STANDARD][0].enabled
-    )
-    assert (
-        with_view.accounts[SUBSCRIPTION][0].name == "plus"
-        and with_view.accounts[SUBSCRIPTION][0].enabled
-    )
+    assert with_view.accounts[STANDARD][0].name == "official"
+    assert not with_view.accounts[STANDARD][0].enabled
+    assert with_view.accounts[SUBSCRIPTION][0].name == "plus"
+    assert with_view.accounts[SUBSCRIPTION][0].enabled
     assert not api.WorkspaceCatalog.model_validate_json(
         await api.overlay(storage, second)
     ).accounts
@@ -604,9 +614,11 @@ async def test_serving_and_activity_link_only_real_permitted_calls(storage):
         assert "offering_id" not in c.get("/v1/traces", headers=AUTH).text
     details = await monitoring.details(storage, "local", trace)
     call = details.calls[0]
-    assert call.provider_id == "openai" and call.offering_id == STANDARD
+    assert call.provider_id == "openai"
+    assert call.offering_id == STANDARD
     assert call.model_id == stable_id("release", "openai/" + MODEL)
-    assert call.operation == "chat" and call.catalog_revision
+    assert call.operation == "chat"
+    assert call.catalog_revision
     now = int(time.time())
     bucket = now // 3600 * 3600 - 7200
     async with AsyncSession(storage) as s, s.begin():
@@ -636,11 +648,9 @@ async def test_serving_and_activity_link_only_real_permitted_calls(storage):
     assert observed.through == bucket + 3600
     await rollups.refresh(storage, now)
     totals = await stats(storage, 7)
-    assert (
-        len(totals) == 1
-        and totals[0]["calls"] == 1
-        and totals[0]["offering"] == STANDARD
-    )
+    assert len(totals) == 1
+    assert totals[0]["calls"] == 1
+    assert totals[0]["offering"] == STANDARD
     for private in ("primary", "local", trace, connection, "private-model"):
         assert private not in json.dumps(totals)
     async with AsyncSession(storage) as s, s.begin():
@@ -688,9 +698,11 @@ async def test_workspace_counts_are_scoped_and_aggregates_reconcile(storage):
     totals = await stats(storage, 1)
     assert len(totals) == 1
     by_provider = await stats(storage, 1, "provider")
-    assert by_provider[0]["provider"] == "openai" and "offering" not in by_provider[0]
+    assert by_provider[0]["provider"] == "openai"
+    assert "offering" not in by_provider[0]
     by_model = await stats(storage, 1, "model")
-    assert by_model[0]["model"] == "openai/" + MODEL and "provider" not in by_model[0]
+    assert by_model[0]["model"] == "openai/" + MODEL
+    assert "provider" not in by_model[0]
     assert by_model[0]["calls"] == by_provider[0]["calls"] == 2
     assert (
         totals[0]["calls"],
@@ -700,11 +712,9 @@ async def test_workspace_counts_are_scoped_and_aggregates_reconcile(storage):
     ) == (2, 1, 610, 2000)
     async with AsyncSession(storage) as s, s.begin():
         activity = await measurements.workspace_activity(s, "local", now)
-        assert (
-            len(activity) == 1
-            and activity[STANDARD][0].calls == 1
-            and activity[STANDARD][0].average_ms == 120
-        )
+        assert len(activity) == 1
+        assert activity[STANDARD][0].calls == 1
+        assert activity[STANDARD][0].average_ms == 120
         await s.delete(await s.get(db.MonitorHour, ("local", bucket)))
     await measurements.consolidate(storage, now, 0, 10)
     assert (await stats(storage, 1))[0]["average_ms"] == 1100
@@ -740,7 +750,8 @@ async def test_reassigned_listing_keeps_previous_model_measurements_separate(sto
         )
     await measurements.consolidate(storage, now, 0, 10)
     historical = await stats(storage, 1, "model")
-    assert len(historical) == 1 and historical[0]["model"] == old_id
+    assert len(historical) == 1
+    assert historical[0]["model"] == old_id
     async with AsyncSession(storage) as s:
         assert not await measurements.workspace_activity(s, "local", now)
 
@@ -783,13 +794,13 @@ async def test_workspace_media_is_per_connection_and_per_rule(storage):
     data = api.WorkspaceCatalog.model_validate_json(await api.overlay(storage, "local"))
     accounts = {a.name: a for a in data.accounts[STANDARD]}
     assert accounts["one"].operations == ["chat", "image"]
-    assert not accounts["one"].structured and not accounts["one"].image.image_mask
+    assert not accounts["one"].structured
+    assert not accounts["one"].image.image_mask
     assert accounts["one"].inputs == ["text", "image"]
-    assert accounts["two"].operations == ["chat", "video"] and not accounts["two"].image
-    assert (
-        accounts["three"].image.image_mask
-        and accounts["three"].image.image_max_inputs == 1
-    )
+    assert accounts["two"].operations == ["chat", "video"]
+    assert not accounts["two"].image
+    assert accounts["three"].image.image_mask
+    assert accounts["three"].image.image_max_inputs == 1
     assert not accounts["three"].image.image_references
     assert "video" not in accounts["three"].operations
 

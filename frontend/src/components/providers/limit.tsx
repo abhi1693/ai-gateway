@@ -22,7 +22,10 @@ function reset(seconds: number, now: number) {
   );
 }
 
-export function Limit({ item, now }: { item: UsageWindow; now: number }) {
+export function Limit({
+  item,
+  now,
+}: Readonly<{ item: UsageWindow; now: number }>) {
   const { used_percent, remaining, limit, resets_at } = item;
   const used =
     used_percent ??

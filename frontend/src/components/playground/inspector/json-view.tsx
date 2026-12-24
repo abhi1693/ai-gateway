@@ -1,7 +1,10 @@
 import { CopyButton } from "@/ui/molecules/fields";
 import { displayJSON, type Payload } from "@/components/playground/model";
 
-export function JsonView({ title, value }: { title: string; value: Payload }) {
+export function JsonView({
+  title,
+  value,
+}: Readonly<{ title: string; value: Payload }>) {
   return (
     <section className="pg-json">
       <div>

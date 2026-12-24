@@ -12,7 +12,9 @@ function rate(count: number, total: number) {
     : "—";
 }
 
-export function FailoverMetrics({ metrics: m }: { metrics?: Metrics | null }) {
+export function FailoverMetrics({
+  metrics: m,
+}: Readonly<{ metrics?: Metrics | null }>) {
   if (!m) return null;
   return (
     <>

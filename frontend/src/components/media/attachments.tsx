@@ -8,12 +8,12 @@ export function Attachments({
   setFiles,
   error,
   disabled,
-}: {
+}: Readonly<{
   files: File[];
   setFiles: (files: File[]) => void;
   error: (value: string) => void;
   disabled: boolean;
-}) {
+}>) {
   function add(next: File[]) {
     if (
       next.length > 6 ||

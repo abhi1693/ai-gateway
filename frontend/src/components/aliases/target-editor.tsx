@@ -1,3 +1,4 @@
+import { compareIdentifiers } from "@/lib/compare";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import type { Catalog, WorkspaceInfo } from "@/lib/api/generated";
@@ -30,7 +31,7 @@ export function TargetEditor({
   const failover = strategy === "failover";
   const children = Object.keys(sources.graph)
     .filter((id) => canNest(sources.graph, id, name))
-    .sort();
+    .sort(compareIdentifiers);
   function move(index: number, destination: number) {
     const next = [...targets];
     const [item] = next.splice(index, 1);

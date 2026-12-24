@@ -14,7 +14,7 @@ const conditions: Record<Condition, string> = {
 };
 const all = Object.keys(conditions) as Condition[];
 
-export function FailoverControls({ alias, change }: EditorProps) {
+export function FailoverControls({ alias, change }: Readonly<EditorProps>) {
   if (
     alias.targets.length === 1 &&
     !alias.targets[0].alias &&

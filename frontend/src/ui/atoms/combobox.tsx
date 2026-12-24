@@ -106,7 +106,7 @@ export function Combobox({
   onChange,
   children,
   ...props
-}: PickerProps) {
+}: Readonly<PickerProps>) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);

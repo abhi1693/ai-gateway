@@ -37,7 +37,7 @@ export function Table<T>({
   compact = false,
   pager,
   empty,
-}: {
+}: Readonly<{
   label: string;
   rows: T[];
   rowId?: (row: T) => string;
@@ -51,7 +51,7 @@ export function Table<T>({
   /** Provide server pagination or pass null to keep all rows in source order. */
   pager?: ReactNode;
   empty: string;
-}) {
+}>) {
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
   const definitions: ColumnDef<T>[] = columns.map((c) => ({

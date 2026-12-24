@@ -7,10 +7,10 @@ import { IconButton } from "@/ui/atoms";
 export function CopyButton({
   value,
   label = "Copy message",
-}: {
+}: Readonly<{
   value: string | (() => string);
   label?: string;
-}) {
+}>) {
   const { copy, copied } = useCopy(2200);
   return (
     <span className="copy-action">

@@ -109,7 +109,8 @@ async def test_upload_sdk_and_expiry(storage):
         assert pending.expires_at - pending.created_at == 3600
         part = await sdk.uploads.parts.create(pending.id, data=RAW)
         done = await sdk.uploads.complete(pending.id, part_ids=[part.id])
-        assert done.status == "completed" and done.file.bytes == len(RAW)
+        assert done.status == "completed"
+        assert done.file.bytes == len(RAW)
         expired = await sdk.uploads.create(**META)
         async with db.AsyncSession(storage) as session, session.begin():
             row = await session.get(db.StoredResponse, expired.id)

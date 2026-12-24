@@ -139,7 +139,6 @@ def install(
     endpoint: "Endpoint",
     read_result: ReadResult,
 ) -> None:
-    @api.post(PATH, max_body_size=content_files.TEXT_LIMIT)
     @endpoint
     async def create(request: Request) -> JSONResponse:
         if request.scope["job_queue"].stopping:
@@ -175,6 +174,10 @@ def install(
             status_code=202 if view["status"] in store.PENDING else 200,
             headers={**PRIVATE, "Location": PATH + "/" + data["id"]},
         )
+
+    api.add_api_route(
+        PATH, create, methods=["POST"], max_body_size=content_files.TEXT_LIMIT
+    )
 
     @api.get(PATH)
     @endpoint

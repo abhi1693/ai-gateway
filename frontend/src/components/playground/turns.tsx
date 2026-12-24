@@ -3,7 +3,7 @@ import { IconLink } from "@/ui/atoms";
 import type { ChatDetail } from "@/lib/api/generated";
 import { chatURL } from "./model";
 
-export function Turns({ value }: { value: ChatDetail }) {
+export function Turns({ value }: Readonly<{ value: ChatDetail }>) {
   const { chat, number } = value;
   if (chat.turns === 1) return null;
   return (

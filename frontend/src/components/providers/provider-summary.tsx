@@ -1,7 +1,9 @@
 import type { Profile } from "@/lib/api/generated";
 import { External } from "@/components/registry/external";
 
-export function ProviderSummary({ profile: p }: { profile: Profile }) {
+export function ProviderSummary({
+  profile: p,
+}: Readonly<{ profile: Profile }>) {
   return (
     <>
       <p className="catalog-intro">{p.description}</p>

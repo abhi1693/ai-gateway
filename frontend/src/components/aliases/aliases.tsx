@@ -4,7 +4,7 @@ import { recordId, type View } from "@/components/resources/records";
 import { Workspace } from "@/components/workspace/workspace";
 import { AliasContent } from "./alias-content";
 
-export function Aliases({ view }: { view: View }) {
+export function Aliases({ view }: Readonly<{ view: View }>) {
   return (
     <Workspace
       title="Aliases"

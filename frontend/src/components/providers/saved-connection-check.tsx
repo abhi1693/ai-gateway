@@ -8,11 +8,11 @@ export function SavedConnectionCheck({
   ctx,
   account,
   disabled = false,
-}: {
+}: Readonly<{
   ctx: Pick<Context, "options" | "busy">;
   account: string;
   disabled?: boolean;
-}) {
+}>) {
   const state = useConnectionCheck(ctx, account);
   return (
     <ConnectionCheck

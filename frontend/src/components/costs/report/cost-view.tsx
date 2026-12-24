@@ -96,10 +96,10 @@ function initial(scoped: boolean) {
 export function CostView({
   ctx,
   onFilter,
-}: {
+}: Readonly<{
   ctx: Scope;
   onFilter: (value?: string | null) => void;
-}) {
+}>) {
   const scoped = "owner" in ctx.data;
   const [{ f, section }, set] = useState(() => initial(scoped));
   const reporting = section === "summary" || section === "calls";

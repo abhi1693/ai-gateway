@@ -22,11 +22,11 @@ export function ModelDetail({
   ctx,
   row,
   actions,
-}: {
+}: Readonly<{
   ctx: Context;
   row: Model;
   actions: React.ReactNode;
-}) {
+}>) {
   const { data } = ctx;
   const account = getConnections(data).find((c) => c.name === row.provider);
   const direct = row.provider + "/" + row.name;

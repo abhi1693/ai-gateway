@@ -65,13 +65,13 @@ export function BudgetEditor({
   controls,
   subscription,
   close,
-}: {
+}: Readonly<{
   ctx: Scope;
   existing?: BudgetStatus;
   controls: CostControls;
   subscription?: WindowBudget;
   close: () => void;
-}) {
+}>) {
   const [selected, select] = useState(subscription?.subscription.name);
 
   const accounts = subscriptionAccounts(ctx);
@@ -428,7 +428,7 @@ export function BudgetEditor({
   );
 }
 
-function SubscriptionFields({ row }: { row: WindowBudget }) {
+function SubscriptionFields({ row }: Readonly<{ row: WindowBudget }>) {
   const minutes = Number(row.minutes);
   const window =
     minutes % 1440 === 0

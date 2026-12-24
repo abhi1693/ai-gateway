@@ -23,7 +23,7 @@ export function ImageInputsEditor({
   setProblem,
   attachments,
   clearAttachments,
-}: {
+}: Readonly<{
   value: ImageInputs;
   onChange: (images: ImageInputs) => void;
   capabilities?: TargetCapabilities;
@@ -34,7 +34,7 @@ export function ImageInputsEditor({
   setProblem: (message: string) => void;
   attachments: File[];
   clearAttachments: () => void;
-}) {
+}>) {
   const { source, references, mask } = value;
   const maxFiles = capabilities?.max_files ?? 6;
   const maxBytes = capabilities?.max_file_bytes ?? 5 * 1024 ** 2;

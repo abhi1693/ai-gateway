@@ -8,12 +8,12 @@ export function ModelOrder({
   models,
   available,
   onChange,
-}: {
+}: Readonly<{
   id: string;
   models: string[];
   available: string[];
   onChange: (models: string[]) => void;
-}) {
+}>) {
   const choices = available.filter((m) => !models.includes(m));
   return (
     <>

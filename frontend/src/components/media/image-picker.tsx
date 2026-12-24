@@ -24,7 +24,7 @@ export function ImagePicker({
   select,
   remove,
   removeMask,
-}: PickerProps) {
+}: Readonly<PickerProps>) {
   const [preview, setPreview] = useState(false);
   const picker = (
     <FilePicker

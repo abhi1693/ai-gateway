@@ -13,10 +13,10 @@ import { Bubble } from "./bubble";
 export function JobConversation({
   lines,
   jobId,
-}: {
+}: Readonly<{
   lines: Line[];
   jobId: string;
-}) {
+}>) {
   const runtime = useExternalStoreRuntime<Line>({
     messages: lines,
     convertMessage,

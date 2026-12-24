@@ -7,11 +7,11 @@ export function TestCache({
   draft,
   options,
   disabled,
-}: {
+}: Readonly<{
   draft: Connection;
   options: RequestInit;
   disabled: boolean;
-}) {
+}>) {
   const test = useTestCache({ request: options });
   return (
     <div className="cache-test">

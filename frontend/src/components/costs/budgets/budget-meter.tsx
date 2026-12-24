@@ -7,10 +7,10 @@ import { usd } from "@/components/costs/shared";
 export function BudgetMeter({
   budget: b,
   name,
-}: {
+}: Readonly<{
   budget: BudgetStatus;
   name: string;
-}) {
+}>) {
   // Base the meter on settled spend. In-flight reservations have a separate column.
   const used = Number(b.spent);
   const limit = Number(b.limit_usd);
@@ -29,13 +29,13 @@ export function UsageMeter({
   limit,
   amount,
   quota = false,
-}: {
+}: Readonly<{
   name: string;
   used: number;
   limit: number;
   amount: string;
   quota?: boolean;
-}) {
+}>) {
   const percent = Number(((100 * used) / limit).toFixed(9));
   const tone =
     used >= limit

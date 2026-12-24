@@ -50,10 +50,14 @@ def test_shipyard_order_and_permissions(config, task):
     alias = config.aliases["shipyard-" + task]
     order, effort, timeout = CASES[task]
     research = task == "blog-research"
-    assert alias.models == order and all(t.alias == "openai" for t in alias.targets)
+    assert alias.models == order
+    assert all(t.alias == "openai" for t in alias.targets)
     assert alias.deadline_ms == timeout
-    assert not alias.decision and not alias.evaluator
-    assert alias.validate_output and alias.output_schema and not alias.send_schema
+    assert not alias.decision
+    assert not alias.evaluator
+    assert alias.validate_output
+    assert alias.output_schema
+    assert not alias.send_schema
     assert alias.require_search == research
     assert alias.max_attempts == alias.max_calls == (2 if research else 1)
     data = {
@@ -164,7 +168,8 @@ async def test_shipyard_research_validation_and_search_escalation(
             result = send(payload)
             assert result.status_code == 200, result.text
             body = result.json()
-            assert calls == [TERRA, ASTRA] and body["model"] == "shipyard-blog-research"
+            assert calls == [TERRA, ASTRA]
+            assert body["model"] == "shipyard-blog-research"
             assert body["web_search_calls"] == 1
             assert body["routing"]["total_tokens"] == 20
             assert [a["validation"] for a in body["routing"]["attempts"]] == [
@@ -174,6 +179,7 @@ async def test_shipyard_research_validation_and_search_escalation(
         calls.clear()
         answers.extend([(540, True), (501, True)])
         result = send(payload)
-        assert result.status_code == 502 and calls == [TERRA, ASTRA]
+        assert result.status_code == 502
+        assert calls == [TERRA, ASTRA]
         assert result.json()["error"]["code"] == "output_validation_failed"
         assert "choices" not in result.json()

@@ -4,7 +4,12 @@ import { Button, Icon, IconButton, Select, Textarea } from "@/ui/atoms";
 import { line, type Line, type Role } from "@/components/playground/model";
 import type { MessagesProps } from "./options";
 
-export function Messages({ lines, change, focus, busy }: MessagesProps) {
+export function Messages({
+  lines,
+  change,
+  focus,
+  busy,
+}: Readonly<MessagesProps>) {
   const [role, setRole] = useState<Role>("system");
   const [active, select] = useState(focus);
   useEffect(() => select(focus), [focus]);

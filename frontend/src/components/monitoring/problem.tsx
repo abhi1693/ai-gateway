@@ -6,10 +6,10 @@ import { ApiError } from "@/lib/api/request";
 export function Problem({
   error,
   children,
-}: {
+}: Readonly<{
   error: unknown;
   children?: ReactNode;
-}) {
+}>) {
   if (!error) return null;
   const status = error instanceof ApiError ? error.status : 0;
   if (![401, 404, 400, 422].includes(status)) {

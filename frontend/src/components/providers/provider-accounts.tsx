@@ -21,11 +21,11 @@ export function ProviderAccounts({
   data,
   group,
   actions,
-}: {
+}: Readonly<{
   data: WorkspaceInfo;
   group: Group;
   actions: (account: Connection) => ReactNode;
-}) {
+}>) {
   const { id, accounts, choice } = group;
   const catalog = choice && !id.startsWith("custom-");
   const aliases = (c: Connection) => references(data.aliases, c.name);

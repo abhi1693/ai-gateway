@@ -16,11 +16,11 @@ export function Bubble({
   item,
   actions,
   writing = false,
-}: {
+}: Readonly<{
   item: Line;
   actions: Actions;
   writing?: boolean;
-}) {
+}>) {
   const assistant = item.role === "assistant";
   const user = item.role === "user";
   return (

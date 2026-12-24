@@ -27,7 +27,7 @@ def _routes(
     base = f"/api/{scope}/costs"
     resource = scope.title()
 
-    async def context(
+    def context(
         response: Response, user: Annotated[dict[str, Any], session]
     ) -> Context:
         response.headers["Cache-Control"] = "no-store"
@@ -42,7 +42,7 @@ def _routes(
 
 
 def _reports(api: FastAPI, base: str, resource: str, access: params.Depends) -> None:
-    @api.get(base, operation_id=f"get{resource}Costs", response_model=totals.CostReport)
+    @api.get(base, operation_id=f"get{resource}Costs")
     async def report(
         filters: Annotated[totals.CostFilters, Query()],
         context: Annotated[Context, access],
@@ -52,7 +52,6 @@ def _reports(api: FastAPI, base: str, resource: str, access: params.Depends) -> 
     @api.get(
         base + "/calls",
         operation_id=f"get{resource}Charges",
-        response_model=calls.CostCalls,
     )
     async def listing(
         filters: Annotated[totals.CallFilters, Query()],
@@ -77,7 +76,6 @@ def _budgets(api: FastAPI, base: str, resource: str, access: params.Depends) -> 
     @api.get(
         base + "/budgets",
         operation_id=f"get{resource}Budgets",
-        response_model=controls.CostControls,
     )
     async def budgets(
         context: Annotated[Context, access], include_models: bool = False
@@ -87,7 +85,6 @@ def _budgets(api: FastAPI, base: str, resource: str, access: params.Depends) -> 
     @api.post(
         base + "/budgets",
         operation_id=f"create{resource}Budget",
-        response_model=controls.BudgetStatus,
         status_code=201,
     )
     async def create(
@@ -98,7 +95,6 @@ def _budgets(api: FastAPI, base: str, resource: str, access: params.Depends) -> 
     @api.put(
         base + "/budgets/{key}",
         operation_id=f"update{resource}Budget",
-        response_model=controls.BudgetStatus,
     )
     async def update(
         key: totals.Id, body: controls.BudgetEdit, context: Annotated[Context, access]
@@ -120,7 +116,6 @@ def _reconciliation(api: FastAPI, root: str, access: params.Depends) -> None:
     @api.post(
         root + "/corrections",
         operation_id="correctCharges",
-        response_model=reconcile.Proposal,
     )
     async def correct(
         body: reconcile.Correction, context: Annotated[WorkspaceContext, access]
@@ -130,7 +125,6 @@ def _reconciliation(api: FastAPI, root: str, access: params.Depends) -> None:
     @api.get(
         root + "/calls/{key}/adjustments",
         operation_id="getChargeHistory",
-        response_model=list[reconcile.Adjustment],
     )
     async def history(
         key: totals.Id, context: Annotated[WorkspaceContext, access]
@@ -140,7 +134,6 @@ def _reconciliation(api: FastAPI, root: str, access: params.Depends) -> None:
     @api.get(
         root + "/statements",
         operation_id="getCostStatements",
-        response_model=list[reconcile.Comparison],
     )
     async def statements(
         context: Annotated[WorkspaceContext, access],
@@ -150,7 +143,6 @@ def _reconciliation(api: FastAPI, root: str, access: params.Depends) -> None:
     @api.post(
         root + "/statements",
         operation_id="addCostStatement",
-        response_model=reconcile.Comparison,
         status_code=201,
     )
     async def add_statement(

@@ -49,7 +49,8 @@ def test_provider_files_scope_and_input_only_decisions():
     p = ledger.calculator(None, "m", data, "decision", {}, None, NOW)
     assert p.quote(100, 0) == Decimal("0.000004")
     result = p.calculate({"decision_input": 100})
-    assert result.state == "estimated" and result.amount == Decimal("0.000004")
+    assert result.state == "estimated"
+    assert result.amount == Decimal("0.000004")
     assert not info(feeds, provider="openrouter", name="typesafe/m")["public_prices"]
 
 
@@ -83,7 +84,8 @@ def test_openrouter_explicit_free_media_reasoning_and_search_units():
 
     result = billing("vendor/m").calculate(usage)
     # 70 text + 10 audio + 20 image inputs and 25 text + 15 reasoning outputs.
-    assert result.state == "estimated" and result.amount == Decimal("0.030305")
+    assert result.state == "estimated"
+    assert result.amount == Decimal("0.030305")
     assert {line["source"] for line in result.details["lines"]} == {
         "portkey-openrouter"
     }
@@ -186,6 +188,7 @@ def test_image_tokens_require_image_operation_and_breakdown():
             "image_cached": 20,
         }
     )
-    assert receipt.state == "estimated" and receipt.amount == Decimal("0.00297")
+    assert receipt.state == "estimated"
+    assert receipt.amount == Decimal("0.00297")
     fields["cached_image_input_token"]["price"] = 1
     assert not FEEDS["portkey-openai"].parse(body)

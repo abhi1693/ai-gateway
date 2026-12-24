@@ -28,17 +28,23 @@ import { ConnectionCheck } from "./connection-check";
 import { ProviderPermissions } from "./provider-permissions";
 import { VideoField } from "./video-field";
 
+function withoutTrailingSlashes(url: string) {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 export function ProviderForm({
   ctx,
   provider,
   editing,
   suggestion,
-}: {
+}: Readonly<{
   ctx: Context;
   provider: ProviderChoice;
   editing?: string;
   suggestion: string;
-}) {
+}>) {
   const { data, run, busy, options } = ctx;
   const current = editing ? data.providers[editing] : undefined;
   const create = useCreateProvider({ request: options, mutation });
@@ -53,8 +59,8 @@ export function ProviderForm({
   const [removeKey, setRemoveKey] = useState(false);
   const changed =
     !!current &&
-    endpoint.trim().replace(/\/+$/, "") !==
-      current.base_url.replace(/\/+$/, "");
+    withoutTrailingSlashes(endpoint.trim()) !==
+      withoutTrailingSlashes(current.base_url);
   const acceptsKey = provider.methods.includes("api_key");
   const keyless = provider.methods.includes("keyless");
   const retained = !!current?.has_key && !removeKey;

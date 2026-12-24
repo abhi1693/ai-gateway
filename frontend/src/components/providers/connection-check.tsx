@@ -9,11 +9,11 @@ export function ConnectionCheck({
   state,
   disabled,
   onCheck,
-}: {
+}: Readonly<{
   state: ReturnType<typeof useConnectionCheck>;
   disabled: boolean;
   onCheck: () => void;
-}) {
+}>) {
   const { result, pending } = state;
   return (
     <div className="connection-check">

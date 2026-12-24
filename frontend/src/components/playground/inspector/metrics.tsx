@@ -21,10 +21,10 @@ function cacheResult(cache: ChatDetail["cache"]) {
 export function Metrics({
   value,
   details = false,
-}: {
+}: Readonly<{
   value: ChatDetail;
   details?: boolean;
-}) {
+}>) {
   const usage = record(value.response?.usage);
   const http = value.http_status ? "HTTP " + value.http_status : "";
   const rows = [

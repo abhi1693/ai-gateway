@@ -8,7 +8,7 @@ import type { Context } from "@/components/workspace/context";
 import { providerGroups } from "./directory";
 import { ProviderContent } from "./provider-content";
 
-export function Providers({ view }: { view: View }) {
+export function Providers({ view }: Readonly<{ view: View }>) {
   const pages = {
     list: (data: Context["data"]) =>
       providerGroups(data).find(

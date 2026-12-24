@@ -6,7 +6,12 @@ import { defaults } from "@/components/playground/model";
 import { canStream } from "@/components/playground/request";
 import type { SettingsProps } from "./options";
 
-export function Settings({ opts, update, targets, busy }: SettingsProps) {
+export function Settings({
+  opts,
+  update,
+  targets,
+  busy,
+}: Readonly<SettingsProps>) {
   const { variants, capabilities } = targets;
   const supports = (key: string) =>
     !targets.ready || variants.some((v) => v.parameters.includes(key));

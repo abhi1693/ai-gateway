@@ -5,10 +5,10 @@ import { ms, number } from "./format";
 export function OutcomeTable({
   by,
   results,
-}: {
+}: Readonly<{
   by: "variant" | "model";
   results: Record<string, Metrics>;
-}) {
+}>) {
   const rollout = by === "variant";
   return (
     <Table

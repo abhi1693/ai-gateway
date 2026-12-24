@@ -13,11 +13,11 @@ export function ReportView({
   ctx,
   name,
   history,
-}: {
+}: Readonly<{
   ctx: Context;
   name: string;
   history: boolean;
-}) {
+}>) {
   const [days, setDays] = useState(7);
   const { data, isError } = useGetAliasReport(
     name,

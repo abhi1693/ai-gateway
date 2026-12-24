@@ -30,10 +30,10 @@ type Selection = {
 export function Connect({
   ctx,
   initial,
-}: {
+}: Readonly<{
   ctx: Context;
   initial?: Selection;
-}) {
+}>) {
   const { data, busy } = ctx;
   const [selected, select] = useState<Selection | undefined>(initial);
   const [locked, lock] = useState(false);

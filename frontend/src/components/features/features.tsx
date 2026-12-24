@@ -18,12 +18,12 @@ export function Features({
   name,
   model,
   edit = false,
-}: {
+}: Readonly<{
   ctx: Context;
   name: string;
   model?: string;
   edit?: boolean;
-}) {
+}>) {
   const { data, options, busy, run } = ctx;
   const save = useSaveFeatures({ request: options });
   if (data.providers[name]?.provider_id === "typesafe")

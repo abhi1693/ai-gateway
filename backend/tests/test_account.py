@@ -49,7 +49,8 @@ def test_account_crud_default_and_login(storage):
         assert c.get("/api/account").status_code == 401
         idp.login(c, "member", register=True)
         (first,) = account(c)["workspaces"]
-        assert first["name"] == "Default workspace" and first["is_default"]
+        assert first["name"] == "Default workspace"
+        assert first["is_default"]
         assert not first["description"]
         assert c.post(ROOT, json={"name": "Unsafe"}).status_code == 403
         for invalid in ("  ", "a\nb", "x" * 81, "a\u0000b"):
@@ -64,7 +65,8 @@ def test_account_crud_default_and_login(storage):
             == 422
         )
         second = create(c, "  Development  ")
-        assert second["name"] == "Development" and not second["is_default"]
+        assert second["name"] == "Development"
+        assert not second["is_default"]
         assert second["description"] == "Private experiments"
         assert second["id"] != first["id"]
         assert (
@@ -92,7 +94,8 @@ def test_account_crud_default_and_login(storage):
         )
         changed = c.put(url, headers=headers(c), json=edit)
         assert changed.status_code == 200
-        assert changed.json()["name"] == "Preview" and not changed.json()["description"]
+        assert changed.json()["name"] == "Preview"
+        assert not changed.json()["description"]
         assert c.put(url, headers=headers(c), json=edit).status_code == 409
         assert remove(c, second).status_code == 409
         assert remove(c, first).status_code == 409
@@ -106,11 +109,9 @@ def test_account_crud_default_and_login(storage):
         )
         idp.login(c, "member")
         active, old = account(c)["workspaces"]
-        assert (
-            active["id"] == second["id"]
-            and active["is_default"]
-            and not old["is_default"]
-        )
+        assert active["id"] == second["id"]
+        assert active["is_default"]
+        assert not old["is_default"]
         assert remove(c, old, name="incorrect").status_code == 409
         assert remove(c, old).status_code == 204
         assert [w["id"] for w in account(c)["workspaces"]] == [active["id"]]
@@ -149,7 +150,8 @@ def test_account_two_tabs_token_isolation_and_deletion(storage):
             assert len(c.get("/api/workspace", headers=h).json()["tokens"]) == 1
         inventory = c.get("/api/account/tokens")
         assert {t["workspace_id"] for t in inventory.json()} == {one["id"], two["id"]}
-        assert "digest" not in inventory.text and "user-secret" not in str(account(c))
+        assert "digest" not in inventory.text
+        assert "user-secret" not in str(account(c))
         for secret in secrets:
             assert secret["token"] not in inventory.text
         assert (
@@ -388,9 +390,9 @@ async def test_account_upgrade_preserves_registered_owner_and_secret(empty_datab
     with app(empty_database, idp := IdP()) as c:
         idp.login(c, "existing")
         (first,) = account(c)["workspaces"]
-        assert (
-            first["is_default"] and first["id"] == owner and first["token_count"] == 1
-        )
+        assert first["is_default"]
+        assert first["id"] == owner
+        assert first["token_count"] == 1
         assert c.get("/api/workspace", headers={SCOPE: owner}).json()["revision"] == 8
         assert c.get("/api/account/tokens").json()[0]["name"] == "before"
         create(c)
@@ -498,19 +500,14 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
             assert combined.status_code == 200, combined.text
             assert combined.headers["cache-control"] == "no-store"
             body = combined.json()
-            assert (
-                "private-model" not in combined.text
-                and "sensitive-prompt" not in combined.text
-            )
-            assert body["current"]["tokens"] == 200 and body["current"]["requests"] == 2
-            assert (
-                body["current"]["cached_tokens"] == 60
-                and body["current"]["input_tokens"] == 160
-            )
-            assert (
-                body["current"]["estimated_usd"] == 0.15
-                and body["current"]["priced"] == 1
-            )
+            assert "private-model" not in combined.text
+            assert "sensitive-prompt" not in combined.text
+            assert body["current"]["tokens"] == 200
+            assert body["current"]["requests"] == 2
+            assert body["current"]["cached_tokens"] == 60
+            assert body["current"]["input_tokens"] == 160
+            assert body["current"]["estimated_usd"] == 0.15
+            assert body["current"]["priced"] == 1
             assert {m["name"] for m in body["models"]} == {"alpha", "beta"}
             assert {t["workspace_id"] for t in body["tokens"]} == {a, b}
             assert sum(p["requests"] for p in body["trend"]) == 2
@@ -539,7 +536,8 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
             await rollups.refresh(storage, int(now))
         logs = "/api/account/logs"
         page = c.get(logs + "?limit=1").json()
-        assert page["next_cursor"] == other and page["items"][0]["workspace_id"] == b
+        assert page["next_cursor"] == other
+        assert page["items"][0]["workspace_id"] == b
         assert page["items"][0]["calls"][0]["model"] == "beta"
         assert page["items"][0]["input_tokens"] == 80
         assert page["items"][0]["output_tokens"] == 20
@@ -554,8 +552,10 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
             c.get("/api/workspace/logs/" + other, headers={SCOPE: a}).status_code == 404
         )
         detail = c.get(logs + "/" + other)
-        assert detail.status_code == 200 and detail.json()["job"]["workspace_id"] == b
-        assert "sensitive-prompt" not in detail.text and "hidden" not in detail.text
+        assert detail.status_code == 200
+        assert detail.json()["job"]["workspace_id"] == b
+        assert "sensitive-prompt" not in detail.text
+        assert "hidden" not in detail.text
         for path in (
             logs,
             logs + "/" + trace,
@@ -570,7 +570,8 @@ async def test_account_activity_logs_scope_rollups_and_cursor(storage):
         await rollups.refresh(storage, int(now))
         local_trace = await journal(b, "qwen3:4b-test", 34, 0.001, details=False)
         rows = c.get(logs, params={"model": "qwen3:4b-test"}).json()["items"]
-        assert len(rows) == 2 and rows[0]["trace_id"] == local_trace
+        assert len(rows) == 2
+        assert rows[0]["trace_id"] == local_trace
         assert rows[0]["calls"][0]["input_tokens"] is None
         assert c.get(logs + "/" + local_trace).json()["calls"][0]["tokens"] == 100
         for path in ["/api/account/activity", "/api/workspace/activity"]:

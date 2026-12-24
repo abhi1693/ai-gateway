@@ -165,7 +165,7 @@ async def _rank_candidates(
     return await rank(details, rules, assessment), details
 
 
-async def database_unavailable(request: Request, exc: Exception) -> JSONResponse:
+def database_unavailable(request: Request, exc: Exception) -> JSONResponse:
     console.log.warning("Database unavailable (%s)", type(exc).__name__)
     response = failure(503, "configuration_unavailable")
     job = request.scope.get("execution")
@@ -192,7 +192,7 @@ async def _watch_inference(
     except HTTPException as exc:
         response = rejection(exc)
     except SQLAlchemyError as exc:
-        response = await database_unavailable(request, exc)
+        response = database_unavailable(request, exc)
     else:
         if isinstance(response, Stream):
             # Transfer cleanup only after watched has accepted the result.
@@ -616,14 +616,12 @@ def install(
         api, cfg, disabled, selection, discover, support_for, snapshots, registered
     )
 
-    @api.get("/v1/traces/{trace_id}")
-    @api.get("/v1/traces")
-    async def traces(request: Request) -> Response:
+    async def trace_history(request: Request, trace_id: str | None = None) -> Response:
         meter = request.scope.get("token_meter")
         if not meter:
             return failure(401, "invalid_api_key")
         try:
-            if trace_id := request.path_params.get("trace_id"):
+            if trace_id:
                 row = await journal.history(meter, trace_id=trace_id)
                 return await json_response(row, headers={"Cache-Control": "no-store"})
             rows = await journal.history(meter)
@@ -633,6 +631,14 @@ def install(
             {"data": rows, "quality": execution.quality_history(rows)},
             headers={"Cache-Control": "no-store"},
         )
+
+    @api.get("/v1/traces/{trace_id}")
+    async def trace(request: Request, trace_id: str) -> Response:
+        return await trace_history(request, trace_id)
+
+    @api.get("/v1/traces")
+    async def traces(request: Request) -> Response:
+        return await trace_history(request)
 
     @api.post("/v1/feedback")
     async def feedback(request: Request) -> Response:

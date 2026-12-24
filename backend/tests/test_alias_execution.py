@@ -217,12 +217,11 @@ async def test_validation_work_limit_does_not_report_a_mismatch_or_retry(storage
     calls = []
     with TestClient(make(storage, provider(calls, oversized, "[1]"))) as c:
         out = c.post(CHAT, headers=TRACE, json=DATA)
-        assert out.status_code == 502 and len(calls) == 1, out.text
+        assert out.status_code == 502, out.text
+        assert len(calls) == 1, out.text
         attempt = out.json()["routing"]["attempts"][0]
-        assert (
-            attempt["validation"] == "validation_limit"
-            and attempt["schema_valid"] is None
-        )
+        assert attempt["validation"] == "validation_limit"
+        assert attempt["schema_valid"] is None
 
 
 async def test_preflight_is_scoped_does_not_spend_and_points_at_unsupported_keywords(
@@ -253,19 +252,20 @@ async def test_preflight_is_scoped_does_not_spend_and_points_at_unsupported_keyw
         r = c.post(PREVIEW, headers=AUTH, json=request)
         assert r.status_code == 200, r.text
         plan = r.json()
-        assert (
-            plan["valid"]
-            and plan["classification_required"]
-            and plan["eligible_candidates"] == 2
-        )
-        assert plan["validation"]["supported"] and plan["measurement"]["supported"]
+        assert plan["valid"]
+        assert plan["classification_required"]
+        assert plan["eligible_candidates"] == 2
+        assert plan["validation"]["supported"]
+        assert plan["measurement"]["supported"]
         assert plan["generation"]["provider_acceptance"] == "unconfirmed"
-        assert "judge" not in r.text and "locale" not in r.text
+        assert "judge" not in r.text
+        assert "locale" not in r.text
         request["response_format"]["json_schema"]["schema"] = {
             "properties": {"a/b~": {"$ref": "https://sensitive.example"}}
         }
         r = c.post(PREVIEW, headers=AUTH, json=request)
-        assert not r.json()["valid"] and "sensitive" not in r.text
+        assert not r.json()["valid"]
+        assert "sensitive" not in r.text
         assert r.json()["validation"]["issue"]["pointer"] == "/properties/a~1b~0/$ref"
         assert c.post(CHAT, headers=AUTH, json=request).status_code == 400
         async with AsyncSession(storage) as s:
@@ -311,7 +311,8 @@ async def test_steps_same_model_effort_and_local_contract(storage):
             "check_failed",
             "passed",
         ]
-        assert report["total_tokens"] == 20 and report["retries"] == 1
+        assert report["total_tokens"] == 20
+        assert report["retries"] == 1
         assert [d["reasoning_effort"] for d in calls] == ["low", "high"]
         assert all(
             d["response_format"]["json_schema"]["schema"] == SCHEMA for d in calls
@@ -331,9 +332,9 @@ async def test_steps_same_model_effort_and_local_contract(storage):
             m.checked,
             m.invalid,
         ) == (1, 1, 1, 1, 2, 0)
-        assert (
-            m.accepted == 1 and m.tokens_per_accepted == 20 and m.reasoning_tokens == 4
-        )
+        assert m.accepted == 1
+        assert m.tokens_per_accepted == 20
+        assert m.reasoning_tokens == 4
         assert m.usd_per_accepted == pytest.approx(20 / 1e6)
 
 
@@ -348,7 +349,8 @@ async def test_task_id_hybrid_and_private_classifier(storage):
         result = c.post(CHAT, headers=TRACE, json={**DATA, "task_id": "extract"})
         assert result.is_success, result.text
         assert result.json()["routing"]["task_rule"]
-        assert len(calls) == 1 and calls[0] != "api.typesafe.ai"
+        assert len(calls) == 1
+        assert calls[0] != "api.typesafe.ai"
         assert (
             c.post(
                 CHAT, headers=AUTH, json={**DIRECT, "task_id": "extract"}
@@ -411,10 +413,8 @@ async def test_direct_trace_feedback_idempotency_and_logs(storage, caplog):
         trace = result.headers["x-ai-trace-id"]
         assert result.json()["routing"]["total_tokens"] == 10
         rejected = c.post(CHAT, headers=headers, json=payload)
-        assert (
-            rejected.status_code == 409
-            and rejected.json()["error"]["code"] == "duplicate_request"
-        )
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "duplicate_request"
         assert len(calls) == 1
         assert c.post(
             "/v1/feedback",
@@ -426,11 +426,9 @@ async def test_direct_trace_feedback_idempotency_and_logs(storage, caplog):
         events = " ".join(
             record.message for record in caplog.records if record.name == "router"
         )
-        assert (
-            "dispatch" in events
-            and "tokens=10" in events
-            and "duplicate_request" in events
-        )
+        assert "dispatch" in events
+        assert "tokens=10" in events
+        assert "duplicate_request" in events
         assert all(
             secret not in events + r.text
             for secret in (
@@ -460,7 +458,8 @@ async def test_declined_and_unknown_dispatch_usage(storage):
         )
     ) as c:
         limited = c.post(CHAT, headers=AUTH, json=DIRECT)
-        assert limited.status_code == 429 and limited.headers["Retry-After"] == "18"
+        assert limited.status_code == 429
+        assert limited.headers["Retry-After"] == "18"
         assert c.post(CHAT, headers=AUTH, json=DIRECT).status_code == 502
         rejected = c.post(CHAT, headers=AUTH, json=DIRECT)
         assert rejected.json()["error"]["code"] == "token_budget_exhausted"
@@ -528,7 +527,8 @@ async def test_alias_retry_after_waits_for_earliest_recovered_connection(storage
     calls = []
     with TestClient(make(storage, provider(calls))) as c:
         request = c.post(CHAT, headers=AUTH, json=DATA)
-        assert request.status_code == 429 and not calls
+        assert request.status_code == 429
+        assert not calls
         assert 295 <= int(request.headers["Retry-After"]) <= 300
 
 
@@ -593,7 +593,8 @@ async def test_optional_evaluation_charged_and_scoped(storage, allow, stream):
         )
         r = c.post(CHAT, headers=AUTH if stream else TRACE, json=body)
         if not allow:
-            assert r.status_code == 403 and not calls
+            assert r.status_code == 403
+            assert not calls
             return
         assert r.is_success, r.text
         assert len(calls) == 4
@@ -610,10 +611,8 @@ async def test_optional_evaluation_charged_and_scoped(storage, allow, stream):
         else:
             trace = r.json()["routing"]
             assert [a["role"] for a in trace["auxiliary"]] == ["evaluator", "evaluator"]
-            assert (
-                trace["total_tokens"] == 40
-                and trace["attempts"][0]["validation"] == "evaluation_failed"
-            )
+            assert trace["total_tokens"] == 40
+            assert trace["attempts"][0]["validation"] == "evaluation_failed"
             assert "No speculation." not in json.dumps(trace)
         assert (
             await analytics.report(storage, "local", "test", 7)
@@ -645,7 +644,8 @@ async def test_shared_lease_and_release_across_replicas(storage):
         try:
             await asyncio.wait_for(started.wait(), 5)
             r = await other.post(CHAT, json=DATA)
-            assert r.status_code == 429 and r.json()["error"]["code"] == "alias_busy"
+            assert r.status_code == 429
+            assert r.json()["error"]["code"] == "alias_busy"
         finally:
             resume.set()
             assert (await task).is_success
@@ -725,10 +725,12 @@ async def test_deadline_cancels_and_accounts_before_output(storage):
         headers=AUTH,
     ) as c:
         r = await c.post(CHAT, headers=TRACE, json=DATA)
-        assert r.status_code == 504 and stopped.is_set()
+        assert r.status_code == 504
+        assert stopped.is_set()
         assert r.json()["error"]["code"] == "alias_deadline_exceeded"
         routing = r.json()["routing"]
-        assert routing["status"] == 504 and routing["outcome"] == "deadline"
+        assert routing["status"] == 504
+        assert routing["outcome"] == "deadline"
         assert (await c.post(CHAT, json=DIRECT)).status_code == 429
         saved = (await c.get("/v1/traces")).json()["data"][0]
         assert saved["outcome"] == "deadline"
@@ -743,7 +745,8 @@ async def test_revisions_do_not_replace_grants(storage):
         storage, "local", "update_alias", name="test", revision=rev, alias=updated
     )
     versions = (await analytics.report(storage, "local", "test", 7)).versions
-    assert len(versions) == 2 and versions[1].alias == original.alias
+    assert len(versions) == 2
+    assert versions[1].alias == original.alias
     with pytest.raises(db.ConnectionConflict):
         await db.mutate(
             storage,
@@ -787,7 +790,8 @@ async def test_capabilities_apply_alias_denials_and_preflight_buffering(storage)
             max_total_tokens=30,
         )
         body = c.post(PREVIEW, headers=AUTH, json={**DATA, "stream": True}).json()
-        assert body["valid"] and body["delivery"] == "buffered"
+        assert body["valid"]
+        assert body["delivery"] == "buffered"
 
 
 async def test_circuit_breaker_does_not_block_another_member(storage):
@@ -864,11 +868,13 @@ async def test_preview_apply_export_and_conflict(storage, monkeypatch, capsys):
     assert [t["connection"] for t in original["targets"]] == [
         "a",
         "b",
-    ] and "credentials" not in original
+    ]
+    assert "credentials" not in original
     proposed = json.dumps({**original, "description": "A revised alias"})
     opts = ["--revision", str(rev)]
     preview = await command("apply-alias", *opts, body=proposed)
-    assert preview["change"] == "update" and not preview["applied"]
+    assert preview["change"] == "update"
+    assert not preview["applied"]
     assert await command("export-alias") == original
     with pytest.raises(SystemExit):
         await command(
@@ -878,13 +884,15 @@ async def test_preview_apply_export_and_conflict(storage, monkeypatch, capsys):
             body='{"targets":[{"connection":"missing","model":"m"}]}',
         )
     saved = await command("apply-alias", *opts, "--apply", body=proposed)
-    assert saved["applied"] and saved["revision"] == rev + 1
+    assert saved["applied"]
+    assert saved["revision"] == rev + 1
     with pytest.raises(SystemExit):
         await command("apply-alias", *opts, "--apply", body=proposed)
     repeated = await command(
         "apply-alias", "--revision", str(rev + 1), "--apply", body=proposed
     )
-    assert repeated["change"] == "unchanged" and not repeated["applied"]
+    assert repeated["change"] == "unchanged"
+    assert not repeated["applied"]
     assert (await analytics.report(storage, "local", "test", 7)).policy_id == saved[
         "policy_id"
     ]
@@ -947,9 +955,9 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
         }
         assert c.post(evaluate, json=case).status_code == 403
         preview = c.post(evaluate, json=case, headers=h)
-        assert preview.is_success and preview.json()["accepted"] and not calls, (
-            preview.text
-        )
+        assert preview.is_success, preview.text
+        assert preview.json()["accepted"], preview.text
+        assert not calls, preview.text
         assert not preview.json()["executed"]
         for change, status in (
             ({"revision": rev - 1}, 409),
@@ -964,18 +972,15 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
             )
         result = c.post(evaluate, json={**case, "execute": True}, headers=h)
         assert result.is_success, result.text
-        assert (
-            result.json()["accepted"]
-            and result.json()["tokens"] == 10
-            and len(calls) == 1
-        )
-        assert "input-private" not in result.text and "en-us" not in result.text
+        assert result.json()["accepted"]
+        assert result.json()["tokens"] == 10
+        assert len(calls) == 1
+        assert "input-private" not in result.text
+        assert "en-us" not in result.text
         report = c.get(path + "/report")
         assert report.headers["cache-control"] == "no-store"
-        assert (
-            report.json()["metrics"]["requests"] == 0
-            and len(report.json()["recent"]) == 1
-        )
+        assert report.json()["metrics"]["requests"] == 0
+        assert len(report.json()["recent"]) == 1
         # A direct baseline cannot receive alias-only fields, but its output
         # must pass the exact same case-level schema to count as accepted.
         direct = {
@@ -990,15 +995,14 @@ def test_workspace_trial_runs_as_selected_token_and_excludes_practice_traffic(st
             },
         }
         baseline = c.post(evaluate, json=direct, headers=h)
-        assert baseline.is_success and not baseline.json()["accepted"]
+        assert baseline.is_success
+        assert not baseline.json()["accepted"]
         assert len(calls) == 2
         assert not calls[-1].keys() & {"task_id", "routing_task", "validation_schema"}
         direct["request"]["validation_schema"] = {"$ref": "https://example.test"}
         blocked = c.post(evaluate, json=direct, headers=h)
-        assert (
-            not blocked.json()["executed"]
-            and blocked.json()["error"] == "unsupported_evaluation_schema"
-        )
+        assert not blocked.json()["executed"]
+        assert blocked.json()["error"] == "unsupported_evaluation_schema"
         direct["request"]["max_total_tokens"] = 50
         assert c.post(evaluate, json=direct, headers=h).status_code == 400
         assert len(calls) == 2
@@ -1349,7 +1353,8 @@ async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(
             examples[plan["variant"]] = body
             if len(examples) == 2:
                 break
-        assert set(examples) == {"control", "candidate"} and not calls
+        assert set(examples) == {"control", "candidate"}
+        assert not calls
         for which, body in examples.items():
             for _ in range(2):
                 result = c.post(CHAT, headers=TRACE, json=body)
@@ -1405,7 +1410,8 @@ async def test_canary_sticks_to_one_path_and_pauses_for_a_regression(
                         )
                     )
         result = c.post(CHAT, headers=TRACE, json=examples["candidate"])
-        assert result.is_success and result.json()["model"] == "test", result.text
+        assert result.is_success, result.text
+        assert result.json()["model"] == "test", result.text
         assert result.json()["routing"]["attempts"][0]["model"] == "m"
         assert result.json()["routing"]["variant"] == "held"
         await update_alias(storage, trial_percent=0)
@@ -1469,15 +1475,11 @@ async def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storag
         plan = client.post(PREVIEW, headers=AUTH, json=body).json()
         assert plan["limits"]["observed_total_tokens"] == 40
         assert plan["limits"]["deadline_ms"] == 8000
-        assert (
-            plan["limits"]["max_calls"] == 1
-            and plan["limits"]["observed_tokens_per_call"] == 18
-        )
+        assert plan["limits"]["max_calls"] == 1
+        assert plan["limits"]["observed_tokens_per_call"] == 18
         answer = client.post(CHAT, headers=TRACE, json=body)
-        assert (
-            answer.status_code == 429
-            and answer.json()["error"]["code"] == "alias_call_limit"
-        )
+        assert answer.status_code == 429
+        assert answer.json()["error"]["code"] == "alias_call_limit"
         assert len(calls) == 1
         assert not (
             {"max_tokens_per_call", "deadline_ms", "max_calls", "max_total_tokens"}
@@ -1490,10 +1492,8 @@ async def test_callers_can_only_tighten_limits_and_no_limits_leave_router(storag
         answer = client.post(
             CHAT, headers=TRACE, json={**DATA, "max_tokens_per_call": 9}
         )
-        assert (
-            answer.status_code == 429
-            and answer.json()["error"]["code"] == "call_token_limit"
-        )
+        assert answer.status_code == 429
+        assert answer.json()["error"]["code"] == "call_token_limit"
         for extra in (
             {"max_calls": True},
             {"max_searches": None},
@@ -1535,10 +1535,12 @@ async def test_call_cap_counts_decision_and_review_and_saves_no_prompt(storage):
             body = {**DATA, "max_calls": limit}
             assert not c.post(PREVIEW, headers=AUTH, json=body).json()["valid"]
             assert c.post(CHAT, headers=AUTH, json=body).status_code == 400
-        assert not calls and not answers
+        assert not calls
+        assert not answers
         answer = c.post(CHAT, headers=TRACE, json={**DATA, "max_calls": 3})
         assert answer.is_success, answer.text
-        assert len(answers) == 2 and len(calls) == 1
+        assert len(answers) == 2
+        assert len(calls) == 1
 
 
 async def test_preflight_and_dispatch_reserve_cache_misses_and_mandatory_review(
@@ -1550,12 +1552,14 @@ async def test_preflight_and_dispatch_reserve_cache_misses_and_mandatory_review(
     body = {**DATA, "routing_task": "hi", "max_calls": 1}
     with TestClient(make(storage, classifier(calls))) as c:
         plan = c.post(PREVIEW, headers=AUTH, json=body).json()
-        assert not plan["valid"] and plan["error"] == "insufficient_call_limit"
+        assert not plan["valid"]
+        assert plan["error"] == "insufficient_call_limit"
         assert c.post(CHAT, headers=AUTH, json=body).status_code == 400
         assert not calls
         assert c.post(CHAT, headers=AUTH, json={**body, "max_calls": 2}).is_success
         plan = c.post(PREVIEW, headers=AUTH, json=body).json()
-        assert plan["valid"] and not plan["classification_required"]
+        assert plan["valid"]
+        assert not plan["classification_required"]
         assert (
             c.post(CHAT, headers=TRACE, json=body).json()["routing"]["decision_cache"]
             == "hit"
@@ -1588,10 +1592,8 @@ async def test_unpriced_classifier_blocks_preflight_and_dispatch(storage):
     calls = []
     with TestClient(make(storage, classifier(calls))) as c:
         plan = c.post(PREVIEW, headers=AUTH, json=DATA).json()
-        assert (
-            not plan["valid"]
-            and plan["error"] == "auxiliary_cost_unavailable_or_exceeded"
-        )
+        assert not plan["valid"]
+        assert plan["error"] == "auxiliary_cost_unavailable_or_exceeded"
         assert c.post(CHAT, headers=AUTH, json=DATA).status_code == 400
         assert not calls
 
@@ -1607,7 +1609,8 @@ async def test_review_cost_is_reserved_before_sending_answer(storage):
     with TestClient(make(storage, provider(calls, VALID, '{"accepted":true}'))) as c:
         # The cheapest answer and the mandatory review each fit in isolation.
         plan = c.post(PREVIEW, headers=AUTH, json=DATA).json()
-        assert not plan["valid"] and not plan["eligible_candidates"]
+        assert not plan["valid"]
+        assert not plan["eligible_candidates"]
         assert c.post(CHAT, headers=AUTH, json=DATA).status_code == 503
         assert not calls
         await update_alias(storage, max_cost_usd=0.03)
@@ -1673,14 +1676,13 @@ async def test_journal_recovers_stale_leases_but_preserves_rate_windows(storage)
     assert await journal.cleanup(storage, now) == 1
     async with AsyncSession(storage) as s:
         row = await s.get(db.RequestLog, "a" * 32)
-        assert row.data["outcome"] == "interrupted" and row.data["total_tokens"] is None
+        assert row.data["outcome"] == "interrupted"
+        assert row.data["total_tokens"] is None
         assert len((await s.exec(db.select(db.AdmissionLease))).all()) == 1
     assert await journal.cleanup(storage, now + 31 * 86400) == 0
     async with AsyncSession(storage) as s:
-        assert (
-            not (await s.exec(db.select(db.RequestLog))).all()
-            and not (await s.exec(db.select(db.AdmissionLease))).all()
-        )
+        assert not (await s.exec(db.select(db.RequestLog))).all()
+        assert not (await s.exec(db.select(db.AdmissionLease))).all()
 
 
 async def test_readme_policy_and_example(storage):
@@ -1712,11 +1714,12 @@ async def test_readme_policy_and_example(storage):
 
     with TestClient(make(storage, upstream)) as client:
         preflight = client.post(PREVIEW, headers=AUTH, json=body)
-        assert preflight.is_success and preflight.json()["valid"] and not calls, (
-            preflight.text
-        )
+        assert preflight.is_success, preflight.text
+        assert preflight.json()["valid"], preflight.text
+        assert not calls, preflight.text
         result = client.post(CHAT, headers=TRACE, json=body)
-        assert result.is_success and result.json()["model"] == "extract", result.text
+        assert result.is_success, result.text
+        assert result.json()["model"] == "extract", result.text
         assert [r["reasoning_effort"] for r in calls] == ["low", "high"]
         assert result.json()["routing"]["total_tokens"] == 20
         assert "made up" not in result.text
@@ -1819,7 +1822,8 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
         assert missing.status_code == 404
         direct = client.get(base + "a%2Fm", headers=AUTH)
         if restricted:
-            assert direct.status_code == 404 and direct.json() == missing.json()
+            assert direct.status_code == 404
+            assert direct.json() == missing.json()
         else:
             assert direct.json()["id"] == "a/m"
             assert (
@@ -1828,7 +1832,8 @@ async def test_model_retrieval_matches_visible_catalog(storage, restricted):
             )
         key = {"x-api-key": "air_test"}
         model = client.get(base + "test", headers=key).json()
-        assert model["type"] == "model" and model["display_name"] == "test"
+        assert model["type"] == "model"
+        assert model["display_name"] == "test"
         assert client.get(base + "test", headers={**AUTH, **key}).status_code == 401
         assert client.get(base + "test?purpose=bad", headers=AUTH).status_code == 400
     assert not calls

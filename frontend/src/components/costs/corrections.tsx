@@ -47,11 +47,11 @@ export function Corrections({
   ctx,
   entry,
   selection,
-}: {
+}: Readonly<{
   ctx: Scope;
   entry?: CallCost;
   selection?: CallCost[];
-}) {
+}>) {
   const refresh = useRefreshCosts();
   const [choice, setChoice] = useState<Correction["reason"]>(
     selection ? "apply_private_rates" : "provider_evidence",

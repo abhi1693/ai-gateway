@@ -16,11 +16,11 @@ export function WorkspaceDialog({
   ctx,
   editor,
   close,
-}: {
+}: Readonly<{
   ctx: AccountContext;
   editor: Editor;
   close: () => void;
-}) {
+}>) {
   const { action, item } = editor;
   const [name, setName] = useState(action === "edit" ? item.name : "");
   const [description, setDescription] = useState(item?.description ?? "");

@@ -3,7 +3,7 @@ import { Icon, Link } from "@/ui/atoms";
 import { pending, type JobProps } from "./shared";
 import { RestartDialog } from "./restart-dialog";
 
-export function RestartJob(props: JobProps) {
+export function RestartJob(props: Readonly<JobProps>) {
   const { job, compact } = props;
   if (pending(job.status)) return null;
   if (!job.input_available) {

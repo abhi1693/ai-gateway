@@ -7,12 +7,12 @@ export function DetailList({
   className = "detail-list",
   omitEmpty = false,
   fallback,
-}: {
+}: Readonly<{
   items: DetailItem[];
   className?: string;
   omitEmpty?: boolean;
   fallback?: ReactNode;
-}) {
+}>) {
   return (
     <dl className={className}>
       {items.map(([label, value]) =>

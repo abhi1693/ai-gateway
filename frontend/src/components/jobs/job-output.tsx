@@ -16,7 +16,10 @@ import { toLines, responseLine } from "@/components/playground/model";
 import { JobConversation } from "@/components/playground/thread/job-conversation";
 import { lastPrompt, suggestedOutput } from "@/components/media/formats";
 
-export function JobOutput({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
+export function JobOutput({
+  job,
+  ctx,
+}: Readonly<{ job: WorkspaceJob; ctx: Context }>) {
   const id = job.id,
     owner = ctx.data.owner;
   const [raw, setRaw] = useState(false);

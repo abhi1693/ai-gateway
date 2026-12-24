@@ -57,8 +57,10 @@ async def test_providers(storage, service):
         assert reply.status_code == 200, reply.text
         assert reply.headers["x-ai-compaction"] == "applied"
         assert len(calls) == 2
-        assert "Detailed plan" in str(calls[0]) and "next" not in str(calls[0])
-        assert "Detailed plan" not in str(calls[1]) and "next" in str(calls[1])
+        assert "Detailed plan" in str(calls[0])
+        assert "next" not in str(calls[0])
+        assert "Detailed plan" not in str(calls[1])
+        assert "next" in str(calls[1])
 
 
 async def test_alias(storage):
@@ -100,7 +102,8 @@ async def test_responses(storage):
         }
         reply = c.post(OPENAI, json=data)
         assert reply.status_code == 200, reply.text
-        assert len(calls) == 2 and "context_management" not in calls[-1]
+        assert len(calls) == 2
+        assert "context_management" not in calls[-1]
         assert calls[-1]["instructions"] == "Only concise"
         assert calls[-1]["input"] == [
             HISTORY[1],
@@ -108,7 +111,8 @@ async def test_responses(storage):
             HISTORY[3],
         ]
         items = c.get(OPENAI + "/" + reply.json()["id"] + "/input_items")
-        assert SUMMARY in items.text and "Detailed plan" not in items.text
+        assert SUMMARY in items.text
+        assert "Detailed plan" not in items.text
 
 
 async def test_skips_and_validation(storage):
@@ -184,9 +188,11 @@ async def test_background(storage):
                 "context_management": CONFIG,
             },
         )
-        assert queued.status_code == 200 and not calls
+        assert queued.status_code == 200
+        assert not calls
         assert await router.jobs.execute(await job_store.claim(storage)) == "succeeded"
-        assert len(calls) == 2 and "Detailed plan" not in str(calls[-1])
+        assert len(calls) == 2
+        assert "Detailed plan" not in str(calls[-1])
         assert (await c.get(queued.headers["location"])).json()["status"] == "completed"
 
 
@@ -220,8 +226,10 @@ async def test_sdk_continuation(storage):
             previous_response_id=first.id,
             context_management=CONFIG,
         )
-        assert second.previous_response_id == first.id and len(calls) == 3
-        assert SUMMARY in str(calls[-1]) and "Detailed plan" not in str(calls[-1])
+        assert second.previous_response_id == first.id
+        assert len(calls) == 3
+        assert SUMMARY in str(calls[-1])
+        assert "Detailed plan" not in str(calls[-1])
 
 
 async def test_stream_duplicate(storage):

@@ -25,13 +25,13 @@ export function ImageOptions({
   disabled,
   fixedSize = false,
   onChange,
-}: {
+}: Readonly<{
   variants: ImageProfile[];
   value: ImageSettings;
   disabled: boolean;
   fixedSize?: boolean;
   onChange: (settings: ImageSettings) => void;
-}) {
+}>) {
   const sizes = [
     ...new Set(
       variants.flatMap((v) => [

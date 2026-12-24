@@ -14,12 +14,12 @@ export function SpeechStudio({
   token,
   scope,
   back,
-}: {
+}: Readonly<{
   ctx: Context;
   token: string;
   scope?: string;
   back: () => void;
-}) {
+}>) {
   const targets = useTargets(ctx, "speech", { token, scope });
   const [script, setScript] = useState("");
   const [busy, setBusy] = useState(false);
@@ -94,14 +94,14 @@ function SpeechForm({
   script,
   busy,
   setBusy,
-}: {
+}: Readonly<{
   ctx: Context;
   targets: Targets;
   script: string;
   busy: boolean;
   editor: React.ReactNode;
   setBusy: (value: boolean) => void;
-}) {
+}>) {
   const variants = targets.speechVariants;
   const formats = [...new Set(variants.flatMap((v) => v.audio_formats))];
   const [format, setFormat] = useState<SpeechInput["response_format"]>(

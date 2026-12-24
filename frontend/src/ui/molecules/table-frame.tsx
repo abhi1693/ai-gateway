@@ -5,11 +5,11 @@ export function TableFrame({
   label,
   children,
   footer,
-}: {
+}: Readonly<{
   label: string;
   children: ReactNode;
   footer?: ReactNode;
-}) {
+}>) {
   return (
     <div className="grid-frame">
       <div className="grid-scroll">

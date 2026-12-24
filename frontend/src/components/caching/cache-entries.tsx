@@ -22,7 +22,7 @@ import { Table } from "@/ui/organisms/table";
 import { DetailSection } from "@/ui/templates/detail";
 import { bytes } from "./policy";
 
-function SavedTime({ unix }: { unix: number }) {
+function SavedTime({ unix }: Readonly<{ unix: number }>) {
   const when = new Date(unix * 1000);
   return (
     <time dateTime={when.toISOString()} title={date(unix)}>
@@ -38,11 +38,11 @@ function AnswerDialog({
   cid,
   entry,
   close,
-}: {
+}: Readonly<{
   cid: string;
   entry: CachedEntry;
   close: () => void;
-}) {
+}>) {
   // The answer is fetched only while explicitly open. Never poll or retain it.
   const result = useGetCachedAnswer(cid, entry.trace_id, {
     query: {
@@ -81,7 +81,7 @@ function AnswerDialog({
   );
 }
 
-export function CacheEntries({ row }: { row: ConnectionInfo }) {
+export function CacheEntries({ row }: Readonly<{ row: ConnectionInfo }>) {
   const client = useQueryClient();
   const [selected, select] = useState<CachedEntry>();
   const [filter, setFilter] = useState("");

@@ -1,5 +1,6 @@
 "use client";
 
+import { compareIdentifiers } from "@/lib/compare";
 import { Checkbox } from "@/ui/molecules/fields";
 import { Form, Fieldset, Button, Link, Input, Select, Label } from "@/ui/atoms";
 import { useState } from "react";
@@ -30,11 +31,11 @@ export function TokenEditor({
   ctx,
   token,
   close,
-}: {
+}: Readonly<{
   ctx: Context;
   token?: TokenInfo;
   close: (secret?: TokenSecret) => void;
-}) {
+}>) {
   const { data, busy, run, options } = ctx;
   const policy = token?.policy;
   const [project, setProject] = useState(token?.project ?? personal);
@@ -90,7 +91,7 @@ export function TokenEditor({
     ),
   );
   const ids = [
-    ...new Set([...(models ?? []), ...[...available].sort()]),
+    ...new Set([...(models ?? []), ...[...available].sort(compareIdentifiers)]),
   ].filter((id) => id.toLowerCase().includes(query.toLowerCase()));
   return (
     <Panel title={token ? "Edit token" : "Create token"}>
@@ -191,16 +192,18 @@ export function TokenEditor({
           </Checkbox>
           {aliases && (
             <div className="token-grid">
-              {[...new Set([...published, ...aliases])].sort().map((name) => (
-                <Checkbox
-                  key={name}
-                  checked={aliases.includes(name)}
-                  onChange={() => setAliases(toggle(aliases, name))}
-                >
-                  {name}
-                  {!published.includes(name) && " · Unavailable"}
-                </Checkbox>
-              ))}
+              {[...new Set([...published, ...aliases])]
+                .sort(compareIdentifiers)
+                .map((name) => (
+                  <Checkbox
+                    key={name}
+                    checked={aliases.includes(name)}
+                    onChange={() => setAliases(toggle(aliases, name))}
+                  >
+                    {name}
+                    {!published.includes(name) && " · Unavailable"}
+                  </Checkbox>
+                ))}
             </div>
           )}
           <small>

@@ -6,11 +6,11 @@ export function VideoField({
   provider,
   current,
   disabled,
-}: {
+}: Readonly<{
   provider: string;
   current?: boolean | null;
   disabled: boolean;
-}) {
+}>) {
   return (
     <div className="wide provider-video">
       <Checkbox

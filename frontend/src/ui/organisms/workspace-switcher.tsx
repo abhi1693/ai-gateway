@@ -23,10 +23,10 @@ export type WorkspaceChoice = {
 export function WorkspaceSwitcher({
   workspace,
   choices,
-}: {
+}: Readonly<{
   workspace?: string;
   choices: WorkspaceChoice[];
-}) {
+}>) {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);

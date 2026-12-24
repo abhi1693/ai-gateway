@@ -18,11 +18,11 @@ export function ConnectionForm({
   ctx,
   config,
   row,
-}: {
+}: Readonly<{
   ctx: Context;
   config: WorkspaceCaching;
   row?: ConnectionInfo;
-}) {
+}>) {
   const [revision] = useState(config.revision);
   const primary = row?.id === config.connection_id;
   const total = config.gateway.response_cache_max_bytes ?? 0;

@@ -88,14 +88,17 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
             json={"trace_id": trace, "accepted": False, "reason": "incomplete"},
         ).is_success
         token_history = c.get("/v1/traces", headers=AUTH).text
-        assert "request_id" not in token_history and "delivery" not in token_history
+        assert "request_id" not in token_history
+        assert "delivery" not in token_history
     item = await monitoring.details(storage, "local", trace)
     assert item.job.request_id == reply.headers["x-request-id"]
-    assert item.job.outcome == "completed" and item.job.sent
-    assert (
-        item.job.attempts == 2 and item.job.tokens == 20 and item.job.accepted is False
-    )
-    assert len(item.calls) == 2 and item.calls[-1].validation == "passed"
+    assert item.job.outcome == "completed"
+    assert item.job.sent
+    assert item.job.attempts == 2
+    assert item.job.tokens == 20
+    assert item.job.accepted is False
+    assert len(item.calls) == 2
+    assert item.calls[-1].validation == "passed"
     assert {
         "authorization",
         "admission",
@@ -129,7 +132,8 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
     m = overview.current
     assert (m.requests, m.completed, m.retries, m.recovered, m.calls) == (1, 1, 1, 1, 2)
     assert (m.rated, m.accepted, m.final_valid, m.sent) == (1, 0, 1, 1)
-    assert m.usd_per_accepted is None and m.tokens_per_accepted is None
+    assert m.usd_per_accepted is None
+    assert m.tokens_per_accepted is None
     assert sum(x.requests for x in overview.trend) == 1
     await observer.sample(SyncSettings(metadata_public_sync=False))
     with TestClient(health([], storage, observer=observer)) as private:
@@ -146,7 +150,8 @@ async def test_private_metrics_and_trace_filters(storage, caplog, monkeypatch):
         assert "ai_gateway_catalog_refresh_failed 0.0" in scrape.text
         assert "ai_gateway_catalog_offerings " in scrape.text
         assert 'ai_gateway_worker_timestamp_seconds{task="catalog"}' in scrape.text
-        assert trace not in scrape.text and '"test"' not in scrape.text
+        assert trace not in scrape.text
+        assert '"test"' not in scrape.text
     logs = " ".join(
         record.message for record in caplog.records if record.name == "router"
     )
@@ -222,10 +227,10 @@ def test_browser_scope_and_no_api_token_access(storage):
         )
         for url in [BASE, JOBS, JOBS + "/" + trace]:
             r = c.get(url)
-            assert r.status_code == 200 and r.headers["cache-control"] == "no-store", (
-                r.text
-            )
-            assert "private-credential" not in r.text and "en-us" not in r.text
+            assert r.status_code == 200, r.text
+            assert r.headers["cache-control"] == "no-store", r.text
+            assert "private-credential" not in r.text
+            assert "en-us" not in r.text
         assert c.get(JOBS + "?owner=someone-else").status_code == 422
         assert c.get(JOBS + "?limit=2000").status_code == 422
         c.cookies.clear()
@@ -294,11 +299,15 @@ async def test_upgrade_backfills_existing_requests_without_inventing_delivery(
     summary = await monitoring.overview(storage, "local", now=now)
     assert summary.summarized_hours == 1
     assert (summary.current.completed, summary.current.tokens) == (1, 10)
-    assert summary.current.sent == 0 and summary.current.unobserved_writes == 1
+    assert summary.current.sent == 0
+    assert summary.current.unobserved_writes == 1
     detail = await monitoring.details(storage, "local", trace)
-    assert detail.job.outcome == "completed" and detail.job.sent is None
-    assert detail.job.request_id is None and detail.job.http_status is None
-    assert detail.first_output_ms is None and detail.calls[0].connection is None
+    assert detail.job.outcome == "completed"
+    assert detail.job.sent is None
+    assert detail.job.request_id is None
+    assert detail.job.http_status is None
+    assert detail.first_output_ms is None
+    assert detail.calls[0].connection is None
     assert detail.calls[0].tokens == 10
 
 
@@ -354,15 +363,18 @@ async def test_hourly_rollups_reconcile_late_ratings_deletes_and_restarts(storag
         return await monitoring.overview(storage, "local", now=now)
 
     before = await read()
-    assert before.summarized_hours == 0 and before.current.requests == 2002
+    assert before.summarized_hours == 0
+    assert before.current.requests == 2002
     assert (
         await analytics.report(storage, "local", "test", 1)
     ).metrics.requests == 2001
     await rollups.refresh(storage, now)
     await rollups.refresh(storage, now)
     after = await read()
-    assert after.summarized_hours == 1 and after.current == before.current
-    assert after.current.tokens == 8008 and after.current.tokens_per_accepted == 4
+    assert after.summarized_hours == 1
+    assert after.current == before.current
+    assert after.current.tokens == 8008
+    assert after.current.tokens_per_accepted == 4
     assert after.current.p95_ms == pytest.approx(1903, rel=0.02)
     assert (
         await monitoring.overview(storage, "local", mode="evaluation", now=now)
@@ -428,14 +440,17 @@ async def test_classifier_and_recovery_have_one_outcome_and_all_usage(storage):
     detail = await monitoring.details(storage, "local", trace)
     assert [x.role for x in detail.calls] == ["classifier", "answer", "answer"]
     assert [x.tokens for x in detail.calls] == [12, 10, 10]
-    assert detail.job.tokens == 32 and len(answers) == 2 and len(decisions) == 1
+    assert detail.job.tokens == 32
+    assert len(answers) == 2
+    assert len(decisions) == 1
     assert detail.calls[0].connection == "judge"
     for model, expected in [("jev-latest", 1), ("m", 0)]:
         matches = await monitoring.requests(
             storage, "local", monitoring.QueryFields(connection="judge", model=model)
         )
         assert len(matches.items) == expected
-    assert detail.calls[1].schema_valid is False and detail.calls[2].schema_valid
+    assert detail.calls[1].schema_valid is False
+    assert detail.calls[2].schema_valid
     assert {"classification", "ranking", "validation"} <= {
         s.name for s in detail.phases
     }
@@ -492,7 +507,8 @@ async def test_http_success_and_stream_completion_are_independent(
         assert ("[DONE]" in reply.text) == complete
     trace = await monitoring.details(storage, "local", reply.headers["x-ai-trace-id"])
     assert trace.job.sent is complete
-    assert trace.job.streaming and trace.job.http_status == 200
+    assert trace.job.streaming
+    assert trace.job.http_status == 200
     assert trace.job.status == (200 if complete else 502)
     assert trace.job.outcome == ("completed" if complete else "failed")
     assert (trace.first_output_ms is not None) == output
@@ -529,7 +545,8 @@ def test_exception_logs_and_unexpected_responses_exclude_sensitive_inputs(
     caplog.set_level(logging.INFO, logger="router")
     with TestClient(app, raise_server_exceptions=False) as client:
         reply = client.get("/problem?value=private-query")
-        assert reply.status_code == 500 and reply.headers["cache-control"] == "no-store"
+        assert reply.status_code == 500
+        assert reply.headers["cache-control"] == "no-store"
         request_id = reply.headers["x-request-id"]
         assert re.fullmatch("[a-f0-9]{16}", request_id)
     assert any(
@@ -640,7 +657,8 @@ async def test_otlp_is_allowlisted_and_isolated_from_the_caller(storage, caplog)
         == 1
     )
     monitoring_data = await monitoring.details(storage, "local", trace)
-    assert monitoring_data.job.tokens == 10 and monitoring_data.job.sent
+    assert monitoring_data.job.tokens == 10
+    assert monitoring_data.job.sent
     logs = [
         json.loads(console.JsonFormatter().format(r))
         for r in caplog.records
@@ -708,7 +726,8 @@ async def test_collector_stopping_during_traffic_preserves_accounting(storage):
     sample = observer.signals.registry.get_sample_value
     assert sample("ai_gateway_otlp_rejected_spans_total") == 1
     assert sample("ai_gateway_telemetry_dropped_total", {"sink": "otlp"}) == 8
-    assert observer.deliveries.empty() and observer.traces.empty()
+    assert observer.deliveries.empty()
+    assert observer.traces.empty()
     totals = (await monitoring.overview(storage, "local")).current
     assert (totals.requests, totals.sent, totals.calls, totals.tokens) == (9, 9, 9, 90)
 
@@ -729,7 +748,8 @@ async def test_database_unavailable_keeps_private_scrapes_local(storage, monkeyp
         assert health_client.get("/livez").status_code == 200
         assert health_client.get("/readyz").status_code == 503
         result = c.post(CHAT, headers=AUTH, json=DATA)
-        assert result.status_code == 503 and not calls
+        assert result.status_code == 503
+        assert not calls
         assert "x-request-id" in result.headers
         assert "x-ai-trace-id" not in result.headers
         scrape = health_client.get(
@@ -769,7 +789,9 @@ async def test_post_delivery_failure_preserves_settlement(storage, monkeypatch):
         == 1
     )
     m = (await monitoring.overview(storage, "local")).current
-    assert m.unobserved_writes == 1 and m.completed == 1 and m.tokens == 10
+    assert m.unobserved_writes == 1
+    assert m.completed == 1
+    assert m.tokens == 10
     async with AsyncSession(storage) as s:
         assert (await s.get(db.ApiToken, db.digest("air_test"))).activity[
             "requests"
@@ -819,7 +841,8 @@ def test_bounded_delivery_and_trace_queues_never_block(storage):
     )
     for _ in range(1030):
         observer.finish({"path": CHAT, "execution": job}, 200, True, 2, None)
-    assert observer.deliveries.qsize() == 1024 and observer.traces.qsize() == 128
+    assert observer.deliveries.qsize() == 1024
+    assert observer.traces.qsize() == 128
     count = observer.signals.registry.get_sample_value
     assert count("ai_gateway_telemetry_dropped_total", {"sink": "delivery"}) == 6
     assert count("ai_gateway_telemetry_dropped_total", {"sink": "otlp"}) == 902
@@ -1072,10 +1095,10 @@ async def test_admission_of_existing_db_lease_cannot_charge_or_record_a_rejected
     payload = DATA if mode == "alias" else {**DATA, "model": "a/m"}
     with client as c:
         reply = c.post(CHAT, json=payload, headers=AUTH)
-        assert reply.status_code == 429 and reply.json()["error"]["code"] == expected, (
-            reply.text
-        )
-        assert "x-ai-trace-id" not in reply.headers and not calls
+        assert reply.status_code == 429, reply.text
+        assert reply.json()["error"]["code"] == expected, reply.text
+        assert "x-ai-trace-id" not in reply.headers
+        assert not calls
         if mode == "rpm":
             assert int(reply.headers["retry-after"]) > 1
         async with AsyncSession(storage) as s, s.begin():
@@ -1137,11 +1160,9 @@ async def test_interruption_replaces_pending_with_late_delivery_evidence_once(st
     assert await journal.cleanup(storage, now) == 0
     await rollups.refresh(storage, now, 1)
     result = await monitoring.overview(storage, "local")
-    assert (
-        result.summarized_hours == 1
-        and result.current.interrupted == 1
-        and result.current.failed == 0
-    )
+    assert result.summarized_hours == 1
+    assert result.current.interrupted == 1
+    assert result.current.failed == 0
     assert (
         await monitoring.details(storage, "local", trace)
     ).job.outcome == "interrupted"

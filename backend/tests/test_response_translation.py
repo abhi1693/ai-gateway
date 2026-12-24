@@ -57,8 +57,10 @@ async def test_sdk_translation():
     ) as client:
         answer = await client.responses.create(**payload)
     assert answer.output_text == "hi"
-    assert answer.id.startswith("resp_") and answer.output[0].id.startswith("msg_")
-    assert answer.model == "public" and answer.metadata == payload["metadata"]
+    assert answer.id.startswith("resp_")
+    assert answer.output[0].id.startswith("msg_")
+    assert answer.model == "public"
+    assert answer.metadata == payload["metadata"]
     assert answer.previous_response_id == "resp_old"
     assert answer.usage.total_tokens == 8
     assert answer.usage.input_tokens_details.cached_tokens == 2
@@ -73,7 +75,8 @@ async def test_sdk_translation():
 @pytest.mark.parametrize("content", [None, "partial"])
 def test_incomplete(finish, reason, content):
     result = Response.model_validate(from_chat(chat(content, finish), {}, "model"))
-    assert result.status == "incomplete" and result.incomplete_details.reason == reason
+    assert result.status == "incomplete"
+    assert result.incomplete_details.reason == reason
     assert result.usage is None
     if content:
         assert result.output[0].status == "incomplete"
@@ -120,9 +123,11 @@ def test_messages_tool_translation():
     }
     original = deepcopy(completion)
     body = from_chat(completion, request, "m")
-    assert completion == original and "secret" not in json.dumps(body)
+    assert completion == original
+    assert "secret" not in json.dumps(body)
     result = Response.model_validate(body)
-    assert result.usage.input_tokens == 11 and result.usage.total_tokens == 14
+    assert result.usage.input_tokens == 11
+    assert result.usage.total_tokens == 14
     assert result.usage.input_tokens_details.cached_tokens == 2
     assert result.usage.input_tokens_details.cache_write_tokens == 4
     assert [item.call_id for item in result.output] == ["one", "two"]
@@ -182,6 +187,8 @@ def test_structured_output():
         "max_output_tokens": 64,
     }
     result = Response.model_validate(from_chat(chat("{}"), request, "m"))
-    assert result.text.format.name == "answer" and result.text.format.strict
+    assert result.text.format.name == "answer"
+    assert result.text.format.strict
     assert result.output_text == "{}"
-    assert result.reasoning.effort == "low" and result.max_output_tokens == 64
+    assert result.reasoning.effort == "low"
+    assert result.max_output_tokens == 64

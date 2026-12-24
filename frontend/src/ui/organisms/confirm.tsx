@@ -15,7 +15,7 @@ export function Confirm({
   compact = false,
   danger = true,
   dismiss = "Cancel",
-}: {
+}: Readonly<{
   label: string;
   title: string;
   children: ReactNode;
@@ -25,7 +25,7 @@ export function Confirm({
   compact?: boolean;
   danger?: boolean;
   dismiss?: string;
-}) {
+}>) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const id = useId();

@@ -19,12 +19,12 @@ export function DeleteCache({
   row,
   config,
   detail = false,
-}: {
+}: Readonly<{
   ctx: Context;
   row: ConnectionInfo;
   config: WorkspaceCaching;
   detail?: boolean;
-}) {
+}>) {
   const client = useQueryClient();
   // Do not let background refreshes change the confirmed scope or edit revision.
   const [draft, open] = useState<{

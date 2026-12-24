@@ -41,9 +41,8 @@ def test_attempts_do_not_change_client_request():
             "max_output_tokens": limit,
             "store": False,
         }
-    assert (
-        request.body["store"] and request.body["model"] == view["model"] == "original"
-    )
+    assert request.body["store"]
+    assert request.body["model"] == view["model"] == "original"
 
 
 def test_interleaved_streams_have_independent_state():

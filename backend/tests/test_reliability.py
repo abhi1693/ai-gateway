@@ -56,9 +56,8 @@ async def test_admission_rechecks_identity_after_discovery(storage, change):
 
     with TestClient(make(storage, changed)) as c:
         res = c.post(CHAT, json=SINGLE, headers=AUTH)
-        assert (
-            res.status_code == 401 and res.json()["error"]["code"] == "invalid_api_key"
-        )
+        assert res.status_code == 401
+        assert res.json()["error"]["code"] == "invalid_api_key"
         assert not calls
         assert (await activity(storage))["requests"] == 0
 
@@ -75,7 +74,8 @@ async def test_admission_db_failure_never_reaches_provider(storage, monkeypatch)
     calls = []
     with TestClient(make(storage, provider(calls)), raise_server_exceptions=False) as c:
         result = c.post(CHAT, json=SINGLE, headers=AUTH)
-        assert result.status_code == 503 and "secret" not in result.text
+        assert result.status_code == 503
+        assert "secret" not in result.text
         assert result.json()["error"]["code"] == "configuration_unavailable"
         assert result.headers["x-should-retry"] == "false"
         assert not calls
@@ -107,7 +107,8 @@ async def test_cancellation_waits_for_meter_settlement(storage, monkeypatch):
             with pytest.raises(asyncio.CancelledError):
                 await pending
         report = (await c.get(TRACES)).json()["data"][0]
-        assert report["outcome"] == "cancelled" and report["status"] == 499
+        assert report["outcome"] == "cancelled"
+        assert report["status"] == 499
         assert report["total_tokens"] == 10
         assert not (await activity(storage))["pending"]
         async with AsyncSession(storage) as s:
@@ -122,12 +123,11 @@ async def test_duplicate_is_identified_before_token_allowances_across_restart(st
         assert c.post(CHAT, json=DATA).is_success
     with TestClient(make(storage, provider(calls)), headers=headers) as c:
         duplicate = c.post(CHAT, json=DATA)
-        assert (
-            duplicate.status_code == 409
-            and duplicate.json()["error"]["code"] == "duplicate_request"
-        )
+        assert duplicate.status_code == 409
+        assert duplicate.json()["error"]["code"] == "duplicate_request"
         assert duplicate.headers["x-should-retry"] == "false"
-    assert len(calls) == 1 and (await activity(storage))["used"] == 10
+    assert len(calls) == 1
+    assert (await activity(storage))["used"] == 10
 
 
 async def test_idempotency_and_history_are_private_across_workspaces(storage):
@@ -190,7 +190,8 @@ async def test_idempotency_and_history_are_private_across_workspaces(storage):
                     == 404
                 )
             traces.append(trace)
-        assert hosts == ["a.example", "a.other.example"] and traces[0] != traces[1]
+        assert hosts == ["a.example", "a.other.example"]
+        assert traces[0] != traces[1]
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -217,24 +218,19 @@ async def test_settlement_failure_does_not_acknowledge_success(
         handler = provider(calls)
     with TestClient(make(storage, handler), headers=AUTH) as c:
         result = c.post(CHAT, json={**SINGLE, "stream": stream})
-        assert "private" not in result.text and "sensitive" not in result.text
+        assert "private" not in result.text
+        assert "sensitive" not in result.text
         if stream:
-            assert (
-                "[DONE]" not in result.text
-                and "configuration_unavailable" in result.text
-            )
+            assert "[DONE]" not in result.text
+            assert "configuration_unavailable" in result.text
         else:
             assert result.status_code == 503
-            assert (
-                result.headers["x-should-retry"] == "false"
-                and "en-us" not in result.text
-            )
+            assert result.headers["x-should-retry"] == "false"
+            assert "en-us" not in result.text
         row = c.get(TRACES).json()["data"][0]
-        assert (
-            row["status"] == 503
-            and row["outcome"] == "failed"
-            and row["total_tokens"] == 10
-        )
+        assert row["status"] == 503
+        assert row["outcome"] == "failed"
+        assert row["total_tokens"] == 10
         assert (
             c.post(CHAT, json=SINGLE).json()["error"]["code"] == "token_budget_pending"
         )
@@ -273,15 +269,11 @@ async def test_classifier_rejection_never_spends_on_answer_or_caches_result(
     with TestClient(make(storage, provider_response), headers=AUTH) as c:
         for _ in range(2):
             r = c.post(CHAT, json={**DATA, "routing_task": "hi"})
-            assert (
-                r.status_code == 502
-                and r.json()["error"]["code"] == "invalid_decision_response"
-            )
+            assert r.status_code == 502
+            assert r.json()["error"]["code"] == "invalid_decision_response"
             assert "private" not in r.text
-    assert (
-        calls == ["judge.example", "judge.example"]
-        and (await activity(storage))["used"] == 24
-    )
+    assert calls == ["judge.example", "judge.example"]
+    assert (await activity(storage))["used"] == 24
 
 
 async def test_competing_idempotent_requests_share_one_charge_across_instances(storage):
@@ -307,18 +299,14 @@ async def test_competing_idempotent_requests_share_one_charge_across_instances(s
         try:
             await asyncio.wait_for(started.wait(), 3)
             other = await asyncio.wait_for(b.post(CHAT, json=DATA), 3)
-            assert (
-                other.status_code == 409
-                and other.json()["error"]["code"] == "duplicate_request"
-            )
+            assert other.status_code == 409
+            assert other.json()["error"]["code"] == "duplicate_request"
         finally:
             release.set()
             assert (await request).is_success
-    assert (
-        len(calls) == 1
-        and (await activity(storage))["used"] == 10
-        and (await activity(storage))["requests"] == 1
-    )
+    assert len(calls) == 1
+    assert (await activity(storage))["used"] == 10
+    assert (await activity(storage))["requests"] == 1
 
 
 async def test_warm_database_statement_and_catalog_budgets(storage):
@@ -383,7 +371,8 @@ async def test_simultaneous_settlement_preserves_every_counter(storage):
         )
         async with AsyncSession(storage) as s:
             summary = (await s.get(db.ConnectionUsage, ("local", "a"))).activity["day"]
-            assert summary["requests"] == 16 and summary["tokens"] == 160
+            assert summary["requests"] == 16
+            assert summary["tokens"] == 160
             assert (
                 sum(point.requests for point in await s.exec(db.select(db.ModelMinute)))
                 == 16
@@ -415,7 +404,8 @@ async def test_inflight_revocation_and_rotation_cannot_strand_leases(storage, re
         headers=AUTH,
     ) as c:
         result = await c.post(CHAT, json=SINGLE)
-        assert result.status_code == 200 and len(calls) == 1
+        assert result.status_code == 200
+        assert len(calls) == 1
         assert (await c.post(CHAT, json=SINGLE)).status_code == 401
         async with AsyncSession(storage) as s:
             trace = result.headers["x-ai-trace-id"]
@@ -427,7 +417,8 @@ async def test_inflight_revocation_and_rotation_cannot_strand_leases(storage, re
                 assert await s.get(db.RequestLog, trace) is None
             else:
                 token = describe(await s.get(db.ApiToken, db.digest("air_rotated")))
-                assert token["used"] == 10 and not token["pending"]
+                assert token["used"] == 10
+                assert not token["pending"]
 
 
 @pytest.mark.parametrize(
@@ -501,12 +492,11 @@ async def test_pre_dispatch_change_blocks_escalation_after_rejected_answer(stora
 
     with TestClient(make(storage, revision_change), headers=TRACE) as c:
         response = c.post(CHAT, json=DATA)
-        assert len(calls) == 1 and (await activity(storage))["used"] == 10
+        assert len(calls) == 1
+        assert (await activity(storage))["used"] == 10
         assert "private first attempt" not in response.text
-        assert (
-            response.status_code == 409
-            and response.json()["error"]["code"] == "workspace_changed"
-        ), response.text
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == "workspace_changed", response.text
 
 
 async def test_shutdown_while_disconnecting_does_not_orphan_admission(
@@ -545,7 +535,8 @@ async def test_shutdown_while_disconnecting_does_not_orphan_admission(
         assert calls == []
         assert not (await activity(storage))["pending"]
         trace = (await c.get(TRACES)).json()["data"][0]
-        assert trace["status"] == 499 and trace["outcome"] == "cancelled"
+        assert trace["status"] == 499
+        assert trace["outcome"] == "cancelled"
         async with AsyncSession(storage) as s:
             assert (await s.get(db.AdmissionLease, trace["trace_id"])).expires == 0
         assert (await c.post(CHAT, json=DATA)).is_success
@@ -586,15 +577,14 @@ async def test_reread_answer_quota_after_slow_classifier(storage, exhausted):
     with TestClient(make(storage, upstream), headers=TRACE) as c:
         reply_http = c.post(CHAT, json=DATA)
         if len(exhausted) == 1:
-            assert reply_http.is_success and calls == [
+            assert reply_http.is_success, reply_http.text
+            assert calls == [
                 "api.typesafe.ai",
                 "b.example",
             ], reply_http.text
         else:
-            assert (
-                reply_http.status_code == 429
-                and reply_http.json()["error"]["code"] == "quota_unavailable"
-            )
+            assert reply_http.status_code == 429
+            assert reply_http.json()["error"]["code"] == "quota_unavailable"
             assert 0 < int(reply_http.headers["retry-after"]) <= 600
             assert calls == ["api.typesafe.ai"]
         assert (await activity(storage))["used"] == 12 * len(calls)
@@ -667,8 +657,10 @@ async def test_upgrade_existing_project_preserves_grants_and_starts_journal(
         assert c.post(CHAT, json={**SINGLE, "model": "a/n"}).status_code == 404
         assert c.post(CHAT, json=DATA).is_success
         trace = c.get(TRACES).json()["data"][0]
-        assert trace["policy_revision"] == 8 and trace["total_tokens"] == 10
-        assert len(calls) == 1 and (await activity(engine))["requests"] == 9
+        assert trace["policy_revision"] == 8
+        assert trace["total_tokens"] == 10
+        assert len(calls) == 1
+        assert (await activity(engine))["requests"] == 9
     async with AsyncSession(engine) as s:
         row = await s.get(db.Workspace, "local")
         assert row.credentials == {"a": secret}
@@ -706,10 +698,12 @@ async def test_post_classifier_database_failure_is_not_logged_as_client_cancella
     monkeypatch.setattr(Snapshots, "get", unavailable)
     with TestClient(make(storage, classifier(calls)), headers=TRACE) as c:
         reply = c.post(CHAT, json=DATA)
-        assert reply.status_code == 503 and "private" not in reply.text
+        assert reply.status_code == 503
+        assert "private" not in reply.text
         assert calls == ["api.typesafe.ai"]
         record = c.get(TRACES).json()["data"][0]
-        assert record["status"] == 503 and record["outcome"] == "failed"
+        assert record["status"] == 503
+        assert record["outcome"] == "failed"
         assert reply.headers["x-ai-trace-id"] == record["trace_id"]
         assert record["total_tokens"] == (await activity(storage))["used"] == 12
 
@@ -847,7 +841,8 @@ async def test_socket_revocation_during_quota_refresh_stops_reset_and_turn(
         )
         assert ws.receive()["type"] == "websocket.close"
     assert not account.active
-    assert actions == [READ] and methods == ["thread/start"]
+    assert actions == [READ]
+    assert methods == ["thread/start"]
     assert not await ledger.recent()
 
 

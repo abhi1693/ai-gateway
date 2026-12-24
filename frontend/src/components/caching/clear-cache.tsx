@@ -17,13 +17,13 @@ export function ClearCache({
   row,
   alias,
   compact = false,
-}: {
+}: Readonly<{
   ctx: Context;
   revision: number;
   row?: ConnectionInfo;
   alias?: string;
   compact?: boolean;
-}) {
+}>) {
   const client = useQueryClient();
   const title = row
     ? "Clear " + row.name + "?"

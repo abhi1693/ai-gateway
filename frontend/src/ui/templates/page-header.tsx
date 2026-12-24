@@ -10,12 +10,12 @@ export function PageHeader({
   icon,
   parent,
   action,
-}: {
+}: Readonly<{
   title: string;
   icon?: ReactNode;
   parent?: Destination;
   action?: ReactNode;
-}) {
+}>) {
   return (
     <>
       {parent && (

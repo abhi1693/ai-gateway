@@ -19,14 +19,14 @@ export function Effort({
   label = "Reasoning effort",
   levels: choices = levels,
   change,
-}: {
+}: Readonly<{
   name?: string;
   id?: string;
   value?: string | null;
   label?: string;
   levels?: string[];
   change: (value: string | null) => void;
-}) {
+}>) {
   return (
     <Label>
       {label}

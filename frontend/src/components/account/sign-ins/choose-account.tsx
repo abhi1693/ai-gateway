@@ -8,7 +8,9 @@ import { useBrowserActions } from "./browser-session";
 import { Registration } from "./registration";
 
 // With no active account, choosing a remaining sign-in is always explicit.
-export function ChooseAccount({ session }: { session: BrowserAccounts }) {
+export function ChooseAccount({
+  session,
+}: Readonly<{ session: BrowserAccounts }>) {
   const actions = useBrowserActions(session);
   const event = new URLSearchParams(location.search).get("account");
   return (

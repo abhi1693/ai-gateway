@@ -474,7 +474,6 @@ def workspace_app(
     @api.put(
         "/api/workspace/providers/{name}/metadata",
         operation_id="saveModelMetadata",
-        response_model=Revision,
     )
     async def override(
         name: Name,
@@ -556,7 +555,6 @@ def workspace_app(
     @api.get(
         "/api/workspace/aliases/{name}/report",
         operation_id="getAliasReport",
-        response_model=analytics.Report,
     )
     async def alias_report(
         name: Name,
@@ -570,7 +568,6 @@ def workspace_app(
     @api.post(
         "/api/workspace/aliases/{name}/evaluate",
         operation_id="evaluateAlias",
-        response_model=evaluation.Result,
         max_body_size=content_files.WIRE_LIMIT + 4096,
     )
     async def evaluate_alias(
@@ -596,7 +593,6 @@ def workspace_app(
     @api.post(
         "/api/workspace/connections/test",
         operation_id="testConnection",
-        response_model=ConnectionReport,
     )
     async def test_connection(
         body: ConnectionTest,
@@ -643,7 +639,6 @@ def workspace_app(
     @api.patch(
         "/api/workspace/connections/{name}",
         operation_id="updateConnection",
-        response_model=Revision,
     )
     async def update_connection(
         name: Name, body: ConnectionUpdate, user: Annotated[dict[str, Any], session]
@@ -725,7 +720,6 @@ def workspace_app(
     @api.put(
         "/api/workspace/tokens/{identifier}",
         operation_id="updateToken",
-        response_model=dict[str, str],
     )
     async def edit(
         identifier: str, body: TokenEdit, user: Annotated[dict[str, Any], session]
@@ -742,7 +736,6 @@ def workspace_app(
     @api.put(
         "/api/workspace/tokens/{identifier}/status",
         operation_id="setTokenStatus",
-        response_model=dict[str, str],
     )
     async def status(
         identifier: str, body: TokenStatus, user: Annotated[dict[str, Any], session]

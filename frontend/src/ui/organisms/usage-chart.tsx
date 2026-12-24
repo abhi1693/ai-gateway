@@ -77,7 +77,7 @@ export function UsageChart({
   format,
   showLegend = true,
   monetary = false,
-}: {
+}: Readonly<{
   name: string;
   labels: string[];
   fullLabels: string[];
@@ -85,7 +85,7 @@ export function UsageChart({
   format: (n: number) => string;
   showLegend?: boolean;
   monetary?: boolean;
-}) {
+}>) {
   const [active, setActive] = useState<number | null>(null);
   const heights = labels.map((_, i) =>
     series.reduce((n, s) => n + (s.values[i] ?? 0), 0),

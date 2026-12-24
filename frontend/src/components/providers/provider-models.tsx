@@ -1,4 +1,5 @@
 "use client";
+import { compareIdentifiers } from "@/lib/compare";
 import { ErrorToast } from "@/components/notifications";
 
 import {
@@ -23,12 +24,12 @@ export function ProviderModels({
   accounts,
   data,
   individual = false,
-}: {
+}: Readonly<{
   accounts: Connection[];
   data: WorkspaceInfo;
   individual?: boolean;
-}) {
-  const names = accounts.map((a) => a.name).sort();
+}>) {
+  const names = accounts.map((a) => a.name).sort(compareIdentifiers);
   const query = useListModels(
     { account: names },
     {

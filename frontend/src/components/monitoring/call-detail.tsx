@@ -13,11 +13,11 @@ export function CallDetail({
   item: c,
   index,
   ctx,
-}: {
+}: Readonly<{
   item: Call;
   index: number;
   ctx: Context | AccountContext;
-}) {
+}>) {
   const connection = ("owner" in ctx.data ? getConnections(ctx.data) : []).find(
     (x) => x.name === c.connection,
   );

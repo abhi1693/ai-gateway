@@ -8,12 +8,12 @@ export function TableTools({
   children,
   action,
   className,
-}: {
+}: Readonly<{
   search: ComponentProps<typeof SearchField>;
   children?: ReactNode;
   action?: { href: string; icon: LucideIcon; label: string };
   className?: string;
-}) {
+}>) {
   return (
     <div className={className ? "list-tools " + className : "list-tools"}>
       <SearchField {...search} />

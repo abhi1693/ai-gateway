@@ -58,7 +58,8 @@ def test_browser_account_switch_and_logout(storage):
         initial = headers(c)
         other = connect(c, idp, "two")
         b = other["active_account"]
-        assert a != b and c.cookies[COOKIE] != original
+        assert a != b
+        assert c.cookies[COOKIE] != original
         assert first["csrf_token"] != other["csrf_token"]
         assert [w["name"] for w in other["workspaces"]] == ["Default workspace"]
         assert {row["id"] for row in other["accounts"]} == {a, b}
@@ -144,10 +145,8 @@ def test_browser_account_link_is_explicit_and_bound_to_initiator(storage):
             == 400
         )
         same = connect(c, idp, "one", register=False)
-        assert (
-            same["active_account"] == first["active_account"]
-            and len(same["accounts"]) == 1
-        )
+        assert same["active_account"] == first["active_account"]
+        assert len(same["accounts"]) == 1
         idp.login(c, "two")
         assert len(account(c)["accounts"]) == 1
         assert change(c, first["active_account"]).status_code == 404
@@ -182,9 +181,8 @@ async def test_browser_account_expiry_and_restart(storage):
         c.cookies.set(COOKIE, cookie, domain="router.test")
         assert c.get("/api/account").status_code == 401
         chooser = c.get(BASE).json()
-        assert chooser["active_account"] is None and [
-            p["id"] for p in chooser["accounts"]
-        ] == [b]
+        assert chooser["active_account"] is None
+        assert [p["id"] for p in chooser["accounts"]] == [b]
         proof = {"origin": ORIGIN, "X-CSRF-Token": chooser["csrf_token"]}
         add = c.post(BASE + "/add", headers=proof, json={})
         idp.params = parse_qs(urlsplit(add.json()["redirect"]).query)

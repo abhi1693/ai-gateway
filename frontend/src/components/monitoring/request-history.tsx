@@ -33,7 +33,7 @@ import { RequestFilters } from "./request-filters";
 
 type Scope = Context | AccountContext;
 
-export function RequestHistory({ ctx }: { ctx: Scope }) {
+export function RequestHistory({ ctx }: Readonly<{ ctx: Scope }>) {
   const params = filters(new URLSearchParams(location.search));
   const scoped = "owner" in ctx.data;
   const q = useQuery({

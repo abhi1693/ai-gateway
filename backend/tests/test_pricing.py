@@ -62,11 +62,10 @@ def test_provider_receipt_once_and_only_for_trusted_channels():
     for _ in range(3):
         capture_usage(data, meter)
     bill = meter.pricing.receipt(meter.stats)
-    assert bill.state == "reported" and bill.amount == D("0.4")
-    assert (
-        bill.details["reference"] == data["id"]
-        and bill.details["host"] == data["provider"]
-    )
+    assert bill.state == "reported"
+    assert bill.amount == D("0.4")
+    assert bill.details["reference"] == data["id"]
+    assert bill.details["host"] == data["provider"]
     assert "secret" not in json.dumps(bill.details)
     for provider in (None, "openai", "custom"):
         p = calc(*TEXT, provider=provider)
@@ -96,7 +95,9 @@ def test_reject_malformed_charges(v):
     p.capture(
         {"id": "invalid\tdata", "provider": "confidential\nvalue", "usage": {"cost": v}}
     )
-    assert p.reference is None and p.host is None and p.calculate({}).amount is None
+    assert p.reference is None
+    assert p.host is None
+    assert p.calculate({}).amount is None
 
 
 def test_cache_reasoning_and_stream_counters_are_not_additive():
@@ -119,7 +120,8 @@ def test_cache_reasoning_and_stream_counters_are_not_additive():
         )
     b = p.receipt(meter.stats)
     assert b.state == "estimated"
-    assert b.amount == D("0.00275") and b.savings == D("0.00045")
+    assert b.amount == D("0.00275")
+    assert b.savings == D("0.00045")
     assert p.quote(1000, 100) == D("0.005")
     # A separately priced reasoning token replaces an output token.
     p.rates.append(rate("output", 20, "reasoning"))
@@ -129,7 +131,8 @@ def test_cache_reasoning_and_stream_counters_are_not_additive():
     p.count("cache_write", 1001)
     assert p.receipt(meter.stats).state == "partial"
     partial = calc(*TEXT).calculate({"input": 10, "cache_read": 2, "output": 10})
-    assert partial.state == "partial" and partial.amount == D("0.000116")
+    assert partial.state == "partial"
+    assert partial.amount == D("0.000116")
     assert "cache read" in partial.details["reason"]
 
 
@@ -226,7 +229,8 @@ def test_media_options_and_breakdown():
             "image_cached": 20,
         }
     )
-    assert result.state == "estimated" and result.amount == D("0.02668")
+    assert result.state == "estimated"
+    assert result.amount == D("0.02668")
     assert (
         p.calculate(
             {"input": 300, "output": 500, "image_input": 200, "images": 1}
@@ -257,7 +261,8 @@ def test_durations_tools_and_local_costs():
     ).amount == D("0.0522")
     p = calc(*TEXT, search=True)
     c = {"input": 100, "output": 50, "searches": 2}
-    assert p.quote(100, 50) is None and p.calculate(c).state == "partial"
+    assert p.quote(100, 50) is None
+    assert p.calculate(c).state == "partial"
     p.rates.append(rate("request", 10, "web_search", "search"))
     assert p.calculate(c).amount == D("0.0207")
     assert p.calculate({"input": 50, "output": 20}).state == "partial"
@@ -265,11 +270,13 @@ def test_durations_tools_and_local_costs():
     assert p.calculate({"input": 100}).amount == p.quote(100, 500) == D("0.0005")
     for channel in ("subscription", "local"):
         p = calc(*TEXT, channel=channel)
-        assert p.calculate(c).state == channel and p.calculate(c).amount is None
+        assert p.calculate(c).state == channel
+        assert p.calculate(c).amount is None
         assert p.quote(100, 50, unbounded=True) == 0
     p = calc(*[{**v, "source": "Override"} for v in TEXT], channel="local")
     local = p.calculate({"input": 100, "output": 50})
-    assert local.amount is None and D(local.details["internal_usd"]) == D("0.0007")
+    assert local.amount is None
+    assert D(local.details["internal_usd"]) == D("0.0007")
 
 
 def test_abandoned_stream_with_usage_and_200_headers_is_incomplete():
@@ -288,7 +295,8 @@ def test_abandoned_stream_with_usage_and_200_headers_is_incomplete():
         ),
     )
     result = ledger.receipt(meter)
-    assert result.state == "partial" and result.amount == D("0.00062")
+    assert result.state == "partial"
+    assert result.amount == D("0.00062")
     assert usd(D("0.00000000000001"), upper=True) == D("0.000000000001")
 
 
@@ -318,13 +326,15 @@ def test_abandoned_stream_with_usage_and_200_headers_is_incomplete():
 def test_actionable_budget_failure(price, reason):
     from costs.messages import explanation
 
-    assert price.quote(128, 64) is None and price.issue == reason
+    assert price.quote(128, 64) is None
+    assert price.issue == reason
     message = explanation("cost_unbounded", price.issue)
     assert message["cost_reason"] == reason
     assert "bounded price" not in message["message"]
     assert "private" not in str(explanation("cost_unbounded", "private"))
     price.channel = "subscription"
-    assert price.quote(128, 64) == 0 and price.issue is None
+    assert price.quote(128, 64) == 0
+    assert price.issue is None
 
 
 def test_validate_negotiated_rates_rejects_ambiguous_usage():
@@ -521,7 +531,8 @@ def test_mixed_fixed_and_token_media_share_the_input_cache():
         "audio_cached": 120,
     }
     bill = pricing.calculate(units)
-    assert bill.state == "estimated" and bill.amount == D("0.02172")
+    assert bill.state == "estimated"
+    assert bill.amount == D("0.02172")
     assert {line["item"]: line["quantity"] for line in bill.details["lines"]} == {
         "text input": "420",
         "text cache read": "80",
@@ -530,7 +541,8 @@ def test_mixed_fixed_and_token_media_share_the_input_cache():
         "image input": "1",
     }
     partial = pricing.calculate({**units, "audio_cached": 301})
-    assert partial.state == "partial" and partial.amount == D("0.02")
+    assert partial.state == "partial"
+    assert partial.amount == D("0.02")
     assert partial.details["reason"] == "Invalid cached media breakdown"
 
 

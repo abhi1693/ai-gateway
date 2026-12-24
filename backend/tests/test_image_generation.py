@@ -33,7 +33,8 @@ def test_generate(model):
             }
         else:
             assert req.url.path == PATH
-            assert data["quality"] == "high" and data["size"] == "1536x864"
+            assert data["quality"] == "high"
+            assert data["size"] == "1536x864"
             result = {"data": [{"b64_json": image}]}
         return httpx.Response(
             200, json={**result, "usage": {"input_tokens": 4, "output_tokens": 5}}
@@ -184,7 +185,8 @@ def test_reject_active_svg(bad):
         res = c.post(
             PATH, json={"model": SUN, "prompt": PROMPT, "output_format": "svg"}
         )
-        assert res.status_code == 502 and encoded not in res.text
+        assert res.status_code == 502
+        assert encoded not in res.text
 
 
 def test_format_capabilities_before_dispatch():

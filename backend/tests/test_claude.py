@@ -319,10 +319,12 @@ def test_messages_stream(tool, include, interrupted):
             body["tools"] = TOOLS
         r = client.post(CHAT, json=body)
         assert r.status_code == 200, r.text
-        assert "stream_options" not in calls[0] and calls[0]["stream"]
+        assert "stream_options" not in calls[0]
+        assert calls[0]["stream"]
         assert "secret" not in r.text
         if interrupted:
-            assert "upstream_error" in r.text and "[DONE]" not in r.text
+            assert "upstream_error" in r.text
+            assert "[DONE]" not in r.text
             return
         assert r.text.endswith("data: [DONE]\n\n")
         chunks = [

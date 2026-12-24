@@ -3,7 +3,7 @@
 import { Link } from "@/ui/atoms";
 import { JobError } from "@/components/jobs/job-error";
 
-export function CannotOpen({ error }: { error: unknown }) {
+export function CannotOpen({ error }: Readonly<{ error: unknown }>) {
   return (
     <>
       <h1>Playground</h1>

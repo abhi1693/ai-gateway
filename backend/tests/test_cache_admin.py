@@ -35,7 +35,8 @@ def test_cache_admin_lifecycle(storage):
         assert initial["connections"][0]["name"] == "Local"
         assert client.post(CONNECTIONS, json=DRAFT).status_code == 403
         probe = client.post(WORKSPACE + "/test", headers=h, json=DRAFT)
-        assert probe.status_code == 200 and probe.json()["ok"]
+        assert probe.status_code == 200
+        assert probe.json()["ok"]
         assert client.get(WORKSPACE).json() == initial
         for changes in (
             {"driver": "redis"},
@@ -56,7 +57,8 @@ def test_cache_admin_lifecycle(storage):
         assert added.status_code == 201, added.text
         cid = added.json()["id"]
         state = client.get(WORKSPACE).json()
-        assert state["connection_id"] == cid and state["revision"] == 2
+        assert state["connection_id"] == cid
+        assert state["revision"] == 2
         assert client.get("/api/workspace").json()["revision"] == workspace["revision"]
         assert client.post(CONNECTIONS, headers=h, json=body).status_code == 409
         for name in ("  article SUMMARIES ", "Local"):
@@ -181,7 +183,8 @@ async def test_cache_admin_unavailable_and_probe_isolation(storage):
         store = cache.stores["memory"]
         assert await store.publish("live", Record(b"answer", 1), 30, {"tag"}, limits)
         assert await cache.probe(conn)
-        assert not cache.activity and store.usage(limits.bucket).entries == 1
+        assert not cache.activity
+        assert store.usage(limits.bucket).entries == 1
         assert (await store.read("live")).record.payload == b"answer"
     assert not await store.read("live")
     assert not await store.health()
@@ -280,7 +283,8 @@ def test_cache_admin_replace_default_and_delete_local(storage):
         result = c.delete(link + "?revision=2&replacement_id=local", headers=h)
         assert result.status_code == 204, result.text
         config = c.get(WORKSPACE).json()
-        assert config["connection_id"] == "local" and config["revision"] == 3
+        assert config["connection_id"] == "local"
+        assert config["revision"] == 3
         assert [row["id"] for row in config["connections"]] == ["local"]
         replacement = add("Cache", 3)
         assert replacement != cid
@@ -324,4 +328,5 @@ def test_cache_admin_replace_default_and_delete_local(storage):
             headers=headers(c),
             json={**DRAFT, "name": "Local", "revision": 5},
         )
-        assert recreated.status_code == 201 and recreated.json()["id"] != "local"
+        assert recreated.status_code == 201
+        assert recreated.json()["id"] != "local"

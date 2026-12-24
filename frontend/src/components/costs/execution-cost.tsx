@@ -7,11 +7,11 @@ export function ExecutionCost({
   trace,
   job,
   title = "Request cost",
-}: {
+}: Readonly<{
   trace?: string | null;
   job?: string;
   title?: string;
-}) {
+}>) {
   if (!trace && !job) return null;
   return (
     <Summary

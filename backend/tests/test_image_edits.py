@@ -145,7 +145,8 @@ def test_variation_sdk():
     def send(req):
         assert req.url.path == PATH
         data = json.loads(req.content)
-        assert data["images"] == IMAGES[:1] and "mask" not in data
+        assert data["images"] == IMAGES[:1]
+        assert "mask" not in data
         assert "distinct variation" in data["prompt"]
         return generated(SOURCE.split(",")[1])
 

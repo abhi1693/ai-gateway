@@ -22,13 +22,13 @@ export function TopGroups({
   kind,
   scope,
   ctx,
-}: {
+}: Readonly<{
   rows: ActivityGroup[];
   metric: Measure;
   kind: "model" | "token" | "workspace";
   scope: Filters;
   ctx: Scope;
-}) {
+}>) {
   const ranked = rows
     .map((r, color) => ({ r, color }))
     .filter(({ r }) => r.id != null && available(r, metric));

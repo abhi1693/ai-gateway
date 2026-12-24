@@ -25,10 +25,10 @@ import { RetirementNotice } from "./retirement-notice";
 export function PathDetails({
   ctx,
   offer,
-}: {
+}: Readonly<{
   ctx: CatalogContext;
   offer: Offer;
-}) {
+}>) {
   const f = offer.facts;
   const options: [string, boolean | null | undefined][] = [
     ["Reasoning", f.reasoning],

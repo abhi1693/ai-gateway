@@ -162,7 +162,7 @@ def install(
     subscriptions: "Subscriptions | None",
     cache: "Cache",
 ) -> None:
-    @api.get("/api/account", operation_id="getAccount", response_model=AccountInfo)
+    @api.get("/api/account", operation_id="getAccount")
     async def account(
         response: Response, user: Annotated[dict[str, Any], session]
     ) -> AccountInfo:
@@ -187,7 +187,6 @@ def install(
     @api.get(
         "/api/account/tokens",
         operation_id="getAccountTokens",
-        response_model=list[AccountToken],
     )
     async def tokens(
         response: Response, user: Annotated[dict[str, Any], session]
@@ -229,7 +228,6 @@ def install(
         ROOT,
         operation_id="createWorkspace",
         status_code=201,
-        response_model=WorkspaceSummary,
     )
     async def create(
         body: WorkspaceInput, user: Annotated[dict[str, Any], session]
@@ -248,7 +246,6 @@ def install(
     @api.put(
         ROOT + "/{workspace_id}",
         operation_id="updateWorkspace",
-        response_model=WorkspaceSummary,
     )
     async def edit(
         workspace_id: WorkspaceID,
@@ -275,7 +272,6 @@ def install(
     @api.put(
         ROOT + "/{workspace_id}/default",
         operation_id="setDefaultWorkspace",
-        response_model=WorkspaceSummary,
     )
     async def choose(
         workspace_id: WorkspaceID,

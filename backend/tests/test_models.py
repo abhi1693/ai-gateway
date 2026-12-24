@@ -71,5 +71,6 @@ def test_explicit_capability_denials_override_family_defaults():
 def test_search_model_preserves_explicit_denial_and_requires_search():
     model = definition(OPENAI_BASE).model("gpt-5-search-api")
     caps = model.request_capabilities(Capabilities(web_search=False))
-    assert caps.search_only and not caps.web_search
+    assert caps.search_only
+    assert not caps.web_search
     assert model.request_capabilities(Capabilities()).web_search

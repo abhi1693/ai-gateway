@@ -29,7 +29,8 @@ def application(storage, idp, exchange=None, origin=LAN):
         if request.url.host == "login.test":
             return idp(request)
         assert str(request.url) == "https://openrouter.ai/api/v1/auth/keys"
-        assert request.method == "POST" and exchange is not None
+        assert request.method == "POST"
+        assert exchange is not None
         return exchange(json.loads(request.content))
 
     cfg = Login(
@@ -127,8 +128,10 @@ async def test_openrouter_lan_keeps_address_private_and_exchanges_code_once(stor
         params = parse_qs(url.query, keep_blank_values=True)
         assert params["key_label"] == ["AI Gateway"]
         assert "callback_url" not in params
-        assert "state" not in params and "code_verifier" not in params
-        assert "192.168" not in grant["url"] and grant["attempt"] not in grant["url"]
+        assert "state" not in params
+        assert "code_verifier" not in params
+        assert "192.168" not in grant["url"]
+        assert grant["attempt"] not in grant["url"]
         assert params["code_challenge_method"] == ["S256"]
         challenge = params["code_challenge"][0]
         body = {"attempt": grant["attempt"], "code": "  single-use-approval\n"}
@@ -146,7 +149,8 @@ async def test_openrouter_lan_keeps_address_private_and_exchanges_code_once(stor
             == 404
         )
         result = c.post(COMPLETE, json=body)
-        assert result.status_code == 200 and result.json() == {"status": "connected"}
+        assert result.status_code == 200
+        assert result.json() == {"status": "connected"}
         assert result.headers["cache-control"] == "no-store"
         assert c.post(COMPLETE, json=body).status_code == 404
         assert calls == ["single-use-approval"]
@@ -237,14 +241,13 @@ def test_openrouter_lan_rejects_bad_input_and_sanitizes_upstream_failures(
             "sk-or-v1-wrong-key",
         ):
             response = c.post(COMPLETE, json={"attempt": attempt, "code": invalid})
-            assert response.status_code == 422 and invalid not in response.text
+            assert response.status_code == 422
+            assert invalid not in response.text
         body = {"attempt": attempt, "code": "expired-secret"}
         result = c.post(COMPLETE, json=body)
         assert result.status_code == expected
-        assert (
-            "private-upstream-detail" not in result.text
-            and "expired-secret" not in result.text
-        )
+        assert "private-upstream-detail" not in result.text
+        assert "expired-secret" not in result.text
         assert c.post(COMPLETE, json=body).status_code == 404
         assert not c.get("/api/workspace").json()["providers"]
 

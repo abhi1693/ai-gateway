@@ -60,7 +60,10 @@ function stateDescription(job: WorkspaceJob) {
   }
 }
 
-export function JobContent({ ctx, id }: { ctx: Context; id: string }) {
+export function JobContent({
+  ctx,
+  id,
+}: Readonly<{ ctx: Context; id: string }>) {
   const client = useQueryClient();
   const query = useGetWorkspaceJob(id, {
     query: {

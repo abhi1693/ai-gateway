@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api/request";
 import { Link } from "@/ui/atoms";
 import { problem } from "@/components/inference";
 
-export function JobError({ error }: { error: unknown }) {
+export function JobError({ error }: Readonly<{ error: unknown }>) {
   if (!(error instanceof ApiError) || error.status >= 500)
     return <ErrorToast message={problem(error)} />;
   return (

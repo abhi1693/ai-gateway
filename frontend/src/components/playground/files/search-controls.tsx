@@ -1,7 +1,12 @@
 import { Label, Select } from "@/ui/atoms";
 import type { MediaProps } from "./inputs";
 
-export function SearchControls({ opts, inputs, update, busy }: MediaProps) {
+export function SearchControls({
+  opts,
+  inputs,
+  update,
+  busy,
+}: Readonly<MediaProps>) {
   if (!inputs.hasSearxng || !(opts.search || inputs.automatic)) return null;
   return (
     <div className="pg-search-controls">

@@ -21,7 +21,9 @@ export const metadata = {
   icons: { icon: { url: scoutUrl, type: "image/svg+xml" } },
   description: "Manage your AI providers, model access and API tokens.",
 };
-export default function Layout({ children }: { children: React.ReactNode }) {
+export default function Layout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
       <body>

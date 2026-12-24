@@ -165,7 +165,8 @@ async def test_sdk_batch(storage):
         if req.method == "GET":
             return provider([])(req)
         data = json.loads(req.content)
-        assert data["model"] == "m" and data["dimensions"] == 2
+        assert data["model"] == "m"
+        assert data["dimensions"] == 2
         assert data["encoding_format"] == "base64"
         return httpx.Response(
             200,
@@ -314,7 +315,8 @@ async def test_invalid_provider_response_is_redacted(storage):
 
     with TestClient(make(storage, send), headers=AUTH) as client:
         r = client.post(PATH, json={"model": "a/m", "input": "hi"})
-        assert r.status_code == 502 and "private value" not in r.text
+        assert r.status_code == 502
+        assert "private value" not in r.text
     async with db.AsyncSession(storage) as s:
         row = (await s.exec(select(CostCall))).one()
         assert float(row.usd) == 0.000002

@@ -8,7 +8,7 @@ import { Confirm } from "@/ui/organisms/confirm";
 import { availableTokens, newKey, problem } from "@/components/inference";
 import type { JobProps } from "./shared";
 
-export function RestartDialog({ job, ctx, compact }: JobProps) {
+export function RestartDialog({ job, ctx, compact }: Readonly<JobProps>) {
   const { revision, tokens } = ctx.data;
   const available = availableTokens(tokens);
   const original = available.find((t) => t.id === job.token_id);

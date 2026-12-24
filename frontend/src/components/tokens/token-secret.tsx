@@ -7,10 +7,10 @@ import { Panel } from "@/components/workspace/panel";
 export function TokenSecret({
   value,
   done,
-}: {
+}: Readonly<{
   value: string;
   done: () => void;
-}) {
+}>) {
   return (
     <Panel title="Save your token">
       <p>

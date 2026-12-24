@@ -6,11 +6,11 @@ export function Lifetime({
   value,
   inherited,
   change,
-}: {
+}: Readonly<{
   value?: number | null;
   inherited: number;
   change: (value: number | null) => void;
-}) {
+}>) {
   return (
     <Field
       label="Time to live (seconds)"

@@ -23,10 +23,10 @@ import { Corrections } from "./corrections";
 export function Statements({
   ctx,
   controls,
-}: {
+}: Readonly<{
   ctx: Scope;
   controls: CostControls;
-}) {
+}>) {
   const refresh = useRefreshCosts();
   const query = useGetCostStatements();
   const [provider, setProvider] = useState("");

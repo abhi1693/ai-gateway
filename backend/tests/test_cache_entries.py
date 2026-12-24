@@ -109,7 +109,8 @@ async def test_cache_entries_paging_scope_and_expiry(storage):
         entry = store.entries[before[0]]
         entry.record = replace(entry.record, payload=b"untrusted answer")
         bad = client.get(answer_url(first))
-        assert bad.status_code == 404 and "untrusted" not in bad.text
+        assert bad.status_code == 404
+        assert "untrusted" not in bad.text
         store.clock = lambda: entry.expires + 301
         assert client.get(ENTRIES).json() == {"items": [], "total": 0}
         assert client.get(answer_url(second)).status_code == 404
@@ -144,7 +145,8 @@ async def test_cache_entries_response_replacement_and_clear_during_view(
         assert client.get(answer_url(first)).status_code == 404
         (row,) = client.get(ENTRIES).json()["items"]
         assert row["trace_id"] == refreshed.headers["x-ai-trace-id"]
-        assert row["chat_id"] is row["turn"] is None and row["hits"] == 0
+        assert row["chat_id"] is row["turn"] is None
+        assert row["hits"] == 0
         store = client.app.routes[-1].app.cache.stores["memory"]
         compute = inspection.compute
 
@@ -155,7 +157,8 @@ async def test_cache_entries_response_replacement_and_clear_during_view(
 
         monkeypatch.setattr(inspection, "compute", remove_on_decode)
         expired = client.get(answer_url(refreshed))
-        assert expired.status_code == 404 and "A reply" not in expired.text
+        assert expired.status_code == 404
+        assert "A reply" not in expired.text
         assert client.get(ENTRIES).json()["total"] == 0
 
 
@@ -191,4 +194,5 @@ async def test_cache_entries_owner_session_required_even_with_token(
         for url in (ENTRIES, answer_url(first)):
             denied = client.get(url)
             assert denied.status_code == 404
-            assert "reply" not in denied.text and "first/m" not in denied.text
+            assert "reply" not in denied.text
+            assert "first/m" not in denied.text

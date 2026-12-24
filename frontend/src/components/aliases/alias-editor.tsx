@@ -1,4 +1,5 @@
 "use client";
+import { compareIdentifiers } from "@/lib/compare";
 import { ErrorToast } from "@/components/notifications";
 
 import { useLayoutEffect, useState } from "react";
@@ -37,11 +38,11 @@ export function AliasEditor({
   ctx,
   name,
   current,
-}: {
+}: Readonly<{
   ctx: Context;
   name: string;
   current?: Alias;
-}) {
+}>) {
   const { data, busy, options, run } = ctx;
   const create = useCreateAlias({ request: options });
   const update = useUpdateAlias({ request: options });
@@ -73,7 +74,7 @@ export function AliasEditor({
   const decisionModels = enabledModels(
     sources.catalog,
     alias.decision?.connection ?? "",
-  ).sort();
+  ).sort(compareIdentifiers);
   function change(values: Partial<Alias>) {
     setAlias((previous) => ({ ...previous, ...values }));
     setProblem(undefined);

@@ -108,12 +108,11 @@ def test_openrouter_native_mapping_and_delivery(action):
         ] == [TARGET + NAME]
         (variant,) = c.options(CHAT, params={"model": TARGET + NAME}).json()["variants"]
         assert variant["image_backend"] == "openrouter_images"
-        assert (
-            variant["image_editing"]
-            and variant["image_references"]
-            and not variant["image_mask"]
-        )
-        assert variant["image_max_inputs"] == 3 and variant["image_min_edge"] == 10
+        assert variant["image_editing"]
+        assert variant["image_references"]
+        assert not variant["image_mask"]
+        assert variant["image_max_inputs"] == 3
+        assert variant["image_min_edge"] == 10
         assert variant["image_aspect_ratios"] == ["16:9", "1:1"]
         data = edit(
             NAME,
@@ -180,7 +179,8 @@ def test_reject_incompatible_or_oversized_before_dispatch(body, code):
         # Syntax errors fail parsing, incompatibilities return a preflight report.
         assert (error if preflight.is_success else error["code"]) == code
         r = c.post(CHAT, json=body)
-        assert r.status_code == 400 and r.json()["error"]["code"] == code
+        assert r.status_code == 400
+        assert r.json()["error"]["code"] == code
 
 
 @pytest.mark.parametrize(
@@ -197,7 +197,8 @@ def test_reject_incompatible_or_oversized_before_dispatch(body, code):
 def test_native_rejects_links_invalid_type_or_aspect(item, code):
     with client(lambda _: httpx.Response(200, json={"data": [item]})) as c:
         r = c.post(CHAT, json=request(NAME, image={"aspect_ratio": "1:1"}))
-        assert r.status_code == 502 and r.json()["error"]["code"] == code
+        assert r.status_code == 502
+        assert r.json()["error"]["code"] == code
 
 
 def test_catalog_failure_no_expansion_on_custom_endpoints_and_chat_preserved():

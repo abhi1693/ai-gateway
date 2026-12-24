@@ -16,10 +16,10 @@ import {
 export function AliasTable({
   ctx,
   config,
-}: {
+}: Readonly<{
   ctx: Context;
   config: WorkspaceCaching;
-}) {
+}>) {
   const aliases = ctx.data.aliases;
   const rows = Object.entries(aliases).map(([name, alias]) => ({
     name,

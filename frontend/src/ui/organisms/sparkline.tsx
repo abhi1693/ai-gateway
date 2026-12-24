@@ -1,6 +1,6 @@
 "use client";
 
-export function Sparkline({ values }: { values: (number | null)[] }) {
+export function Sparkline({ values }: Readonly<{ values: (number | null)[] }>) {
   const maximum = Math.max(...values.map((v) => v ?? 0), 1e-10);
   const points = values
     .map((v, i) =>

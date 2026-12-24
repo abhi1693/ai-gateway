@@ -936,7 +936,6 @@ def install(
     @api.get(
         "/api/account/activity",
         operation_id="getAccountActivity",
-        response_model=activity.ActivityReport,
     )
     async def account_activity(
         user: Annotated[dict[str, Any], account_session],
@@ -954,7 +953,6 @@ def install(
     @api.get(
         "/api/workspace/activity",
         operation_id="getWorkspaceActivity",
-        response_model=activity.ActivityReport,
     )
     async def workspace_activity(
         user: Annotated[dict[str, Any], session],
@@ -971,7 +969,6 @@ def install(
     @api.get(
         "/api/account/logs/choices",
         operation_id="getAccountLogChoices",
-        response_model=LogChoices,
     )
     async def account_choices(
         user: Annotated[dict[str, Any], account_session],
@@ -986,7 +983,6 @@ def install(
     @api.get(
         "/api/workspace/logs/choices",
         operation_id="getWorkspaceLogChoices",
-        response_model=LogChoices,
     )
     async def workspace_choices(
         user: Annotated[dict[str, Any], session],
@@ -997,7 +993,7 @@ def install(
         response.headers["Cache-Control"] = "no-store"
         return await log_choices(engine, user["identity"], user["owner"], period, mode)
 
-    @api.get("/api/account/logs", operation_id="listAccountLogs", response_model=Jobs)
+    @api.get("/api/account/logs", operation_id="listAccountLogs")
     async def account_logs(
         user: Annotated[dict[str, Any], account_session],
         response: Response,
@@ -1015,7 +1011,6 @@ def install(
     @api.get(
         "/api/account/logs/{trace_id}",
         operation_id="getAccountLog",
-        response_model=Detail,
     )
     async def account_log(
         user: Annotated[dict[str, Any], account_session],
@@ -1032,7 +1027,6 @@ def install(
     @api.get(
         "/api/workspace/monitoring",
         operation_id="getMonitoring",
-        response_model=Overview,
     )
     async def summary(
         user: Annotated[dict[str, Any], session],
@@ -1047,7 +1041,6 @@ def install(
     @api.get(
         "/api/workspace/logs",
         operation_id="listWorkspaceLogs",
-        response_model=Jobs,
     )
     async def listing(
         user: Annotated[dict[str, Any], session],
@@ -1060,7 +1053,6 @@ def install(
     @api.get(
         "/api/workspace/logs/{trace_id}",
         operation_id="getWorkspaceLog",
-        response_model=Detail,
     )
     async def execution(
         user: Annotated[dict[str, Any], session], trace_id: TraceId, response: Response

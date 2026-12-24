@@ -11,7 +11,7 @@ import { date } from "@/ui/date";
 import { AccountLimits } from "./account-limits";
 import { Table } from "@/ui/organisms/table";
 
-export function ConnectionUsage({ name }: { name: string }) {
+export function ConnectionUsage({ name }: Readonly<{ name: string }>) {
   const { data, isError } = useGetProviderUsage(name, { query: poll(60_000) });
   return (
     <>

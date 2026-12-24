@@ -15,14 +15,14 @@ export function ModelRuleForm({
   entries,
   target,
   setTarget,
-}: {
+}: Readonly<{
   ctx: Context;
   row?: Model;
   names: string[];
   entries: Model[];
   target: string;
   setTarget: (value: string) => void;
-}) {
+}>) {
   const { busy, run, options } = ctx;
   const save = useSaveModelRule({ request: options });
   const choices = entries.filter(

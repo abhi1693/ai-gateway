@@ -4,10 +4,10 @@ import { useEffect, useState, type ReactNode } from "react";
 export function Frame({
   children,
   close,
-}: {
+}: Readonly<{
   children: ReactNode;
   close: () => void;
-}) {
+}>) {
   const [small, setSmall] = useState(
     () => matchMedia("(max-width: 1100px)").matches,
   );

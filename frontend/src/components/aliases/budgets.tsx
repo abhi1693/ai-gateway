@@ -2,7 +2,7 @@ import { Checkbox } from "@/ui/molecules/fields";
 import { Input, Label } from "@/ui/atoms";
 import { budgets, type EditorProps } from "./controls";
 
-export function Budgets({ alias, change }: EditorProps) {
+export function Budgets({ alias, change }: Readonly<EditorProps>) {
   return (
     <section className="alias-card">
       <h2>Request limits</h2>

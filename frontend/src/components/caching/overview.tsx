@@ -31,10 +31,10 @@ import {
 export function Overview({
   ctx,
   config,
-}: {
+}: Readonly<{
   ctx: Context;
   config: WorkspaceCaching;
-}) {
+}>) {
   const current = workspace(config);
   const exact = current.mode === "exact";
   const size = config.connections.reduce((n, c) => n + (c.usage.size ?? 0), 0);

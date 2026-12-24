@@ -12,11 +12,11 @@ export function AliasPreview({
   alias,
   config,
   graph,
-}: {
+}: Readonly<{
   alias: Alias;
   config: WorkspaceCaching;
   graph: WorkspaceInfo["aliases"];
-}) {
+}>) {
   const {
     policy: value,
     nested,

@@ -1,3 +1,4 @@
+import { compareIdentifiers } from "@/lib/compare";
 import type {
   Alias,
   AliasTarget,
@@ -48,7 +49,7 @@ export function modelsFor(
       if (!model || id === model) models.add(id);
     }
   }
-  return [...models].sort();
+  return [...models].sort(compareIdentifiers);
 }
 
 export function canNest(graph: Graph, name: string, parent: string) {
@@ -76,7 +77,7 @@ export function references(graph: Graph, account: string, model?: string) {
           t.connection === account && (!model || !t.model || t.model === model),
       ),
     )
-    .sort();
+    .sort(compareIdentifiers);
 }
 
 export function aliasStatus(alias: Alias) {

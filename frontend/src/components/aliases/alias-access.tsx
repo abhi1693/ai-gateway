@@ -2,7 +2,7 @@ import { Label, Select } from "@/ui/atoms";
 import type { EditorProps } from "./controls";
 import { aliasStatus } from "./graph";
 
-export function AliasAccess({ alias, change }: EditorProps) {
+export function AliasAccess({ alias, change }: Readonly<EditorProps>) {
   return (
     <Label>
       Access

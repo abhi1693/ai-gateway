@@ -45,7 +45,7 @@ function cadence(b: Row) {
   return "Every " + (n === 1 ? "" : n + " ") + unitName(b.period, n);
 }
 
-export function BudgetPage({ ctx }: { ctx: Scope }) {
+export function BudgetPage({ ctx }: Readonly<{ ctx: Scope }>) {
   const [editing, edit] = useState<Row | "new" | null>(null);
   const { rows } = useSubscriptions(ctx);
   const refresh = useRefreshCosts();

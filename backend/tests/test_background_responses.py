@@ -61,7 +61,8 @@ async def test_worker(storage, service):
             )
         assert str(request.url) == base.rstrip("/") + "/responses"
         data = json.loads(request.content)
-        assert data["store"] is False and "background" not in data
+        assert data["store"] is False
+        assert "background" not in data
         return httpx.Response(200, json=output(False))
 
     router = Router(storage, transport=httpx.MockTransport(send))
@@ -76,7 +77,8 @@ async def test_worker(storage, service):
         assert (await c.get(path)).json()["status"] == "in_progress"
         assert await router.jobs.execute(job) == "succeeded"
         result = (await c.get(path)).json()
-        assert result["id"] == made.json()["id"] and result["status"] == "completed"
+        assert result["id"] == made.json()["id"]
+        assert result["status"] == "completed"
         assert (await c.post(path + "/cancel")).json() == result
         assert (await c.get(path + "/input_items")).json()["data"][0]["content"][0][
             "text"
@@ -155,7 +157,8 @@ async def test_sdk_cancel_running(storage, model):
             == "cancelled"
         )
         final = await client.responses.retrieve(response.id)
-        assert final.status == "cancelled" and not final.output
+        assert final.status == "cancelled"
+        assert not final.output
         assert await job_store.claim(storage) is None
 
 
@@ -184,9 +187,11 @@ async def test_continue_background(storage):
         assert (await c.get(OPENAI + "/" + second)).json()[
             "previous_response_id"
         ] == first
-        assert len(sent[-1]["input"]) == 3 and "previous_response_id" not in sent[-1]
+        assert len(sent[-1]["input"]) == 3
+        assert "previous_response_id" not in sent[-1]
         third = await c.post(OPENAI, json={**RESP, "previous_response_id": second})
-        assert third.status_code == 200 and len(sent[-1]["input"]) == 5
+        assert third.status_code == 200
+        assert len(sent[-1]["input"]) == 5
 
 
 @pytest.mark.parametrize("alias", [True, False])
@@ -200,11 +205,13 @@ async def test_translated_background(storage, alias):
             return upstream(req)
         paths.append(req.url.path)
         data = json.loads(req.content)
-        assert "background" not in data and data["model"] == "m"
+        assert "background" not in data
+        assert data["model"] == "m"
         if req.url.path == "/v1/responses":
             return httpx.Response(503, json={"error": {"message": "temporary"}})
         assert data["messages"][0]["content"][0]["text"] == "hi"
-        assert "store" not in data and "input" not in data
+        assert "store" not in data
+        assert "input" not in data
         return httpx.Response(200, json=output(True))
 
     router = Router(storage, transport=httpx.MockTransport(send))
@@ -218,7 +225,8 @@ async def test_translated_background(storage, alias):
             ).status_code == 403
         made = await c.post(OPENAI, json={**BODY, "model": model})
         assert made.status_code == 200, made.text
-        assert made.json()["model"] == model and not paths
+        assert made.json()["model"] == model
+        assert not paths
         path = made.headers["location"]
         job = await job_store.claim(storage, batch=False)
         state = await router.jobs.execute(job)
@@ -226,7 +234,8 @@ async def test_translated_background(storage, alias):
         assert state == "succeeded", result
         assert paths == (["/v1/responses"] if alias else []) + ["/v1/messages"]
         assert result["output"][0]["content"][0]["text"] == "Hi"
-        assert result["background"] and result["store"]
+        assert result["background"]
+        assert result["store"]
         assert result["id"] == made.json()["id"]
         if alias:
             assert result["model"] == model

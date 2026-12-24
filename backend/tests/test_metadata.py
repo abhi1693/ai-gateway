@@ -169,7 +169,8 @@ async def test_sync_lock_refresh_and_private_ids(storage, monkeypatch):
     async with AsyncSession(storage) as s:
         assert (await s.get(db.PublicFeed, "openrouter")).checked == 1
         prices = await s.get(db.PublicFeed, "models.dev")
-        assert prices.checked == 1 and prices.data[KEY][0]["rates"][0]["usd"] == 2
+        assert prices.checked == 1
+        assert prices.data[KEY][0]["rates"][0]["usd"] == 2
 
 
 async def test_empty_public_endpoints_are_cached_but_invalid_replies_keep_evidence(
@@ -211,7 +212,8 @@ async def test_empty_public_endpoints_are_cached_but_invalid_replies_keep_eviden
         await worker.sync(storage, CONFIG, transport)
         async with AsyncSession(storage) as s:
             previous = await s.get(db.PublicFeed, endpoint)
-            assert previous.checked == checked - 86400 and "earlier" in previous.data
+            assert previous.checked == checked - 86400
+            assert "earlier" in previous.data
 
     payload = {"id": KEY, "endpoints": []}
     await worker.sync(storage, CONFIG, transport)
@@ -219,7 +221,8 @@ async def test_empty_public_endpoints_are_cached_but_invalid_replies_keep_eviden
     assert len(calls) == 5
     async with AsyncSession(storage) as s:
         fresh = await s.get(db.PublicFeed, endpoint)
-        assert fresh.checked >= checked and fresh.data == {}
+        assert fresh.checked >= checked
+        assert fresh.data == {}
     assert await worker.pending(
         storage, fresh.checked + CONFIG.metadata_endpoint_seconds, CONFIG
     ) == [KEY]
@@ -261,7 +264,8 @@ async def test_mismatched_public_ids_wait_for_the_next_interval(storage, monkeyp
         assert await s.get(db.PublicFeed, "endpoint/" + KEY) is None
     now += 1
     await worker.sync(storage, config, transport, retry_after=retry_after)
-    assert len(checked) == 2 and not retry_after
+    assert len(checked) == 2
+    assert not retry_after
     async with AsyncSession(storage) as s:
         assert (await s.get(db.PublicFeed, "endpoint/" + KEY)).checked == now
 
@@ -356,9 +360,12 @@ async def test_telemetry_windows_isolation_and_retention(storage):
         windows = (await measurements.summary(s, "local", now))["one", MODEL]
         assert set(windows) == set(measurements.WINDOWS)
         item = windows["5m"]
-        assert item["requests"] == 2 and item["limited"] == 1
-        assert item["success_pct"] == 50 and item["timeouts"] == 0
-        assert item["structured_valid_pct"] == 100 and item["output_tokens"] == 4
+        assert item["requests"] == 2
+        assert item["limited"] == 1
+        assert item["success_pct"] == 50
+        assert item["timeouts"] == 0
+        assert item["structured_valid_pct"] == 100
+        assert item["output_tokens"] == 4
         assert "sensitive" not in str((await s.exec(select(db.ModelMinute))).all())
         assert (
             "5m"
@@ -574,9 +581,12 @@ async def test_endpoint_http_errors_keep_snapshot_and_identify_public_model(
         await cycle.fetch(
             key, worker.BASE + "/" + KEY + "/endpoints?secret=value", worker.endpoints
         )
-    assert KEY in caplog.text and f"HTTP {status}" in caplog.text
-    assert "sensitive-response" not in caplog.text and "secret=value" not in caplog.text
+    assert KEY in caplog.text
+    assert f"HTTP {status}" in caplog.text
+    assert "sensitive-response" not in caplog.text
+    assert "secret=value" not in caplog.text
     assert retry_after == ({} if status == 503 else {KEY: now + 900})
     async with AsyncSession(storage) as session:
         old = await session.get(db.PublicFeed, key)
-        assert old.checked == now - 1000 and old.data == {"previous": {}}
+        assert old.checked == now - 1000
+        assert old.data == {"previous": {}}

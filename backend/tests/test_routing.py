@@ -85,7 +85,8 @@ def scores(cfg, **kw):
 def test_strategy(strategy, winner):
     rows = scores(config(strategy=strategy))
     assert rows[0].connection == winner
-    assert rows[0].status == "selected" and rows[0].score > rows[1].score
+    assert rows[0].status == "selected"
+    assert rows[0].score > rows[1].score
 
 
 def test_exclusions_precede_capability_and_cost_checks():
@@ -218,7 +219,8 @@ async def test_alias_honors_token_grants_and_rate_limit(storage):
         ids = {m["id"] for m in client.get("/v1/models", headers=AUTH).json()["data"]}
         assert ids == {"b/m", "test"}
         preflight = client.post(path + "/validate", headers=AUTH, json=DATA).json()
-        assert preflight["valid"] and preflight["eligible_candidates"] == 1
+        assert preflight["valid"]
+        assert preflight["eligible_candidates"] == 1
 
         def ask(**fields):
             return client.post(path, headers=AUTH, json={**DATA, **fields})
@@ -287,7 +289,8 @@ def test_cross_provider_subscription_and_pinned_account():
         )
 
     rows = choose()
-    assert rows[0].connection == "one" and rows[0].alias_path[-1] == "team"
+    assert rows[0].connection == "one"
+    assert rows[0].alias_path[-1] == "team"
     assert rows[-1].reason == "Connection not granted"
     assert choose(max_tokens=200)[0].connection == "cloud"
     details["one"]["quota"] = {
@@ -314,10 +317,8 @@ async def test_alias_limit_fail_closed_and_no_dispatch(storage):
     api.mount("/", Router(storage, transport=httpx.MockTransport(send)))
     with TestClient(api) as client:
         response = client.post("/v1/chat/completions", headers=AUTH, json=DATA)
-        assert (
-            response.status_code == 503
-            and response.json()["error"]["code"] == "no_eligible_model"
-        )
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "no_eligible_model"
     async with AsyncSession(storage) as s:
         assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
 
@@ -330,7 +331,8 @@ def test_performance_fallback(strategy):
     )
     cfg = config(strategy=strategy, fallback_model="m")
     winner = scores(cfg, details=cold)[0]
-    assert winner.status == "selected" and winner.reason.startswith("Fallback")
+    assert winner.status == "selected"
+    assert winner.reason.startswith("Fallback")
     assert winner.score is None
     observed = detail(1, 12, 400, 32)
     assert scores(cfg, details={"a": {}, "b": observed})[0].connection == "b"
@@ -401,7 +403,8 @@ def classifier(calls, *, invalid=False, revoke=None):
                 "research": 0.2,
             }
             if jev:
-                assert body["state"] == "hi" and set(body["questions"]) == set(values)
+                assert body["state"] == "hi"
+                assert set(body["questions"]) == set(values)
                 assert request.url.path == "/v1/systemone"
                 return httpx.Response(
                     200,
@@ -453,7 +456,8 @@ async def test_intent_live(storage, jev):
     assert calls == ["api.typesafe.ai" if jev else "judge.example", "a.example"]
     async with AsyncSession(storage) as s:
         activity = (await s.get(db.ApiToken, db.digest("air_test"))).activity
-        assert activity["requests"] == 1 and activity["month"]["tokens"] == 24
+        assert activity["requests"] == 1
+        assert activity["month"]["tokens"] == 24
 
 
 @pytest.mark.parametrize(
@@ -638,7 +642,8 @@ def test_email_subscription_tie():
             disabled={"a": disabled},
         )
 
-    assert rank()[0].score == 45 and "3 models tied" in rank()[0].reason
+    assert rank()[0].score == 45
+    assert "3 models tied" in rank()[0].reason
     alias.routine_tiebreak = "terra"
     assert rank()[0].model == "terra"
     assert rank(["terra"])[0].model != "terra"
@@ -681,7 +686,8 @@ async def test_task_description_isolated_and_effort_checked_before_decision(
                     json={"data": [{"id": "m", "supported_reasoning_efforts": levels}]},
                 )
             body = json.loads(request.content)
-            assert body["messages"] == evidence and "routing_task" not in body
+            assert body["messages"] == evidence
+            assert "routing_task" not in body
             assert body["reasoning_effort"] == "high"
         return await upstream.handle_async_request(request)
 
@@ -784,24 +790,23 @@ async def test_alias_capabilities_respect_grants_and_never_infer(storage, judge)
         assert options("a/m").status_code == 404
         r = options("test")
         if not judge:
-            assert r.status_code == 404 and not calls
+            assert r.status_code == 404
+            assert not calls
             return
         assert r.status_code == 200, r.text
         result = r.json()
-        assert (
-            result["strategy"] == "intent" and result["routing_task"]["classifier_only"]
-        )
+        assert result["strategy"] == "intent"
+        assert result["routing_task"]["classifier_only"]
         assert result["common_reasoning_efforts"] == ["high", "low"]
         assert "routing_task" in result["common_parameters"]
         assert "stream" not in result["common_parameters"]
         assert result["variants"][0]["candidates"] == 1
-        assert "secret" not in r.text and "judge" not in r.text
+        assert "secret" not in r.text
+        assert "judge" not in r.text
         assert options("b/secret").status_code == 404
         direct = options("b/m").json()
-        assert (
-            "stream" in direct["common_parameters"]
-            and "routing_task" not in direct["common_parameters"]
-        )
+        assert "stream" in direct["common_parameters"]
+        assert "routing_task" not in direct["common_parameters"]
         assert calls == [("GET", "b.example")]
     async with AsyncSession(storage) as s:
         assert not (await s.get(db.ApiToken, db.digest("air_test"))).activity
@@ -836,14 +841,14 @@ async def test_exact_classification_cache_and_policy_override(storage):
             return res.json()["routing"]
 
         first = send("hi")
-        assert (
-            first["decision_cache"] == "miss"
-            and first["decision_usage"]["total_tokens"] == 12
-        )
+        assert first["decision_cache"] == "miss"
+        assert first["decision_usage"]["total_tokens"] == 12
         hit = send("hi")
-        assert hit["decision_cache"] == "hit" and hit["task_id"] == first["task_id"]
+        assert hit["decision_cache"] == "hit"
+        assert hit["task_id"] == first["task_id"]
         policy = send("draft")
-        assert policy["task_rule"] and "decision_model" not in policy
+        assert policy["task_rule"]
+        assert "decision_model" not in policy
         assert send("hi", {**TRACE, "X-AI-Cache": "bypass"})["decision_cache"] == "off"
         await update_alias(storage, decision_cache_seconds=30)
         assert not client.get("/v1/traces", headers=AUTH).json()["data"]
@@ -852,7 +857,8 @@ async def test_exact_classification_cache_and_policy_override(storage):
         assert len(calls) == 8
     async with AsyncSession(storage) as s:
         activity = (await s.get(db.ApiToken, db.digest("air_test"))).activity
-        assert activity["requests"] == 5 and activity["month"]["tokens"] == 96
+        assert activity["requests"] == 5
+        assert activity["month"]["tokens"] == 96
 
 
 @pytest.mark.parametrize("stream", [True, False])
@@ -907,7 +913,8 @@ async def test_validation_escalation_trace_and_feedback(storage, stream):
     with TestClient(api) as client:
         result = client.post(CHAT, headers=TRACE, json=body)
         assert result.status_code == 200, result.text
-        assert "private invalid answer" not in result.text and "ok" in result.text
+        assert "private invalid answer" not in result.text
+        assert "ok" in result.text
         assert calls == ["small", "large"]
         if stream:
             assert "[DONE]" in result.text
@@ -946,7 +953,8 @@ async def test_validation_escalation_trace_and_feedback(storage, stream):
         assert client.post(CHAT, headers=TRACE, json=body).status_code == 429
     async with AsyncSession(storage) as s:
         activity = (await s.get(db.ApiToken, db.digest("air_test"))).activity
-        assert activity["requests"] == 1 and activity["month"]["tokens"] == 14
+        assert activity["requests"] == 1
+        assert activity["month"]["tokens"] == 14
 
 
 @pytest.mark.parametrize(
@@ -1291,6 +1299,7 @@ def test_shared_root_options_keep_effort_and_grants_local(monkeypatch):
         ("b", None),
     ]
     assert rows[-1].reason == "Model disabled"
-    assert "reasoning_effort" not in DATA and "max_tokens" not in DATA
+    assert "reasoning_effort" not in DATA
+    assert "max_tokens" not in DATA
     scores(cfg, project=cfg.projects["app"])
     assert applied == [None, "high", None, "high"]

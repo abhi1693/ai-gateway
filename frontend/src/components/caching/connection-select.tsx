@@ -8,12 +8,12 @@ export function ConnectionSelect({
   value,
   change,
   inherit = false,
-}: {
+}: Readonly<{
   config: WorkspaceCaching;
   value: string;
   change: (id: string) => void;
   inherit?: boolean;
-}) {
+}>) {
   const missing =
     value !== "inherit" && !config.connections.some((c) => c.id === value);
   return (

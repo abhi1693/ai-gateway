@@ -6,7 +6,7 @@ import type { Spend } from "@/lib/api/generated";
 import { number, ms } from "@/components/monitoring/format";
 import { usd } from "@/components/costs/shared";
 
-export function Efficiency({ s }: { s: Spend }) {
+export function Efficiency({ s }: Readonly<{ s: Spend }>) {
   return (
     <Disclosure
       className="account-panel cost-efficiency"

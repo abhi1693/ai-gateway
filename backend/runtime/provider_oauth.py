@@ -910,7 +910,6 @@ def routes(
     @api.post(
         "/api/workspace/xai/device/{attempt}",
         operation_id="checkGrok",
-        response_model=Progress,
     )
     async def check(attempt: str, user: Annotated[dict[str, Any], session]) -> Progress:
         flow = attempts.find(user, "xai", attempt)

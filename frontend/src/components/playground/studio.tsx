@@ -36,7 +36,10 @@ import { useDictation } from "./dictation";
 import { SpeechStudio } from "./speech-studio";
 import { Welcome } from "./welcome";
 
-export function Studio({ ctx, initial }: { ctx: Context; initial: Start }) {
+export function Studio({
+  ctx,
+  initial,
+}: Readonly<{ ctx: Context; initial: Start }>) {
   const [lines, setLines] = useState<Line[]>(() =>
     initial.chat ? resultLines(initial.chat) : (initial.messages ?? []),
   );

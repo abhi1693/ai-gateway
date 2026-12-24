@@ -10,7 +10,9 @@ const money = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 8,
 });
 
-export function Activity({ connections }: { connections: ConnectionInfo[] }) {
+export function Activity({
+  connections,
+}: Readonly<{ connections: ConnectionInfo[] }>) {
   const sum = (read: (c: ConnectionInfo) => number | undefined) =>
     connections.reduce((n, c) => n + (read(c) ?? 0), 0);
   const hits = sum((c) => c.activity.hits),

@@ -102,7 +102,8 @@ async def test_video(storage, monkeypatch, service, model):
             video = await sdk.videos.create(**{**body, "model": "test"})
         assert video.status == "queued"
         page = (await c.get(PATH + "?limit=1")).json()
-        assert page["has_more"] and page["last_id"] == video.id
+        assert page["has_more"]
+        assert page["last_id"] == video.id
         second = (await c.get(PATH + "?after=" + video.id)).json()
         assert [item["id"] for item in second["data"]] == [res.json()["id"]]
         assert (await c.delete(PATH + "/" + video.id)).json()["status"] == "cancelled"

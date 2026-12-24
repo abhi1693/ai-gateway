@@ -5,10 +5,10 @@ import { Button, Icon } from "../atoms";
 export function TableHeader<T>({
   header,
   rowAction,
-}: {
+}: Readonly<{
   header: Header<T, unknown>;
   rowAction?: boolean;
-}) {
+}>) {
   const { column } = header;
   const direction = column.getIsSorted();
   return (

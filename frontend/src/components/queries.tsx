@@ -1,7 +1,7 @@
 "use client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-export function Queries({ children }: { children: ReactNode }) {
+export function Queries({ children }: Readonly<{ children: ReactNode }>) {
   const [client] = useState(
     () =>
       new QueryClient({

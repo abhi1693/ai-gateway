@@ -33,10 +33,12 @@ async def test_retry_across_protocols(storage, first, second):
         assert body["model"] == "m"
         assert body["max_tokens" if claude else "max_output_tokens"] == 42
         if claude:
-            assert "input" not in body and "store" not in body
+            assert "input" not in body
+            assert "store" not in body
             assert body["messages"][0]["content"][0]["text"] == "hi"
         else:
-            assert body["input"] == "hi" and body["store"] is False
+            assert body["input"] == "hi"
+            assert body["store"] is False
         sent.append("b" if claude else "a")
         if len(sent) == 1:
             return httpx.Response(503, json={"error": {"message": "temporary"}})
@@ -46,12 +48,15 @@ async def test_retry_across_protocols(storage, first, second):
         reply = client.post(OPENAI, json=BODY, headers=TRACE)
         assert reply.status_code == 200, reply.text
         result = Response.model_validate_json(reply.content)
-        assert result.model == "test" and result.output_text == "Hi"
-        assert result.id.startswith("resp_") and result.id != "resp_1"
+        assert result.model == "test"
+        assert result.output_text == "Hi"
+        assert result.id.startswith("resp_")
+        assert result.id != "resp_1"
         assert sent == [first["connection"], second["connection"]]
         assert reply.json()["routing"]["attempts"][0]["retry_reason"] == "server_error"
         saved = client.get(OPENAI + "/" + result.id).json()
-        assert saved["model"] == "test" and "routing" not in saved
+        assert saved["model"] == "test"
+        assert "routing" not in saved
         assert client.post(OPENAI, json={**BODY, "model": "a/m"}).status_code == 403
 
 
@@ -152,7 +157,8 @@ async def test_incompatible_primary_skipped(storage):
     def send(req):
         if req.method == "GET":
             return upstream(req)
-        assert req.url.path == OPENAI and json.loads(req.content)["temperature"] == 0.2
+        assert req.url.path == OPENAI
+        assert json.loads(req.content)["temperature"] == 0.2
         return httpx.Response(200, json=output(False))
 
     with TestClient(make(storage, send), headers=AUTH) as client:

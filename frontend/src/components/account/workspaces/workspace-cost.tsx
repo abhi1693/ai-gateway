@@ -5,7 +5,7 @@ import { Link } from "@/ui/atoms";
 import { hasSpend, usd, costLink } from "@/components/costs/shared";
 import type { DirectoryRow } from "./editor";
 
-export function WorkspaceCost({ row }: { row: DirectoryRow }) {
+export function WorkspaceCost({ row }: Readonly<{ row: DirectoryRow }>) {
   const usage = row.usage;
   return (
     <>

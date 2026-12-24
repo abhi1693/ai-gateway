@@ -1,5 +1,6 @@
 "use client";
 
+import { compareIdentifiers } from "@/lib/compare";
 import { useState } from "react";
 import { SlidersHorizontal, ArrowRight } from "lucide-react";
 import { workspaceHref } from "@/lib/navigation";
@@ -63,10 +64,10 @@ function cap(offers: MatchingOffer[]) {
 export function ModelTable({
   ctx,
   provider,
-}: {
+}: Readonly<{
   ctx: CatalogContext;
   provider?: string;
-}) {
+}>) {
   const [filters, setFilters] = useState<Filter>({
     ...blank,
     service: provider ?? "",
@@ -105,7 +106,7 @@ export function ModelTable({
     .filter((o) => !provider || o.provider === provider);
   const availablePaths = [...all.flatMap(paths), ...local.map(localPath)];
   const choices = (key: "inputs" | "outputs") =>
-    media(availablePaths.flatMap((p) => p[key])).sort();
+    media(availablePaths.flatMap((p) => p[key])).sort(compareIdentifiers);
   const reset = () => setFilters({ ...blank, service: provider ?? "" });
   const filtered = Object.entries(filters).some(
     ([k, v]) => v && !(k === "service" && provider),

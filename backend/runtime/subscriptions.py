@@ -401,7 +401,6 @@ def routes(
     @api.post(
         "/api/workspace/device-logins/{attempt}",
         operation_id="checkSubscription",
-        response_model=Progress,
     )
     async def poll(attempt: Name, user: Annotated[dict[str, Any], session]) -> Progress:
         return await manager().poll(user, attempt)

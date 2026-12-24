@@ -38,7 +38,8 @@ async def test_response_storage(storage, service):
         body = json.loads(request.content)
         sent.append(body)
         assert "previous_response_id" not in body
-        assert body["model"] == "m" and body["store"] is False
+        assert body["model"] == "m"
+        assert body["store"] is False
         return httpx.Response(200, json=output(False))
 
     with TestClient(make(storage, send), headers=AUTH) as c:
@@ -47,7 +48,8 @@ async def test_response_storage(storage, service):
         made = c.post(OPENAI, json={**RESP, "store": True})
         assert made.status_code == 200, made.text
         data = made.json()
-        assert data["id"] != "resp_1" and data["store"]
+        assert data["id"] != "resp_1"
+        assert data["store"]
         path = OPENAI + "/" + data["id"]
         fetched = c.get(path)
         items = c.get(path + "/input_items")
@@ -182,7 +184,8 @@ async def test_input_pages(storage):
         saved = c.post(OPENAI, json={**RESP, "input": values, "store": True}).json()
         path = OPENAI + "/" + saved["id"] + "/input_items"
         page = c.get(path, params={"limit": 1}).json()
-        assert page["has_more"] and page["data"][0]["content"][0]["text"] == "second"
+        assert page["has_more"]
+        assert page["data"][0]["content"][0]["text"] == "second"
         rest = c.get(path, params={"after": page["last_id"]}).json()
         assert not rest["has_more"]
         assert rest["data"][0]["content"][0]["text"] == "first"
@@ -276,7 +279,8 @@ async def test_chain_across_connections(storage):
         frames = [event async for event in stream]
         second = frames[-1].response
         assert second.previous_response_id == first.id
-        assert sent[-1][0] == "api.groq.com" and "instructions" not in sent[-1][1]
+        assert sent[-1][0] == "api.groq.com"
+        assert "instructions" not in sent[-1][1]
         await api.delete(first.id)
         third = await api.create(**RESP, previous_response_id=second.id, store=True)
         assert third.previous_response_id == second.id

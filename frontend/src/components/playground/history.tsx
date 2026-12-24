@@ -29,12 +29,12 @@ export function History({
   current,
   onRename,
   busy,
-}: {
+}: Readonly<{
   ctx: Context;
   current?: string;
   onRename: (title: string) => void;
   busy: boolean;
-}) {
+}>) {
   const [open, setOpen] = useState(false);
   const [offset, page] = useState(0);
   const [editing, edit] = useState<ChatSummary>();

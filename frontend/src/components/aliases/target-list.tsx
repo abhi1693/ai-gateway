@@ -6,10 +6,10 @@ import { rotation } from "./strategies";
 export function TargetList({
   alias,
   graph,
-}: {
+}: Readonly<{
   alias: WorkspaceInfo["aliases"][string];
   graph: WorkspaceInfo["aliases"];
-}) {
+}>) {
   return (
     <ol className="alias-summary">
       {alias.targets.map((t, i) => (

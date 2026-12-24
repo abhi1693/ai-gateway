@@ -60,9 +60,8 @@ async def test_batch_job(storage, monkeypatch, payload, wrong):
                     if l.startswith(b"{")
                 )
             )
-            assert (
-                line["url"] == "/v1/chat/completions" and line["body"]["model"] == "m"
-            )
+            assert line["url"] == "/v1/chat/completions"
+            assert line["body"]["model"] == "m"
             result = {"id": "file-in"}
         elif path == "/v1/batches":
             assert json.loads(req.content) == {
@@ -160,7 +159,8 @@ async def test_batch_job(storage, monkeypatch, payload, wrong):
         standard = await c.post(
             path + "/restart", headers={"X-AI-Processing": "standard"}
         )
-        assert standard.status_code == 202 and "processing" not in standard.json()
+        assert standard.status_code == 202
+        assert "processing" not in standard.json()
 
         # A missing retention deadline must never make a stored result permanent.
         async with db.AsyncSession(storage) as session, session.begin():
@@ -187,7 +187,8 @@ def test_batch_rates():
         ]
     )
     safe = info({"genai-prices": feed(FEEDS["genai-prices"].parse(dataset(broken)))})
-    assert safe["values"]["input_usd"] == 2 and len(safe["public_prices"]["rates"]) == 2
+    assert safe["values"]["input_usd"] == 2
+    assert len(safe["public_prices"]["rates"]) == 2
     entry = SimpleNamespace(
         prices=[{"direction": "input", "usd": 8}],
         operation="chat",
@@ -205,12 +206,14 @@ def test_batch_rates():
     batch.provider = "openai"
     batch.capture({"service_tier": "default"})
     assert batch.options["tier"] == "batch"
-    assert len(batch.rates) == 2 and all(r.get("tier") == "batch" for r in batch.rates)
+    assert len(batch.rates) == 2
+    assert all(r.get("tier") == "batch" for r in batch.rates)
     standard = ledger.calculator(None, "m", snapshot, "chat", {}, None, NOW)
     units = {"input": 100, "output": 10}
     assert batch.calculate(units).amount == Decimal("0.00015")
     assert standard.calculate(units).amount == Decimal("0.00030")
-    assert len(standard.rates) == 2 and all(not r.get("tier") for r in standard.rates)
+    assert len(standard.rates) == 2
+    assert all(not r.get("tier") for r in standard.rates)
     assert not ledger.calculator(
         None, "m", {"public_prices": None}, "chat", {}, "openai_batch", NOW
     ).rates

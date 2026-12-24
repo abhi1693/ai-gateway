@@ -12,10 +12,10 @@ import { paths } from "@/components/registry/filters";
 export function PublishedModels({
   data,
   provider,
-}: {
+}: Readonly<{
   data: WorkspaceInfo;
   provider: string;
-}) {
+}>) {
   const query = useGetModelRegistry();
   const registry = query.data;
   const models =

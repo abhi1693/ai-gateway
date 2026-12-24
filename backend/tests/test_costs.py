@@ -130,8 +130,10 @@ async def test_cost_dashboard(storage):
     cost = report1.current
     assert (cost.calls, cost.recovered, cost.completed, cost.accepted) == (4, 1, 1, 1)
     assert D(cost.known) == D(cost.per_accepted) == D("0.042")
-    assert D(cost.estimated) == D("0.040") and D(cost.reported) == D("0.002")
-    assert D(cost.retries) == D("0.030") and D(cost.failed) == D("0.009")
+    assert D(cost.estimated) == D("0.040")
+    assert D(cost.reported) == D("0.002")
+    assert D(cost.retries) == D("0.030")
+    assert D(cost.failed) == D("0.009")
     assert (await get()).current.local == 1
     await totals.refresh(storage, now)
     assert await get(group="role", alias="test") == report1
@@ -146,7 +148,9 @@ async def test_cost_dashboard(storage):
         c.state = "unknown"
         c.usd = None
     v = (await get()).current
-    assert v.unresolved == 1 and D(v.known) == D("0.033") and v.per_accepted is None
+    assert v.unresolved == 1
+    assert D(v.known) == D("0.033")
+    assert v.per_accepted is None
     await totals.refresh(storage, now)
     assert (await get()).current == v
     assert (await get(state="unresolved")).current.calls == 1
@@ -182,10 +186,13 @@ async def test_gateway_charge(storage):
         r = c.post(CHAT, json=DATA)
         assert r.status_code == 200, r.text
         value = r.json()["routing"]["cost"]
-        assert value["calls"] == 1 and value["unresolved"] == 0
+        assert value["calls"] == 1
+        assert value["unresolved"] == 0
     res = await report(storage, "owner", "local", CostFilters(group="alias"))
-    assert res.current.calls == 1 and res.groups[0].id == "test"
-    assert res.current.completed == 1 and D(res.current.known) == D(value["usd"]) > 0
+    assert res.current.calls == 1
+    assert res.groups[0].id == "test"
+    assert res.current.completed == 1
+    assert D(res.current.known) == D(value["usd"]) > 0
 
 
 def budget(amount="0.10", **fields):
@@ -318,7 +325,8 @@ async def test_atomic_budget(storage):
     assert responses.count(None) == 19
     async with db.AsyncSession(storage) as s, s.begin():
         limits = (await s.exec(select(CostPeriod))).all()
-        assert len(limits) == 2 and all(p.reserved == D("0.06") for p in limits)
+        assert len(limits) == 2
+        assert all(p.reserved == D("0.06") for p in limits)
         item = await s.get(CostCall, next(filter(bool, responses)))
         await budgets.change(s, "owner", item, state="reported", amount=D("0.054"))
         assert all(p.reserved == 0 and p.spent == D("0.054") for p in limits)
@@ -386,7 +394,8 @@ def test_workspace_receipts_corrections_controls(storage):
         entry = c.get(root + "/calls", params={"turn_id": body["turn_id"]}).json()[
             "items"
         ][0]
-        assert entry["source"] == "playground" and entry["chat_id"]
+        assert entry["source"] == "playground"
+        assert entry["chat_id"]
         assert (
             c.get(root, params={"chat_id": entry["chat_id"]}).json()["current"]["calls"]
             == 1
@@ -407,7 +416,8 @@ def test_workspace_receipts_corrections_controls(storage):
         correction = root + "/corrections"
         assert c.post(correction, headers=second, json=action).status_code == 404
         preview = c.post(correction, json=action).json()
-        assert D(preview["delta"]) == D("0.015") and not preview["applied"]
+        assert D(preview["delta"]) == D("0.015")
+        assert not preview["applied"]
         assert (
             c.get(root).json() == current
             or c.get(root).json()["current"] == current["current"]
@@ -417,29 +427,30 @@ def test_workspace_receipts_corrections_controls(storage):
         )
         accepted = {**action, "confirm": preview["confirm"]}
         result = c.post(correction, json=accepted)
-        assert result.status_code == 200 and result.json()["applied"], result.text
+        assert result.status_code == 200, result.text
+        assert result.json()["applied"], result.text
         assert c.post(correction, json=accepted).status_code == 409
         history = c.get(root + "/calls/" + entry["id"] + "/adjustments").json()
-        assert len(history) == 1 and D(history[0]["updated"]) == D("0.015")
+        assert len(history) == 1
+        assert D(history[0]["updated"]) == D("0.015")
         assert D(c.get(account).json()["current"]["reported"]) == D("0.015")
         v = c.get(root + "/budgets").json()["budgets"][0]
-        assert "alerts" not in v and "thresholds" not in v and v["unresolved"] == 0
-        assert (
-            v["mode"] == "track"
-            and D(v["spent"]) == D("0.015")
-            and D(v["available"]) == 0
-        )
+        assert "alerts" not in v
+        assert "thresholds" not in v
+        assert v["unresolved"] == 0
+        assert v["mode"] == "track"
+        assert D(v["spent"]) == D("0.015")
+        assert D(v["available"]) == 0
         assert (
             c.get(root + "/calls", params={"state": "unresolved"}).json()["items"] == []
         )
         for url in [root, account]:
             exported = c.get(url + "/export")
-            assert exported.status_code == 200 and entry["id"] in exported.text
+            assert exported.status_code == 200
+            assert entry["id"] in exported.text
             assert exported.headers["cache-control"] == "no-store"
-            assert (
-                "A private prompt" not in exported.text
-                and "fixture-secret" not in exported.text
-            )
+            assert "A private prompt" not in exported.text
+            assert "fixture-secret" not in exported.text
         key = root + "/budgets/" + created.json()["id"]
         edit = {**budget, "revision": 1, "limit_usd": "0.02"}
         assert c.put(key, json=edit).is_success
@@ -483,18 +494,19 @@ def test_strict_playground_no_dispatch(storage):
         assert c.post(root + "/budgets", json=cap).is_success
         body = submission(token)
         preflight = c.post(SEND, json={**body, "validate_only": True}).json()
-        assert not preflight["valid"] and preflight["error"] == "cost_unbounded"
+        assert not preflight["valid"]
+        assert preflight["error"] == "cost_unbounded"
         response = c.post(SEND, json=body)
-        assert response.status_code == 400 and "cost_unbounded" in response.text, (
-            response.text
-        )
+        assert response.status_code == 400, response.text
+        assert "cost_unbounded" in response.text, response.text
         error = response.json()["error"]
         saved = c.get(CHATS + "/" + response.headers["x-playground-chat"]).json()
         assert saved["response"]["error"] == error
         assert error["cost_reason"] == preflight["cost_reason"] == "missing_prices"
         assert error["message"] == preflight["message"]
         assert "Add input and output rates in Models" in error["message"]
-        assert not calls and not c.get(root + "/calls").json()["items"]
+        assert not calls
+        assert not c.get(root + "/calls").json()["items"]
 
 
 async def test_locked_connection_and_alias(storage):
@@ -520,17 +532,16 @@ async def test_locked_connection_and_alias(storage):
     with TestClient(make(storage, handler), headers=TRACE) as c:
         pinned = {**DATA, "model": "a/m"}
         dry = c.post(PREVIEW, json=pinned)
-        assert (
-            dry.status_code == 200
-            and not dry.json()["valid"]
-            and "cost_budget_exhausted" in dry.text
-        ), dry.text
+        assert dry.status_code == 200, dry.text
+        assert not dry.json()["valid"], dry.text
+        assert "cost_budget_exhausted" in dry.text, dry.text
         unsupported = c.post(PREVIEW, json={**pinned, "reasoning_effort": "medium"})
         assert unsupported.status_code == 200, unsupported.text
         plan = unsupported.json()
         assert plan["error"] == "unsupported_reasoning_effort"
         assert plan["eligible_candidates"] == 0
-        assert not plan.get("cost_reason") and not plan.get("reset_at")
+        assert not plan.get("cost_reason")
+        assert not plan.get("reset_at")
         for body in ({**DATA, "model": "b/m"}, DATA):
             dry = c.post(PREVIEW, json=body)
             assert dry.json()["eligible_candidates"] == 1, dry.text
@@ -539,10 +550,8 @@ async def test_locked_connection_and_alias(storage):
             assert (await s.exec(select(CostCall))).all() == []
             assert (await s.exec(select(CostPeriod))).all() == []
         denied = c.post(CHAT, json=pinned)
-        assert (
-            denied.status_code == 429
-            and denied.json()["error"]["code"] == "cost_budget_exhausted"
-        ), denied.text
+        assert denied.status_code == 429, denied.text
+        assert denied.json()["error"]["code"] == "cost_budget_exhausted", denied.text
         assert int(denied.headers["retry-after"]) > 0
         for body in ({**DATA, "model": "b/m"}, DATA):
             result = c.post(CHAT, json=body)
@@ -663,7 +672,8 @@ async def test_websocket_turns_and_cap(storage, ledger, monkeypatch):
         await report(storage, "owner", "local", CostFilters(source="socket"))
     ).current
     assert result.calls == result.completed == result.subscription == 2
-    assert result.subscription_tokens == 16 and result.metered == 0
+    assert result.subscription_tokens == 16
+    assert result.metered == 0
 
 
 async def test_period_rollover_lost_worker_and_correction(storage):
@@ -697,11 +707,13 @@ async def test_period_rollover_lost_worker_and_correction(storage):
     assert await ledger.recover(storage, today + 200) == 0
     async with db.AsyncSession(storage) as s, s.begin():
         prev = await s.get(CostPeriod, (policy_id, today - 86400))
-        assert prev.reserved == D("0.10") and prev.unresolved == 1
+        assert prev.reserved == D("0.10")
+        assert prev.unresolved == 1
         row = await s.get(CostCall, delayed_id)
         assert row.state == "pending"
         await budgets.change(s, "owner", row, state="estimated", amount=D("0.01"))
-        assert prev.reserved == D("0.06") and prev.spent == D("0.01")
+        assert prev.reserved == D("0.06")
+        assert prev.spent == D("0.01")
         # Only the previous period is affected. An actual charge over the
         # initial estimate is still recorded and blocks subsequent dispatch.
         key = call(today)
@@ -725,9 +737,11 @@ async def test_period_rollover_lost_worker_and_correction(storage):
     assert (await correct()).applied
     async with db.AsyncSession(storage) as s:
         prev = await s.get(CostPeriod, (policy_id, today - 86400))
-        assert prev.spent == D("0.01") and prev.reserved == prev.unresolved == 0
+        assert prev.spent == D("0.01")
+        assert prev.reserved == prev.unresolved == 0
         current = await s.get(CostPeriod, (policy_id, today))
-        assert current.spent == D("0.11") and current.reserved == 0
+        assert current.spent == D("0.11")
+        assert current.reserved == 0
 
 
 async def test_hold_survives_revoke_and_policy_created_mid_call(storage):
@@ -748,7 +762,8 @@ async def test_hold_survives_revoke_and_policy_created_mid_call(storage):
             # No network wait may hold an authorization or ledger lock.
             async with db.AsyncSession(storage) as s:
                 row = (await s.exec(select(CostCall))).one()
-                assert row.state == "pending" and row.reserved > 0
+                assert row.state == "pending"
+                assert row.reserved > 0
                 policy = controls.BudgetPolicy(
                     scope="connection",
                     subject=row.connection_id,
@@ -768,17 +783,17 @@ async def test_hold_survives_revoke_and_policy_created_mid_call(storage):
     assert len(sent) == 1
     async with db.AsyncSession(storage) as s:
         charge = (await s.exec(select(CostCall))).one()
-        assert (
-            charge.state == "estimated"
-            and charge.usd == D("0.00001")
-            and charge.token_id == "test"
-        )
+        assert charge.state == "estimated"
+        assert charge.usd == D("0.00001")
+        assert charge.token_id == "test"
         p = (await s.exec(select(CostPeriod))).one()
-        assert p.spent == charge.usd and p.reserved == 0
+        assert p.spent == charge.usd
+        assert p.reserved == 0
     groups = (
         await report(storage, who, "local", CostFilters(group="connection"))
     ).groups
-    assert len(groups) == 1 and groups[0].name == "renamed"
+    assert len(groups) == 1
+    assert groups[0].name == "renamed"
 
 
 async def test_mandatory_reviewer_obeys_its_own_limit(storage):
@@ -802,9 +817,8 @@ async def test_mandatory_reviewer_obeys_its_own_limit(storage):
     calls = []
     with TestClient(make(storage, provider(calls)), headers=TRACE) as c:
         plan = c.post(PREVIEW, json=DATA)
-        assert not plan.json()["valid"] and "cost_budget_exhausted" in plan.text, (
-            plan.text
-        )
+        assert not plan.json()["valid"], plan.text
+        assert "cost_budget_exhausted" in plan.text, plan.text
         response = c.post(CHAT, json=DATA)
         assert response.status_code == 429, response.text
     assert not calls
@@ -959,11 +973,10 @@ async def test_queued_job_rejected_before_dispatch_retains_reason(storage):
         path = "/v1/jobs/" + response.json()["id"]
         assert await router.jobs.execute(await job_store.claim(storage)) == "failed"
         failure = (await client.get(path)).json()["error"]
-        assert failure["status"] == 400 and failure["code"] == "cost_unbounded", failure
-        assert (
-            failure["cost_reason"] == "missing_prices"
-            and "Add input and output rates" in failure["message"]
-        )
+        assert failure["status"] == 400, failure
+        assert failure["code"] == "cost_unbounded", failure
+        assert failure["cost_reason"] == "missing_prices"
+        assert "Add input and output rates" in failure["message"]
         assert not sent
         response = await client.post("/v1/jobs", json={**body, "model": "a/m"})
         assert response.status_code == 202
@@ -972,9 +985,9 @@ async def test_queued_job_rejected_before_dispatch_retains_reason(storage):
         assert len(sent) == 1
     async with db.AsyncSession(storage) as s:
         item = (await s.exec(select(CostCall))).one()
-        assert (
-            item.job_id == job_id and item.source == "job" and item.usd == D("0.00001")
-        )
+        assert item.job_id == job_id
+        assert item.source == "job"
+        assert item.usd == D("0.00001")
 
 
 async def test_charge_for_classifier_and_answer(storage):
@@ -1160,7 +1173,8 @@ def test_workspace_limit_is_shared_between_screens_and_enforced_across_tokens(
             SEND, json=submission({"token_id": second["id"], "revision": revision})
         ).is_success
         active = c.get(account).json()["budgets"]
-        assert len(active) == 1 and active[0]["unresolved"] == 1
+        assert len(active) == 1
+        assert active[0]["unresolved"] == 1
         assert c.delete(account + key, params={"revision": 3}).status_code == 204
         assert [b["scope"] for b in c.get(workspace).json()["budgets"]] == ["token"]
 
@@ -1280,7 +1294,8 @@ async def test_provider_model_limits_use_actual_provider_and_can_change_period(s
     with pytest.raises(HTTPException) as stale:
         await controls.save(storage, who, "local", key=first.id, revision=1)
     assert stale.value.status_code == 409
-    assert D(changed.spent) == D("0.07") and D(changed.reserved) == D("0.03")
+    assert D(changed.spent) == D("0.07")
+    assert D(changed.reserved) == D("0.03")
     async with db.AsyncSession(storage) as s, s.begin():
         await budgets.change(
             s,
@@ -1292,7 +1307,8 @@ async def test_provider_model_limits_use_actual_provider_and_can_change_period(s
     by_id = {b.id: b for b in (await controls.get(storage, who, "local")).budgets}
     assert D(by_id[first.id].available) == D("0.01")
     assert D(by_id[second.id].available) == D("0.02")
-    assert by_id[first.id].period_count == 7 and by_id[first.id].period == "day"
+    assert by_id[first.id].period_count == 7
+    assert by_id[first.id].period == "day"
 
 
 async def test_multimonth_budget_uses_retained_days_and_current_balance(storage):
@@ -1431,7 +1447,8 @@ async def test_private_rate_correction_requires_current_batch_preview(storage):
     assert (await submit()).calls == second.calls
     async with db.AsyncSession(storage) as s, s.begin():
         row = await s.get(CostCall, key)
-        assert row.revision == 2 and row.usd == D(second.delta)
+        assert row.revision == 2
+        assert row.usd == D(second.delta)
         row.state = "partial"
         row.details = {**row.details, "basis": "Provider evidence"}
     body.confirm = None
@@ -1508,7 +1525,8 @@ async def test_settlement_paths_keep_only_unresolved_reservations(storage):
             assert await pending(s, item.id) is None
             assert item.reserved == held
             assert item.details == {"quote": "0.10", "basis": "test"}
-            assert item.tokens == 42 and item.savings == D("0.01")
+            assert item.tokens == 42
+            assert item.savings == D("0.01")
             for field in (
                 "usd",
                 "state",
@@ -1521,7 +1539,8 @@ async def test_settlement_paths_keep_only_unresolved_reservations(storage):
                 assert journal.parameters()["bill_" + field] == getattr(item, field)
         period = await budgets.balance(s, cap, now)
         assert period.spent == D("0.18")
-        assert period.reserved == D("0.17") and period.unresolved == 3
+        assert period.reserved == D("0.17")
+        assert period.unresolved == 3
 
 
 async def test_journal_correction_preserves_legacy_and_current_receipts(storage):
@@ -1634,10 +1653,11 @@ async def test_rejection_releases_only_unbilled_holds(storage):
         rows = (await s.exec(select(CostCall).order_by(CostCall.created))).all()
         assert len(rows) == 6
         for row in rows[:3]:
-            assert (
-                row.state == "free" and row.usd == row.reserved == 0 and not row.success
-            )
-        assert rows[3].usd > 0 and rows[3].reserved == 0
+            assert row.state == "free"
+            assert row.usd == row.reserved == 0
+            assert not row.success
+        assert rows[3].usd > 0
+        assert rows[3].reserved == 0
         assert all(row.state == "unknown" and row.reserved > 0 for row in rows[4:])
         period = (await s.exec(select(CostPeriod))).one()
         assert period.unresolved == 2

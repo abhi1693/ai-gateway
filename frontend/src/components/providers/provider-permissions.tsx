@@ -11,12 +11,12 @@ export function ProviderPermissions({
   account,
   draft,
   disabled,
-}: {
+}: Readonly<{
   data: Context["data"];
   account?: string;
   draft?: FeatureFlags;
   disabled: boolean;
-}) {
+}>) {
   return (
     <DetailSection title="Default permissions" icon={ShieldCheck}>
       <p className="detail-note">

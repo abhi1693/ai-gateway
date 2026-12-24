@@ -93,7 +93,8 @@ async def test_model_identity_and_alias_discovery(storage):
             options = client.options(CHAT, params={"model": name}, headers=AUTH)
             assert options.json()["is_alias"] is is_alias
             preview = client.post(PREVIEW, headers=AUTH, json={**DATA, "model": name})
-            assert preview.json()["valid"] and preview.json()["is_alias"] is is_alias
+            assert preview.json()["valid"]
+            assert preview.json()["is_alias"] is is_alias
         for invalid in (
             "workers",
             "off",
@@ -136,19 +137,22 @@ async def test_nested_permissions_and_grants(storage):
         discovered = client.get("/v1/models", headers=AUTH).json()["data"]
         assert [m["id"] for m in discovered] == ["test"]
         detail = client.get("/v1/models/test", headers=AUTH)
-        assert detail.is_success and "workers" not in detail.text
+        assert detail.is_success
+        assert "workers" not in detail.text
         (capability,) = detail.json()["capabilities"]
         assert "pricing" not in capability
         assert detail.json()["pricing"] == {
             "prompt": "0.000002",
             "completion": "0.000002",
         }
-        assert capability["streaming"] is False and capability["web_search"] is False
+        assert capability["streaming"] is False
+        assert capability["web_search"] is False
         assert client.get("/v1/models/workers", headers=AUTH).status_code == 404
         variants = client.options(CHAT, params={"model": "test"}, headers=AUTH).json()[
             "variants"
         ]
-        assert len(variants) == 1 and variants[0]["candidates"] == 1
+        assert len(variants) == 1
+        assert variants[0]["candidates"] == 1
         assert not {"stream", "web_search_options"} & set(variants[0]["parameters"])
         for body in (
             {"model": "a/m"},
@@ -170,7 +174,8 @@ async def test_nested_permissions_and_grants(storage):
     assert not (await analytics.report(storage, "local", "unrelated", 1)).recent
     async with AsyncSession(storage) as s:
         call = (await s.exec(select(CostCall))).one()
-        assert call.alias == "test" and call.alias_path == ["test", "workers"]
+        assert call.alias == "test"
+        assert call.alias_path == ["test", "workers"]
 
 
 @pytest.mark.parametrize("weights", [(1, 1), (7, 3)])
@@ -281,7 +286,8 @@ async def test_retry_on_rate_limit_or_server_error(storage, status, enabled, rec
         if recovered:
             assert calls == [("a", "m"), ("b", "m")]
             routing_data = result.json()["routing"]
-            assert routing_data["retries"] == 1 and len(routing_data["attempts"]) == 2
+            assert routing_data["retries"] == 1
+            assert len(routing_data["attempts"]) == 2
             assert result.json()["model"] == "test"
         else:
             assert calls == [("a", "m")]
@@ -334,7 +340,8 @@ async def test_alias_name_is_stable_across_stream_and_usage_frames(storage):
             for x in result.text.splitlines()
             if x.startswith("data: {")
         ]
-        assert len(frames) == 3 and all(f["model"] == "test" for f in frames)
+        assert len(frames) == 3
+        assert all(f["model"] == "test" for f in frames)
         assert frames[-1]["usage"]["total_tokens"] == 3
 
 
@@ -468,22 +475,20 @@ async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
         assert row.revision == 10
         cfg = db.configuration(row)
         policy = Policy.model_validate((await s.get(db.ApiToken, "digest")).policy)
-        assert (
-            policy.aliases == ["shared"]
-            and policy.connections == ["provider/b"]
-            and policy.models == ["m"]
-        )
+        assert policy.aliases == ["shared"]
+        assert policy.connections == ["provider/b"]
+        assert policy.models == ["m"]
         policy.validate_access(cfg, "app")
         assert set(cfg.aliases) == {"shared", "shared-1"}
         child = cfg.aliases["shared-1"]
-        assert child.strategy == "round_robin" and not child.published
-        assert child.web_search == "deny" and not child.image_editing
+        assert child.strategy == "round_robin"
+        assert not child.published
+        assert child.web_search == "deny"
+        assert not child.image_editing
         root = cfg.aliases["shared"]
-        assert (
-            root.strategy == "failover"
-            and root.require_primary
-            and not root.retry_rate_limits
-        )
+        assert root.strategy == "failover"
+        assert root.require_primary
+        assert not root.retry_rate_limits
         assert [(t.alias, t.model) for t in root.targets] == [
             ("shared-1", "m"),
             ("shared-1", "n"),
@@ -495,11 +500,9 @@ async def test_upgrade_029_preserves_grants_and_bucket_charges(empty_database):
             == root
         )
         call = await s.get(CostCall, "call")
-        assert (
-            call.alias == "shared"
-            and call.alias_path == ["shared", "shared-1"]
-            and call.usd == 1.25
-        )
+        assert call.alias == "shared"
+        assert call.alias_path == ["shared", "shared-1"]
+        assert call.usd == 1.25
         assert (
             await s.exec(
                 text("""SELECT b.subject,p.spent FROM costbudget b JOIN costperiod p ON p.budget_id=b.id
@@ -562,7 +565,8 @@ async def test_child_edit_is_reflected_in_policy_history(storage):
             alias=Alias(targets=[B], published=False),
         )
         updated = await analytics.report(storage, "local", "test", 7)
-        assert updated.policy_id != initial.policy_id and updated.metrics.requests == 0
+        assert updated.policy_id != initial.policy_id
+        assert updated.metrics.requests == 0
         assert updated.recent[0].policy_id == initial.policy_id
         assert chat(client)["routing"]["policy_id"] == updated.policy_id
         with pytest.raises(db.ConnectionConflict):
@@ -587,17 +591,16 @@ async def test_child_budget_excludes_only_its_branch(storage):
     calls = []
     with TestClient(make(storage, recorder(calls))) as client:
         dry = client.post(PREVIEW, headers=AUTH, json=DATA)
-        assert dry.json()["eligible_candidates"] == 1 and not calls
+        assert dry.json()["eligible_candidates"] == 1
+        assert not calls
         result = chat(client)
         assert result["routing"]["attempts"][0]["alias_path"] == ["test"]
         assert calls == [("b", "m")]
         async with AsyncSession(storage) as s, s.begin():
             s.add(budget("0.00000001", scope="alias", subject="test", owner="local"))
         rejected = client.post(CHAT, headers=AUTH, json=DATA)
-        assert (
-            rejected.status_code == 429
-            and rejected.json()["error"]["code"] == "cost_budget_exhausted"
-        )
+        assert rejected.status_code == 429
+        assert rejected.json()["error"]["code"] == "cost_budget_exhausted"
         assert calls == [("b", "m")]
 
 
@@ -683,10 +686,8 @@ async def test_child_deadline_only_applies_if_selected(storage):
     ) as client:
         assert (await client.post(CHAT, json=DATA)).is_success
         timeout = await client.post(CHAT, json={**DATA, "model": "timed"})
-        assert (
-            timeout.status_code == 504
-            and timeout.json()["error"]["code"] == "alias_deadline_exceeded"
-        )
+        assert timeout.status_code == 504
+        assert timeout.json()["error"]["code"] == "alias_deadline_exceeded"
         assert len(calls) == 1
 
 
@@ -729,7 +730,8 @@ async def test_child_concurrency_is_shared_across_parents_and_allows_failover(st
             release.set()
             assert (await pending).is_success
         again = await client.post(CHAT, json=DATA)
-        assert again.is_success and calls == ["a", "b", "a"]
+        assert again.is_success
+        assert calls == ["a", "b", "a"]
 
 
 async def test_child_schema_is_checked_in_preflight_before_provider_call(storage):
@@ -754,16 +756,13 @@ async def test_child_schema_is_checked_in_preflight_before_provider_call(storage
     with TestClient(make(storage, provider(calls))) as client:
         preview = client.post(PREVIEW, headers=AUTH, json=body)
         report = preview.json()
-        assert (
-            not report["valid"] and report["error"] == "unsupported_validation_schema"
-        )
+        assert not report["valid"]
+        assert report["error"] == "unsupported_validation_schema"
         assert report["validation"]["supported"] is False
         assert report["validation"]["required"]
         failed = client.post(CHAT, headers=AUTH, json=body)
-        assert (
-            failed.status_code == 400
-            and failed.json()["error"]["code"] == "unsupported_validation_schema"
-        )
+        assert failed.status_code == 400
+        assert failed.json()["error"]["code"] == "unsupported_validation_schema"
         assert not calls
 
 

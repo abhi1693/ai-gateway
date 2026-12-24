@@ -12,7 +12,7 @@ const methodNames = {
   video: "OpenRouter Video",
 };
 
-export function MediaPaths({ offer }: { offer: Offer }) {
+export function MediaPaths({ offer }: Readonly<{ offer: Offer }>) {
   if (!offer.media.length) return null;
   return (
     <div className="catalog-workflows">

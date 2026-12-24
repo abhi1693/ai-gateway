@@ -39,7 +39,8 @@ async def test_provider(storage, service, stream):
     def send(req):
         if req.method == "POST":
             body = json.loads(req.content)
-            assert not body.get("store") and "metadata" not in body
+            assert not body.get("store")
+            assert "metadata" not in body
             if stream:
                 if req.url.path.endswith(("/messages", "/responses")):
                     frames = events(req.url.path.endswith("/messages"))
@@ -193,11 +194,13 @@ async def test_validation_and_messages(storage):
         assert made.status_code == 200, made.text
         path = CHAT + "/" + made.json()["id"]
         first = (await c.get(path + "/messages?limit=1")).json()
-        assert first["has_more"] and first["data"][0]["role"] == "system"
+        assert first["has_more"]
+        assert first["data"][0]["role"] == "system"
         second = (
             await c.get(path + "/messages", params={"after": first["last_id"]})
         ).json()
-        assert second["data"][0]["content"] == "hi" and not second["has_more"]
+        assert second["data"][0]["content"] == "hi"
+        assert not second["has_more"]
         assert (await c.post(path, json={"model": "x"})).status_code == 400
         assert (await c.get(CHAT + "?model=unknown")).json()["data"] == []
         assert (await c.get(CHAT + "?limit=101")).status_code == 400
@@ -263,7 +266,8 @@ async def test_stream_storage_failure(storage, monkeypatch, error):
         transport=httpx.ASGITransport(app=router), base_url="http://test", headers=AUTH
     ) as c:
         res = await c.post(CHAT, json={**DIRECT, "stream": True, "store": True})
-        assert error in res.text and "[DONE]" not in res.text
+        assert error in res.text
+        assert "[DONE]" not in res.text
         assert (await c.get(CHAT)).json()["data"] == []
 
 
@@ -345,7 +349,8 @@ async def test_storage_does_not_delay_first_chunk(storage):
         transport=httpx.ASGITransport(app=observe), base_url="http://test", headers=AUTH
     ) as c:
         res = await c.post(CHAT, json={**DIRECT, "store": True, "stream": True})
-        assert first.is_set() and res.text.endswith("data: [DONE]\n\n")
+        assert first.is_set()
+        assert res.text.endswith("data: [DONE]\n\n")
 
 
 async def test_malformed_stored_chat_is_unavailable(storage):

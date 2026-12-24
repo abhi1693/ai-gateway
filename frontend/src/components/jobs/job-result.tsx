@@ -6,7 +6,10 @@ import type { Context } from "@/components/workspace/context";
 import { date } from "@/components/monitoring/format";
 import { JobOutput } from "./job-output";
 
-export function JobResult({ job, ctx }: { job: WorkspaceJob; ctx: Context }) {
+export function JobResult({
+  job,
+  ctx,
+}: Readonly<{ job: WorkspaceJob; ctx: Context }>) {
   // Stop displaying the answer at expiry even if the next status poll is delayed.
   const [expired, setExpired] = useState(false);
   useEffect(() => {

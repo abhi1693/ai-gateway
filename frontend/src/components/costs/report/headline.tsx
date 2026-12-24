@@ -7,7 +7,10 @@ import { number } from "@/components/monitoring/format";
 import { usd, known } from "@/components/costs/shared";
 import type { Update } from "./filters";
 
-export function Headline({ s, update }: { s: Spend; update: Update }) {
+export function Headline({
+  s,
+  update,
+}: Readonly<{ s: Spend; update: Update }>) {
   return (
     <div className="cost-headline">
       <dl>

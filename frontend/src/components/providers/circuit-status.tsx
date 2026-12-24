@@ -4,7 +4,7 @@ import { DetailSection } from "@/ui/templates/detail";
 import { Table } from "@/ui/organisms/table";
 import { date, label } from "@/components/monitoring/format";
 
-export function CircuitStatus({ rows }: { rows?: Health[] }) {
+export function CircuitStatus({ rows }: Readonly<{ rows?: Health[] }>) {
   if (!rows?.length) return null;
   return (
     <DetailSection title="Connection health" icon={Activity}>

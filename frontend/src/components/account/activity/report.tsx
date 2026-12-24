@@ -57,10 +57,10 @@ function isWorkspace(ctx: Scope): ctx is Context {
 export function Report({
   ctx,
   profile = false,
-}: {
+}: Readonly<{
   ctx: Scope;
   profile?: boolean;
-}) {
+}>) {
   const [filters, change] = useState(() => initialFilters(ctx, profile));
   const [metric, setMetric] = useState<Measure>(() => {
     const measure = new URLSearchParams(location.search).get(

@@ -19,7 +19,7 @@ import { LoadState } from "./load-state";
 import { cacheHref } from "./policy";
 
 type Page = View | "defaults";
-export function Caching({ view }: { view: Page }) {
+export function Caching({ view }: Readonly<{ view: Page }>) {
   return (
     <Workspace
       title="Caching"
@@ -31,7 +31,7 @@ export function Caching({ view }: { view: Page }) {
   );
 }
 
-function Content({ ctx, view }: { ctx: Context; view: Page }) {
+function Content({ ctx, view }: Readonly<{ ctx: Context; view: Page }>) {
   const live = view === "list" || view === "detail";
   const query = useGetWorkspaceCaching({
     query: live ? poll(15000) : { refetchOnReconnect: false },

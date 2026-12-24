@@ -84,7 +84,8 @@ async def test_inventory_refresh_checks_registration_before_provider_io(
     refresh = AsyncMock()
     monkeypatch.setattr(jobs.insights, "refresh", refresh)
     job = jobs.InventoryRefresh(storage, {}, None, 900)
-    assert job.delay(100) == 800 and job.delay(901) == 5
+    assert job.delay(100) == 800
+    assert job.delay(901) == 5
     assert "local" in await job.targets()
     await job.refresh("local")
     assert refresh.await_args.args[1].id == "local"

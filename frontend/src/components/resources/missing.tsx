@@ -2,7 +2,7 @@
 
 import { Link } from "@/ui/atoms";
 
-export function Missing({ href }: { href: string }) {
+export function Missing({ href }: Readonly<{ href: string }>) {
   return (
     <div className="panel">
       <h2>Record unavailable</h2>

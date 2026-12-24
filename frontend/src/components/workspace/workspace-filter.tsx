@@ -5,11 +5,11 @@ export function WorkspaceFilter({
   workspaces,
   value,
   onChange,
-}: {
+}: Readonly<{
   workspaces: AccountInfo["workspaces"];
   value?: string | null;
   onChange: (id?: string) => void;
-}) {
+}>) {
   return (
     <Select
       aria-label="Workspace"

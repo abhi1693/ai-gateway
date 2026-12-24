@@ -80,10 +80,10 @@ function specifications(info: Insight) {
 export function ModelInsights({
   info,
   requests,
-}: {
+}: Readonly<{
   info?: Insight;
   requests: string;
-}) {
+}>) {
   const [period, setPeriod] = useState("24h");
   const stats = info?.windows[period];
   const items = info ? specifications(info) : [];

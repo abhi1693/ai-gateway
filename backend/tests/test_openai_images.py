@@ -70,11 +70,13 @@ def test_native_image_delivery(model):
     def send(req):
         calls.append(req.url.path)
         body = json.loads(req.content)
-        assert req.method == "POST" and req.url.host == "api.openai.com"
+        assert req.method == "POST"
+        assert req.url.host == "api.openai.com"
         assert body["model"] == model
         if model == ASTRA:
             assert req.url.path == "/v1/responses"
-            assert body["store"] is False and body["max_tool_calls"] == 1
+            assert body["store"] is False
+            assert body["max_tool_calls"] == 1
             assert body["input"] == PROMPT
             assert body["tool_choice"] == {"type": "image_generation"}
             assert body["tools"] == [
@@ -223,7 +225,8 @@ def test_error_context_is_allowlisted(status, detail, expected):
         )
     ) as c:
         r = c.post(CHAT, json=request(FLARE))
-        assert "provider_error" not in r.json()["error"] and "private" not in r.text
+        assert "provider_error" not in r.json()["error"]
+        assert "private" not in r.text
 
 
 async def test_alias_only_image_job_and_safe_failure(storage):

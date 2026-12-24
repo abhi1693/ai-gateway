@@ -11,11 +11,11 @@ export function Availability({
   workspace,
   offer,
   listed,
-}: {
+}: Readonly<{
   workspace: WorkspaceInfo;
   offer: Offer;
   listed: AccountModel[];
-}) {
+}>) {
   if (
     !listed.length &&
     !workspace.provider_catalog.some((p) => p.id === offer.provider)

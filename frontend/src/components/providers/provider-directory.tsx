@@ -12,10 +12,10 @@ import { authMethods, authLabel, groupHref, providerGroups } from "./directory";
 export function ProviderDirectory({
   data,
   choose,
-}: {
+}: Readonly<{
   data: WorkspaceInfo;
   choose?: (choice: ProviderChoice) => void;
-}) {
+}>) {
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const visible = providerGroups(data).filter(

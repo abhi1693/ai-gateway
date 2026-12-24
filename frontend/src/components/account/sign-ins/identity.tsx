@@ -6,10 +6,10 @@ import { name } from "./browser-session";
 export function Identity({
   account,
   trigger = false,
-}: {
+}: Readonly<{
   account: SignedInAccount;
   trigger?: boolean;
-}) {
+}>) {
   const title = name(account);
   const subtitle = [account.email, account.name].find(
     (value) => value && value !== title,

@@ -167,10 +167,8 @@ async def test_prompt_cache_prefix_session_and_token_isolation(storage, openai):
     key = calls[0][1]["prompt_cache_key"]
     assert key == calls[1][1]["prompt_cache_key"] != calls[2][1]["prompt_cache_key"]
     for index in (3, 4, 7):
-        assert (
-            "prompt_cache_key" not in calls[index][1]
-            and "x-session-id" not in calls[index][0]
-        )
+        assert "prompt_cache_key" not in calls[index][1]
+        assert "x-session-id" not in calls[index][0]
     assert "private_session_value" not in str(calls)
 
     def session_value(index):
@@ -179,7 +177,8 @@ async def test_prompt_cache_prefix_session_and_token_isolation(storage, openai):
 
     assert key != session_value(5) == session_value(6) != session_value(8)
     for headers, body in calls:
-        assert "x-ai-cache" not in headers and "x-ai-prompt-cache" not in headers
+        assert "x-ai-cache" not in headers
+        assert "x-ai-prompt-cache" not in headers
         assert ("x-openrouter-cache" in headers) != openai
         if not openai:
             assert headers["x-openrouter-cache"] == "false"
@@ -236,7 +235,8 @@ async def test_prompt_cache_write_requires_covered_price_and_consent(
                 assert "Missing text cache write rate" in item.details["reason"]
         activity = c.app.routes[-1].app.cache.activity
         stats = next(iter(activity.values()))
-        assert stats.prompt_reads == 30 and stats.prompt_writes == 20
+        assert stats.prompt_reads == 30
+        assert stats.prompt_writes == 20
 
 
 @pytest.mark.parametrize("priced", [True, False])
@@ -259,11 +259,13 @@ async def test_prompt_cache_fallback_does_not_inherit_breakpoint_or_headers(stor
         request(c, headers={**TRACE, "X-AI-Session": "private"})
     assert len(calls) == 2
     first, second = calls
-    assert first[0]["x-session-id"] and first[0]["x-openrouter-cache"] == "false"
+    assert first[0]["x-session-id"]
+    assert first[0]["x-openrouter-cache"] == "false"
     assert "cache_control" in json.dumps(first[1])
     assert "cache_control" not in json.dumps(second[1])
     assert second[1]["prompt_cache_key"] != first[0]["x-session-id"]
-    assert "x-session-id" not in second[0] and "x-openrouter-cache" not in second[0]
+    assert "x-session-id" not in second[0]
+    assert "x-openrouter-cache" not in second[0]
 
 
 @pytest.mark.parametrize("case", ["off", "custom", "disabled_affinity", "unsupported"])
@@ -284,7 +286,8 @@ async def test_prompt_cache_no_unsupported_hints(storage, case):
             prefix=[] if case == "disabled_affinity" else PREFIX,
         )
     headers, body = calls[0]
-    assert "x-session-id" not in headers and "prompt_cache_key" not in body
+    assert "x-session-id" not in headers
+    assert "prompt_cache_key" not in body
     assert "cache_control" not in json.dumps(body)
     assert ("x-openrouter-cache" in headers) == (case in {"off", "disabled_affinity"})
 

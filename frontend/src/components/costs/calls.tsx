@@ -19,7 +19,10 @@ import { usd, type Filters, type Scope } from "./shared";
 import { Corrections } from "./corrections";
 import { Receipt } from "./receipt";
 
-export function Calls({ ctx, filters }: { ctx: Scope; filters: Filters }) {
+export function Calls({
+  ctx,
+  filters,
+}: Readonly<{ ctx: Scope; filters: Filters }>) {
   const scoped = "owner" in ctx.data;
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<"recent" | "cost">("recent");

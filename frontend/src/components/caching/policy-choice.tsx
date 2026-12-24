@@ -7,14 +7,14 @@ export function PolicyChoice<T extends string>({
   value,
   change,
   hint,
-}: {
+}: Readonly<{
   label: string;
   caption?: string;
   choices: Record<T, string>;
   value: T;
   change: (value: T) => void;
   hint: string;
-}) {
+}>) {
   return (
     <div className="cache-choice">
       <strong>{caption ?? label}</strong>

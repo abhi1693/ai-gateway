@@ -82,7 +82,8 @@ async def test_turn(storage, service):
         if request.method == "GET":
             return upstream(request)
         data = json.loads(request.content)
-        assert "conversation" not in data and data["store"] is False
+        assert "conversation" not in data
+        assert data["store"] is False
         sent.append([m["content"][0]["text"] for m in data["input"]])
         if data.get("stream"):
             return httpx.Response(

@@ -10,13 +10,13 @@ export function AccountName({
   editing,
   onChange,
   disabled,
-}: {
+}: Readonly<{
   data: Context["data"];
   name: string;
   editing?: string;
   onChange: (value: string) => void;
   disabled: boolean;
-}) {
+}>) {
   const taken =
     name !== editing &&
     (Object.hasOwn(data.providers, name) ||

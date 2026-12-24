@@ -15,11 +15,11 @@ export function Files({
   jobId,
   items,
   onEdit,
-}: {
+}: Readonly<{
   jobId?: string;
   items: Artifact[];
   onEdit?: (file: Artifact) => void;
-}) {
+}>) {
   return (
     <>
       {items.map(({ kind, ext, url, filename }, i) => (

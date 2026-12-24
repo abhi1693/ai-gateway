@@ -18,10 +18,10 @@ import { ActivityTable } from "./activity-table";
 export function ModelProfile({
   ctx,
   model,
-}: {
+}: Readonly<{
   ctx: CatalogContext;
   model: Model;
-}) {
+}>) {
   return (
     <>
       <DetailHeader

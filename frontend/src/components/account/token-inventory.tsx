@@ -14,7 +14,9 @@ import { Problem } from "@/components/monitoring/problem";
 import { workspaceName } from "@/components/monitoring/report";
 import { tokenState } from "@/components/token-state";
 
-export function TokenInventory({ account }: { account: AccountInfo }) {
+export function TokenInventory({
+  account,
+}: Readonly<{ account: AccountInfo }>) {
   const q = useGetAccountTokens({ query: poll(30_000) });
   const tokens = q.data ?? [];
   const now = Date.now() / 1000;

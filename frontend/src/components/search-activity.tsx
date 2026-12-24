@@ -9,9 +9,9 @@ import { record } from "@/components/playground/model";
 
 export function SearchActivity({
   response,
-}: {
+}: Readonly<{
   response?: Record<string, unknown> | null;
-}) {
+}>) {
   const [open, setOpen] = useState(false);
   const provider = response?.web_search_provider;
   if (!response || (provider !== "searxng" && provider !== "openai"))

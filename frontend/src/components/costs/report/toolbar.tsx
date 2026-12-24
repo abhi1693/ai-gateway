@@ -23,11 +23,11 @@ export function Toolbar({
   ctx,
   f,
   update,
-}: {
+}: Readonly<{
   ctx: Scope;
   f: Filters;
   update: Update;
-}) {
+}>) {
   const scoped = "owner" in ctx.data;
   const [exporting, busy] = useState(false);
   const [failure, fail] = useState<unknown>();

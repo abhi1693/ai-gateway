@@ -41,11 +41,11 @@ export function RateRow({
   index,
   rate,
   remove,
-}: {
+}: Readonly<{
   index: number;
   rate?: Price;
   remove: () => void;
-}) {
+}>) {
   const [medium, change] = useState<Medium>(rate?.medium ?? "text");
   const [direction, set] = useState<Direction>(rate?.direction ?? "input");
   const choices = fields[medium];

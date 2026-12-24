@@ -5,7 +5,7 @@ import { date, label } from "@/components/monitoring/format";
 import { usd } from "./shared";
 import { Warning } from "./warning";
 
-export function Adjustments({ entry }: { entry: CallCost }) {
+export function Adjustments({ entry }: Readonly<{ entry: CallCost }>) {
   const history = useGetChargeHistory(entry.id);
   return (
     <div>

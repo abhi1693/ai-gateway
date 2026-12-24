@@ -17,7 +17,7 @@ export function Prompt({
   before,
   placeholder,
   rawMode,
-}: PromptProps) {
+}: Readonly<PromptProps>) {
   const aui = useAui();
   const input = useRef<HTMLTextAreaElement>(null);
   const generating = !!stop;

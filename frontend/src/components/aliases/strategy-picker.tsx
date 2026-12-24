@@ -27,10 +27,10 @@ const hints: Partial<Record<AliasStrategy, string>> = {
 export function StrategyPicker({
   strategy,
   change,
-}: {
+}: Readonly<{
   strategy: AliasStrategy;
   change: (s: AliasStrategy) => void;
-}) {
+}>) {
   return (
     <Label>
       Strategy

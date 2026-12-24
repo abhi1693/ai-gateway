@@ -27,11 +27,11 @@ export function RequestFilters({
   open,
   params,
   ctx,
-}: {
+}: Readonly<{
   open: boolean;
   params: ListAccountLogsParams;
   ctx: Context | AccountContext;
-}) {
+}>) {
   const data = "owner" in ctx.data ? ctx.data : null;
   const allTokens = useGetAccountTokens({ query: { enabled: open && !data } });
   const tokens = data

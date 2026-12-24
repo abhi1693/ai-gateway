@@ -3,7 +3,7 @@
 import { terms } from "@/components/costs/rates/pricing";
 import { format, units, usd, type Offer } from "./format";
 
-export function Rates({ offer }: { offer: Offer }) {
+export function Rates({ offer }: Readonly<{ offer: Offer }>) {
   if (offer.channel === "subscription")
     return (
       <p>Subscription quota applies. Check usage on the provider account.</p>

@@ -35,10 +35,10 @@ import {
 export function DefaultsForm({
   ctx,
   config,
-}: {
+}: Readonly<{
   ctx: Pick<Context, "run" | "busy" | "options">;
   config: AccountCaching | WorkspaceCaching;
-}) {
+}>) {
   const [revision, setRevision] = useState(config.revision);
   const [draft, setDraft] = useState(config.defaults);
   const workspace = "connections" in config ? config : null;

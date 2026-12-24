@@ -124,7 +124,8 @@ async def test_workspace_accounts_are_database_bound(storage):
         other = await db.workspace_for_login(
             session, db.identity(ISSUER, "second"), register=True
         )
-        assert not owner.config["accounts"] and not owner.config["providers"]
+        assert not owner.config["accounts"]
+        assert not owner.config["providers"]
         assert not owner.config["auto_reset"]
         db.set_account(owner, "primary", "synthetic-key")
         assert "synthetic-key" not in json.dumps(owner.config)
@@ -203,7 +204,8 @@ async def test_signup_and_returning_user_keep_one_private_workspace(storage):
         assert idp.login(client, "first", register=True).status_code == 303
         first = client.get("/api/workspace").json()
         assert first["owner"] != "local"
-        assert not first["codex"] and not first["providers"]
+        assert not first["codex"]
+        assert not first["providers"]
         headers = {"origin": ORIGIN, "X-CSRF-Token": first["csrf_token"]}
         for name in ("hosted", "second"):
             assert (
@@ -216,7 +218,8 @@ async def test_signup_and_returning_user_keep_one_private_workspace(storage):
             )
         assert idp.login(client, "second", register=True).status_code == 303
         other = client.get("/api/workspace").json()
-        assert other["owner"] != first["owner"] and not other["providers"]
+        assert other["owner"] != first["owner"]
+        assert not other["providers"]
         assert idp.login(client, "first").status_code == 303
         again = client.get("/api/workspace").json()
         assert again["owner"] == first["owner"]
@@ -350,7 +353,8 @@ async def test_catalog_constrains_auth_and_credential_destination(storage, monke
             == 400
         )
         info = client.get("/api/workspace").json()["providers"]["myaccount"]
-        assert info["provider_id"] == "gemini" and info["has_key"]
+        assert info["provider_id"] == "gemini"
+        assert info["has_key"]
         assert (
             info["base_url"]
             == "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -507,7 +511,8 @@ async def test_per_user_crud_and_revocation(storage):
         def login(subject):
             assert idp.login(client, subject, register=True).status_code == 303
             config = client.get("/api/workspace").json()
-            assert not config["codex"] and not config["providers"]
+            assert not config["codex"]
+            assert not config["providers"]
             return {"origin": ORIGIN, "X-CSRF-Token": config["csrf_token"]}
 
         alice = login("alice")
@@ -934,7 +939,8 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
         assert client.post(endpoint + "/login").status_code == 403
         pending = begin("waiting")
         assert client.post(pending, headers=headers()).json()["status"] == "waiting"
-        assert not config()["codex"] and not workers.pools
+        assert not config()["codex"]
+        assert not workers.pools
         assert client.delete(pending, headers=headers()).status_code == 204
         assert not created[0].exists()
         preferences = {"revision": config()["revision"], "flags": {"web_search": False}}
@@ -979,13 +985,15 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
         before = config()["revision"]
         assert rename("personal", "primary", video_generation=True).status_code == 400
         assert config()["revision"] == before
-        assert account.name == "personal" and account.home == created[1]
+        assert account.name == "personal"
+        assert account.home == created[1]
         assert rename("personal", "primary", defaults={"streaming": False}).is_success
         assert config()["revision"] == before + 1
         assert config()["features"]["primary"]["defaults"]["streaming"] is False
         assert "personal" not in config()["features"]
         assert config()["subscriptions"] == ["primary"]
-        assert account.name == "primary" and account.home == created[1]
+        assert account.name == "primary"
+        assert account.home == created[1]
         assert (await db.worker_configs(storage))[owner].projects[
             "demo"
         ].pin == "primary"
@@ -1015,7 +1023,8 @@ async def test_chatgpt_subscription_lifecycle(storage, tmp_path, monkeypatch):
         idp.login(client, "alice")
         assert client.post(pending, headers=headers()).status_code == 404
         assert client.delete(endpoint, headers=headers()).status_code == 204
-        assert not config()["codex"] and not workers.pools
+        assert not config()["codex"]
+        assert not workers.pools
         client.portal.call(manager.close)
         assert not any(home.exists() for home in created)
 
@@ -1355,7 +1364,8 @@ def test_token_scope_rotation_and_metering(storage, stream):
 
         def report(name):
             response = c.get(f"/api/workspace/providers/{name}/usage")
-            assert response.is_success and "sensitive" not in response.text
+            assert response.is_success
+            assert "sensitive" not in response.text
             return response.json()
 
         data = report("first")
@@ -1367,10 +1377,13 @@ def test_token_scope_rotation_and_metering(storage, stream):
         assert report("second")["day"]["requests"] == 0
         quota = data["quota"]
         (win,) = quota["windows"]
-        assert win["remaining"] == 0 and win["limit"] == 30
+        assert win["remaining"] == 0
+        assert win["limit"] == 30
         assert win["resets_at"] == quota["checked_at"] + 360
         info = workspace()["tokens"][0]
-        assert info["used"] == 10 and info["requests"] == 1 and info["last_used"]
+        assert info["used"] == 10
+        assert info["requests"] == 1
+        assert info["last_used"]
         assert chat("m").status_code == 429
         assert c.put(url + "/status", headers=h, json={"paused": True}).is_success
         assert models().status_code == 401
@@ -1512,7 +1525,8 @@ async def test_openrouter_authorization(storage):
             return idp(request)
         assert str(request.url) == "https://openrouter.ai/api/v1/auth/keys"
         body = json.loads(request.content)
-        assert body["code"] == "approval" and body["code_challenge_method"] == "S256"
+        assert body["code"] == "approval"
+        assert body["code_challenge_method"] == "S256"
         assert challenge(body["code_verifier"]) == params["code_challenge"][0]
         return httpx.Response(200, json={"key": "synthetic-secret"})
 
@@ -1529,13 +1543,12 @@ async def test_openrouter_authorization(storage):
             "revision": info["revision"],
         }
         url = urlsplit(c.post(path, headers=headers, json=settings).json()["url"])
-        assert url.netloc == "openrouter.ai" and url.path == "/auth"
+        assert url.netloc == "openrouter.ai"
+        assert url.path == "/auth"
         params = parse_qs(url.query)
         assert params["callback_url"] == [ORIGIN + callback]
-        assert (
-            params["code_challenge_method"] == ["S256"]
-            and "code_verifier" not in params
-        )
+        assert params["code_challenge_method"] == ["S256"]
+        assert "code_verifier" not in params
         args = {"state": params["state"][0], "code": "approval"}
         assert (
             c.get(callback, params={"state": "bad", "code": "approval"}).status_code
@@ -1761,7 +1774,8 @@ async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
                 == 200
             )
             saved = c.get("/api/workspace").json()["providers"][name]
-            assert saved["provider_id"] == "ollama" and saved["base_url"] == url
+            assert saved["provider_id"] == "ollama"
+            assert saved["base_url"] == url
         revision = c.get("/api/workspace").json()["revision"]
         assert (
             c.post(
@@ -1822,7 +1836,8 @@ async def test_workspace_custom_addresses_and_key_binding(storage, monkeypatch):
             == 200
         )
         saved = c.get("/api/workspace").json()["providers"]["keyed"]
-        assert saved["provider_id"] == "vllm" and saved["base_url"] == keyed["base_url"]
+        assert saved["provider_id"] == "vllm"
+        assert saved["base_url"] == keyed["base_url"]
         assert "second-key" not in str(saved)
 
 
@@ -1853,7 +1868,8 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
             assert request.headers["authorization"] == "Bearer original"
             assert json.loads(request.content) == {"model": "demo"}
             return httpx.Response(200, json={"capabilities": ["completion"]})
-        assert request.method == "GET" and request.url.path == "/v1/models"
+        assert request.method == "GET"
+        assert request.url.path == "/v1/models"
         key = request.headers.get("authorization")
         calls.append((request.url.host, key))
         if key == "Bearer expired":
@@ -1914,8 +1930,10 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
             assert check({**local, "base_url": base_url}).status_code == 422
         assert calls == []
         ok = check(local)
-        assert ok.status_code == 200 and ok.headers["cache-control"] == "no-store"
-        assert ok.json()["models"] == 1 and ok.json()["duration_ms"] >= 0
+        assert ok.status_code == 200
+        assert ok.headers["cache-control"] == "no-store"
+        assert ok.json()["models"] == 1
+        assert ok.json()["duration_ms"] >= 0
         assert set(ok.json()) == {"models", "duration_ms"}
         assert calls == [("192.168.23.50", None)]
         assert check(hosted).status_code == 200
@@ -1928,14 +1946,13 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
             ("redirect", 502),
         ):
             failed = check({**hosted, "api_key": key})
-            assert (
-                failed.status_code == code
-                and "private-detail" not in failed.text
-                and key not in failed.text
-            )
+            assert failed.status_code == code
+            assert "private-detail" not in failed.text
+            assert key not in failed.text
             assert calls[-1] == ("api.openai.com", "Bearer " + key)
         after = c.get("/api/workspace").json()
-        assert after["revision"] == state["revision"] and not after["providers"]
+        assert after["revision"] == state["revision"]
+        assert not after["providers"]
 
         root = "/api/workspace/providers/"
         secure = {**local, "method": "api_key", "base_url": "https://192.168.23.10/v1"}
@@ -2001,7 +2018,8 @@ async def test_connection_check_drafts_saved_keys_and_scoped_discovery(
         assert "lab" not in saved["providers"]
         assert not saved["providers"]["local-new"]["has_key"]
         assert saved["features"]["local-new"]["defaults"]["streaming"] is False
-        assert check(account="local-new").is_success and calls[-1] == (
+        assert check(account="local-new").is_success
+        assert calls[-1] == (
             "192.168.23.50",
             None,
         )
@@ -2144,12 +2162,11 @@ async def test_provider_usage_scope_and_read_only_limits(storage):
             }
         )
         response = c.get(path)
-        assert (
-            response.headers["cache-control"] == "no-store"
-            and "sensitive" not in response.text
-        )
+        assert response.headers["cache-control"] == "no-store"
+        assert "sensitive" not in response.text
         report = response.json()["quota"]
-        assert report["plan"] == "plus" and report["reset_credits"] == 2
+        assert report["plan"] == "plus"
+        assert report["reset_credits"] == 2
         assert report["ordinary_usage_allowed"] is False
         assert [w["used_percent"] for w in report["windows"]] == [0, 100, 75]
         assert report["windows"][0]["resets_at"] == 1800000000
@@ -2215,7 +2232,8 @@ async def test_provider_usage_scope_and_read_only_limits(storage):
             headers=headers,
             json={"account": "personal"},
         )
-        assert result.status_code == 200 and result.json()["models"] == 1
+        assert result.status_code == 200
+        assert result.json()["models"] == 1
         account.rpc.assert_awaited_once_with(
             "model/list", {"includeHidden": True, "cursor": None}
         )
@@ -2274,7 +2292,8 @@ async def test_worker_restart_never_reuses_sqlite(tmp_path, monkeypatch, storage
         workers.sqlite = root
         await workers.launch("same", tmp_path / owner)
         directory = Path(launch.call_args.kwargs["env"]["CODEX_SQLITE_HOME"])
-        assert directory.name.isdecimal() and directory.parent == root
+        assert directory.name.isdecimal()
+        assert directory.parent == root
         assert not list(directory.iterdir())
         assert directory.stat().st_mode & 0o777 == 0o700
         (directory / "logs_2.sqlite").write_text(owner)
@@ -2344,10 +2363,8 @@ async def test_changed_permission_during_discovery_rejects_before_metering(stora
     _, client = await admission_client(storage, upstream)
     async with client:
         result = await client.post(CHAT_PATH, json=CHAT_BODY)
-        assert (
-            result.status_code == 409
-            and result.json()["error"]["code"] == "workspace_changed"
-        )
+        assert result.status_code == 409
+        assert result.json()["error"]["code"] == "workspace_changed"
         assert (await client.post(CHAT_PATH, json=CHAT_BODY)).status_code == 404
     async with AsyncSession(storage) as s:
         assert (await s.get(db.ApiToken, db.digest("air_test"))).activity == {}
@@ -2393,9 +2410,8 @@ async def test_capacity_survives_rebuild(storage, evict, options, expected):
             else:
                 await revise(storage)
             result = await asyncio.wait_for(client.post(CHAT_PATH, json=CHAT_BODY), 3)
-            assert (
-                result.status_code == 429 and result.json()["error"]["code"] == expected
-            )
+            assert result.status_code == 429
+            assert result.json()["error"]["code"] == expected
         finally:
             release.set()
             assert (await task).is_success
@@ -2442,10 +2458,8 @@ async def test_provider_reserved_before_meter_and_released_on_rejection(
         try:
             assert await asyncio.wait_for(entered.wait(), 3)
             result = await asyncio.wait_for(client.post(CHAT_PATH, json=CHAT_BODY), 2)
-            assert (
-                result.status_code == 429
-                and result.json()["error"]["code"] == "provider_busy"
-            )
+            assert result.status_code == 429
+            assert result.json()["error"]["code"] == "provider_busy"
             async with AsyncSession(storage) as s:
                 assert (await s.get(db.ApiToken, db.digest("air_test"))).activity == {}
         finally:

@@ -18,12 +18,12 @@ export function Checks({
   children,
   disabled,
   change,
-}: {
+}: Readonly<{
   items: Check[];
   children: ReactNode;
   disabled: boolean;
   change: (items: Check[]) => void;
-}) {
+}>) {
   // The JSON literal input is uncontrolled. Preserve its association when
   // removing a preceding row, including an unfinished literal.
   const [ids, setIds] = useState(() => items.map((_, i) => i));

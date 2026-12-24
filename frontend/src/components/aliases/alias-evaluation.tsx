@@ -57,7 +57,10 @@ function parse(value: string, intent: boolean): Example[] {
   );
 }
 
-export function AliasEvaluation({ ctx, name }: { ctx: Context; name: string }) {
+export function AliasEvaluation({
+  ctx,
+  name,
+}: Readonly<{ ctx: Context; name: string }>) {
   const [value, setValue] = useState(sample);
   const [rows, setRows] = useState<Row[]>([]);
 

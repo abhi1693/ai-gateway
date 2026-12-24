@@ -48,7 +48,7 @@ function rate(o: MatchingOffer) {
   };
 }
 
-export function PricePair({ offers }: { offers: MatchingOffer[] }) {
+export function PricePair({ offers }: Readonly<{ offers: MatchingOffer[] }>) {
   const api = offers.filter((o) => o.channel === "api");
   if (!api.length) return <>Subscription</>;
   const known = api.flatMap((o) => {

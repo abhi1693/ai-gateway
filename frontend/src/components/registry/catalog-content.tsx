@@ -20,10 +20,10 @@ import type { View } from "./catalog";
 export function CatalogContent({
   workspace,
   view,
-}: {
+}: Readonly<{
   workspace?: WorkspaceInfo;
   view: View;
-}) {
+}>) {
   const registry = useGetModelRegistry({ query: poll(300000) });
   const id =
     typeof window !== "undefined"

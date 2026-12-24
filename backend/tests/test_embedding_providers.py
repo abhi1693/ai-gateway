@@ -88,13 +88,15 @@ async def test_provider_vectors(storage, service, fields):
             assert body == {"model": "m"}
             return httpx.Response(200, json={"capabilities": ["embedding"]})
         calls.append(path)
-        assert body["model"] == "m" and body["input"] == ["hi", "hey"]
+        assert body["model"] == "m"
+        assert body["input"] == ["hi", "hey"]
         assert (
             body.get("output_dimension" if service == "mistral" else "dimensions") == 2
         )
         vectors = [[0.5, -0.5], [0.25, 1]]
         if service == "ollama":
-            assert path == "/api/embed" and body["truncate"] is False
+            assert path == "/api/embed"
+            assert body["truncate"] is False
             return httpx.Response(
                 200, json={"embeddings": vectors, "prompt_eval_count": 3}
             )
@@ -153,9 +155,8 @@ async def test_provider_vectors(storage, service, fields):
         assert len(calls) == 2
     async with db.AsyncSession(storage) as session:
         records = (await session.exec(select(CostCall))).all()
-        assert len(records) == 2 and all(
-            row.operation == "embedding" for row in records
-        )
+        assert len(records) == 2
+        assert all(row.operation == "embedding" for row in records)
 
 
 @pytest.mark.parametrize("service", ["anthropic", "mistral", "fireworks", "custom"])
@@ -241,7 +242,8 @@ async def test_ollama_chat_does_not_probe_each_model(storage):
     await configure(storage, "ollama")
 
     def send(req):
-        assert req.method == "GET" and req.url.path == "/v1/models"
+        assert req.method == "GET"
+        assert req.url.path == "/v1/models"
         return httpx.Response(200, json={"data": [{"id": "m"}]})
 
     with TestClient(make(storage, send), headers=AUTH) as client:

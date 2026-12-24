@@ -45,14 +45,17 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
         calls.append(req.url.path)
         if req.url.path == CHAT:
             chat = json.loads(req.content)
-            assert chat["max_completion_tokens"] > 0 and "max_tokens" not in chat
+            assert chat["max_completion_tokens"] > 0
+            assert "max_tokens" not in chat
             return provider([])(req)
         assert req.url.path == "/v1/responses"
         body = json.loads(req.content)
         assert body["max_output_tokens"] > 0
-        assert "max_completion_tokens" not in body and "max_tokens" not in body
+        assert "max_completion_tokens" not in body
+        assert "max_tokens" not in body
         assert body["tools"] == [{"type": "web_search"}]
-        assert body["input"] == payload["messages"] and body["store"] is False
+        assert body["input"] == payload["messages"]
+        assert body["store"] is False
         assert "web_search_options" not in body
         search = {
             "type": "web_search_call",
@@ -96,7 +99,8 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
         assert c.post(CHAT, json=payload).status_code == 200
         dedicated = {**payload, "model": "a/gpt-5-search-api"}
         denied = c.post(CHAT, json=dedicated)
-        assert denied.status_code == 400 and "web_search_required" in denied.text
+        assert denied.status_code == 400
+        assert "web_search_required" in denied.text
         assert calls == [CHAT]
         request = {**payload, "web_search_options": {}, "stream": stream}
         assert c.post(PREVIEW, json=request).json()["valid"]
@@ -119,7 +123,8 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
             if stream
             else r.json()
         )
-        assert data["web_search_calls"] == 1 and data["web_search_provider"] == "openai"
+        assert data["web_search_calls"] == 1
+        assert data["web_search_provider"] == "openai"
         assert data["web_search_details"]["query"] == "sample query"
         assert (
             data["choices"][0]["delta" if stream else "message"]["annotations"][0][
@@ -129,7 +134,8 @@ async def test_openai_hosted_search(storage, monkeypatch, stream):
         )
         retrieved = False
         result = c.post(CHAT, json={**request, "stream": False}).json()
-        assert result["web_search_calls"] == 0 and "web_search_provider" not in result
+        assert result["web_search_calls"] == 0
+        assert "web_search_provider" not in result
         if not stream:
             await update_alias(
                 storage,

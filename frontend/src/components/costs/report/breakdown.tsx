@@ -21,12 +21,12 @@ export function Breakdown({
   f,
   update,
   scoped,
-}: {
+}: Readonly<{
   data: CostReport;
   f: Filters;
   update: Update;
   scoped: boolean;
-}) {
+}>) {
   const group = f.group ?? "provider";
   const title = dimensions[group];
   const total = Number(data.current.known);

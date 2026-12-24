@@ -10,7 +10,7 @@ import { Table } from "@/ui/organisms/table";
 import { usd } from "@/components/monitoring/format";
 import { time, number, ms } from "./format";
 
-export function MetricsView({ data }: { data: Report }) {
+export function MetricsView({ data }: Readonly<{ data: Report }>) {
   const m = data.metrics;
   return (
     <>

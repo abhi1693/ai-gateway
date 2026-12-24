@@ -28,7 +28,10 @@ import { TokenSecret } from "./token-secret";
 
 import { date } from "@/ui/date";
 
-export function TokenContent({ ctx, view }: { ctx: Context; view: View }) {
+export function TokenContent({
+  ctx,
+  view,
+}: Readonly<{ ctx: Context; view: View }>) {
   const { data, busy, options, run } = ctx;
   const [secret, setSecret] = useState<TokenSecretData>();
   const rotate = useRotateToken({ request: options });

@@ -81,10 +81,10 @@ async def test_unusable_response_keeps_valid_usage_private(storage, status, body
         assert "private" not in result.text
         assert result.json()["routing"]["total_tokens"] == 12
         row = c.get(TRACES, headers=AUTH).json()["data"][0]
-        assert row["outcome"] == "failed" and row["total_tokens"] == 12
-        assert (await activity(storage))["used"] == 12 and (await activity(storage))[
-            "unreported"
-        ] == 0
+        assert row["outcome"] == "failed"
+        assert row["total_tokens"] == 12
+        assert (await activity(storage))["used"] == 12
+        assert (await activity(storage))["unreported"] == 0
         assert len(calls) == 1
 
 
@@ -109,12 +109,14 @@ async def test_incomplete_stream_is_an_in_band_failure(storage, contents):
     )
     with TestClient(make(storage, provider([], stream))) as c:
         result = c.post(CHAT, headers=AUTH, json={**SINGLE, "stream": True})
-        assert result.status_code == 200 and "private" not in result.text
+        assert result.status_code == 200
+        assert "private" not in result.text
         assert "[DONE]" not in result.text
         last = json.loads(result.text.strip().splitlines()[-1][6:])
         assert last["error"]["code"] == "upstream_error"
         row = c.get(TRACES, headers=AUTH).json()["data"][0]
-        assert row["outcome"] == "failed" and row["status"] == 502
+        assert row["outcome"] == "failed"
+        assert row["status"] == 502
 
 
 def test_distinct_json_constraints_and_saved_validator_lifetime():
@@ -173,10 +175,8 @@ async def test_alias_options_permit_only_efforts_accepted_by_preflight(storage):
             targets=[{"connection": "a", "model": "m", "reasoning_effort": "high"}],
         )
         assert options()["common_reasoning_efforts"] == ["high"]
-        assert (
-            client.post(CHAT, json=DATA).is_success
-            and calls[-1]["reasoning_effort"] == "high"
-        )
+        assert client.post(CHAT, json=DATA).is_success
+        assert calls[-1]["reasoning_effort"] == "high"
 
 
 @pytest.mark.parametrize(
@@ -222,13 +222,15 @@ async def test_named_failure_reason_matches_preflight(storage, issue, expected):
         headers=AUTH,
     ) as c:
         preview = c.post(PREVIEW, json=data)
-        assert preview.is_success and preview.json()["error"] == expected
+        assert preview.is_success
+        assert preview.json()["error"] == expected
         assert not preview.json()["valid"]
         res = c.post(CHAT, json=data)
         assert res.status_code == {"catalog": 503, "quota": 429, "effort": 400}[issue]
         assert res.json()["error"]["code"] == expected
         assert res.headers["x-should-retry"] == "false"
-        assert not calls and (await activity(storage))["requests"] == 0
+        assert not calls
+        assert (await activity(storage))["requests"] == 0
 
 
 async def test_fixed_shape_conformance_and_unknown_usage(storage):
@@ -251,9 +253,9 @@ async def test_fixed_shape_conformance_and_unknown_usage(storage):
         res = c.post(CHAT, json=SINGLE)
         body = res.json()
         assert "secret" not in res.text
-        assert (
-            body["object"] == "chat.completion" and body["model"] == "m" and body["id"]
-        )
+        assert body["object"] == "chat.completion"
+        assert body["model"] == "m"
+        assert body["id"]
         assert body["choices"] == [
             {
                 "index": 0,
@@ -261,7 +263,8 @@ async def test_fixed_shape_conformance_and_unknown_usage(storage):
                 "finish_reason": "stop",
             }
         ]
-        assert "usage" not in body and body["routing"]["total_tokens"] is None
+        assert "usage" not in body
+        assert body["routing"]["total_tokens"] is None
         assert (await activity(storage))["unreported"] == 1
 
 
@@ -301,7 +304,8 @@ async def test_sdk_models_typed_answer_and_usage_stream(storage):
             item.id
             async for item in client.models.list(extra_headers={"X-AI-Provider": "a"})
         }
-        assert "a/m" in pinned and "test" not in pinned
+        assert "a/m" in pinned
+        assert "test" not in pinned
         assert not calls
         answer = await client.chat.completions.parse(
             **DATA, response_format=Answer, extra_headers={"X-AI-Trace": "true"}
@@ -320,7 +324,8 @@ async def test_sdk_models_typed_answer_and_usage_stream(storage):
         )
         assert chunks[-2].choices[0].finish_reason == "stop"
         assert chunks[-1].usage.total_tokens == 5
-    assert len(calls) == 2 and (await activity(storage))["used"] == 15
+    assert len(calls) == 2
+    assert (await activity(storage))["used"] == 15
 
 
 async def test_replay_preflight_then_direct_vs_validated_escalation(storage):
@@ -364,7 +369,8 @@ async def test_replay_preflight_then_direct_vs_validated_escalation(storage):
         for arm in suite.arms.values():
             plan = await benchmark["trial"](c, arm, suite.cases[0], preflight=True)
             assert plan["valid"], plan
-        assert not calls and (await c.get(TRACES)).json()["data"] == []
+        assert not calls
+        assert (await c.get(TRACES)).json()["data"] == []
         report = await benchmark["replay"](c, suite, 1)
         assert [d["model"] for d in calls] == ["m", "m", "n"], report
         assert (
@@ -373,8 +379,10 @@ async def test_replay_preflight_then_direct_vs_validated_escalation(storage):
         )
         fixed, routed = report["summary"].values()
         assert fixed["accepted"] == routed["accepted"] == 1
-        assert fixed["tokens_per_accepted"] == 10 and fixed["retries"] == 0
-        assert routed["tokens_per_accepted"] == 20 and routed["retries"] == 1
+        assert fixed["tokens_per_accepted"] == 10
+        assert fixed["retries"] == 0
+        assert routed["tokens_per_accepted"] == 20
+        assert routed["retries"] == 1
         assert (await activity(storage))["used"] == 30
 
 
@@ -451,16 +459,15 @@ async def test_documented_v1_client_round_trip(storage, monkeypatch, tmp_path):
                         pytest.fail("Loopback server exited before startup")
                     await asyncio.sleep(0.01)
                 trace_id, model, result, accepted = await submit()
-                assert (
-                    len(trace_id) == 32
-                    and model == "test"
-                    and result.label == "ok"
-                    and accepted
-                )
+                assert len(trace_id) == 32
+                assert model == "test"
+                assert result.label == "ok"
+                assert accepted
                 with pytest.raises(ConflictError) as err:
                     await submit()
                 assert err.value.code == "duplicate_request"
-                assert len(calls) == 1 and (await activity(storage))["used"] == 10
+                assert len(calls) == 1
+                assert (await activity(storage))["used"] == 10
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 5)
@@ -524,7 +531,8 @@ async def test_responses_adapter_measures_original_chat_schema(
         for row in [history] if stream else [history, reply.json()["routing"]]:
             assert row["total_tokens"] == 10
             attempt = row["attempts"][0]
-            assert attempt["structured"] and attempt["schema_valid"] is True, attempt
+            assert attempt["structured"], attempt
+            assert attempt["schema_valid"] is True, attempt
 
 
 async def test_streamed_usage_combines_cumulative_aliases(storage):

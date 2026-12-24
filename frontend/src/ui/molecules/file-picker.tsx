@@ -13,7 +13,7 @@ export function FilePicker({
   multiple,
   disabled,
   onPick,
-}: {
+}: Readonly<{
   label: string;
   action: string;
   icon: LucideIcon;
@@ -22,7 +22,7 @@ export function FilePicker({
   multiple?: boolean;
   disabled?: boolean;
   onPick: (files: File[]) => void;
-}) {
+}>) {
   const input = useRef<HTMLInputElement>(null);
   const open = () => input.current?.click();
   return (

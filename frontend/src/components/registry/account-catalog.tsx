@@ -4,7 +4,7 @@ import { Account } from "@/components/workspace/account";
 import type { View } from "./catalog";
 import { CatalogContent } from "./catalog-content";
 
-export function AccountCatalog({ view }: { view: View }) {
+export function AccountCatalog({ view }: Readonly<{ view: View }>) {
   const services = view === "providers" || view === "provider";
   return (
     <Account

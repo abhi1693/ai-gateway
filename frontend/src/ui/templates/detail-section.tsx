@@ -7,12 +7,12 @@ export function DetailSection({
   icon,
   action,
   children,
-}: {
+}: Readonly<{
   title: string;
   icon: LucideIcon;
   action?: ReactNode;
   children: ReactNode;
-}) {
+}>) {
   return (
     <section className="detail-section" aria-label={title}>
       <div className="detail-heading">

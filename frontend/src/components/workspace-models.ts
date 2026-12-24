@@ -1,3 +1,4 @@
+import { compareIdentifiers } from "@/lib/compare";
 import type {
   Catalog,
   Insight,
@@ -43,7 +44,7 @@ export function workspaceModels(
         ...Object.keys(rules),
         ...Object.keys(data.features[provider]?.models ?? {}),
       ]),
-    ].sort()) {
+    ].sort(compareIdentifiers)) {
       const explicit = Object.hasOwn(rules, name);
       entries.push({
         name,

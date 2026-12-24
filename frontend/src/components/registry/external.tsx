@@ -6,10 +6,10 @@ import { Link } from "@/ui/atoms";
 export function External({
   href,
   children,
-}: {
+}: Readonly<{
   href: string;
   children: React.ReactNode;
-}) {
+}>) {
   return (
     <Link
       target="_blank"

@@ -6,9 +6,9 @@ import { CatalogContent } from "./catalog-content";
 
 export function WorkspaceCatalogPage({
   view,
-}: {
+}: Readonly<{
   view: Exclude<View, "models">;
-}) {
+}>) {
   return (
     <Workspace
       customHeader={view === "model" || view === "provider"}

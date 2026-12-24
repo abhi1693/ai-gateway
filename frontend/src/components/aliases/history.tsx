@@ -13,11 +13,11 @@ export function History({
   ctx,
   name,
   versions,
-}: {
+}: Readonly<{
   ctx: Context;
   name: string;
   versions: Report["versions"];
-}) {
+}>) {
   const restore = useUpdateAlias({ request: ctx.options });
   return (
     <>

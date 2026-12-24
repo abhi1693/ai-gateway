@@ -5,9 +5,9 @@ import { useBrowserActions } from "./browser-session";
 
 export function Registration({
   actions,
-}: {
+}: Readonly<{
   actions: ReturnType<typeof useBrowserActions>;
-}) {
+}>) {
   return (
     <div className="account-registration">
       <p>This sign-in isn’t registered.</p>

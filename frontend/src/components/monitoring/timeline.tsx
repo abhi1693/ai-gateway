@@ -4,7 +4,7 @@ import type { Detail } from "@/lib/api/generated";
 import { Table } from "@/ui/organisms/table";
 import { label, ms } from "./format";
 
-export function Timeline({ data }: { data: Detail }) {
+export function Timeline({ data }: Readonly<{ data: Detail }>) {
   const steps = [
     ...data.phases.map((p) => ({ ...p, caption: label(p.name), call: false })),
     ...data.calls.flatMap((c, i) =>

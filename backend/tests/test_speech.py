@@ -88,7 +88,8 @@ async def test_provider_speech(storage, service, model):
         if service == "gemini":
             assert req.url.path.endswith("/models/" + model + ":generateContent")
             assert data["contents"][0]["parts"] == [{"text": "Hi"}]
-            assert "authorization" not in req.headers and req.headers["x-goog-api-key"]
+            assert "authorization" not in req.headers
+            assert req.headers["x-goog-api-key"]
             return httpx.Response(
                 200,
                 json={
@@ -152,7 +153,8 @@ async def test_provider_speech(storage, service, model):
         assert "wav" in detail.json()["capabilities"][0]["audio_formats"]
         if service == "openrouter":
             caps = detail.json()["capabilities"][0]
-            assert caps["audio_formats"] == ["wav"] and caps["speed_range"] == [
+            assert caps["audio_formats"] == ["wav"]
+            assert caps["speed_range"] == [
                 0.5,
                 1.5,
             ]
@@ -283,10 +285,8 @@ async def test_dual_speech_catalog_and_alias_policy(storage):
             "b/m",
         }
         res = c.post(PATH, json={**BODY, "model": "test"})
-        assert (
-            res.status_code == 400
-            and res.json()["error"]["code"] == "incompatible_speech_alias"
-        )
+        assert res.status_code == 400
+        assert res.json()["error"]["code"] == "incompatible_speech_alias"
 
 
 def test_streaming_wav_skips_metadata_and_rejects_partial_frames():

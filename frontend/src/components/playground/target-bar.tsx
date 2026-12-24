@@ -13,13 +13,13 @@ export function TargetBar({
   busy,
   output,
   change,
-}: {
+}: Readonly<{
   data: Targets;
   dictation?: ReturnType<typeof useDictation>["models"];
   busy: boolean;
   output: string;
   change?: () => void;
-}) {
+}>) {
   const {
     token,
     setToken,

@@ -33,10 +33,10 @@ export function readCircuit(form: FormData): CircuitBreaker | undefined {
 export function CircuitSettings({
   current,
   disabled,
-}: {
+}: Readonly<{
   current?: CircuitBreaker | null;
   disabled: boolean;
-}) {
+}>) {
   const custom =
     current?.scope === "connection" ||
     fields.some(([key, , initial]) => (current?.[key] ?? initial) !== initial);

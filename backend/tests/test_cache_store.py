@@ -46,17 +46,24 @@ def test_cache_policy():
         prompt={"allow_explicit_writes": False},
     )
     enabled = resolve(operator, entry=entry)
-    assert enabled.response and enabled.prompt and enabled.writes
-    assert enabled.ttl_seconds == 3600 and enabled.mode == "exact"
+    assert enabled.response
+    assert enabled.prompt
+    assert enabled.writes
+    assert enabled.ttl_seconds == 3600
+    assert enabled.mode == "exact"
     assert enabled.connection_id == "local"
     result = resolve(operator, entry=entry, children=[child])
-    assert result.mode == "deduplicate" and result.ttl_seconds == 90
-    assert result.prompt and not result.writes
+    assert result.mode == "deduplicate"
+    assert result.ttl_seconds == 90
+    assert result.prompt
+    assert not result.writes
     assert not resolve(operator, children=[entry]).response
     account = Defaults(response="on", prompt="off", ttl_seconds=75)
     workspace = Defaults(response="on", prompt="on")
     result = resolve(operator, account, workspace)
-    assert result.response and not result.prompt and result.ttl_seconds == 75
+    assert result.response
+    assert not result.prompt
+    assert result.ttl_seconds == 75
     assert not resolve(operator, account, workspace, entry).prompt
     blocked = CacheSettings(response_cache_policy="off")
     assert not resolve(blocked, account, workspace, entry).response
@@ -142,7 +149,8 @@ async def test_cache_store_contract(factory):
     assert await store.publish("key", Record(b"old", 1), *args)
     now = 3
     result = await store.read("key")
-    assert result.record.payload == b"old" and result.remaining == 7
+    assert result.record.payload == b"old"
+    assert result.remaining == 7
     assert await store.publish("key", Record(b"new", 3), *args)
     assert not await store.publish("key", Record(b"late", 2), *args)
     assert not await store.delete("key", 1)
@@ -182,11 +190,14 @@ async def test_cache_store_shared_lru_resize_and_generation_feedback():
 async def test_cache_coordinator():
     owner = LocalCoordinator(max_groups=1, max_followers=2, max_bytes=256)
     first = owner.acquire("key", {"root"})
-    assert first.leader and not owner.acquire("other", set())
+    assert first.leader
+    assert not owner.acquire("other", set())
     waiting = owner.acquire("key", {"root"})
     joining = owner.acquire("key", {"root"})
-    assert not waiting.leader and not owner.acquire("key", set())
-    assert owner.reserve(first, 140) and not owner.reserve(first, 120)
+    assert not waiting.leader
+    assert not owner.acquire("key", set())
+    assert owner.reserve(first, 140)
+    assert not owner.reserve(first, 120)
     task = asyncio.create_task(owner.wait(waiting, 1))
     await asyncio.sleep(0)
     task.cancel()
@@ -201,7 +212,8 @@ async def test_cache_coordinator():
     timed = owner.acquire("key", set())
     with pytest.raises(TimeoutError):
         await owner.wait(timed, 0.001)
-    assert next_owner.leader and owner.reserve(next_owner, 250)
+    assert next_owner.leader
+    assert owner.reserve(next_owner, 250)
     owner.finish(next_owner, Outcome("retry"))
     first = owner.acquire("key", {"alias"})
     waiting = owner.acquire("key", {"alias"})
@@ -303,5 +315,6 @@ async def test_cache_store_renewal_discards_stale_expiry_deadlines():
     assert (await store.read("same")).record.generation == 199
     now = 60
     store.expire()
-    assert not store.entries and not store.expiries
+    assert not store.entries
+    assert not store.expiries
     assert store.usage("one").expirations == 1

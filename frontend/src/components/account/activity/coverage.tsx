@@ -4,7 +4,10 @@ import type { Usage } from "@/lib/api/generated";
 import { number } from "@/components/monitoring/format";
 import type { Measure } from "./metrics-config";
 
-export function Coverage({ usage, metric }: { usage: Usage; metric: Measure }) {
+export function Coverage({
+  usage,
+  metric,
+}: Readonly<{ usage: Usage; metric: Measure }>) {
   if (!usage.calls) return null;
   if (metric === "tokens" && usage.reported < usage.calls)
     return (

@@ -37,7 +37,8 @@ def test_partial_header_windows_preserve_zero_and_skip_invalid_counts():
     }
     (window,) = usage.header_quota(headers, "m")["windows"]
     assert window["label"] == "Requests"
-    assert window["remaining"] == 0 and window["limit"] is None
+    assert window["remaining"] == 0
+    assert window["limit"] is None
     del headers["x-ratelimit-remaining-requests"]
     assert usage.header_quota(headers, "m") is None
 
@@ -60,4 +61,5 @@ async def test_routing_and_usage_reads_share_quota_expiry(monkeypatch):
     assert await asyncio.gather(
         usage.read_quota(account), usage.read_quota(account)
     ) == [None, None]
-    assert account.rpc.await_count == 2 and account.usage_until == 120
+    assert account.rpc.await_count == 2
+    assert account.usage_until == 120

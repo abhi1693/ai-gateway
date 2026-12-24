@@ -14,7 +14,7 @@ import { Studio } from "./studio";
 import { CannotOpen } from "./cannot-open";
 import { JobDraft } from "./job-draft";
 
-export function LoadPlayground({ ctx }: { ctx: Context }) {
+export function LoadPlayground({ ctx }: Readonly<{ ctx: Context }>) {
   const [params] = useState(() => new URLSearchParams(location.search));
   const rawId = params.get("chat") || "";
   const rawJobId =

@@ -460,7 +460,6 @@ def install(
     @api.get(
         ROOT + "/targets",
         operation_id="listPlaygroundTargets",
-        response_model=list[PlaygroundTarget],
     )
     async def targets(
         response: Response,
@@ -591,7 +590,6 @@ def install(
     @api.get(
         ROOT + "/capabilities",
         operation_id="getPlaygroundCapabilities",
-        response_model=TargetCapabilities,
     )
     async def capabilities(
         response: Response,
@@ -662,7 +660,6 @@ def install(
     @api.get(
         ROOT + "/chats",
         operation_id="listPlaygroundChats",
-        response_model=store.ChatHistory,
     )
     async def listing(
         response: Response,

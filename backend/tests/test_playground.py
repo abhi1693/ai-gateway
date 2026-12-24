@@ -24,7 +24,8 @@ SEND = ROOT + "/chat"
 
 def respond(request):
     assert request.headers.get("authorization") == "Bearer fixture-secret"
-    assert "cookie" not in request.headers and "x-csrf-token" not in request.headers
+    assert "cookie" not in request.headers
+    assert "x-csrf-token" not in request.headers
     if request.url.path == "/v1/models":
         return httpx.Response(200, json={"data": [{"id": "m"}, {"id": "blocked"}]})
     assert request.url.path == "/v1/chat/completions"
@@ -139,7 +140,8 @@ async def test_workspace_conversation(storage, stream):
     with signed_in(storage) as (c, token):
         body = submission(token, stream=stream)
         preview = c.post(SEND, json={**body, "validate_only": True})
-        assert preview.status_code == 200 and preview.json()["valid"], preview.text
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["valid"], preview.text
         assert c.get(CHATS).json()["items"] == []
         reply = c.post(SEND, json=body)
         assert reply.status_code == 200, reply.text
@@ -149,7 +151,8 @@ async def test_workspace_conversation(storage, stream):
         chat = reply.headers["x-playground-chat"]
         url = CHATS + "/" + chat
         data = c.get(url).json()
-        assert data["status"] == "completed" and data["number"] == 1, data
+        assert data["status"] == "completed", data
+        assert data["number"] == 1, data
         assert data["request"] == body["request"]
         assert data["response"]["choices"][0]["message"]["content"] == "A reply 🦊"
         assert data["response"]["usage"]["total_tokens"] == 8
@@ -180,9 +183,8 @@ async def test_workspace_conversation(storage, stream):
             assert all(b"private prompt" not in row.content for row in msgs)
             assert b"My scratchpad" not in (await s.get(db.PlaygroundChat, chat)).title
             run = await s.get(db.PlaygroundTurn, body["turn_id"])
-            assert (
-                b"A reply" not in run.response and b"private prompt" not in run.request
-            )
+            assert b"A reply" not in run.response
+            assert b"private prompt" not in run.request
         with signed_in(storage, "bob") as (other, second):
             assert other.get(CHATS).json()["items"] == []
             assert other.get(url).status_code == 404
@@ -418,7 +420,8 @@ async def test_workspace_speech(storage):
                 },
             )
         assert req.url.path == "/v1/audio/speech"
-        assert "cookie" not in req.headers and "x-csrf-token" not in req.headers
+        assert "cookie" not in req.headers
+        assert "x-csrf-token" not in req.headers
         calls.append(json.loads(req.content))
         return httpx.Response(200, content=wav(), headers={"content-type": "audio/wav"})
 

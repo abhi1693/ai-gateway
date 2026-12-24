@@ -1,7 +1,7 @@
 import type { Job } from "@/lib/api/generated";
 import { label } from "./format";
 
-export function Status({ job }: { job: Job }) {
+export function Status({ job }: Readonly<{ job: Job }>) {
   const text =
     job.outcome === "completed" && job.retries > 0
       ? "Recovered"

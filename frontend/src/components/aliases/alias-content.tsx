@@ -33,7 +33,10 @@ import {
 } from "./policy";
 import { AliasEditor } from "./alias-editor";
 
-export function AliasContent({ ctx, view }: { ctx: Context; view: View }) {
+export function AliasContent({
+  ctx,
+  view,
+}: Readonly<{ ctx: Context; view: View }>) {
   const { data, options, run, busy } = ctx;
   const del = useDeleteAlias({ request: options });
   const aliases = data.aliases ?? {};

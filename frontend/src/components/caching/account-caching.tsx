@@ -6,7 +6,7 @@ import { useGetAccountCaching } from "@/lib/api/generated";
 import { DefaultsForm } from "./defaults-form";
 import { LoadState } from "./load-state";
 
-function AccountSettings({ ctx }: { ctx: AccountContext }) {
+function AccountSettings({ ctx }: Readonly<{ ctx: AccountContext }>) {
   const query = useGetAccountCaching({ query: { refetchOnReconnect: false } });
   if (!query.data) return <LoadState query={query} />;
   return <DefaultsForm ctx={ctx} config={query.data} />;

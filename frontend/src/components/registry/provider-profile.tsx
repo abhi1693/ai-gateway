@@ -17,10 +17,10 @@ import { kinds, methods, offersFor } from "./catalog";
 export function ProviderProfile({
   ctx,
   provider: p,
-}: {
+}: Readonly<{
   ctx: CatalogContext;
   provider: RegisteredProvider;
-}) {
+}>) {
   const offers = offersFor(ctx, p.id);
   const hasLocal = ctx.localModels?.some((m) => m.provider === p.id);
   const group =

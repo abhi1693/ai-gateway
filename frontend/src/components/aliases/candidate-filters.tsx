@@ -10,7 +10,7 @@ const maximums = {
   min_quality: 100,
 };
 
-export function CandidateFilters({ alias, change }: EditorProps) {
+export function CandidateFilters({ alias, change }: Readonly<EditorProps>) {
   return (
     <section className="alias-card">
       <h2>Model requirements</h2>

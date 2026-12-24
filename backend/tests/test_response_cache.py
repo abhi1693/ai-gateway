@@ -54,19 +54,17 @@ async def test_response_cache_rebuilds_trace_and_accounting(storage):
         assert 0 < int(hit.headers["x-ai-cache-ttl"]) <= 300
         result = hit.json()
         assert result["id"] != first.json()["id"]
-        assert (
-            result["model"] == "test" and result["input_messages"] == DATA["messages"]
-        )
-        assert result["choices"] == first.json()["choices"] and result["usage"] == ZERO
+        assert result["model"] == "test"
+        assert result["input_messages"] == DATA["messages"]
+        assert result["choices"] == first.json()["choices"]
+        assert result["usage"] == ZERO
         trace = result["routing"]
         assert trace["outcome"] == "completed"
         assert trace["total_tokens"] == trace["usage_estimate_usd"] == 0
         (attempt,) = trace["attempts"]
-        assert (
-            attempt["success"]
-            and attempt["model"] == "m"
-            and attempt["dispatched"] is False
-        )
+        assert attempt["success"]
+        assert attempt["model"] == "m"
+        assert attempt["dispatched"] is False
         assert attempt["cache_status"] == "HIT"
         assert trace["cache"]["status"] == "HIT"
         assert "routing" not in post(c, "HIT", headers=AUTH).json()
@@ -123,7 +121,8 @@ async def test_response_cache_policy_headers_key_and_feedback(storage):
                 json={"trace_id": trace.headers["x-ai-trace-id"], "accepted": False},
             )
 
-        assert reject(first).is_success and reject(hit).is_success
+        assert reject(first).is_success
+        assert reject(hit).is_success
         assert post(c, "HIT").json()["choices"] == fresh.json()["choices"]
         assert reject(post(c, "HIT")).is_success
         ratings = c.get("/v1/traces", headers=AUTH).json()["quality"]
@@ -348,12 +347,12 @@ async def test_response_cache_one_concurrent_generation(storage, mode, stream):
         a, b, d = await asyncio.gather(leader, follower, duplicate)
         assert a.headers.get(STATUS) == ("MISS" if mode == "exact" else "BYPASS")
         assert b.headers.get(STATUS) == "COALESCED", b.text
-        assert d.status_code == 409 and d.json()["error"]["code"] == "duplicate_request"
+        assert d.status_code == 409
+        assert d.json()["error"]["code"] == "duplicate_request"
         assert a.headers["x-ai-trace-id"] != b.headers["x-ai-trace-id"]
         if stream:
-            assert a.text.endswith("data: [DONE]\n\n") and b.text.endswith(
-                "data: [DONE]\n\n"
-            )
+            assert a.text.endswith("data: [DONE]\n\n")
+            assert b.text.endswith("data: [DONE]\n\n")
             events = [
                 json.loads(line[6:])
                 for line in b.text.splitlines()
@@ -426,10 +425,8 @@ async def test_response_cache_waiter_failures(storage, ending):
         if ending == "revoked":
             assert response.status_code == 401
         elif ending == "purge":
-            assert (
-                response.status_code == 409
-                and response.json()["error"]["code"] == "cache_fill_invalidated"
-            )
+            assert response.status_code == 409
+            assert response.json()["error"]["code"] == "cache_fill_invalidated"
         else:
             assert response.status_code in (502, 503)
             assert response.json()["error"]["code"] in (
@@ -557,7 +554,8 @@ async def test_response_cache_limit_and_policy_changes(storage):
             last = c.post(SEND, json=submission(token, **values))
             return last.headers[STATUS]
 
-        assert ask() == "MISS" and ask() == "HIT"
+        assert ask() == "MISS"
+        assert ask() == "HIT"
         path = CONNECTIONS + "/" + cache
         for size in (16, 32):
             assert c.put(
@@ -573,13 +571,15 @@ async def test_response_cache_limit_and_policy_changes(storage):
         assert c.put(
             path, json={**DRAFT, "entry_kib": 1, "revision": read()["revision"]}
         ).is_success
-        assert ask() == "MISS" and ask() == "MISS"
+        assert ask() == "MISS"
+        assert ask() == "MISS"
         assert c.put(
             ACCOUNT, json={"defaults": {"response": "off"}, "revision": 1}
         ).is_success
         assert ask() == "BYPASS"
         stored = read()["connections"][1]
-        assert stored["usage"]["entries"] == 0 and stored["usage"]["evictions"] == 1
+        assert stored["usage"]["entries"] == 0
+        assert stored["usage"]["evictions"] == 1
         assert stored["activity"]["hits"] == 3
 
 
@@ -678,12 +678,14 @@ async def test_response_cache_reporting_excludes_replays_from_model_samples(stor
         ).is_success
         assert not c.get("/v1/traces", headers=AUTH).json()["quality"]
     report = await analytics.report(storage, "local", "test", 1)
-    assert report.metrics.requests == 2 and report.models["m"].requests == 1
+    assert report.metrics.requests == 2
+    assert report.models["m"].requests == 1
     assert report.metrics.response_hits == 1
     details = await monitoring.details(storage, "local", trace)
     assert details.job.cache_status == "HIT"
     assert details.job.input_tokens == details.job.output_tokens == 0
-    assert details.job.attempts == 0 and details.job.model == "m"
+    assert details.job.attempts == 0
+    assert details.job.model == "m"
     assert not details.calls[0].dispatched
     assert details.calls[0].alias_path == ["test"]
     rows = [
@@ -751,10 +753,8 @@ async def test_response_cache_refresh_race_and_failed_refresh(storage, reject_ne
         bad = await c.post(CHAT, headers={**TRACE, "X-AI-Cache": "refresh"}, json=DATA)
         assert not bad.is_success
         hit = await c.post(CHAT, headers=TRACE, json=DATA)
-        assert (
-            hit.headers[STATUS] == "HIT"
-            and hit.json()["choices"] == fresh.json()["choices"]
-        )
+        assert hit.headers[STATUS] == "HIT"
+        assert hit.json()["choices"] == fresh.json()["choices"]
         assert len(calls) == 3
 
 
@@ -930,7 +930,8 @@ async def test_response_cache_no_waiter_retry_after_failed_fallback(storage):
         await waiting(router)
         go.set()
         a, b = await asyncio.wait_for(asyncio.gather(first, second), 5)
-        assert a.status_code >= 500 and b.status_code >= 500
+        assert a.status_code >= 500
+        assert b.status_code >= 500
         assert calls == ["a.example", "b.example"]
         assert not b.headers.get("x-ai-trace-id")
 
@@ -974,7 +975,8 @@ async def test_response_cache_rejected_after_settlement_before_publication(stora
         finish.set()
         assert (await first).is_success
         assert (await second).json()["error"]["code"] == "cache_fill_invalidated"
-        assert len(calls) == 1 and not router.cache.stores["memory"].entries
+        assert len(calls) == 1
+        assert not router.cache.stores["memory"].entries
         assert (await c.post(CHAT, headers=TRACE, json=DATA)).headers[STATUS] == "MISS"
 
 
@@ -1212,13 +1214,15 @@ async def test_cancelled_hit_accounting_releases_fill(storage, monkeypatch):
         await asyncio.wait_for(started.wait(), 5)
         (group,) = cache.coordinator.pending.values()
         follower = cache.coordinator.acquire(group.key, group.tags)
-        assert follower and not follower.leader
+        assert follower
+        assert not follower.leader
         request.cancel()
         with pytest.raises(asyncio.CancelledError):
             await request
         assert not cache.coordinator.pending
         outcome = await cache.coordinator.wait(follower, timeout=1)
-        assert outcome.kind == "ready" and outcome.record is not None
+        assert outcome.kind == "ready"
+        assert outcome.record is not None
         assert len(calls) == 1
 
 
@@ -1329,7 +1333,8 @@ async def test_response_cache_skips_performance_fallback(storage, monkeypatch, n
     monkeypatch.setattr(routing.Snapshots, "get", snapshots)
     with TestClient(make(storage, recorder(calls))) as client:
         cold = client.post(CHAT, headers=TRACE, json=DATA)
-        assert cold.status_code == 200 and calls == [("a", "m")], cold.text
+        assert cold.status_code == 200, cold.text
+        assert calls == [("a", "m")], cold.text
         recovered = True
         recovered_call = client.post(CHAT, headers=TRACE, json=DATA)
         assert recovered_call.status_code == 200, recovered_call.text

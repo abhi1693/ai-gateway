@@ -7,10 +7,10 @@ import { External } from "./external";
 export function RetirementNotice({
   ctx,
   offer,
-}: {
+}: Readonly<{
   ctx: CatalogContext;
   offer: Offer;
-}) {
+}>) {
   const notice = offer.facts.retirement;
   if (!notice) return null;
   return (

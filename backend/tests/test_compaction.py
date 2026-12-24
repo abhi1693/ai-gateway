@@ -255,9 +255,8 @@ async def test_compact_saved_alias(storage):
         assert result.output[-1].type == "compaction"
         assert [x.content[0].text for x in result.output[:-1]] == ["hello", "next"]
         system, transcript = calls[-1]["messages"]
-        assert "keep names" in system["content"] and "old instructions" not in str(
-            calls
-        )
+        assert "keep names" in system["content"]
+        assert "old instructions" not in str(calls)
         assert [x["content"][0]["text"] for x in json.loads(transcript["content"])] == [
             "hello",
             "Hi",
@@ -315,4 +314,5 @@ async def test_compact_background_scope(storage):
         assert not calls
         reply = await c.post(PATH, json=body)
         assert reply.status_code == 200, reply.text
-        assert len(calls) == 1 and "Hi" in calls[0]["messages"][-1]["content"]
+        assert len(calls) == 1
+        assert "Hi" in calls[0]["messages"][-1]["content"]

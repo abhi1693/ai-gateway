@@ -7,11 +7,11 @@ export function Edit({
   href,
   name,
   compact = false,
-}: {
+}: Readonly<{
   href: string;
   name: string;
   compact?: boolean;
-}) {
+}>) {
   const label = "Edit " + name;
   const target = href + "/edit";
   if (compact) return <IconLink href={target} icon={Pencil} label={label} />;

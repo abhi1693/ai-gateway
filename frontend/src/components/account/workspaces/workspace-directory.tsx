@@ -15,10 +15,10 @@ import { WorkspaceCost } from "./workspace-cost";
 export function WorkspaceDirectory({
   ctx,
   edit,
-}: {
+}: Readonly<{
   ctx: AccountContext;
   edit: (value: Editor | null) => void;
-}) {
+}>) {
   const choose = useSetDefaultWorkspace({ request: ctx.options });
   const limits = useControls(false);
   const activity = useCosts(false, { group: "workspace", period: "month" });

@@ -168,7 +168,8 @@ async def test_provider_failures(storage, status, message, reason):
             trace = response.json()["routing"]
             assert trace["attempts"][0]["retry_reason"] == reason
             assert trace["attempts"][0]["provider_status"] == status
-            assert trace["retries"] == 1 and trace["outcome"] == "completed"
+            assert trace["retries"] == 1
+            assert trace["outcome"] == "completed"
         if status in (401, 403):
             async with db.AsyncSession(storage) as s:
                 owner = await s.get(db.Workspace, "local")
@@ -176,7 +177,8 @@ async def test_provider_failures(storage, status, message, reason):
                 assert state["reason"] == (
                     "authentication" if status == 401 else "forbidden"
                 )
-                assert state["retry_at"] is None and state["failures"] == 0
+                assert state["retry_at"] is None
+                assert state["failures"] == 0
 
 
 @pytest.mark.parametrize(
@@ -329,18 +331,15 @@ async def test_stream_boundary(storage, case, recover):
         assert "private-string" not in r.text
         assert calls == ([("a", "m"), ("b", "m")] if recover else [("a", "m")])
         if recover:
-            assert (
-                r.status_code == 200
-                and r.text.count("Recovered") == r.text.count("[DONE]") == 1
-            )
-            assert r.text.count('"assistant"') == 1 and "upstream_error" not in r.text
+            assert r.status_code == 200
+            assert r.text.count("Recovered") == r.text.count("[DONE]") == 1
+            assert r.text.count('"assistant"') == 1
+            assert "upstream_error" not in r.text
         elif case == "partial":
-            assert (
-                r.status_code == 200
-                and "Partial" in r.text
-                and "upstream_error" in r.text
-                and "[DONE]" not in r.text
-            )
+            assert r.status_code == 200
+            assert "Partial" in r.text
+            assert "upstream_error" in r.text
+            assert "[DONE]" not in r.text
         else:
             assert r.status_code == 502
         trace = c.get("/v1/traces").json()["data"][0]
@@ -375,11 +374,13 @@ async def test_stream_timeout_before_or_after_output(storage, opt_in, partial):
     with TestClient(make(storage, recorder(calls, primary, backup)), headers=AUTH) as c:
         response = c.post(CHAT, json={**DATA, "stream": True}, headers=SESSION)
         recovered = opt_in and not partial
-        assert "private-string" not in response.text and closed
+        assert "private-string" not in response.text
+        assert closed
         assert len(calls) == 1 + int(recovered)
         assert ("fallback" in response.text) == recovered
         if partial:
-            assert "first" in response.text and "[DONE]" not in response.text
+            assert "first" in response.text
+            assert "[DONE]" not in response.text
         async with db.AsyncSession(storage) as s:
             assert len((await s.exec(db.select(db.SessionPin))).all()) == int(recovered)
 
@@ -426,7 +427,8 @@ async def test_nested_conditions_and_attempt_limits(storage):
             assert calls == [("a", "m"), ("b", "m"), ("b", "n")][:limit]
         calls.clear()
         r = c.post(CHAT, json={**DATA, "max_calls": 1})
-        assert r.status_code == 502 and calls == [("a", "m")]
+        assert r.status_code == 502
+        assert calls == [("a", "m")]
 
 
 async def test_session_affinity_between_replicas(storage):
@@ -463,14 +465,13 @@ async def test_session_affinity_between_replicas(storage):
         TestClient(make(storage, send), headers=TRACE) as second,
     ):
         r = first.post(CHAT, json=DATA, headers=SESSION)
-        assert r.is_success and calls == ["a", "b"], r.text
+        assert r.is_success, r.text
+        assert calls == ["a", "b"], r.text
         assert "private-session-id" not in r.text
         fail = False
         r = second.post(CHAT, json=DATA, headers=SESSION)
-        assert (
-            calls == ["a", "b", "b"]
-            and r.json()["routing"]["attempts"][0]["session_affinity"]
-        )
+        assert calls == ["a", "b", "b"]
+        assert r.json()["routing"]["attempts"][0]["session_affinity"]
         for opts, headers in [
             ({}, {}),
             ({}, {"X-AI-Session": "another"}),
@@ -483,21 +484,17 @@ async def test_session_affinity_between_replicas(storage):
             pin = (await s.exec(db.select(db.SessionPin))).one()
             assert "private-session-id" not in str(pin)
             pin.expires = time.time() - 1
-        assert (
-            second.post(CHAT, json=DATA, headers=SESSION).is_success
-            and calls[-1] == "a"
-        )
+        assert second.post(CHAT, json=DATA, headers=SESSION).is_success
+        assert calls[-1] == "a"
         fail = True
         assert first.post(
             CHAT, json={**DATA, "model": "optout"}, headers=SESSION
         ).is_success
         fail = False
-        assert (
-            second.post(
-                CHAT, json={**DATA, "model": "optout"}, headers=SESSION
-            ).is_success
-            and calls[-1] == "a"
-        )
+        assert second.post(
+            CHAT, json={**DATA, "model": "optout"}, headers=SESSION
+        ).is_success
+        assert calls[-1] == "a"
         assert (
             second.post(
                 CHAT, json=DATA, headers={"X-AI-Session": "x" * 129}
@@ -543,7 +540,8 @@ async def test_job_continuation_keeps_fallback_and_context(storage):
             await router.jobs.execute(await job_store.claim(storage, batch=False))
             == "succeeded"
         )
-        assert calls == ["a", "b", "b"] and bodies[0] == bodies[1]
+        assert calls == ["a", "b", "b"]
+        assert bodies[0] == bodies[1]
         assert [m["content"] for m in bodies[2]] == ["hi", "answer", "continue"]
 
 
@@ -573,7 +571,8 @@ async def test_settlement_respects_workspace_revision(storage, changed):
         circuit = await s.get(db.ProviderCircuit, ("local", "a", "m"))
         usage = await s.get(db.ConnectionUsage, ("local", "a"))
         if changed:
-            assert circuit is None and usage is None
+            assert circuit is None
+            assert usage is None
         else:
             assert circuit.openings == 1
             assert usage.activity["day"]["requests"] == 1
@@ -627,7 +626,8 @@ async def test_shared_circuit_and_recovery(storage, probes):
         assert (await first.post(CHAT, json=DATA)).is_success
         assert calls == [("a", "m"), ("b", "m")]
         denied = await second.post(CHAT, json=DIRECT)
-        assert denied.status_code == 503 and int(denied.headers["Retry-After"]) <= 10
+        assert denied.status_code == 503
+        assert int(denied.headers["Retry-After"]) <= 10
         assert (await second.post(CHAT, json={**DIRECT, "model": "a/n"})).is_success
         assert (await second.post(CHAT, json=DATA, headers=SESSION)).is_success
         assert calls == [("a", "m"), ("b", "m"), ("a", "n"), ("b", "m")]
@@ -643,7 +643,8 @@ async def test_shared_circuit_and_recovery(storage, probes):
                 await asyncio.wait_for(started.wait(), timeout=5)
             denied = await second.post(CHAT, json=DIRECT)
             assert denied.status_code == 503
-            assert (await second.post(CHAT, json=DATA)).is_success and calls[-1] == (
+            assert (await second.post(CHAT, json=DATA)).is_success
+            assert calls[-1] == (
                 "b",
                 "m",
             )
@@ -652,13 +653,13 @@ async def test_shared_circuit_and_recovery(storage, probes):
             assert all(
                 response.is_success for response in await asyncio.gather(*pending)
             )
-        assert (await second.post(CHAT, json=DATA)).is_success and calls[-1] == (
+        assert (await second.post(CHAT, json=DATA)).is_success
+        assert calls[-1] == (
             "a",
             "m",
         )
-        assert (
-            await second.post(CHAT, json=DATA, headers=SESSION)
-        ).is_success and calls[-1] == ("b", "m")
+        assert (await second.post(CHAT, json=DATA, headers=SESSION)).is_success
+        assert calls[-1] == ("b", "m")
 
 
 def test_detached_probe_cannot_change_open_circuit():
@@ -718,9 +719,11 @@ async def test_connection_scope_and_slow_calls(storage):
         return provider([])(req)
 
     with TestClient(make(storage, send), headers=AUTH) as c:
-        assert c.post(CHAT, json=DATA).is_success and calls == ["a"]
+        assert c.post(CHAT, json=DATA).is_success
+        assert calls == ["a"]
         assert c.post(CHAT, json={**DIRECT, "model": "a/n"}).status_code == 503
-        assert c.post(CHAT, json=DATA).is_success and calls == ["a", "b"]
+        assert c.post(CHAT, json=DATA).is_success
+        assert calls == ["a", "b"]
     async with db.AsyncSession(storage) as s:
         state = await s.get(db.ProviderCircuit, ("local", "a", ""))
         assert state.reason == "slow_call"
@@ -735,19 +738,23 @@ async def test_failover_analytics(storage):
         assert c.post(CHAT, json=DATA, headers=SESSION).is_success
     assert calls == [("a", "m"), ("b", "m"), ("b", "m")]
     summary = result["failover"]
-    assert summary["primary_failed"] and summary["used_fallback"]
-    assert summary["switches"] == 1 and summary["reasons"] == ["server_error"]
+    assert summary["primary_failed"]
+    assert summary["used_fallback"]
+    assert summary["switches"] == 1
+    assert summary["reasons"] == ["server_error"]
     assert summary["extra_ms"] >= result["attempts"][0]["latency_ms"]
     assert summary["extra_usd"] is None
     detail = await monitoring.details(storage, "local", result["trace_id"])
     assert "private-string" not in detail.model_dump_json()
     assert detail.job.failover.model_dump() == summary
-    assert detail.calls[0].failure == "server_error" and detail.calls[1].fallback
+    assert detail.calls[0].failure == "server_error"
+    assert detail.calls[1].fallback
     report = (await analytics.report(storage, "local", "test", 7)).metrics.failover
     assert report.requests == report.fallback_requests == 2
     assert report.primary_calls == report.primary_failures == report.session_hits == 1
     assert report.switched == report.recovered == report.unknown_costs == 1
-    assert report.extra_usd is None and report.reasons == {"server_error": 1}
+    assert report.extra_usd is None
+    assert report.reasons == {"server_error": 1}
     # A later delivery interruption is not a successful recovery.
     window = Aggregate()
     window.add(result, delivery={"outcome": "interrupted"})
@@ -764,9 +771,11 @@ async def test_bound_retry_usage(storage, status):
     with TestClient(make(storage, recorder(calls, error, "ok")), headers=TRACE) as c:
         result = c.post(CHAT, json=DATA)
         if status == 503:
-            assert result.status_code == 502 and len(calls) == 1
+            assert result.status_code == 502
+            assert len(calls) == 1
         else:
-            assert result.is_success and len(calls) == 2, result.text
+            assert result.is_success, result.text
+            assert len(calls) == 2, result.text
             assert result.json()["routing"]["total_tokens"] == 10
 
 
@@ -862,14 +871,19 @@ async def test_responses_stream_failover(storage, monkeypatch, case):
         r = c.post(CHAT, json={**DATA, "stream": True})
         assert "private-string" not in r.text
         if case in ("empty", "failed"):
-            assert len(calls) == 2 and calls[0] == calls[1], r.text
-            assert "Recovered" in r.text and "[DONE]" in r.text
+            assert len(calls) == 2, r.text
+            assert calls[0] == calls[1], r.text
+            assert "Recovered" in r.text
+            assert "[DONE]" in r.text
         else:
-            assert len(calls) == 1 and "Recovered" not in r.text, r.text
+            assert len(calls) == 1, r.text
+            assert "Recovered" not in r.text, r.text
             if case == "partial":
-                assert "Partial" in r.text and "[DONE]" not in r.text
+                assert "Partial" in r.text
+                assert "[DONE]" not in r.text
             elif case == "refusal":
-                assert "declined" in r.text and "[DONE]" in r.text
+                assert "declined" in r.text
+                assert "[DONE]" in r.text
             else:
                 assert r.status_code == 502, r.text
 
@@ -891,7 +905,9 @@ async def test_stream_metadata_and_missing_final_newline(storage):
         make(storage, recorder(calls, answer, partial_error)), headers=AUTH
     ) as c:
         first = c.post(CHAT, json={**DATA, "stream": True})
-        assert first.is_success and "Primary" in first.text and "[DONE]" in first.text
+        assert first.is_success
+        assert "Primary" in first.text
+        assert "[DONE]" in first.text
         denied = c.post(CHAT, json={**DATA, "stream": True})
         assert denied.status_code == 502
         assert calls == [("a", "m"), ("a", "m")]

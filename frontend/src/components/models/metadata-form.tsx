@@ -15,12 +15,12 @@ export function MetadataForm({
   info,
   provider,
   model,
-}: {
+}: Readonly<{
   ctx: Context;
   info: Insight;
   provider: string;
   model: string;
-}) {
+}>) {
   const save = useSaveModelMetadata({ request: ctx.options });
   const keys: Exclude<keyof Overrides, "rates">[] = info.subscription
     ? ["context", "output"]

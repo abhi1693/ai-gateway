@@ -238,7 +238,8 @@ async def test_file_metadata(storage):
             file=("batch.jsonl", raw + b"\n"), purpose="batch"
         )
         assert (await sdk.files.retrieve(first.id)) == first
-        assert first.bytes == len(raw) and first.expires_at > first.created_at
+        assert first.bytes == len(raw)
+        assert first.expires_at > first.created_at
         assert [f.id async for f in sdk.files.list(limit=1, purpose="batch")] == [
             second.id,
             first.id,

@@ -7,11 +7,11 @@ export function ReuseMode({
   value,
   inherited,
   change,
-}: {
+}: Readonly<{
   value: Defaults["mode"];
   inherited: keyof typeof modes;
   change: (next: Defaults["mode"]) => void;
-}) {
+}>) {
   return (
     <Field
       label="Reuse mode"

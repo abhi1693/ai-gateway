@@ -4,7 +4,12 @@ import { Attachments } from "@/components/media/attachments";
 import { documents, media } from "@/components/media/formats";
 import type { MediaProps } from "./inputs";
 
-export function OutputControls({ opts, inputs, update, busy }: MediaProps) {
+export function OutputControls({
+  opts,
+  inputs,
+  update,
+  busy,
+}: Readonly<MediaProps>) {
   const disabled = busy || inputs.reading;
   return (
     <>

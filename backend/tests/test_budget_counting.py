@@ -75,7 +75,8 @@ async def test_counting(storage, mode, limit, requests, status):
         if status == 429:
             assert not rows
             return
-        assert len(rows) == 1 and rows[0].usd == Decimal("0.000005")
+        assert len(rows) == 1
+        assert rows[0].usd == Decimal("0.000005")
         if OPENAI_COUNT in calls:
             assert rows[0].details["input_bound"] == 13
             assert Decimal(rows[0].details["quote"]) == Decimal("0.000045")
@@ -183,9 +184,8 @@ async def test_overlap(storage):
     assert calls == [OPENAI_COUNT, OPENAI]
     async with db.AsyncSession(storage) as s:
         row = (await s.exec(select(CostCall))).one()
-        assert (
-            row.details["safety_margin_pct"] == 25 and row.details["input_bound"] == 14
-        )
+        assert row.details["safety_margin_pct"] == 25
+        assert row.details["input_bound"] == 14
 
 
 async def test_older_client_edit(storage):
@@ -212,7 +212,8 @@ async def test_older_client_edit(storage):
         }
     )
     saved = await controls.save(storage, who, "local", edit, item.id)
-    assert saved.token_counting == "accurate" and saved.safety_margin_pct == 25
+    assert saved.token_counting == "accurate"
+    assert saved.safety_margin_pct == 25
 
 
 async def test_count_race_rechecks_remaining_funds(storage):
@@ -243,7 +244,8 @@ async def test_count_race_rechecks_remaining_funds(storage):
 
         results = await asyncio.gather(submit(), submit())
     assert sorted(results) == [200, 429]
-    assert calls.count(OPENAI_COUNT) == 2 and calls.count(OPENAI) == 1
+    assert calls.count(OPENAI_COUNT) == 2
+    assert calls.count(OPENAI) == 1
 
 
 @pytest.mark.parametrize("value", [-1, 101, 1.5, True])

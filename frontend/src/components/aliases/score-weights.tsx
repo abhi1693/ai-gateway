@@ -3,7 +3,7 @@ import type { Weights } from "@/lib/api/generated";
 import type { EditorProps } from "./controls";
 import { balanced } from "./policy";
 
-export function ScoreWeights({ alias, change }: EditorProps) {
+export function ScoreWeights({ alias, change }: Readonly<EditorProps>) {
   const weights = alias.weights ?? balanced;
   const total = Object.values(weights).reduce((a, b) => a + b, 0);
   return (

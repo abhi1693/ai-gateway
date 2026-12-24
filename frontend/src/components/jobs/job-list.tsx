@@ -38,7 +38,7 @@ function count(counts: WorkspaceJobsCounts, status: Filter) {
     : Object.values(counts).reduce((a, b) => a + b, 0);
 }
 
-export function JobList({ ctx }: { ctx: Context }) {
+export function JobList({ ctx }: Readonly<{ ctx: Context }>) {
   const [status, setStatus] = useState<Filter>("");
   const [token, setToken] = useState("");
   const [search, setSearch] = useState("");

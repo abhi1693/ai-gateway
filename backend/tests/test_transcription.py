@@ -72,7 +72,8 @@ async def test_provider_transcription(storage, service, model):
             "/stt" if service == "xai" else "/audio/transcriptions"
         )
         assert req.headers["content-type"].startswith("multipart/form-data;")
-        assert wav() in req.content and b"private.wav" not in req.content
+        assert wav() in req.content
+        assert b"private.wav" not in req.content
         assert b'name="language"\r\n\r\nen' in req.content
         assert b'name="model"\r\n\r\n' + model.encode() + b"\r\n" in req.content
         return httpx.Response(200, json={"text": "Hello", "private": "secret"})
@@ -86,7 +87,8 @@ async def test_provider_transcription(storage, service, model):
         assert result.json() == {"text": "Hello"}, result.text
         trace = c.get("/v1/traces/" + result.headers["x-ai-trace-id"])
         assert trace.json()["outcome"] == "completed"
-        assert "private.wav" not in trace.text and "Hello" not in trace.text
+        assert "private.wav" not in trace.text
+        assert "Hello" not in trace.text
 
 
 async def test_transcription_alias(storage):
@@ -219,7 +221,8 @@ async def test_translation(storage, service, model):
                 200, json=rows if service == "together" else {"data": rows}
             )
         assert str(req.url) == base + "/audio/translations"
-        assert wav() in req.content and b"private.wav" not in req.content
+        assert wav() in req.content
+        assert b"private.wav" not in req.content
         assert b'name="language"' not in req.content
         return httpx.Response(200, json={"text": "Good morning", "secret": "private"})
 

@@ -47,10 +47,10 @@ const icons: Record<string, { src: string }> = {
 function BrandIcon({
   id,
   fallback: Fallback,
-}: {
+}: Readonly<{
   id: string;
   fallback: typeof Box;
-}) {
+}>) {
   return (
     <span className="provider-icon">
       {Object.hasOwn(icons, id) ? (
@@ -62,10 +62,10 @@ function BrandIcon({
   );
 }
 
-export function ProviderIcon({ id }: { id: string }) {
+export function ProviderIcon({ id }: Readonly<{ id: string }>) {
   return <BrandIcon id={id} fallback={Server} />;
 }
 
-export function ModelIcon({ creator }: { creator?: string }) {
+export function ModelIcon({ creator }: Readonly<{ creator?: string }>) {
   return <BrandIcon id={creator ?? ""} fallback={Box} />;
 }

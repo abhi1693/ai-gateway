@@ -11,7 +11,7 @@ export function FileSettings({
   inputs,
   update,
   busy,
-}: MediaProps) {
+}: Readonly<MediaProps>) {
   const { output, video } = opts;
   const { images, videos, photos, picture, error, reading } = inputs;
   const disabled = busy || reading;

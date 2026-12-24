@@ -3,12 +3,12 @@ export function Progress({
   value,
   valueText,
   tone,
-}: {
+}: Readonly<{
   label: string;
   value: number;
   valueText?: string;
   tone?: "normal" | "warning" | "high" | "limit";
-}) {
+}>) {
   return (
     <progress
       aria-label={label}

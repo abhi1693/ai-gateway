@@ -9,13 +9,13 @@ export function TaskRules({
   models,
   rollout,
   routing,
-}: {
+}: Readonly<{
   rules: Rules;
   change: (rules: Rules) => void;
   models: string[];
   rollout: boolean;
   routing: () => void;
-}) {
+}>) {
   const blocked = rollout || !models.length;
   return (
     <section className="alias-card">

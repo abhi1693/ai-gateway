@@ -54,7 +54,7 @@ export function confirmed(message: string, toasterId?: string) {
   toast.success(message, { id: message, toasterId });
 }
 
-export function Notifications({ id }: { id?: string }) {
+export function Notifications({ id }: Readonly<{ id?: string }>) {
   useEffect(() => {
     if (id) return;
     try {

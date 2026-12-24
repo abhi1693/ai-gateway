@@ -9,12 +9,12 @@ export function FeatureFields({
   flags,
   base,
   busy,
-}: {
+}: Readonly<{
   flags?: FeatureFlags;
   compact?: boolean;
   base?: (key: keyof FeatureFlags) => boolean;
   busy: boolean;
-}) {
+}>) {
   return (
     <>
       {keys.map((k) => (

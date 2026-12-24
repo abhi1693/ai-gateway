@@ -23,9 +23,8 @@ async def test_translated(storage, service, tool):
         requests.append(req)
         body = json.loads(req.content)
         content = [{"type": "text", "text": "hi"}] if service == "anthropic" else "hi"
-        assert body["model"] == "m" and body["messages"] == [
-            {"role": "user", "content": content}
-        ]
+        assert body["model"] == "m"
+        assert body["messages"] == [{"role": "user", "content": content}]
         assert not {"input", "store", "metadata", "max_output_tokens"} & body.keys()
         assert "air_test" not in str(req.headers)
         if tool:
@@ -95,9 +94,11 @@ async def test_translated(storage, service, tool):
         assert OPENAI in client.get("/v1/models/a/m").json()["supported_endpoints"]
         reply = client.post(OPENAI, json=payload, headers={"anthropic-version": "bad"})
         assert reply.status_code == 200, reply.text
-        assert len(requests) == 1 and "secret" not in reply.text
+        assert len(requests) == 1
+        assert "secret" not in reply.text
         answer = Response.model_validate_json(reply.content)
-        assert answer.usage.total_tokens == 5 and answer.store
+        assert answer.usage.total_tokens == 5
+        assert answer.store
         if tool:
             assert answer.output[0].call_id == "c1"
         else:
@@ -141,7 +142,8 @@ async def test_direct_account(storage, monkeypatch):
     cfg = Settings(accounts={"a": {}}, projects={"p": {"providers": ["codex"]}})
 
     async def generate(pool, pin, thread, turn, usage, *args, **kwargs):
-        assert pin == "a" and thread["model"] == "m"
+        assert pin == "a"
+        assert thread["model"] == "m"
         usage.update(input_tokens=3, output_tokens=2)
         yield "Hi"
 
@@ -185,7 +187,8 @@ async def test_undeclared_tool_rejected(storage):
 
     with TestClient(make(storage, send), headers=AUTH) as client:
         reply = client.post(OPENAI, json=RESP)
-        assert reply.status_code == 502 and "private" not in reply.text
+        assert reply.status_code == 502
+        assert "private" not in reply.text
 
 
 def test_subscription_response_options():

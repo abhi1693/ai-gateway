@@ -140,7 +140,7 @@ export async function loadPhoto(file: File, mask: boolean): Promise<Photo> {
   const bytes = new Uint8Array(
     await (mime === "image/png" ? file : file.slice(0, 32)).arrayBuffer(),
   );
-  const header = String.fromCharCode(...bytes.subarray(0, 32));
+  const header = String.fromCodePoint(...bytes.subarray(0, 32));
   const matches =
     mime === "image/png"
       ? header.startsWith("\x89PNG\r\n\x1a\n")

@@ -28,7 +28,8 @@ def worker(name, data, outcome="reset"):
     async def rpc(method, params=None):
         if method == READ:
             return data
-        assert method == CONSUME and params["idempotencyKey"]
+        assert method == CONSUME
+        assert params["idempotencyKey"]
         if outcome == "timeout":
             raise TimeoutError
         return {"outcome": outcome}
@@ -51,7 +52,8 @@ async def test_shared_balance_pin_and_exhaustion(ledger):
     b.limits = Limits(True)
     assert await pool.acquire(None) is a
     assert await pool.acquire("missing") is None
-    assert not spends(a) and not spends(b)
+    assert not spends(a)
+    assert not spends(b)
 
 
 @pytest.mark.parametrize(
@@ -165,7 +167,8 @@ def test_same_login_cannot_reset_again_under_an_alias(tmp_path):
     assert first.budget_id() is None
     (tmp_path / "auth.json").write_text('{"tokens":{"account_id":"synthetic"}}')
     assert first.budget_id() == second.budget_id()
-    assert first.budget_id() and "synthetic" not in first.budget_id()
+    assert first.budget_id()
+    assert "synthetic" not in first.budget_id()
 
 
 async def test_reset_finish_requires_a_reservation(ledger):
@@ -237,7 +240,8 @@ async def test_acquire_rechecks_pool_after_refresh(ledger):
 
     removed.refresh = remove_during_refresh
     assert await pool.acquire(frozenset({"a", "b"})) is current
-    assert removed.active == 0 and current.active == 1
+    assert removed.active == 0
+    assert current.active == 1
 
 
 async def test_acquire_prefers_reset_eligible_account_before_load(ledger):

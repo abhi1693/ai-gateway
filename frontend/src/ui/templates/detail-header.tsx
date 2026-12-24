@@ -10,7 +10,7 @@ export function DetailHeader({
   badge,
   children,
   actions,
-}: {
+}: Readonly<{
   back:
     | { href: string; label: string }
     | { label: string; onClick: () => void; disabled?: boolean };
@@ -20,7 +20,7 @@ export function DetailHeader({
   badge?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
-}) {
+}>) {
   return (
     <>
       {"href" in back ? (

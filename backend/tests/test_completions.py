@@ -145,7 +145,8 @@ def test_two_destinations_and_structured_output(tmp_path):
     def handle(request):
         calls.append(request)
         body = json.loads(request.content)
-        assert "cookie" not in request.headers and "x-private" not in request.headers
+        assert "cookie" not in request.headers
+        assert "x-private" not in request.headers
         if request.url.host == "localhost":
             assert "authorization" not in request.headers
             assert body["model"] == "private-model"
@@ -174,10 +175,8 @@ def test_two_destinations_and_structured_output(tmp_path):
             json={**SERVER, "response_format": fmt},
             headers={**AUTH, "x-private": "internal", "cookie": "project=1"},
         )
-        assert (
-            response.json()["model"] == "internal"
-            and "set-cookie" not in response.headers
-        )
+        assert response.json()["model"] == "internal"
+        assert "set-cookie" not in response.headers
         response = client.post(
             CHAT,
             json={
@@ -208,7 +207,8 @@ def test_errors_and_redirects_are_private(tmp_path, status, expected):
     with TestClient(build(tmp_path, handle)) as client:
         result = client.post(CHAT, json=SERVER, headers=AUTH)
         assert result.status_code == expected
-        assert "credential" not in result.text and "location" not in result.headers
+        assert "credential" not in result.text
+        assert "location" not in result.headers
         assert len(calls) == 1
 
 
@@ -240,7 +240,8 @@ def test_public_result_accepts_usage_only_for_streams():
     with pytest.raises(ValueError):
         public_result(body, "m", usage=usage)
     chunk = public_result(body, "m", stream={"model": "m"}, usage=usage)
-    assert chunk["choices"] == [] and chunk["usage"] == usage
+    assert chunk["choices"] == []
+    assert chunk["usage"] == usage
 
 
 @pytest.mark.parametrize("terminal", ["data: [DONE]\n\n", b"data: [DONE]\n\n"])
@@ -307,7 +308,8 @@ def test_stream_keeps_usage_and_releases_capacity(tmp_path):
         for _ in range(2):
             response = client.post(CHAT, headers=AUTH, json={**SERVER, "stream": True})
             assert response.text.endswith("data: [DONE]\n\n")
-            assert "private-model" in response.text and "total_tokens" in response.text
+            assert "private-model" in response.text
+            assert "total_tokens" in response.text
         assert client.post(CHAT, headers=AUTH, json=SERVER).status_code == 429
 
 
@@ -454,10 +456,8 @@ async def test_openai_sdk_chat_models_and_stream(tmp_path):
             "server/private-model"
         ]
         result = await client.chat.completions.create(**SERVER)
-        assert (
-            result.model == "private-model"
-            and result.choices[0].message.content == "hello"
-        )
+        assert result.model == "private-model"
+        assert result.choices[0].message.content == "hello"
         stream = await client.chat.completions.create(**SERVER, stream=True)
         assert [chunk.choices[0].delta.content async for chunk in stream] == ["hello"]
 
@@ -520,7 +520,8 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
             )
             return
         params = thread["params"]
-        assert params["ephemeral"] and params["model"] == "private-model"
+        assert params["ephemeral"]
+        assert params["model"] == "private-model"
         assert params["environments"] == []
         assert params["allowProviderModelFallback"] is False
         assert params["config"]["permissions"][params["permissions"]]["filesystem"] == {
@@ -639,10 +640,12 @@ async def test_codex_chat_uses_account_gates_and_streams_final_answer_only(
                 assert (
                     response.json()["error"]["code"] == "unsupported_reasoning_effort"
                 )
-                assert "PRIVATE" not in response.text and account.active == 0
+                assert "PRIVATE" not in response.text
+                assert account.active == 0
                 return
             assert "Hidden" not in response.text
-            assert response.text.count("Hello") == 1 and " world" in response.text
+            assert response.text.count("Hello") == 1
+            assert " world" in response.text
             assert "private search" not in response.text
             assert response.text.count('"web_search_calls"') == 1
             if stream:
@@ -747,7 +750,8 @@ def test_catalog_failure_never_sends_prompt_to_another_provider(tmp_path):
     ) as client:
         for path in (CHAT + "/validate", CHAT):
             response = client.post(path, headers=AUTH, json=SERVER)
-            assert response.status_code == 503 and "secret" not in response.text
+            assert response.status_code == 503
+            assert "secret" not in response.text
             assert response.json()["error"]["code"] == "model_catalog_unavailable"
         assert (
             client.get(
@@ -804,8 +808,10 @@ def test_grok_oauth_routes_by_model_backend(stream, search, monkeypatch):
             assert "tools" not in body
         else:
             assert body["input"] == DATA["messages"]
-        assert body["store"] is False and body["max_output_tokens"] == 32
-        assert "messages" not in body and "stream_options" not in body
+        assert body["store"] is False
+        assert body["max_output_tokens"] == 32
+        assert "messages" not in body
+        assert "stream_options" not in body
         response = {
             "status": "completed",
             "output": [
@@ -863,7 +869,8 @@ def test_grok_oauth_routes_by_model_backend(stream, search, monkeypatch):
         )
         assert r.is_success
         if stream:
-            assert r.text.count("hello") == 1 and r.text.endswith("data: [DONE]\n\n")
+            assert r.text.count("hello") == 1
+            assert r.text.endswith("data: [DONE]\n\n")
             assert '"total_tokens": 6' in r.text
         else:
             assert r.json()["choices"][0]["message"]["content"] == "hello"
@@ -1077,7 +1084,8 @@ async def test_explicit_alias_and_feature_routing(storage):
         assert post().status_code == post().status_code == 200
         assert [r[0] for r in sent] == ["Bearer first", "Bearer second"]
         assert post(web_search_options={}).status_code == 200
-        assert sent[-1][0] == "Bearer first" and sent[-1][1]["web_search_options"] == {}
+        assert sent[-1][0] == "Bearer first"
+        assert sent[-1][1]["web_search_options"] == {}
         assert post(project="two", web_search_options={}).is_error
         assert post("a/private-model", project="two").status_code == 404
         for extra in (
@@ -1434,9 +1442,8 @@ def test_codex_uri_annotation_is_removed_only_from_schema_nodes():
         "const": {"format": "uri"},
         "examples": [{"format": "uri"}],
     }
-    assert (
-        output["required"] == schema["required"] and not output["additionalProperties"]
-    )
+    assert output["required"] == schema["required"]
+    assert not output["additionalProperties"]
     assert uri["format"] == "uri"
 
 
@@ -1520,7 +1527,8 @@ async def test_codex_sanitized_error(detail, expected, status):
     import codex_chat
 
     error = codex_chat.rejection({"message": detail + " PRIVATE user data"})
-    assert error.code == expected and error.status == status
+    assert error.code == expected
+    assert error.status == status
 
     async def source():
         raise error
@@ -1529,7 +1537,9 @@ async def test_codex_sanitized_error(detail, expected, status):
     frames = "".join(
         [x async for x in codex_chat.stream("answer", source(), {}, {}, False, set())]
     )
-    assert expected in frames and "PRIVATE" not in frames and "[DONE]" not in frames
+    assert expected in frames
+    assert "PRIVATE" not in frames
+    assert "[DONE]" not in frames
 
 
 async def test_codex_preparation_releases_reservation_on_admission_failure():

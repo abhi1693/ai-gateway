@@ -23,14 +23,14 @@ export function Summary({
   title = "Costs this month",
   showTop = false,
   limits = true,
-}: {
+}: Readonly<{
   filters?: Filters;
   workspace?: boolean;
   inline?: boolean;
   title?: string;
   showTop?: boolean;
   limits?: boolean;
-}) {
+}>) {
   const q = useCosts(workspace, filters);
   const caps = useControls(workspace, !inline && limits);
   const url = costLink(filters, inline ? "calls" : "summary", workspace);

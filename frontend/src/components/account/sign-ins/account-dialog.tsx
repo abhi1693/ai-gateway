@@ -17,11 +17,11 @@ export function AccountDialog({
   session,
   close,
   registrationRequired,
-}: {
+}: Readonly<{
   session: AccountInfo;
   close: () => void;
   registrationRequired: boolean;
-}) {
+}>) {
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState("");
   const returnFocus = useRef("");

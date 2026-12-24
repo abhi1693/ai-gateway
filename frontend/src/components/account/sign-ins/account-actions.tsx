@@ -6,11 +6,11 @@ export function AccountActions({
   actions,
   primary = false,
   single = false,
-}: {
+}: Readonly<{
   actions: ReturnType<typeof useBrowserActions>;
   primary?: boolean;
   single?: boolean;
-}) {
+}>) {
   return (
     <>
       <Button

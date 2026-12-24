@@ -156,13 +156,13 @@ export function SubscriptionForm({
   select,
   close,
   scope,
-}: {
+}: Readonly<{
   ctx: Scope;
   subscription: Subscription;
   select: (name: string) => void;
   close: () => void;
   scope: React.ReactNode;
-}) {
+}>) {
   const { subscriptions, reports } = useSubscriptions(ctx, subscription.name);
   const [error, setError] = useState<string>();
   const { name, caps } = subscription;

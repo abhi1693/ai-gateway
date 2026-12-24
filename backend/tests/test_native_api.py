@@ -133,7 +133,8 @@ def upstream(request):
     assert "air_test" not in str(request.headers)
     claude = request.url.host == "api.anthropic.com"
     if request.url.path == ANTHROPIC_COUNT:
-        assert claude and request.headers["anthropic-version"] == "2026-10-21"
+        assert claude
+        assert request.headers["anthropic-version"] == "2026-10-21"
         assert data == {**COUNT_MSG, "model": "m"}
         return httpx.Response(200, json={"input_tokens": 7})
     if request.url.path == OPENAI_COUNT:
@@ -143,21 +144,18 @@ def upstream(request):
             200, json={"object": "response.input_tokens", "input_tokens": 11}
         )
     if claude:
-        assert (
-            request.url.path == CLAUDE
-            and request.headers["anthropic-version"] == "2026-10-21"
+        assert request.url.path == CLAUDE
+        assert request.headers["anthropic-version"] == "2026-10-21"
+        assert data["messages"] in (
+            MSG["messages"],
+            [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
         )
-        assert (
-            data["messages"]
-            in (
-                MSG["messages"],
-                [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
-            )
-            and data["max_tokens"] == 32
-        )
+        assert data["max_tokens"] == 32
     else:
-        assert request.url.path == OPENAI and data["store"] is False
-        assert data["input"] == "hi" and data["max_output_tokens"] == 32
+        assert request.url.path == OPENAI
+        assert data["store"] is False
+        assert data["input"] == "hi"
+        assert data["max_output_tokens"] == 32
     if data.get("stream"):
         return httpx.Response(
             200,
@@ -189,8 +187,10 @@ async def test_native(storage, path, data, headers, stream):
     async with db.AsyncSession(storage) as s:
         row = (await s.exec(select(CostCall))).one()
         period = (await s.exec(select(CostPeriod))).one()
-        assert row.success and row.tokens == 5
-        assert period.spent == row.usd > 0 and period.reserved == 0
+        assert row.success
+        assert row.tokens == 5
+        assert period.spent == row.usd > 0
+        assert period.reserved == 0
 
 
 async def test_native_rejects_cross_provider_state_and_ambiguous_keys(storage):
@@ -291,7 +291,8 @@ async def test_native_stream_failure_redaction(storage):
     with TestClient(make(storage, send)) as c:
         for path, body in ((CLAUDE, MSG), (OPENAI, RESP)):
             response = c.post(path, json={**body, "stream": True}, headers=AUTH)
-            assert "event: error" in response.text and "private" not in response.text
+            assert "event: error" in response.text
+            assert "private" not in response.text
 
 
 @pytest.mark.parametrize("claude", [True, False])
@@ -421,8 +422,10 @@ async def test_native_provider_header_and_function_output(storage):
             return upstream(req)
         assert str(req.url) == "https://api.openai.com/v1/responses"
         wire = json.loads(req.content)
-        assert wire["max_output_tokens"] > 0 and wire["store"] is False
-        assert wire["input"] == inputs and wire["text"] == payload["text"]
+        assert wire["max_output_tokens"] > 0
+        assert wire["store"] is False
+        assert wire["input"] == inputs
+        assert wire["text"] == payload["text"]
         return httpx.Response(200, json=output(False))
 
     with TestClient(make(storage, send)) as c:
@@ -441,16 +444,13 @@ async def test_counts_consume_rate_slots_without_generation_holds(storage):
         )
         assert a.headers["cache-control"] == o.headers["cache-control"] == "no-store"
         blocked = client.post(OPENAI_COUNT, json=COUNT_RESP, headers=AUTH)
-        assert (
-            blocked.status_code == 429
-            and blocked.json()["error"]["code"] == "token_rate_limit"
-        )
+        assert blocked.status_code == 429
+        assert blocked.json()["error"]["code"] == "token_rate_limit"
     async with db.AsyncSession(storage) as s:
         token = await s.get(db.ApiToken, db.digest("air_test"))
         assert token.activity["requests"] == 2
-        assert not token.activity.get("pending") and not token.activity.get(
-            "day", {}
-        ).get("tokens")
+        assert not token.activity.get("pending")
+        assert not token.activity.get("day", {}).get("tokens")
         assert not (await s.exec(select(CostCall))).all()
         assert not (await s.exec(select(CostPeriod))).all()
 
@@ -504,7 +504,8 @@ async def test_count_failures_redact_provider_data(storage):
     with TestClient(make(storage, send)) as c:
         for status in (502, 502, 502, 429):
             resp = c.post(OPENAI_COUNT, json=COUNT_RESP, headers=AUTH)
-            assert resp.status_code == status and "private" not in resp.text
+            assert resp.status_code == status
+            assert "private" not in resp.text
         assert resp.headers["retry-after"] == "5"
 
 
@@ -553,7 +554,8 @@ async def test_counts_preserve_pending_generation_and_tool_schemas(storage):
     with TestClient(make(storage, send)) as c:
         for path, payload in payloads.items():
             resp = c.post(path, json=payload, headers=AUTH)
-            assert resp.json()["input_tokens"] == 32 and "redacted" not in resp.text
+            assert resp.json()["input_tokens"] == 32
+            assert "redacted" not in resp.text
     async with db.AsyncSession(storage) as s:
         token = await s.get(db.ApiToken, db.digest("air_test"))
         assert token.activity["pending"] == pending
@@ -577,4 +579,5 @@ async def test_model_detail_native_endpoints(storage):
             assert item.keys() == alias.keys()
             assert item["supported_endpoints"] == chat + endpoints
             assert item["top_provider"]["max_completion_tokens"] == 4096
-            assert item["pricing"] and "pricing" not in item["capabilities"][0]
+            assert item["pricing"]
+            assert "pricing" not in item["capabilities"][0]

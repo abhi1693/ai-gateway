@@ -55,10 +55,8 @@ async def test_translated(storage, model):
         ] == ["Hi"]
         body = items[-1]["response"]
         assert body["id"] == items[0]["response"]["id"]
-        assert (
-            Response.model_validate(body).output_text == "Hi"
-            and body["usage"]["total_tokens"] == 5
-        )
+        assert Response.model_validate(body).output_text == "Hi"
+        assert body["usage"]["total_tokens"] == 5
         assert client.get(OPENAI + "/" + body["id"]).json() == body
 
 
@@ -191,15 +189,11 @@ async def test_chat_stream(storage, tool):
         result = Response.model_validate(items[-1]["response"])
         assert result.usage.total_tokens == 5
         if tool:
-            assert (
-                result.output[0].call_id == "call1"
-                and result.output[0].arguments == "{}"
-            )
+            assert result.output[0].call_id == "call1"
+            assert result.output[0].arguments == "{}"
         else:
-            assert (
-                result.output_text == "one two"
-                and result.incomplete_details.reason == "max_output_tokens"
-            )
+            assert result.output_text == "one two"
+            assert result.incomplete_details.reason == "max_output_tokens"
 
 
 async def test_no_buffering_before_delta():
@@ -236,10 +230,8 @@ async def test_alias_stream_permission(storage):
         headers=AUTH,
     ) as client:
         reply = client.post(OPENAI, json=BODY)
-        assert (
-            reply.status_code == 403
-            and reply.json()["error"]["code"] == "streaming_disabled"
-        )
+        assert reply.status_code == 403
+        assert reply.json()["error"]["code"] == "streaming_disabled"
 
 
 async def test_messages_tool_stream(storage):
@@ -287,8 +279,6 @@ async def test_messages_tool_stream(storage):
         )
         assert items[-1]["type"] == "response.completed", items
         call = items[-1]["response"]["output"][0]
-        assert (
-            call["name"] == "lookup"
-            and call["arguments"] == "{}"
-            and call["call_id"] == "call1"
-        )
+        assert call["name"] == "lookup"
+        assert call["arguments"] == "{}"
+        assert call["call_id"] == "call1"

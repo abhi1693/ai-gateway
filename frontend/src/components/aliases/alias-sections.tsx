@@ -13,11 +13,11 @@ export function AliasSections({
   ctx,
   name,
   children,
-}: {
+}: Readonly<{
   ctx: Context;
   name: string;
   children: ReactNode;
-}) {
+}>) {
   const alias = ctx.data.aliases[name];
   const canEvaluate = alias.published !== false && alias.enabled !== false;
   const [selected, setPage] = useState<(typeof tabs)[number]>("Overview");

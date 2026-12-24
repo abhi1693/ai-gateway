@@ -16,13 +16,13 @@ export function JobDraft({
   result,
   continuing,
   imageIndex,
-}: {
+}: Readonly<{
   ctx: Context;
   job: WorkspaceJob;
   result?: Payload;
   continuing: boolean;
   imageIndex: number;
-}) {
+}>) {
   const [photo, setPhoto] = useState<Photo>();
   const [error, report] = useState("");
   useEffect(() => {

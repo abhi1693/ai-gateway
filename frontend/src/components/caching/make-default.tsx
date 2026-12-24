@@ -13,11 +13,11 @@ export function MakeDefault({
   ctx,
   config,
   row,
-}: {
+}: Readonly<{
   ctx: Context;
   config: WorkspaceCaching;
   row: ConnectionInfo;
-}) {
+}>) {
   const client = useQueryClient();
   if (row.id === config.connection_id || !row.available) return null;
   return (

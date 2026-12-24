@@ -173,9 +173,11 @@ def test_automatic_cannot_bypass_image_policy_or_break_vision(feature, urls):
     }
     with TestClient(app, headers=AUTH) as c:
         text = c.post(CHAT, json=body)
-        assert text.status_code == 200 and "Text description" in text.text
+        assert text.status_code == 200
+        assert "Text description" in text.text
         automatic = c.post(CHAT, json=body)
-        assert automatic.status_code == 403 and LOGO not in automatic.text
+        assert automatic.status_code == 403
+        assert LOGO not in automatic.text
         assert automatic.json()["error"]["code"] == feature + "_disabled"
 
 
@@ -196,7 +198,8 @@ def test_exact_mapping(model, generate):
         calls.append(req.url.path)
         assert req.method == "POST"
         data = json.loads(req.content)
-        assert data["model"] == model and data["store"] is False
+        assert data["model"] == model
+        assert data["store"] is False
         options = {"output_format": "png", **SETTINGS}
         if model == ASTRA:
             assert req.url.path == "/v1/responses"
@@ -208,7 +211,8 @@ def test_exact_mapping(model, generate):
             assert data["tools"] == [tool]
             (message,) = data["input"]
             first, *others = message["content"]
-            assert first["type"] == "input_text" and message["role"] == "user"
+            assert first["type"] == "input_text"
+            assert message["role"] == "user"
             assert others == [{"type": "input_image", "image_url": url} for url in urls]
             prompt = first["text"]
             result = httpx.Response(
@@ -276,7 +280,8 @@ def test_exact_mapping(model, generate):
 def test_implicit_edit_without_mask_and_no_prompt_echo():
     def send(req):
         data = json.loads(req.content)
-        assert req.url.path == "/v1/images/edits" and "mask" not in data
+        assert req.url.path == "/v1/images/edits"
+        assert "mask" not in data
         assert "Image 1 is the source" in data["prompt"]
         assert data["images"] == [{"image_url": SOURCE}]
         return generated(png())
@@ -284,7 +289,8 @@ def test_implicit_edit_without_mask_and_no_prompt_echo():
     with client(send) as c:
         body = edit(action=None, mask=None, settings={}, parts=[picture(SOURCE)])
         r = c.post(CHAT, json={**body, "include_input": False})
-        assert r.status_code == 200 and "input_messages" not in r.json()
+        assert r.status_code == 200
+        assert "input_messages" not in r.json()
 
 
 def no_send(_):
@@ -360,9 +366,8 @@ def test_reject_unsafe_or_incompatible_images(payload, code):
         response = c.post(CHAT, json=payload)
         assert response.status_code == 400
         assert response.json()["error"]["code"] == code
-        assert (
-            "data:image/" not in response.text and "files.invalid" not in response.text
-        )
+        assert "data:image/" not in response.text
+        assert "files.invalid" not in response.text
 
 
 def test_file_budget_includes_mask():
@@ -393,7 +398,8 @@ def test_redact_image_provider_errors():
         )
     ) as c:
         response = c.post(CHAT, json=edit())
-        assert response.status_code == 400 and "private" not in response.text
+        assert response.status_code == 400
+        assert "private" not in response.text
         assert "mask" in response.json()["error"]["message"]
         assert "base64" not in response.text
 
@@ -617,11 +623,13 @@ async def test_codex_edit_turn_and_automatic_image_controls(ledger, tmp_path):
             assert invalid.json()["error"]["code"] == "codex_image_unavailable"
             cfg.features["a"].defaults.image_references = False
             restricted = await client.post(CHAT, json=body)
-            assert restricted.status_code == 403 and len(turns) == 2
+            assert restricted.status_code == 403
+            assert len(turns) == 2
             auto = await client.post(
                 CHAT, json={"model": body["model"], "messages": body["messages"]}
             )
-            assert auto.status_code == 403 and returned not in auto.text
+            assert auto.status_code == 403
+            assert returned not in auto.text
             assert not saved.exists()
             assert auto.json()["error"]["code"] == "image_references_disabled"
             assert "Return text only" in turns[2][0]
@@ -712,10 +720,8 @@ async def test_reference_jobs_match_alias_permissions(storage):
         assert req.url.path == "/v1/images/edits"
         assert req.headers["authorization"] == "Bearer fixture-second"
         data = json.loads(req.content)
-        assert (
-            data["images"][0]["image_url"] == SOURCE
-            and data["mask"]["image_url"] == MASK
-        )
+        assert data["images"][0]["image_url"] == SOURCE
+        assert data["mask"]["image_url"] == MASK
         calls.append(data)
         return generated(output)
 
@@ -727,7 +733,8 @@ async def test_reference_jobs_match_alias_permissions(storage):
     ) as c:
         targets = (await c.get("/v1/models?purpose=image")).json()["data"]
         available = {item["id"] for item in targets}
-        assert "noimages" not in available and "art" in available
+        assert "noimages" not in available
+        assert "art" in available
         for target, expected in [
             (TARGET + FLARE, "image_mask_disabled"),
             (TARGET + ASTRA, "image_editing_disabled"),
@@ -739,14 +746,17 @@ async def test_reference_jobs_match_alias_permissions(storage):
         ]:
             data = {**edit(), "model": target}
             preflight = (await c.post(CHAT + "/validate", json=data)).json()
-            assert not preflight["valid"] and preflight["error"] == expected, (
+            assert not preflight["valid"], (
+                target,
+                preflight,
+            )
+            assert preflight["error"] == expected, (
                 target,
                 preflight,
             )
             denied = await c.post(CHAT, json=data)
-            assert (
-                denied.status_code == 403 and denied.json()["error"]["code"] == expected
-            )
+            assert denied.status_code == 403
+            assert denied.json()["error"]["code"] == expected
             rejected = await c.post(
                 "/v1/images/edits",
                 json={
@@ -756,10 +766,8 @@ async def test_reference_jobs_match_alias_permissions(storage):
                     "mask": {"image_url": MASK},
                 },
             )
-            assert (
-                rejected.status_code == 403
-                and rejected.json()["error"]["code"] == expected
-            )
+            assert rejected.status_code == 403
+            assert rejected.json()["error"]["code"] == expected
         assert not calls
         detail = (await c.get("/v1/models/new?purpose=image")).json()
         assert "/v1/images/edits" not in detail["supported_endpoints"]
@@ -768,10 +776,8 @@ async def test_reference_jobs_match_alias_permissions(storage):
             "/v1/images/variations",
             json={"model": "new", "images": [{"image_url": SOURCE}]},
         )
-        assert (
-            denied.status_code == 403
-            and denied.json()["error"]["code"] == "image_editing_disabled"
-        )
+        assert denied.status_code == 403
+        assert denied.json()["error"]["code"] == "image_editing_disabled"
         gallery = (await c.options(CHAT, params={"model": "team"})).json()
         assert all(not v["image_references"] for v in gallery["variants"])
         assert {v["image_mask"] for v in gallery["variants"]} == {True, False}
@@ -811,7 +817,8 @@ async def test_reference_jobs_match_alias_permissions(storage):
         assert data["choices"][0]["message"]["images"] == [
             picture("data:image/png;base64," + output)
         ]
-        assert MASK not in result.text and LOGO not in result.text
+        assert MASK not in result.text
+        assert LOGO not in result.text
         reply = await c.post(
             "/v1/jobs/" + job_id + "/continue", json={"content": "Refine that edit"}
         )
@@ -825,7 +832,8 @@ async def test_reference_jobs_match_alias_permissions(storage):
         repeat = await c.post("/v1/jobs/" + job_id + "/restart")
         assert repeat.status_code == 202
         assert await router.jobs.execute(await job_store.claim(storage)) == "succeeded"
-        assert len(calls) == 3 and calls[-1] == calls[-2]
+        assert len(calls) == 3
+        assert calls[-1] == calls[-2]
 
 
 @pytest.mark.parametrize("model", [FLARE, ASTRA])

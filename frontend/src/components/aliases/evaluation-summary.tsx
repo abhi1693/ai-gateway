@@ -3,7 +3,7 @@
 import { Table } from "@/ui/organisms/table";
 import type { Row } from "./evaluation";
 
-export function EvaluationSummary({ rows }: { rows: Row[] }) {
+export function EvaluationSummary({ rows }: Readonly<{ rows: Row[] }>) {
   return (
     <Table
       label="comparisons"

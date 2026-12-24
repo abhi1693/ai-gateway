@@ -12,14 +12,14 @@ export function CopyField({
   autoFocus = false,
   multiline = false,
   inline = false,
-}: {
+}: Readonly<{
   label: string;
   value: string;
   children?: ReactNode;
   autoFocus?: boolean;
   multiline?: boolean;
   inline?: boolean;
-}) {
+}>) {
   const input = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const code = useRef<HTMLElement>(null);

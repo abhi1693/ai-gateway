@@ -6,7 +6,7 @@ import type { Price } from "@/lib/api/generated";
 import { Button, Icon } from "@/ui/atoms";
 import { RateRow } from "./rate-row";
 
-export function RateEditor({ initial }: { initial: Price[] }) {
+export function RateEditor({ initial }: Readonly<{ initial: Price[] }>) {
   const [rows, set] = useState(() => initial.map((_, index) => index));
   const next = useRef(rows.length);
   return (

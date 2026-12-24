@@ -16,10 +16,10 @@ function apiCalls(m: {
 export function Trends({
   data,
   scope,
-}: {
+}: Readonly<{
   data: ActivityReport;
   scope: Filters;
-}) {
+}>) {
   const chart = (
     title: string,
     read: Record<string, (value: Usage) => number>,

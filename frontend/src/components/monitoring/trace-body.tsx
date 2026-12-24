@@ -26,10 +26,10 @@ import { CallDetail } from "./call-detail";
 export function TraceBody({
   ctx,
   selected,
-}: {
+}: Readonly<{
   ctx: Context | AccountContext;
   selected?: string;
-}) {
+}>) {
   const params = filters(new URLSearchParams(location.search));
   const id = selected ?? location.pathname.split("/").at(-1) ?? "";
   const valid = tracePattern.test(id);

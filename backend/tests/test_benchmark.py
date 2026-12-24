@@ -63,7 +63,8 @@ async def test_replay_aggregate_usage_and_dry_validation():
 
     def send(request):
         data = json.loads(request.content)
-        assert data["task_id"] == "extract" and data["reasoning_effort"] == "low"
+        assert data["task_id"] == "extract"
+        assert data["reasoning_effort"] == "low"
         if request.url.path.endswith("/validate"):
             return httpx.Response(
                 200,
@@ -96,17 +97,19 @@ async def test_replay_aggregate_usage_and_dry_validation():
         base_url="https://router.example", transport=httpx.MockTransport(send)
     ) as client:
         preview = await benchmark["trial"](client, arm, case, preflight=True)
-        assert preview["valid"] and preview["measurement"] and preview["eligible"] == 2
+        assert preview["valid"]
+        assert preview["measurement"]
+        assert preview["eligible"] == 2
         suite = benchmark["Suite"](arms={"first": arm, "second": arm}, cases=[case])
         result = await benchmark["replay"](client, suite, 2)
     stats = result["summary"]["second"]
-    assert stats["accepted"] == 2 and stats["tokens_per_accepted"] == 13
-    assert stats["usd_per_accepted"] == 0.002 and stats["retries"] == 2
+    assert stats["accepted"] == 2
+    assert stats["tokens_per_accepted"] == 13
+    assert stats["usd_per_accepted"] == 0.002
+    assert stats["retries"] == 2
     assert "private" not in json.dumps(result)
-    assert (
-        result["trials"][0]["evaluator_tokens"] == 4
-        and result["trials"][0]["classifier_tokens"] == 3
-    )
+    assert result["trials"][0]["evaluator_tokens"] == 4
+    assert result["trials"][0]["classifier_tokens"] == 3
 
 
 async def test_comparisons_apply_case_schema_to_both_targets():
@@ -212,7 +215,9 @@ async def test_replay_validates_router_evidence_and_excludes_partial_outputs():
         suite = benchmark["Suite"](arms={"a": arm, "b": arm}, cases=[case])
         result = await benchmark["replay"](client, suite, 4)
     assert not check["valid"]
-    assert not calls[0] and all(calls[1:]) and len(set(calls[1:])) == 8
+    assert not calls[0]
+    assert all(calls[1:])
+    assert len(set(calls[1:])) == 8
     trials = result["trials"]
     assert [t["accepted"] for t in trials] == [False] * 5 + [True] * 3
     assert trials[5]["usage_estimate_usd"] is None
@@ -241,5 +246,6 @@ async def test_replay_rejects_ambiguous_envelopes_before_scoring():
         base_url="https://router.example", transport=httpx.MockTransport(send)
     ) as client:
         row = await benchmark["trial"](client, arm, case)
-    assert not row["accepted"] and row["tokens"] is None
+    assert not row["accepted"]
+    assert row["tokens"] is None
     assert "private" not in json.dumps(row)

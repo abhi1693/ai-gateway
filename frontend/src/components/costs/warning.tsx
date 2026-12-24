@@ -1,7 +1,7 @@
 "use client";
 import { ErrorToast } from "@/components/notifications";
 
-export function Warning({ error }: { error: unknown }) {
+export function Warning({ error }: Readonly<{ error: unknown }>) {
   if (!error) return null;
   return (
     <ErrorToast

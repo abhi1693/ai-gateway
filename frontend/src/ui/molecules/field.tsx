@@ -9,7 +9,7 @@ export function Field({
   error,
   children,
   className,
-}: {
+}: Readonly<{
   label: string;
   hint?: ReactNode;
   error?: string;
@@ -19,7 +19,7 @@ export function Field({
     "aria-describedby"?: string;
     "aria-invalid"?: boolean;
   }) => ReactNode;
-}) {
+}>) {
   const id = useId();
   return (
     <div className={"field " + (className ?? "")}>

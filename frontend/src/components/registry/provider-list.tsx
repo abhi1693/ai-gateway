@@ -10,7 +10,7 @@ import { distinct, operations, page, type CatalogContext } from "./format";
 import { paths } from "./filters";
 import { kinds, methods, offersFor } from "./catalog";
 
-export function ProviderList({ ctx }: { ctx: CatalogContext }) {
+export function ProviderList({ ctx }: Readonly<{ ctx: CatalogContext }>) {
   const [kind, choose] = useState("");
   const groups = ctx.workspace ? providerGroups(ctx.workspace) : [];
   const rows = ctx.registry.providers

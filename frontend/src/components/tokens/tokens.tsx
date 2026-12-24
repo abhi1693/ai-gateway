@@ -4,7 +4,7 @@ import type { View } from "@/components/resources/records";
 import { Workspace } from "@/components/workspace/workspace";
 import { TokenContent } from "./token-content";
 
-export function Tokens({ view }: { view: View }) {
+export function Tokens({ view }: Readonly<{ view: View }>) {
   const pages = {
     list: undefined,
     add: "Add token",

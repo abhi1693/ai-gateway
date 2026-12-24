@@ -7,7 +7,7 @@ import type { View } from "@/components/resources/records";
 import { Workspace } from "@/components/workspace/workspace";
 import { ModelContent } from "./model-content";
 
-export function Models({ view }: { view: View }) {
+export function Models({ view }: Readonly<{ view: View }>) {
   const pages = {
     list: undefined,
     add: "Add model rule",

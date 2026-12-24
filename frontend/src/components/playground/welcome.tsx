@@ -6,10 +6,10 @@ import type { Tab } from "./inspector/options";
 export function Welcome({
   prompt,
   open,
-}: {
+}: Readonly<{
   prompt: (s: string) => void;
   open: (tab: Tab) => void;
-}) {
+}>) {
   return (
     <div className="pg-welcome">
       <BrandMark className="pg-brand" />

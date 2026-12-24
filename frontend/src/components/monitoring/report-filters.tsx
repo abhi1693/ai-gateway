@@ -13,12 +13,12 @@ export function ReportFilters({
   update,
   workspaces,
   profile = false,
-}: {
+}: Readonly<{
   filters: Filters;
   update: (value: Filters) => void;
   workspaces?: AccountInfo["workspaces"];
   profile?: boolean;
-}) {
+}>) {
   return (
     <div className="report-filters">
       {!profile && workspaces && (

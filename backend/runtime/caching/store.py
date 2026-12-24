@@ -8,7 +8,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from heapq import heapify, heappop, heappush
 from time import monotonic, time
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, override, runtime_checkable
 
 from pydantic import Field
 from settings import Strict
@@ -225,7 +225,7 @@ class _Entry:
     traces: set[str] = field(default_factory=set)
 
 
-class MemoryStore:
+class MemoryStore(ResponseStore, InspectableStore):
     """All buckets share one LRU. Operations are atomic on the router event loop."""
 
     def __init__(
@@ -251,6 +251,7 @@ class MemoryStore:
     def usage(self, bucket: str) -> CacheUsage:
         return self.stats.get(bucket, CacheUsage())
 
+    @override
     async def list_entries(
         self, bucket: str, offset: int, limit: int, search: str
     ) -> CachePage:
@@ -291,6 +292,7 @@ class MemoryStore:
             total += 1
         return CachePage(items, total)
 
+    @override
     async def peek(self, bucket: str, trace: str) -> tuple[str, Record] | None:
         key = self.traces.get(trace)
         if key is None:
@@ -305,6 +307,7 @@ class MemoryStore:
             return None
         return key, entry.record
 
+    @override
     async def note_hit(self, key: str, generation: int) -> None:
         entry = self.entries.get(key)
         if entry and entry.record.generation == generation:
@@ -362,6 +365,7 @@ class MemoryStore:
         while self.size > self.capacity or len(self.entries) > self.max_entries:
             self._remove(next(iter(self.entries)), evict=True)
 
+    @override
     async def read(self, key: str) -> Read | None:
         item = self.entries.get(key)
         if not item:
@@ -374,6 +378,7 @@ class MemoryStore:
         self.buckets[item.bucket].move_to_end(key)
         return Read(item.record, remaining)
 
+    @override
     async def publish(
         self, key: str, record: Record, ttl: int, tags: AbstractSet[str], limits: Limits
     ) -> bool:
@@ -404,6 +409,7 @@ class MemoryStore:
         self._trim(limits)
         return True
 
+    @override
     async def delete(self, key: str, generation: int) -> bool:
         entry = self.entries.get(key)
         if not entry or entry.record.generation != generation:
@@ -411,12 +417,14 @@ class MemoryStore:
         self._remove(key)
         return True
 
+    @override
     async def purge(self, tag: str) -> int:
         keys = [key for key, item in self.entries.items() if tag in item.tags]
         for key in keys:
             self._remove(key)
         return len(keys)
 
+    @override
     async def track(self, trace: str, key: str, generation: int) -> bool:
         if len(self.traces) >= self.max_traces:
             self.expire()
@@ -430,15 +438,18 @@ class MemoryStore:
         entry.traces.add(trace)
         return True
 
+    @override
     async def reject(self, trace: str) -> bool:
         key = self.traces.get(trace)
         if key is None:
             return False
         return await self.delete(key, self.entries[key].record.generation)
 
+    @override
     async def health(self) -> bool:
         return not self.closed
 
+    @override
     async def close(self) -> None:
         self.closed = True
         self.entries.clear()

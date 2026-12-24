@@ -75,7 +75,8 @@ async def test_sdk(storage):
             await router.jobs.execute(await job_store.claim(storage))
         ended = await api.retrieve(batch.id)
         assert ended.processing_status == "ended"
-        assert ended.request_counts.succeeded == 3 and ended.request_counts.errored == 1
+        assert ended.request_counts.succeeded == 3
+        assert ended.request_counts.errored == 1
         rows = [r async for r in await api.results(batch.id)]
         assert [r.custom_id for r in rows] == ["one", "two", "alias", "bad"]
         assert rows[0].result.message.content[0].text == "ok"
@@ -108,7 +109,8 @@ async def test_cancel(storage):
         assert (await create()).json()["id"] == first.json()["id"]
         second = await c.post(PATH, json=payload)
         page = (await c.get(PATH + "?limit=1")).json()
-        assert page["has_more"] and page["last_id"] == second.json()["id"]
+        assert page["has_more"]
+        assert page["last_id"] == second.json()["id"]
         assert (await c.get(PATH + "?after_id=" + page["last_id"])).json()[
             "first_id"
         ] == first.json()["id"]

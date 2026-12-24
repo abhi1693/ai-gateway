@@ -22,13 +22,13 @@ export function ModelChart({
   filters,
   profile,
   ctx,
-}: {
+}: Readonly<{
   data: ActivityReport;
   metric: Measure;
   filters: Filters;
   profile: boolean;
   ctx: Scope;
-}) {
+}>) {
   const chartName = measures[metric] + " by model";
   const groups = data.models
     .map((model, color) => ({ model, color }))

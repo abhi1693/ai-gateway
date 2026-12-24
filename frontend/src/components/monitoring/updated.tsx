@@ -1,6 +1,6 @@
 import { date } from "./format";
 
-export function Updated({ time }: { time?: number }) {
+export function Updated({ time }: Readonly<{ time?: number }>) {
   if (!time) return null;
   const stamp = new Date(time * 1000);
   return (

@@ -45,7 +45,7 @@ services:
       - postgres-data:/var/lib/postgresql
       - ./deploy/init-postgres.sh:/init-postgres.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", 'PGPASSWORD="$$(cat /run/secrets/router-db)" psql -h 127.0.0.1 -U "$$PGUSER" -d "$$PGDATABASE" -Atqc "SELECT 1" | grep -qx 1']
+      test: ["CMD", "/bin/sh", "/init-postgres.sh", "healthcheck"]
       interval: 3s
       timeout: 3s
       retries: 15

@@ -10,12 +10,12 @@ export function AccountLabelForm({
   actions,
   cancel,
   saved,
-}: {
+}: Readonly<{
   account: SignedInAccount;
   actions: ReturnType<typeof useBrowserActions>;
   cancel: () => void;
   saved: (label: string) => void;
-}) {
+}>) {
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (actions.error) input.current?.focus();

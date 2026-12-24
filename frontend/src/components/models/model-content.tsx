@@ -19,7 +19,10 @@ import { recordId, type View } from "@/components/resources/records";
 import type { Context } from "@/components/workspace/context";
 import { useListModels, useDeleteModelRule } from "@/lib/api/generated";
 
-export function ModelContent({ ctx, view }: { ctx: Context; view: View }) {
+export function ModelContent({
+  ctx,
+  view,
+}: Readonly<{ ctx: Context; view: View }>) {
   const { data, run, busy, options } = ctx;
   const query = useListModels(undefined, {
     query: {

@@ -95,10 +95,8 @@ async def test_background_alias_controls(storage):
             error = await c.post(
                 OPENAI, json={**body, "text": {"format": {**FORMAT, **bad}}}
             )
-            assert (
-                error.status_code == 400
-                and error.json()["error"]["code"] == "invalid_response_format"
-            )
+            assert error.status_code == 400
+            assert error.json()["error"]["code"] == "invalid_response_format"
         assert await job_store.claim(storage) is None
         queued = await c.post(OPENAI, json={**body, "text": {"format": FORMAT}})
         assert queued.status_code == 200, queued.text
@@ -109,7 +107,5 @@ async def test_background_alias_controls(storage):
         assert sent[0]["output_config"] == {
             "format": {"type": "json_schema", "schema": SCHEMA}
         }
-        assert (
-            result["text"]["format"] == FORMAT
-            and result["reasoning"] == body["reasoning"]
-        )
+        assert result["text"]["format"] == FORMAT
+        assert result["reasoning"] == body["reasoning"]

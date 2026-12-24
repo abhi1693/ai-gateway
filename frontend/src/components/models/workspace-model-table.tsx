@@ -16,7 +16,7 @@ export function WorkspaceModelTable({
   refreshing,
   refresh,
   actions,
-}: {
+}: Readonly<{
   data: Context["data"];
   entries: Model[];
   names: string[];
@@ -26,7 +26,7 @@ export function WorkspaceModelTable({
   refreshing: boolean;
   refresh: () => void;
   actions: (model: Model, compact: boolean) => React.ReactNode;
-}) {
+}>) {
   return (
     <Table
       label="models"

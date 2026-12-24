@@ -315,7 +315,6 @@ def auth_routes(
     @api.get(
         "/auth/accounts",
         operation_id="getBrowserAccounts",
-        response_model=sessions.BrowserAccounts,
     )
     async def browser_accounts(
         request: Request, response: Response

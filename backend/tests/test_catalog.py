@@ -189,9 +189,8 @@ async def test_gemini_catalog_denial_is_actionable_and_redacted(monkeypatch):
     )
     (result,) = await catalog.inventory(cfg)
     assert "API_KEY_SERVICE_BLOCKED" in result["error"]
-    assert (
-        "sensitive" not in result["error"] and "private-project" not in result["error"]
-    )
+    assert "sensitive" not in result["error"]
+    assert "private-project" not in result["error"]
 
 
 @pytest.mark.parametrize("video_status", [200, 503])
@@ -508,7 +507,8 @@ def test_subscription_catalog_interval_is_workspace_local():
     first.configure_catalog(120)
     assert a.cache is original
     first.configure_catalog(10)
-    assert a.cache is not original and a.cache.minutes == 10
+    assert a.cache is not original
+    assert a.cache.minutes == 10
     assert b.cache.minutes == 15
 
 

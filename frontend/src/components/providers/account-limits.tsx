@@ -10,10 +10,10 @@ import { Limit } from "./limit";
 export function AccountLimits({
   quota,
   subscription,
-}: {
+}: Readonly<{
   quota?: Quota | null;
   subscription: boolean;
-}) {
+}>) {
   const [now, tick] = useState(() => Date.now() / 1000);
   const hasResets = quota?.windows.some((w) => w.resets_at);
   useEffect(() => {
